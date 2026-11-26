@@ -12,7 +12,7 @@ from calibre.customize.conversion import InputFormatPlugin, OptionRecommendation
 class PDFOxidePlugin(InputFormatPlugin):
     name        = 'PDF Oxide Converter'
     author      = 'Andrius'
-    version     = (1, 6, 1)
+    version     = (1, 7, 0)
     description = 'Converts PDFs to HTML using pdf_oxide with language-aware OCR.'
     file_types  = {'pdf'}
     supported_platforms = ['windows', 'osx', 'linux']
@@ -30,21 +30,23 @@ class PDFOxidePlugin(InputFormatPlugin):
         ),
         OptionRecommendation(
             name='pdf_oxide_detect_headings',
-            recommended_value=True,
+            recommended_value=False,
             help='Detect headings based on font size. '
-                 'Produces <h1>/<h2>/<h3> tags for larger text.'
+                 'Produces <h1>/<h2>/<h3> tags for larger text. Off by default: '
+                 'in pdf_oxide 0.3.78 it marks many body paragraphs as headings.'
         ),
         OptionRecommendation(
             name='pdf_oxide_force_ocr',
-            recommended_value=True,
+            recommended_value=False,
             help='Force OCR even if the PDF has an extractable text layer. '
                  'Useful when the text layer is incorrect or garbled.'
         ),
         OptionRecommendation(
             name='pdf_oxide_page_by_page',
-            recommended_value=True,
+            recommended_value=False,
             help='Process pages one by one instead of all at once. '
-                 'Uses less memory for large PDFs. Recommended for 100+ page documents.'
+                 'Uses less memory, but paragraphs that continue on the next '
+                 'page are split at every page break.'
         ),
     }
 

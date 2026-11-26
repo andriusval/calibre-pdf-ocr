@@ -3,9 +3,11 @@
 Nothing here runs when Calibre loads the plugin; converter.py calls
 load_pdf_oxide() / ocr_model_paths() during a conversion.
 
-onnxruntime is NOT bundled: Calibre (>= 8.x) ships onnxruntime itself for its
-TTS and grammar features, and pdf_oxide's ort bindings (API v23) work with any
-newer onnxruntime, since its C API is backward compatible.
+onnxruntime is NOT bundled: Calibre ships onnxruntime itself for its TTS and
+grammar features. pdf_oxide >= 0.3.40 is built with ort's load-dynamic
+feature, so it has no link-time dependency on onnxruntime and loads the
+library named by ORT_DYLIB_PATH, which we point at Calibre's copy. The ORT C
+API is backward compatible, so a newer Calibre onnxruntime is fine.
 """
 
 import glob
@@ -123,12 +125,12 @@ def _calibre_onnxruntime_candidates():
 
 
 def _preload_calibre_onnxruntime(log):
-    """Load Calibre's onnxruntime by full path before importing pdf_oxide.
+    """Point pdf_oxide at Calibre's onnxruntime before importing it.
 
-    pdf_oxide.pyd imports "onnxruntime.dll" by name; once a module with that
-    name is loaded the OS loader reuses it, so pdf_oxide binds to Calibre's
-    copy. On Windows Calibre also adds app/bin to the DLL search path, so
-    this is belt and braces there.
+    ORT_DYLIB_PATH is what ort's load-dynamic reads (pdf_oxide >= 0.3.40).
+    Older wheels import "onnxruntime.dll" by name instead; preloading the
+    library by full path makes the OS loader reuse Calibre's copy for those.
+    An ORT_DYLIB_PATH the user already set is respected.
     """
     import ctypes
     for path in _calibre_onnxruntime_candidates():
@@ -142,6 +144,7 @@ def _preload_calibre_onnxruntime(log):
         except OSError as e:
             log.warn(f'PDF Oxide: could not load {path}: {e}')
             continue
+        os.environ.setdefault('ORT_DYLIB_PATH', path)
         return path
     log.warn('PDF Oxide: onnxruntime not found in this Calibre install; OCR may be unavailable.')
     return None
@@ -215,22 +218,6 @@ def ocr_model_paths(lang_folder, log):
     lang_dir = deps_dir('ocr_models', lang_folder)
     rec = _download(f'{HF_LANG_BASE}/{lang_folder}/rec.onnx', os.path.join(lang_dir, 'rec.onnx'), log)
     dic = _download(f'{HF_LANG_BASE}/{lang_folder}/dict.txt', os.path.join(lang_dir, 'dict.txt'), log)
-    return det, rec, _dict_with_space(dic)
+    # pdf_oxide >= 0.3.52 appends PaddleOCR's implicit trailing space class itself
+    return det, rec, dic
 
-
-def _dict_with_space(dict_path):
-    """PaddleOCR rec models are trained with use_space_char=True: the last
-    output class is ' ', which is not listed in dict.txt. pdf_oxide 0.3.13
-    does not add it, so every space is dropped and words run together.
-    Hand it a copy of the dictionary with ' ' appended."""
-    with open(dict_path, encoding='utf-8') as f:
-        lines = f.read().splitlines()
-    if ' ' in lines:
-        return dict_path
-    out = dict_path[:-4] + '_space.txt'
-    if not os.path.exists(out):
-        tmp = out + '.part-%d' % os.getpid()
-        with open(tmp, 'w', encoding='utf-8', newline='\n') as f:
-            f.write('\n'.join(lines + [' ']) + '\n')
-        os.replace(tmp, out)
-    return out

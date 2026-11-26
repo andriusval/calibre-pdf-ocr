@@ -68,7 +68,7 @@ def _create_ocr_engine(pdf_oxide, log, lang_code='en'):
             det_model_path=det_path,
             rec_model_path=rec_path,
             dict_path=dict_path,
-            config=pdf_oxide.OcrConfig(use_v5=False),
+            config=pdf_oxide.OcrConfig(),
         )
         log.info(f"OCR engine loaded ({lang_folder}).")
         return engine
@@ -96,12 +96,19 @@ def _detect_needs_ocr(doc, page_count, log):
     return text_len < 50
 
 
+def _body_of(markup):
+    """Inner <body> content if markup is a full HTML document."""
+    import re
+    m = re.search(r'<body[^>]*>(.*?)</body>', markup, re.DOTALL | re.IGNORECASE)
+    return m.group(1) if m else markup
+
+
 def _extract_html_standard(doc, page_count, options, log):
     """Standard text extraction path (no OCR)."""
     include_images = getattr(options, 'pdf_oxide_images', 'none') != 'none'
     embed_images = getattr(options, 'pdf_oxide_images', 'none') == 'embed'
-    detect_headings = getattr(options, 'pdf_oxide_detect_headings', True)
-    page_by_page = getattr(options, 'pdf_oxide_page_by_page', True)
+    detect_headings = getattr(options, 'pdf_oxide_detect_headings', False)
+    page_by_page = getattr(options, 'pdf_oxide_page_by_page', False)
 
     img_dir = None
     if include_images and not embed_images:
@@ -122,15 +129,15 @@ def _extract_html_standard(doc, page_count, options, log):
                 embed_images=embed_images,
                 image_output_dir=img_dir,
             )
-            parts.append(page_html)
+            parts.append(_body_of(page_html))
         return ''.join(parts)
     else:
-        return doc.to_html_all(
+        return _body_of(doc.to_html_all(
             detect_headings=detect_headings,
             include_images=include_images,
             embed_images=embed_images,
             image_output_dir=img_dir,
-        )
+        ))
 
 
 def _extract_html_ocr(doc, page_count, engine, log):
@@ -144,17 +151,11 @@ def _extract_html_ocr(doc, page_count, engine, log):
     return '<hr/>'.join(html_parts)
 
 
-def _postprocess_with_cleanup(doc, page_count, log):
-    """Run span-based cleanup for proper paragraphs, page number removal, etc."""
-    from calibre_plugins.pdf_oxide.cleanup import process_document, paragraphs_to_html
-    log.info("Post-processing: building clean paragraphs from spans...")
-    paragraphs, body_font_size = process_document(doc)
-    log.info(f"Post-processing: {len(paragraphs)} paragraphs (body font: {body_font_size}pt)")
-    html = paragraphs_to_html(paragraphs, body_font_size, title='PDF')
-    # Extract just the <body> content
-    import re
-    m = re.search(r'<body>\s*(.*?)\s*</body>', html, re.DOTALL)
-    return m.group(1) if m else html
+def _page_count(doc):
+    """doc.page_count is an attribute in pdf_oxide >= 0.3.55 (int() works);
+    older versions only have the doc.page_count() method."""
+    pc = doc.page_count
+    return int(pc() if callable(pc) and not hasattr(pc, '__int__') else pc)
 
 
 def run_conversion(plugin, stream, options, file_ext, log):
@@ -169,15 +170,13 @@ def run_conversion(plugin, stream, options, file_ext, log):
     log.info(f"Parsing PDF: {pdf_path}")
 
     doc = pdf_oxide.PdfDocument(pdf_path)
-    page_count = doc.page_count()
+    page_count = _page_count(doc)
     log.info(f"PDF has {page_count} pages")
 
     lang_code = _get_book_lang(options, log)
     force_ocr = getattr(options, 'pdf_oxide_force_ocr', False)
 
-    has_text_layer = not _detect_needs_ocr(doc, page_count, log)
-    needs_ocr = force_ocr or not has_text_layer
-    ocr_used = False
+    needs_ocr = force_ocr or _detect_needs_ocr(doc, page_count, log)
 
     if needs_ocr:
         if force_ocr:
@@ -187,29 +186,12 @@ def run_conversion(plugin, stream, options, file_ext, log):
         engine = _create_ocr_engine(pdf_oxide, log, lang_code)
         if engine:
             html_body = _extract_html_ocr(doc, page_count, engine, log)
-            ocr_used = True
         else:
             log.warn("OCR not available — falling back to standard extraction.")
             html_body = _extract_html_standard(doc, page_count, options, log)
     else:
         log.info("Text layer detected. Using standard extraction...")
         html_body = _extract_html_standard(doc, page_count, options, log)
-
-    # Post-process: rebuild paragraphs from the text layer's spans, remove
-    # page numbers. Without a usable text layer the spans are empty, so OCR
-    # output must be kept as is.
-    if ocr_used and not has_text_layer:
-        log.info("No usable text layer — keeping OCR output.")
-    else:
-        try:
-            cleaned = _postprocess_with_cleanup(doc, page_count, log)
-        except Exception as e:
-            log.warn(f"Post-processing failed, using raw extraction: {e}")
-        else:
-            if cleaned.strip():
-                html_body = cleaned
-            else:
-                log.warn("Post-processing produced no text, using raw extraction.")
 
     # Write output
     with open('index.html', 'w', encoding='utf-8') as f:
