@@ -54,7 +54,7 @@ _state = {}
 
 def deps_dir(*parts):
     from calibre.utils.config import config_dir
-    path = os.path.join(config_dir, 'plugins', 'pdf_oxide_deps', *parts)
+    path = os.path.join(config_dir, 'plugins', 'pdf_ocr_deps', *parts)
     os.makedirs(path, exist_ok=True)
     return path
 
@@ -86,7 +86,7 @@ def _install_wheel(plugin_path, entry, log):
     marker = os.path.join(target, '.installed')
     if os.path.exists(marker):
         return target
-    log.info(f'PDF Oxide: extracting {os.path.basename(entry)}...')
+    log.info(f'PDF OCR: extracting {os.path.basename(entry)}...')
     tmp = target + '.tmp-%d' % os.getpid()
     shutil.rmtree(tmp, ignore_errors=True)
     with zipfile.ZipFile(plugin_path) as pz, pz.open(entry) as wf, zipfile.ZipFile(wf) as whl:
@@ -142,11 +142,11 @@ def _preload_calibre_onnxruntime(log):
             else:
                 ctypes.CDLL(path, mode=ctypes.RTLD_GLOBAL)
         except OSError as e:
-            log.warn(f'PDF Oxide: could not load {path}: {e}')
+            log.warn(f'PDF OCR: could not load {path}: {e}')
             continue
         os.environ.setdefault('ORT_DYLIB_PATH', path)
         return path
-    log.warn('PDF Oxide: onnxruntime not found in this Calibre install; OCR may be unavailable.')
+    log.warn('PDF OCR: onnxruntime not found in this Calibre install; OCR may be unavailable.')
     return None
 
 
@@ -162,7 +162,7 @@ def _check_onnxruntime_version(log):
         if h:
             buf = ctypes.create_unicode_buffer(1024)
             k.GetModuleFileNameW(ctypes.c_void_p(h), buf, 1024)
-            log.info(f'PDF Oxide: using onnxruntime {buf.value}')
+            log.info(f'PDF OCR: using onnxruntime {buf.value}')
     except Exception:
         pass
 
@@ -176,7 +176,7 @@ def load_pdf_oxide(plugin, log):
         entry = _wheel_for_platform(names)
         if entry is None:
             raise RuntimeError(
-                f'PDF Oxide: no pdf_oxide wheel for {sys.platform} in the plugin '
+                f'PDF OCR: no pdf_oxide wheel for {sys.platform} in the plugin '
                 f'(bundled: {", ".join(os.path.basename(n) for n in names) or "none"})')
         path = _install_wheel(plugin.plugin_path, entry, log)
         _preload_calibre_onnxruntime(log)
@@ -187,7 +187,7 @@ def load_pdf_oxide(plugin, log):
         _state['module'] = pdf_oxide
         _state['has_ocr'] = hasattr(pdf_oxide, 'OcrEngine')
         if not _state['has_ocr']:
-            log.warn('PDF Oxide: this pdf_oxide build has no OCR support.')
+            log.warn('PDF OCR: this pdf_oxide build has no OCR support.')
         return pdf_oxide
 
 
@@ -200,7 +200,7 @@ def has_ocr():
 def _download(url, dest, log):
     if os.path.exists(dest):
         return dest
-    log.info(f'PDF Oxide: downloading {url}')
+    log.info(f'PDF OCR: downloading {url}')
     tmp = dest + '.part-%d' % os.getpid()
     try:
         with urllib.request.urlopen(url, timeout=60) as r, open(tmp, 'wb') as f:

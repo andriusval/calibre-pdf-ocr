@@ -2,10 +2,10 @@
 # ============================================================================
 #  install.sh — įdiegia įskiepio zip'ą į portable Calibre (iš WSL).
 #
-#     ./install.sh                         # naujausias dist/calibre-pdf-oxide-*.zip
-#     ./install.sh dist/calibre-pdf-oxide-1.0.2.zip
+#     ./install.sh                         # naujausias dist/calibre-pdf-ocr-*.zip
+#     ./install.sh dist/calibre-pdf-ocr-1.0.2.zip
 #
-#  Senasis „PDF Oxide Converter.zip" pasiliekamas kaip „PDF Oxide Converter.zip.bak-<versija>".
+#  Senasis „PDF OCR Converter.zip" pasiliekamas kaip „PDF OCR Converter.zip.bak-<versija>".
 #  Atsisako, jei Calibre GUI veikia (GUI naują kodą paimtų tik po perkrovimo,
 #  o keičiant zip'ą veikiančiam Calibre gali sugesti įskiepio įkėlimas).
 #  Kitas kelias: CALIBRE_PLUGINS aplinkos kintamasis.
@@ -14,9 +14,9 @@ set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PLUGINS="${CALIBRE_PLUGINS:-/mnt/c/Portable/Calibre Portable/Calibre Settings/plugins}"
-TARGET="$PLUGINS/PDF Oxide Converter.zip"
+TARGET="$PLUGINS/PDF OCR Converter.zip"
 
-ZIP="${1:-$(ls -1t "$HERE"/dist/calibre-pdf-oxide-*.zip 2>/dev/null | head -1 || true)}"
+ZIP="${1:-$(ls -1t "$HERE"/dist/calibre-pdf-ocr-*.zip 2>/dev/null | head -1 || true)}"
 if [[ -z "$ZIP" || ! -f "$ZIP" ]]; then
     echo "[KLAIDA] nerastas zip'as — pirmiausia paleisk: python3 build.py" >&2
     exit 1
@@ -46,5 +46,13 @@ if [[ -f "$TARGET" ]]; then
     cp -p "$TARGET" "$TARGET.bak-$OLD"
     echo "Senoji versija $OLD → $(basename "$TARGET").bak-$OLD"
 fi
+# Iki 1.8.0 įskiepis vadinosi „PDF Oxide Converter" — senas zip'as perkeliamas į .bak,
+# kad Calibre neįkeltų dviejų PDF įvesties įskiepių.
+LEGACY="$PLUGINS/PDF Oxide Converter.zip"
+if [[ -f "$LEGACY" ]]; then
+    LOLD="$(zip_version "$LEGACY")"
+    mv "$LEGACY" "$LEGACY.bak-$LOLD"
+    echo "Senasis „PDF Oxide Converter\" $LOLD → $(basename "$LEGACY").bak-$LOLD"
+fi
 cp "$ZIP" "$TARGET"
-echo "Įdiegta PDF Oxide Converter $NEW → $TARGET"
+echo "Įdiegta PDF OCR Converter $NEW → $TARGET"

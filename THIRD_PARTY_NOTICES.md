@@ -1,0 +1,34 @@
+# Third-party components
+
+PDF OCR Converter itself is licensed under MIT OR Apache-2.0 (see
+`LICENSE-MIT`, `LICENSE-APACHE`). It uses the following components.
+
+## Bundled in the plugin zip
+
+| Component | Version | License | Where |
+|-----------|---------|---------|-------|
+| [PDFOxide](https://github.com/yfedoseev/pdf_oxide) (`pdf_oxide` Python wheel) | 0.3.78, unmodified build of the upstream tag | MIT OR Apache-2.0 | `wheels/pdf_oxide-*.whl`; license texts and a CycloneDX SBOM of its Rust dependencies are inside the wheel's `.dist-info/` |
+
+"PDFOxide" and "pdf_oxide" are trademarks of Yury Fedoseev. This plugin is
+built on PDFOxide; it is not affiliated with or endorsed by the PDFOxide
+project.
+
+## Downloaded on first OCR use (not bundled)
+
+| Component | License | Source |
+|-----------|---------|--------|
+| PaddleOCR PP-OCRv4 text detection model (`ch_PP-OCRv4_det`, ONNX) | Apache-2.0 | [deepghs/paddleocr](https://huggingface.co/deepghs/paddleocr) |
+| PaddleOCR PP-OCRv5 recognition models + dictionaries (ONNX) | Apache-2.0 | [monkt/paddleocr-onnx](https://huggingface.co/monkt/paddleocr-onnx) |
+
+The models are stored in `{calibre_config}/plugins/pdf_ocr_deps/ocr_models/`.
+
+## Provided by Calibre (not bundled)
+
+| Component | License |
+|-----------|---------|
+| [ONNX Runtime](https://github.com/microsoft/onnxruntime) | MIT |
+| [calibre](https://calibre-ebook.com/) | GPL-3.0 |
+
+The plugin runs inside calibre and calls its Python API. MIT and Apache-2.0
+are both compatible with GPL-3.0, so the plugin can be distributed under its
+own permissive license; calibre together with the plugin is a GPL-3.0 work.

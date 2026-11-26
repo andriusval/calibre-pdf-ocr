@@ -1,4 +1,4 @@
-"""PDF Oxide conversion logic — text extraction, OCR, HTML generation."""
+"""PDF OCR Converter conversion logic — text extraction, OCR, HTML generation."""
 
 import os
 import html as html_mod
@@ -48,7 +48,7 @@ def _text_to_html(text):
 
 def _create_ocr_engine(pdf_oxide, log, lang_code='en'):
     """Create and return an OcrEngine, or None if unavailable."""
-    from calibre_plugins.pdf_oxide import deps
+    from calibre_plugins.pdf_ocr import deps
 
     if not deps.has_ocr():
         log.warn("OCR not available in this pdf_oxide build.")
@@ -105,17 +105,17 @@ def _body_of(markup):
 
 def _extract_html_standard(doc, page_count, options, log):
     """Standard text extraction path (no OCR)."""
-    include_images = getattr(options, 'pdf_oxide_images', 'none') != 'none'
-    embed_images = getattr(options, 'pdf_oxide_images', 'none') == 'embed'
-    detect_headings = getattr(options, 'pdf_oxide_detect_headings', False)
-    page_by_page = getattr(options, 'pdf_oxide_page_by_page', False)
+    include_images = getattr(options, 'pdf_ocr_images', 'none') != 'none'
+    embed_images = getattr(options, 'pdf_ocr_images', 'none') == 'embed'
+    detect_headings = getattr(options, 'pdf_ocr_detect_headings', False)
+    page_by_page = getattr(options, 'pdf_ocr_page_by_page', False)
 
     img_dir = None
     if include_images and not embed_images:
         img_dir = os.path.join(os.getcwd(), 'images')
         os.makedirs(img_dir, exist_ok=True)
 
-    log.info(f"Options: images={getattr(options, 'pdf_oxide_images', 'none')}, "
+    log.info(f"Options: images={getattr(options, 'pdf_ocr_images', 'none')}, "
              f"headings={detect_headings}, page_by_page={page_by_page}")
 
     if page_by_page:
@@ -159,10 +159,10 @@ def _page_count(doc):
 
 
 def run_conversion(plugin, stream, options, file_ext, log):
-    """Main conversion entry point — called from PDFOxidePlugin.convert()."""
+    """Main conversion entry point — called from PDFOCRPlugin.convert()."""
     from calibre.ebooks.metadata.opf2 import OPFCreator
     from calibre.ebooks.metadata.meta import get_metadata
-    from calibre_plugins.pdf_oxide import deps
+    from calibre_plugins.pdf_ocr import deps
 
     pdf_oxide = deps.load_pdf_oxide(plugin, log)
 
@@ -174,7 +174,7 @@ def run_conversion(plugin, stream, options, file_ext, log):
     log.info(f"PDF has {page_count} pages")
 
     lang_code = _get_book_lang(options, log)
-    force_ocr = getattr(options, 'pdf_oxide_force_ocr', False)
+    force_ocr = getattr(options, 'pdf_ocr_force_ocr', False)
 
     needs_ocr = force_ocr or _detect_needs_ocr(doc, page_count, log)
 

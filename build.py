@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Įskiepio zip'as iš git'e esančių failų: dist/calibre-pdf-oxide-<versija>.zip.
+"""Įskiepio zip'as iš git'e esančių failų: dist/calibre-pdf-ocr-<versija>.zip.
 
 - Versija — iš __init__.py (version = (x, y, z)).
 - Į zip'ą patenka tik `git ls-files` failai, be kūrimo įrankių ir dokumentacijos (tools/,
@@ -21,7 +21,7 @@ PLUGIN_DIR = ''  # įskiepio katalogas repo viduje ('' — repo šaknis)
 EXCLUDE_PREFIXES = ('tools/', '.github/', 'dist/', 'docs/')
 EXCLUDE_FILES = {'.gitignore', 'build.py', 'install.sh'}
 EXCLUDE_SUFFIXES = ('.xcf',)
-REQUIRED = ('__init__.py', 'plugin-import-name-pdf_oxide.txt')
+REQUIRED = ('__init__.py', 'plugin-import-name-pdf_ocr.txt')
 
 
 def git(*args):
@@ -67,7 +67,7 @@ def main():
     version = plugin_version()
     out_dir = os.path.join(ROOT, 'dist')
     os.makedirs(out_dir, exist_ok=True)
-    out = os.path.join(out_dir, 'calibre-pdf-oxide-%s.zip' % version)
+    out = os.path.join(out_dir, 'calibre-pdf-ocr-%s.zip' % version)
     files = plugin_files()
     with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as z:
         for path in files:
