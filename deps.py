@@ -215,4 +215,22 @@ def ocr_model_paths(lang_folder, log):
     lang_dir = deps_dir('ocr_models', lang_folder)
     rec = _download(f'{HF_LANG_BASE}/{lang_folder}/rec.onnx', os.path.join(lang_dir, 'rec.onnx'), log)
     dic = _download(f'{HF_LANG_BASE}/{lang_folder}/dict.txt', os.path.join(lang_dir, 'dict.txt'), log)
-    return det, rec, dic
+    return det, rec, _dict_with_space(dic)
+
+
+def _dict_with_space(dict_path):
+    """PaddleOCR rec models are trained with use_space_char=True: the last
+    output class is ' ', which is not listed in dict.txt. pdf_oxide 0.3.13
+    does not add it, so every space is dropped and words run together.
+    Hand it a copy of the dictionary with ' ' appended."""
+    with open(dict_path, encoding='utf-8') as f:
+        lines = f.read().splitlines()
+    if ' ' in lines:
+        return dict_path
+    out = dict_path[:-4] + '_space.txt'
+    if not os.path.exists(out):
+        tmp = out + '.part-%d' % os.getpid()
+        with open(tmp, 'w', encoding='utf-8', newline='\n') as f:
+            f.write('\n'.join(lines + [' ']) + '\n')
+        os.replace(tmp, out)
+    return out

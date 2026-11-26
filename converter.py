@@ -175,7 +175,9 @@ def run_conversion(plugin, stream, options, file_ext, log):
     lang_code = _get_book_lang(options, log)
     force_ocr = getattr(options, 'pdf_oxide_force_ocr', False)
 
-    needs_ocr = force_ocr or _detect_needs_ocr(doc, page_count, log)
+    has_text_layer = not _detect_needs_ocr(doc, page_count, log)
+    needs_ocr = force_ocr or not has_text_layer
+    ocr_used = False
 
     if needs_ocr:
         if force_ocr:
@@ -185,6 +187,7 @@ def run_conversion(plugin, stream, options, file_ext, log):
         engine = _create_ocr_engine(pdf_oxide, log, lang_code)
         if engine:
             html_body = _extract_html_ocr(doc, page_count, engine, log)
+            ocr_used = True
         else:
             log.warn("OCR not available — falling back to standard extraction.")
             html_body = _extract_html_standard(doc, page_count, options, log)
@@ -192,11 +195,21 @@ def run_conversion(plugin, stream, options, file_ext, log):
         log.info("Text layer detected. Using standard extraction...")
         html_body = _extract_html_standard(doc, page_count, options, log)
 
-    # Post-process: rebuild paragraphs from spans, remove page numbers
-    try:
-        html_body = _postprocess_with_cleanup(doc, page_count, log)
-    except Exception as e:
-        log.warn(f"Post-processing failed, using raw extraction: {e}")
+    # Post-process: rebuild paragraphs from the text layer's spans, remove
+    # page numbers. Without a usable text layer the spans are empty, so OCR
+    # output must be kept as is.
+    if ocr_used and not has_text_layer:
+        log.info("No usable text layer — keeping OCR output.")
+    else:
+        try:
+            cleaned = _postprocess_with_cleanup(doc, page_count, log)
+        except Exception as e:
+            log.warn(f"Post-processing failed, using raw extraction: {e}")
+        else:
+            if cleaned.strip():
+                html_body = cleaned
+            else:
+                log.warn("Post-processing produced no text, using raw extraction.")
 
     # Write output
     with open('index.html', 'w', encoding='utf-8') as f:

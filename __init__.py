@@ -12,7 +12,7 @@ from calibre.customize.conversion import InputFormatPlugin, OptionRecommendation
 class PDFOxidePlugin(InputFormatPlugin):
     name        = 'PDF Oxide Converter'
     author      = 'Andrius'
-    version     = (1, 6, 0)
+    version     = (1, 6, 1)
     description = 'Converts PDFs to HTML using pdf_oxide with language-aware OCR.'
     file_types  = {'pdf'}
     supported_platforms = ['windows', 'osx', 'linux']
