@@ -1,0 +1,31 @@
+name: release
+
+# Paleidžiama tik nustūmus versijos tag'ą, pvz.:
+#   git tag v1.0.2 && git push origin v1.0.2
+# Tag'as turi sutapti su version = (...) faile __init__.py.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Tag'as atitinka __init__.py versiją
+        run: |
+          version=$(python3 -c "import build; print(build.plugin_version())")
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "Tag'as $GITHUB_REF_NAME, o __init__.py versija $version" >&2
+            exit 1
+          fi
+      - name: Sintaksės patikra
+        run: python3 -m compileall -q .
+      - run: python3 build.py
+      - name: GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/*.zip --title "PDF Oxide Converter ${GITHUB_REF_NAME#v}" --generate-notes

@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+*.zip
+*.bak*
+.env
+logs/
+
+# Įskiepio zip'ai (build.py)
+dist/
+
+# Dokumentai (lokaliai, ne į git)
+docs/
