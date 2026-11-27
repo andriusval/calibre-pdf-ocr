@@ -54,6 +54,27 @@ named by `ORT_DYLIB_PATH`. `deps.py` sets it to Calibre's own onnxruntime
 (1.30.0 in Calibre 9.x, used for its TTS and grammar checker). Verified on
 Calibre 9.19 portable (Windows): OCR runs on `Calibre\app\bin\onnxruntime.dll`.
 
+### Searchable PDFs from OCR programs
+
+ABBYY FineReader, OCRmyPDF and other OCR programs make searchable PDFs: each page is one scanned image with invisible OCR text over it. The plugin (`textlayer.py`) finds such a PDF with two fast checks without images. With `-hidden`, most pages must have text; without it, fewer than half of them.
+
+calibre 9.19 and older versions convert a searchable PDF to an empty book. Until calibre fixes this (calibre PR #3513), the plugin gives `-hidden` to calibre's pdftohtml. It also joins the parts of words that calibre leaves split:
+
+- A soft hyphen at the end of a line, with spaces or inline font tags after it, always joins the two parts.
+- In a searchable PDF, a hyphen and a space can split a word too. The plugin joins the parts only if the joined word is elsewhere in the document, or the dictionary knows it. calibre's own check uses the same rule. Otherwise the text stays as calibre gave it. "No spelling correction" turns this off.
+
+When calibre has the fix, these repairs do nothing.
+
+**Page scans** (`--pdf-ocr-page-scans`) tells what to do with the scanned images of a searchable PDF:
+
+| Value | Result | 118-page test book |
+|---|---|---|
+| `skip` (default) | The images are not extracted. The book has only the text, without illustrations, as they are part of the scans. The log shows a warning. | 6 s, 148 KB EPUB |
+| `remove` | The images are extracted, and the images that cover a full page are removed from the book. Smaller images stay. Only with the calibre PDF engine. | 92 s, 3.5 MB EPUB |
+| `keep` | Each page scan stays in the book next to its text, as calibre does. | 93 s, 22 MB EPUB |
+
+The Convert dialog shows these choices in the group "Searchable PDFs", with tool tips for each choice.
+
 ### Spelling correction of OCR text
 
 OCR often loses or changes the marks on letters (pradejo for pradėjo, hektary for hektarų). After OCR, the plugin uses a hunspell dictionary of calibre to correct these words:

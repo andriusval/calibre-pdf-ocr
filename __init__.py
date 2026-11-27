@@ -6,6 +6,8 @@ heavy — downloading the pdf_oxide wheel, loading pdf_oxide / onnxruntime,
 downloading OCR models — happens in convert() via deps.py.
 """
 
+import os
+
 from calibre.customize.conversion import OptionRecommendation
 from calibre.ebooks.conversion.plugins.pdf_input import PDFInput
 
@@ -14,14 +16,21 @@ OCR_MODELS = ('latin', 'english', 'eslav', 'greek', 'arabic', 'chinese',
               'korean', 'hindi', 'tamil', 'telugu', 'thai')
 
 # The options that this plugin adds to the options of calibre's PDF Input.
-OCR_OPTIONS = ('pdf_ocr_force_ocr', 'pdf_ocr_language', 'pdf_ocr_no_spell_correction')
+OCR_OPTIONS = ('pdf_ocr_force_ocr', 'pdf_ocr_language', 'pdf_ocr_no_spell_correction', 'pdf_ocr_page_scans')
+
+# The choices for the page scans of searchable PDFs, with the text that the Convert dialog shows for them.
+PAGE_SCANS = (
+    ('skip', 'Skip (fast, no images)'),
+    ('remove', 'Remove from the book (slow, other images stay)'),
+    ('keep', 'Keep in the book (as calibre does)'),
+)
 
 
 # The subclass keeps calibre's options, text conversion and later steps, and only adds OCR.
 class PDFOCRPlugin(PDFInput):
     name        = 'PDF OCR Converter'
     author      = 'Andrius'
-    version     = (1, 13, 0)
+    version     = (1, 14, 0)
     description = ('calibre\'s PDF Input with OCR for scanned PDFs. PDFs with a text '
                    'layer use calibre\'s own conversion; OCR is built on PDFOxide.')
     file_types  = {'pdf'}
@@ -30,6 +39,20 @@ class PDFOCRPlugin(PDFInput):
     commit_name = 'pdf_ocr_input'
 
     options = PDFInput.options | {
+        OptionRecommendation(
+            name='pdf_ocr_page_scans',
+            recommended_value='skip',
+            choices=[k for k, _ in PAGE_SCANS],
+            help='What to do with the scanned pages of a searchable PDF. OCR programs such as ABBYY '
+                 'FineReader and OCRmyPDF make such PDFs: each page is one scanned image with invisible '
+                 'text over it. The setting applies only to a PDF that has no visible text.\n'
+                 '"skip": do not extract the images. The conversion is about ten times faster and the '
+                 'book has only the text. Illustrations are lost too, as they are part of the page scans.\n'
+                 '"remove": extract the images, but remove the images that cover a full page from the '
+                 'book. Smaller images stay. The conversion is as slow as with "keep". This works only '
+                 'with the calibre PDF engine.\n'
+                 '"keep": keep each page scan in the book next to its text, as calibre does.'
+        ),
         OptionRecommendation(
             name='pdf_ocr_force_ocr',
             recommended_value=False,
@@ -63,4 +86,12 @@ class PDFOCRPlugin(PDFInput):
             result = run_ocr(self, stream, options, log)
             if result is not None:
                 return result
-        return PDFInput.convert(self, stream, options, file_ext, log, accelerators)
+        from calibre_plugins.pdf_ocr import textlayer
+        from calibre_plugins.pdf_ocr.converter import _get_book_lang
+        with textlayer.searchable_pdf(stream.name, getattr(options, 'pdf_ocr_page_scans', 'skip'), log) as (searchable, remove_scans):
+            result = PDFInput.convert(self, stream, options, file_ext, log, accelerators)
+        if remove_scans:
+            textlayer.remove_page_scans(os.getcwd(), log)
+        textlayer.repair_html(os.path.join(os.getcwd(), 'index.html'), _get_book_lang(options, log), searchable,
+                              not getattr(options, 'pdf_ocr_no_spell_correction', False), log)
+        return result

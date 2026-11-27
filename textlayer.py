@@ -1,0 +1,188 @@
+# Workarounds for the invisible text layer of OCR programs, until calibre's PDF Input handles it itself.
+
+import contextlib
+import os
+import re
+import subprocess
+import tempfile
+
+# Only inline tags can be between the parts of a split word; a block tag shows a new heading, paragraph or item.
+TAGS = r'((?:\s*</?(?:span|a|b|i|u|em|strong|font|small|sub|sup)\b[^>]*>)*)'
+SOFT_SPLIT_RE = re.compile(r'([^\W\d_]+)' + TAGS + '\u00ad' + TAGS + r'\s*' + TAGS + r'([^\W\d_]+)')
+HYPHEN_SPACE_SPLIT_RE = re.compile(r'([^\W\d_]+)' + TAGS + '-' + TAGS + r'[ \t]+' + TAGS + r'([^\W\d_]+)')
+TEXT_RE = re.compile(rb'<text[^>]*>(.*?)</text>', re.S)
+# A searchable PDF has invisible text on most pages; visible page numbers or stamps are a small part of its text.
+SEARCHABLE_MIN_PAGES = 0.5
+SEARCHABLE_MAX_VISIBLE = 0.1
+
+
+# The spaces of the line break are in the tag groups, so a join keeps only the tags.
+def _tags(*groups):
+    return ''.join(re.sub(r'\s+(?=<)', '', g) for g in groups)
+
+
+def calibre_has_fix():
+    # The calibre fix adds this function, so its presence shows that calibre needs no workaround.
+    from calibre.ebooks.pdf import pdftohtml
+    return hasattr(pdftohtml, 'has_visible_text')
+
+
+def text_stats(pdf_path, hidden):
+    # Returns (pages, pages with text, letters of text); the probe extracts no images, so it is fast.
+    import shutil
+    from calibre.constants import isbsd
+    from calibre.ebooks.pdf.pdftohtml import PDFTOHTML, popen
+    cmd = [PDFTOHTML, '-enc', 'UTF-8', '-xml', '-i', '-q', '-nodrm', 'src.pdf', 'probe.xml']
+    if isbsd:
+        cmd.remove('-nodrm')
+    if hidden:
+        cmd.insert(1, '-hidden')
+    with tempfile.TemporaryDirectory() as tdir:
+        # As calibre does, a copy with a short name avoids problems with non-ASCII paths on Windows.
+        try:
+            shutil.copyfile(pdf_path, os.path.join(tdir, 'src.pdf'))
+            p = popen(cmd, cwd=tdir, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.PIPE)
+            if p.wait() != 0:
+                return None
+            with open(os.path.join(tdir, 'probe.xml'), 'rb') as f:
+                raw = f.read()
+        except OSError:
+            return None
+    pages = re.split(rb'<page\b', raw)[1:]
+    letters = [sum(len(re.sub(rb'<[^>]*>|\s', b'', t)) for t in TEXT_RE.findall(page)) for page in pages]
+    return len(pages), sum(1 for n in letters if n), sum(letters)
+
+
+def is_searchable(pdf_path):
+    hidden = text_stats(pdf_path, True)
+    if not hidden or not hidden[2] or hidden[1] < SEARCHABLE_MIN_PAGES * hidden[0]:
+        return False
+    visible = text_stats(pdf_path, False)
+    return visible is not None and visible[2] < SEARCHABLE_MAX_VISIBLE * hidden[2]
+
+
+@contextlib.contextmanager
+def searchable_pdf(pdf_path, page_scans, log):
+    # Yields (searchable, remove_scans): remove_scans is True when the page scans must go from the book.
+    searchable = is_searchable(pdf_path)
+    extra = []
+    if searchable:
+        # Without -hidden, pdftohtml leaves out invisible text; calibre's own fix adds it only with no visible text at all.
+        extra.append('-hidden')
+        if page_scans == 'skip':
+            # Each page is one scanned image, and its extraction takes most of the conversion time.
+            extra.append('-i')
+            log.warn('PDF OCR: a searchable PDF, so the book has no images: illustrations are part of the '
+                     'page scans. To keep them, set "Page scans" to "Remove" or "Keep".')
+        log.info(f"PDF OCR: a searchable PDF, page scans: {page_scans}, pdftohtml gets {' '.join(extra) or 'nothing extra'}")
+    if not extra:
+        yield searchable, searchable and page_scans == 'remove'
+        return
+    from calibre.ebooks.pdf import pdftohtml
+    original = pdftohtml.popen
+
+    def popen(cmd, **kw):
+        if cmd and os.path.basename(cmd[0]).lower().startswith('pdftohtml'):
+            cmd = [cmd[0]] + [x for x in extra if x not in cmd] + list(cmd[1:])
+        return original(cmd, **kw)
+
+    pdftohtml.popen = popen
+    try:
+        yield searchable, searchable and page_scans == 'remove'
+    finally:
+        pdftohtml.popen = original
+
+
+def remove_page_scans(folder, log):
+    # pdftohtml's index.xml has the size of each image, so an image that covers its page can go from the book.
+    xml = os.path.join(folder, 'index.xml')
+    if not os.path.exists(xml):
+        log.warn('PDF OCR: "Remove" for page scans works only with the calibre PDF engine, so the page scans stay')
+        return
+    try:
+        from lxml import etree
+        root = etree.parse(xml).getroot()
+    except Exception as e:
+        log.warn(f'PDF OCR: could not read index.xml to find page scans: {e}')
+        return
+    scans = set()
+    for page in root.iter('page'):
+        pw, ph = float(page.get('width', 0)), float(page.get('height', 0))
+        for img in page.iter('image'):
+            if pw and ph and float(img.get('width', 0)) >= 0.9 * pw and float(img.get('height', 0)) >= 0.9 * ph:
+                scans.add(os.path.basename(img.get('src', '')))
+    path = os.path.join(folder, 'index.html')
+    if not scans or not os.path.exists(path):
+        return
+    with open(path, encoding='utf-8') as f:
+        html = f.read()
+    removed = [0]
+
+    def drop(m):
+        if os.path.basename(m.group(1)) in scans:
+            removed[0] += 1
+            return ''
+        return m.group(0)
+
+    html = re.sub(r'<img\s[^>]*?src="([^"]+)"[^>]*>', drop, html)
+    with open(path, 'w', encoding='utf-8') as f:
+        f.write(html)
+    log.info(f'PDF OCR: removed {removed[0]} page scans from the book, other images stay')
+
+
+def repair_html(path, lang_code, searchable, use_dictionary, log):
+    # OCR programs end lines with a soft hyphen or with spaces after the hyphen, which calibre leaves as broken words.
+    if calibre_has_fix() or not os.path.exists(path):
+        return
+    with open(path, encoding='utf-8') as f:
+        html = f.read()
+    # A soft hyphen is only a place to break a word, so its join is safe in any PDF; a hyphen needs a dictionary.
+    use_dictionary = use_dictionary and searchable
+    if '\u00ad' not in html and not (use_dictionary and HYPHEN_SPACE_SPLIT_RE.search(html)):
+        return
+    fixer = None
+    if use_dictionary:
+        try:
+            from calibre_plugins.pdf_ocr.spellfix import SpellFixer, WORD_RE, find_dictionary
+            texts = re.split(r'<[^>]*>', html)
+            d = find_dictionary(lang_code, [w for t in texts for w in WORD_RE.findall(t)], log)
+            if d is not None:
+                fixer = SpellFixer(d, log)
+                fixer.count_words(texts)
+        except Exception as e:
+            log.warn(f'PDF OCR: no spelling dictionary to decide split words: {e}')
+    counts = {'soft': 0, 'hyphen': 0}
+
+    def join_soft(m):
+        # A capital letter after the break shows a compound, such as Baden-Württemberg, not a split word.
+        if not m.group(5)[:1].islower():
+            return m.group(0)
+        counts['soft'] += 1
+        return m.group(1) + _tags(m.group(2), m.group(3), m.group(4)) + m.group(5)
+
+    def join_hyphen(m):
+        a, b = m.group(1), m.group(5)
+        if not b[:1].islower():
+            return m.group(0)
+        # As in calibre's reflow, the document or the dictionary must know the joined word; a compound stays.
+        joined, hyphenated = fixer.doc_counts.get((a + b).lower(), 0), fixer.doc_counts.get(f'{a}-{b}'.lower(), 0)
+        if joined or hyphenated:
+            if joined <= hyphenated:
+                return m.group(0)
+        elif fixer.recognized(a) and fixer.recognized(b) or fixer._valid(a + b) is None:
+            return m.group(0)
+        counts['hyphen'] += 1
+        return a + _tags(m.group(2), m.group(3), m.group(4)) + b
+
+    try:
+        fixed = SOFT_SPLIT_RE.sub(join_soft, html)
+        if fixer is not None:
+            fixed = HYPHEN_SPACE_SPLIT_RE.sub(join_hyphen, fixed)
+    except Exception as e:
+        # A bug in the repair must not cost the book that calibre gave.
+        log.warn(f'PDF OCR: text layer repair failed, so the text stays as calibre gave it: {e}')
+        return
+    with open(path, 'w', encoding='utf-8') as f:
+        f.write(fixed)
+    log.info(f"PDF OCR: text layer repair: {counts['soft']} words with a soft hyphen and "
+             f"{counts['hyphen']} words with a hyphen and a space joined")

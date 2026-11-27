@@ -5,12 +5,20 @@ Convert dialog, and Calibre's bulk-convert defaults look up
 calibre_plugins.pdf_ocr.pdf_ocr_converter.PluginWidget by the plugin name.
 """
 
-from qt.core import QCheckBox, QComboBox, QFormLayout, QGroupBox, QLabel
+from qt.core import QCheckBox, QComboBox, QFormLayout, QGroupBox, QLabel, Qt
 
 from calibre.gui2.convert.pdf_input import PluginWidget as CalibrePDFWidget
 
-from calibre_plugins.pdf_ocr import OCR_MODELS, OCR_OPTIONS
+from calibre_plugins.pdf_ocr import OCR_MODELS, OCR_OPTIONS, PAGE_SCANS
 from calibre_plugins.pdf_ocr.deps import LANG_TO_OCR, ocr_model_for
+
+# Item tool tips, so that each choice explains itself in the list.
+PAGE_SCAN_TIPS = {
+    'skip': 'Do not extract the scanned images. About ten times faster. The book has only the text, '
+            'without illustrations, as they are part of the scans.',
+    'remove': 'Extract the images, then remove the images that cover a full page. Smaller images stay. Slow.',
+    'keep': 'Keep each scanned page in the book next to its text, as calibre does. Slow, and the book is large.',
+}
 
 
 # The subclass shows the same fields as calibre's PDF Input, with an OCR group below them.
@@ -31,6 +39,14 @@ class PluginWidget(CalibrePDFWidget):
         layout.addRow(self.opt_pdf_ocr_no_spell_correction)
         grid = self.layout()
         grid.addWidget(box, grid.rowCount(), 0, 1, grid.columnCount())
+        scans = QGroupBox('Searchable PDFs (scanned pages with invisible OCR text)', self)
+        layout = QFormLayout(scans)
+        self.opt_pdf_ocr_page_scans = QComboBox(scans)
+        for value, text in PAGE_SCANS:
+            self.opt_pdf_ocr_page_scans.addItem(text, value)
+            self.opt_pdf_ocr_page_scans.setItemData(self.opt_pdf_ocr_page_scans.count() - 1, PAGE_SCAN_TIPS[value], Qt.ItemDataRole.ToolTipRole)
+        layout.addRow(QLabel('Page scans:', scans), self.opt_pdf_ocr_page_scans)
+        grid.addWidget(scans, grid.rowCount(), 0, 1, grid.columnCount())
 
     def initialize_options(self, get_option, get_help, db=None, book_id=None):
         # calibre's widget names only its own options, so the OCR options join the list here.
@@ -73,11 +89,17 @@ class PluginWidget(CalibrePDFWidget):
         # The combo box shows labels, so the option value comes from the item data.
         if g is self.opt_pdf_ocr_language:
             return g.currentData() or 'auto'
+        if g is self.opt_pdf_ocr_page_scans:
+            return g.currentData() or 'skip'
         return CalibrePDFWidget.get_value_handler(self, g)
 
     def set_value_handler(self, g, val):
         if g is self.opt_pdf_ocr_language:
             idx = g.findData(val or 'auto')
+            g.setCurrentIndex(idx if idx >= 0 else 0)
+            return True
+        if g is self.opt_pdf_ocr_page_scans:
+            idx = g.findData(val or 'skip')
             g.setCurrentIndex(idx if idx >= 0 else 0)
             return True
         return CalibrePDFWidget.set_value_handler(self, g, val)
