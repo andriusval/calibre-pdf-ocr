@@ -1,31 +1,52 @@
 name: release
 
-# Paleidžiama tik nustūmus versijos tag'ą, pvz.:
-#   git tag v1.0.2 && git push origin v1.0.2
-# Tag'as turi sutapti su version = (...) faile __init__.py.
+# Only a tag push makes a GitHub Release, so a manual run is safe for a test build.
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
 
 permissions:
   contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   release:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - name: Tag'as atitinka __init__.py versiją
+
+      - name: Tag matches the version in __init__.py
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
         run: |
           version=$(python3 -c "import build; print(build.plugin_version())")
           if [ "v$version" != "$GITHUB_REF_NAME" ]; then
-            echo "Tag'as $GITHUB_REF_NAME, o __init__.py versija $version" >&2
+            echo "::error::Tag $GITHUB_REF_NAME does not match __init__.py version $version"
             exit 1
           fi
-      - name: Sintaksės patikra
+
+      - name: Syntax check
         run: python3 -m compileall -q .
-      - run: python3 build.py
+
+      - name: Build the plugin zip
+        run: |
+          python3 build.py
+          cd dist && sha256sum *.zip > SHA256SUMS.txt && cat SHA256SUMS.txt
+
+      - name: Upload the zip as an artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: calibre-pdf-ocr
+          path: dist/*
+          if-no-files-found: error
+
       - name: GitHub Release
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/*.zip --title "PDF OCR Converter ${GITHUB_REF_NAME#v}" --generate-notes
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/*.zip dist/SHA256SUMS.txt \
+            --title "PDF OCR Converter ${GITHUB_REF_NAME#v}" --generate-notes
