@@ -13,7 +13,9 @@ def _get_book_lang(options, log):
             try:
                 from calibre.ebooks.metadata.opf2 import OPF
                 opf = OPF(opf_path)
-                lang = opf.language
+                # Calibre puts the interface language into the OPF when the book has no language.
+                if not getattr(opf, 'languages_are_fallback', False):
+                    lang = opf.language
             except Exception:
                 pass
     if lang:
@@ -32,8 +34,8 @@ def _get_book_lang(options, log):
                 lang = lang[:2]
         log.info(f"Book language: {lang}")
         return lang
-    log.info("No book language detected, defaulting to English.")
-    return 'en'
+    log.info("No book language, so OCR uses the latin model.")
+    return None
 
 
 def _text_to_html(text):
@@ -46,7 +48,7 @@ def _text_to_html(text):
     )
 
 
-def _create_ocr_engine(pdf_oxide, log, lang_code='en'):
+def _create_ocr_engine(pdf_oxide, log, lang_code=None, ocr_language='auto'):
     """Create and return an OcrEngine, or None if unavailable."""
     from calibre_plugins.pdf_ocr import deps
 
@@ -54,8 +56,8 @@ def _create_ocr_engine(pdf_oxide, log, lang_code='en'):
         log.warn("OCR not available in this pdf_oxide build.")
         return None
 
-    lang_folder = deps.LANG_TO_OCR.get(lang_code, 'latin')
-    log.info(f"OCR language: {lang_code} → model: {lang_folder}")
+    lang_folder = deps.ocr_model_for(lang_code, ocr_language)
+    log.info(f"OCR language: {lang_code}, setting {ocr_language} → model: {lang_folder}")
 
     try:
         det_path, rec_path, dict_path = deps.ocr_model_paths(lang_folder, log)
@@ -183,7 +185,8 @@ def run_conversion(plugin, stream, options, file_ext, log):
             log.info("Force OCR enabled.")
         else:
             log.info("Very little text detected — attempting OCR...")
-        engine = _create_ocr_engine(pdf_oxide, log, lang_code)
+        engine = _create_ocr_engine(pdf_oxide, log, lang_code,
+                                    getattr(options, 'pdf_ocr_language', 'auto'))
         if engine:
             html_body = _extract_html_ocr(doc, page_count, engine, log)
         else:

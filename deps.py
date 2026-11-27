@@ -41,6 +41,14 @@ LANG_TO_OCR = {
     'th': 'thai', 'el': 'greek',
 }
 
+
+def ocr_model_for(lang_code, setting='auto'):
+    # A model that the user selected in the Convert dialog wins over the book language.
+    if setting and setting != 'auto':
+        return setting
+    return LANG_TO_OCR.get((lang_code or '').lower(), 'latin')
+
+
 # Wheel platform tag suffixes, per sys.platform prefix
 WHEEL_PLATFORM_TAGS = {
     'win32': ('win_amd64',),

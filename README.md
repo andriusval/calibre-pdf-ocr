@@ -31,6 +31,7 @@ Available via CLI (`ebook-convert input.pdf output.epub --pdf-ocr-*`) and in the
 | `--pdf-ocr-images` | `none` | `none` = no images (fastest), `embed` = base64 inline, `extract` = separate files |
 | `--pdf-ocr-detect-headings` | `false` | Detect headings from font size (pdf_oxide 0.3.78 over-detects, so off) |
 | `--pdf-ocr-force-ocr` | `false` | Force OCR even if text layer exists (OCR is used automatically when there is none) |
+| `--pdf-ocr-language` | `auto` | OCR model: `auto` selects it from the book language; or `latin`, `english`, `eslav`, `greek`, `arabic`, `chinese`, `korean`, `hindi`, `tamil`, `telugu`, `thai` |
 | `--pdf-ocr-page-by-page` | `false` | Process one page at a time (less RAM, but paragraphs are split at page breaks) |
 
 ## How It Works
@@ -53,7 +54,7 @@ Calibre 9.19 portable (Windows): OCR runs on `Calibre\app\bin\onnxruntime.dll`.
 
 ### OCR language support
 
-Language is auto-detected from book metadata. The plugin maps ISO 639-1 codes to PaddleOCR models:
+By default the language comes from the book metadata. When the book has no language, OCR uses the `latin` model, which also reads English text. The **OCR language** setting in the Convert dialog (`--pdf-ocr-language`) selects a model directly. The plugin maps ISO 639-1 codes to PaddleOCR models:
 
 | Languages | OCR Model |
 |-----------|-----------|

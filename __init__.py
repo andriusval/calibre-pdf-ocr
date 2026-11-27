@@ -8,11 +8,15 @@ downloading OCR models — happens in convert() via deps.py.
 
 from calibre.customize.conversion import InputFormatPlugin, OptionRecommendation
 
+# The recognition model folders on HuggingFace (monkt/paddleocr-onnx, languages/).
+OCR_MODELS = ('latin', 'english', 'eslav', 'greek', 'arabic', 'chinese',
+              'korean', 'hindi', 'tamil', 'telugu', 'thai')
+
 
 class PDFOCRPlugin(InputFormatPlugin):
     name        = 'PDF OCR Converter'
     author      = 'Andrius'
-    version     = (1, 8, 0)
+    version     = (1, 9, 0)
     description = ('Converts PDFs, including scanned ones (language-aware OCR), '
                    'to e-books. Built on PDFOxide; OCR runs on Calibre\'s onnxruntime.')
     file_types  = {'pdf'}
@@ -41,6 +45,13 @@ class PDFOCRPlugin(InputFormatPlugin):
             recommended_value=False,
             help='Force OCR even if the PDF has an extractable text layer. '
                  'Useful when the text layer is incorrect or garbled.'
+        ),
+        OptionRecommendation(
+            name='pdf_ocr_language',
+            recommended_value='auto',
+            choices=('auto',) + OCR_MODELS,
+            help='OCR recognition model. "auto" selects the model from the book '
+                 'language (for example lt, de, pl -> latin; ru, uk -> eslav).'
         ),
         OptionRecommendation(
             name='pdf_ocr_page_by_page',
