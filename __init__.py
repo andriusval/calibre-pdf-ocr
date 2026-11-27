@@ -22,7 +22,6 @@ OCR_OPTIONS = ('pdf_ocr_force_ocr', 'pdf_ocr_language', 'pdf_ocr_no_spell_correc
 PAGE_SCANS = (
     ('skip', 'Skip (fast, no images)'),
     ('remove', 'Remove from the book (slow, other images stay)'),
-    ('keep', 'Keep in the book (as calibre does)'),
 )
 
 
@@ -30,7 +29,7 @@ PAGE_SCANS = (
 class PDFOCRPlugin(PDFInput):
     name        = 'PDF OCR Converter'
     author      = 'Andrius'
-    version     = (1, 14, 0)
+    version     = (1, 15, 0)
     description = ('calibre\'s PDF Input with OCR for scanned PDFs. PDFs with a text '
                    'layer use calibre\'s own conversion; OCR is built on PDFOxide.')
     file_types  = {'pdf'}
@@ -49,9 +48,8 @@ class PDFOCRPlugin(PDFInput):
                  '"skip": do not extract the images. The conversion is about ten times faster and the '
                  'book has only the text. Illustrations are lost too, as they are part of the page scans.\n'
                  '"remove": extract the images, but remove the images that cover a full page from the '
-                 'book. Smaller images stay. The conversion is as slow as with "keep". This works only '
-                 'with the calibre PDF engine.\n'
-                 '"keep": keep each page scan in the book next to its text, as calibre does.'
+                 'book. Smaller images stay. The conversion is slow, as calibre extracts every page scan. '
+                 'This works only with the calibre PDF engine.'
         ),
         OptionRecommendation(
             name='pdf_ocr_force_ocr',

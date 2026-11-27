@@ -17,8 +17,12 @@ PAGE_SCAN_TIPS = {
     'skip': 'Do not extract the scanned images. About ten times faster. The book has only the text, '
             'without illustrations, as they are part of the scans.',
     'remove': 'Extract the images, then remove the images that cover a full page. Smaller images stay. Slow.',
-    'keep': 'Keep each scanned page in the book next to its text, as calibre does. Slow, and the book is large.',
 }
+
+SPELL_TIP = ('Correct OCR words with the spelling dictionary of the book language that is installed in '
+             'calibre, for example a missing or wrong accent (pradejo to pradėjo). Only words that the '
+             'dictionary does not know change, and only to one clear dictionary word. To add a dictionary, '
+             'use Edit book > Tools > Spelling > Download dictionaries.')
 
 
 # The subclass shows the same fields as calibre's PDF Input, with an OCR group below them.
@@ -35,7 +39,8 @@ class PluginWidget(CalibrePDFWidget):
         layout.addRow(self.opt_pdf_ocr_force_ocr)
         self.opt_pdf_ocr_language = QComboBox(box)
         layout.addRow(QLabel('OCR language:', box), self.opt_pdf_ocr_language)
-        self.opt_pdf_ocr_no_spell_correction = QCheckBox('No spelling correction of OCR words', box)
+        # calibre options that are on by default are negative on the command line, so only the dialog shows it as positive.
+        self.opt_pdf_ocr_no_spell_correction = QCheckBox('Spell correct OCR words with installed dictionary', box)
         layout.addRow(self.opt_pdf_ocr_no_spell_correction)
         grid = self.layout()
         grid.addWidget(box, grid.rowCount(), 0, 1, grid.columnCount())
@@ -91,6 +96,8 @@ class PluginWidget(CalibrePDFWidget):
             return g.currentData() or 'auto'
         if g is self.opt_pdf_ocr_page_scans:
             return g.currentData() or 'skip'
+        if g is self.opt_pdf_ocr_no_spell_correction:
+            return not g.isChecked()
         return CalibrePDFWidget.get_value_handler(self, g)
 
     def set_value_handler(self, g, val):
@@ -102,4 +109,16 @@ class PluginWidget(CalibrePDFWidget):
             idx = g.findData(val or 'skip')
             g.setCurrentIndex(idx if idx >= 0 else 0)
             return True
+        if g is self.opt_pdf_ocr_no_spell_correction:
+            g.setChecked(not val)
+            return True
         return CalibrePDFWidget.set_value_handler(self, g, val)
+
+    def setup_help_handler(self, g, help):
+        # The help of the option is negative, so the positive check box gets its own tool tip.
+        if g is self.opt_pdf_ocr_no_spell_correction:
+            g.setToolTip(SPELL_TIP)
+            g.setWhatsThis(SPELL_TIP)
+            g._help = SPELL_TIP
+            return True
+        return CalibrePDFWidget.setup_help_handler(self, g, help)

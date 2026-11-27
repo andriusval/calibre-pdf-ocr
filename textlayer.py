@@ -64,6 +64,8 @@ def is_searchable(pdf_path):
 @contextlib.contextmanager
 def searchable_pdf(pdf_path, page_scans, log):
     # Yields (searchable, remove_scans): remove_scans is True when the page scans must go from the book.
+    if page_scans not in ('skip', 'remove'):  # an old saved "keep", which the plugin no longer offers
+        page_scans = 'skip'
     searchable = is_searchable(pdf_path)
     extra = []
     if searchable:
@@ -73,7 +75,7 @@ def searchable_pdf(pdf_path, page_scans, log):
             # Each page is one scanned image, and its extraction takes most of the conversion time.
             extra.append('-i')
             log.warn('PDF OCR: a searchable PDF, so the book has no images: illustrations are part of the '
-                     'page scans. To keep them, set "Page scans" to "Remove" or "Keep".')
+                     'page scans. To keep them, set "Page scans" to "Remove".')
         log.info(f"PDF OCR: a searchable PDF, page scans: {page_scans}, pdftohtml gets {' '.join(extra) or 'nothing extra'}")
     if not extra:
         yield searchable, searchable and page_scans == 'remove'

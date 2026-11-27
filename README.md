@@ -29,7 +29,7 @@ The plugin has all options of calibre's PDF Input, with the same names and defau
 | Option | Default | Description |
 |--------|---------|-------------|
 | `--pdf-ocr-force-ocr` | `false` | Use OCR even if the PDF has a text layer |
-| `--pdf-ocr-no-spell-correction` | `false` | Do not correct OCR words with calibre's spelling dictionary (see below) |
+| `--pdf-ocr-no-spell-correction` | `false` | Do not correct OCR words with the installed spelling dictionary (see below). In the Convert dialog, this is the check box "Spell correct OCR words with installed dictionary", which is on by default. |
 | `--pdf-ocr-language` | `auto` | OCR model: `auto` selects it from the book language; or `latin`, `english`, `eslav`, `greek`, `arabic`, `chinese`, `korean`, `hindi`, `tamil`, `telugu`, `thai` |
 
 The plugin keeps its saved defaults under its own name (`pdf_ocr_input`). Thus defaults that you changed for calibre's PDF Input do not apply to it.
@@ -71,7 +71,8 @@ When calibre has the fix, these repairs do nothing.
 |---|---|---|
 | `skip` (default) | The images are not extracted. The book has only the text, without illustrations, as they are part of the scans. The log shows a warning. | 6 s, 148 KB EPUB |
 | `remove` | The images are extracted, and the images that cover a full page are removed from the book. Smaller images stay. Only with the calibre PDF engine. | 92 s, 3.5 MB EPUB |
-| `keep` | Each page scan stays in the book next to its text, as calibre does. | 93 s, 22 MB EPUB |
+
+Without the plugin, calibre keeps each page scan in the book next to its text (93 s, 22 MB EPUB for the same book). The plugin does not offer this.
 
 The Convert dialog shows these choices in the group "Searchable PDFs", with tool tips for each choice.
 
