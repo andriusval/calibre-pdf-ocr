@@ -34,7 +34,7 @@ def _get_book_lang(options, log):
                 lang = lang[:2]
         log.info(f"Book language: {lang}")
         return lang
-    log.info("No book language, so OCR uses the latin model.")
+    log.info("Book language: none in the metadata")
     return None
 
 
@@ -145,11 +145,22 @@ def _extract_html_standard(doc, page_count, options, log):
 def _extract_html_ocr(doc, page_count, engine, log):
     """OCR extraction path."""
     html_parts = []
+    failed = []
     for i in range(page_count):
         log.info(f"OCR page {i + 1}/{page_count}...")
-        text = doc.extract_text_ocr(page=i, engine=engine)
+        try:
+            text = doc.extract_text_ocr(page=i, engine=engine)
+        except Exception as e:
+            # One bad page must not discard the OCR text of all other pages.
+            log.error(f"OCR failed on page {i + 1}: {e}")
+            failed.append(i + 1)
+            continue
         if text.strip():
             html_parts.append(_text_to_html(text))
+    if failed:
+        if len(failed) == page_count:
+            raise ValueError(f"PDF OCR: OCR failed on all {page_count} pages, see the log for the errors.")
+        log.warn(f"OCR failed on {len(failed)} of {page_count} pages: {', '.join(map(str, failed))}")
     return '<hr/>'.join(html_parts)
 
 
@@ -174,6 +185,8 @@ def run_conversion(plugin, stream, options, file_ext, log):
     doc = pdf_oxide.PdfDocument(pdf_path)
     page_count = _page_count(doc)
     log.info(f"PDF has {page_count} pages")
+    if page_count == 0:
+        raise ValueError(f"PDF OCR: the PDF has no pages: {pdf_path}")
 
     lang_code = _get_book_lang(options, log)
     force_ocr = getattr(options, 'pdf_ocr_force_ocr', False)
@@ -189,9 +202,14 @@ def run_conversion(plugin, stream, options, file_ext, log):
                                     getattr(options, 'pdf_ocr_language', 'auto'))
         if engine:
             html_body = _extract_html_ocr(doc, page_count, engine, log)
-        else:
+        elif force_ocr:
             log.warn("OCR not available — falling back to standard extraction.")
             html_body = _extract_html_standard(doc, page_count, options, log)
+        else:
+            # Without OCR, a scanned PDF gives an empty book that looks like a good result.
+            raise ValueError(
+                "PDF OCR: the PDF has no text layer and OCR is not available. "
+                "Make sure that the OCR models can download, see the log for the error.")
     else:
         log.info("Text layer detected. Using standard extraction...")
         html_body = _extract_html_standard(doc, page_count, options, log)

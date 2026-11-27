@@ -49,12 +49,15 @@ def ocr_model_for(lang_code, setting='auto'):
     return LANG_TO_OCR.get((lang_code or '').lower(), 'latin')
 
 
-# Wheel platform tag suffixes, per sys.platform prefix
+# Wheel platform tag prefixes, per sys.platform prefix
 WHEEL_PLATFORM_TAGS = {
-    'win32': ('win_amd64',),
-    'darwin': ('macosx_', 'universal2'),
-    'linux': ('manylinux', 'linux_x86_64', 'linux_aarch64'),
+    'win32': ('win_',),
+    'darwin': ('macosx_',),
+    'linux': ('manylinux', 'linux_'),
 }
+
+# Wheel tags and platform.machine() use different names for the same CPU architecture.
+ARCH_ALIASES = {'amd64': 'x86_64', 'x86_64': 'x86_64', 'arm64': 'aarch64', 'aarch64': 'aarch64'}
 
 _lock = threading.Lock()
 _state = {}
@@ -74,12 +77,35 @@ def _bundled_wheels(plugin_path):
         return [n for n in z.namelist() if n.startswith('wheels/') and n.endswith('.whl')]
 
 
+def _wheel_version(name):
+    # Text order puts 0.3.9 after 0.3.78, so compare the version as numbers.
+    parts = os.path.basename(name).split('-')[1].split('.')
+    return tuple(int(p) if p.isdigit() else 0 for p in parts)
+
+
+def _wheel_matches(platform_tag, prefixes, arch):
+    if not platform_tag.startswith(prefixes):
+        return False
+    if platform_tag.endswith('universal2'):
+        return True
+    tag_arch = platform_tag.rsplit('_', 1)[-1]
+    tag_arch = 'x86_64' if platform_tag.endswith('x86_64') else ARCH_ALIASES.get(tag_arch, tag_arch)
+    return tag_arch == arch
+
+
 def _wheel_for_platform(names):
-    tags = next((v for k, v in WHEEL_PLATFORM_TAGS.items() if sys.platform.startswith(k)), ())
-    for name in sorted(names, reverse=True):
-        stem = os.path.basename(name)[:-4]
-        platform_tag = stem.rsplit('-', 1)[-1]
-        if any(t in platform_tag for t in tags):
+    import platform
+    prefixes = next((v for k, v in WHEEL_PLATFORM_TAGS.items() if sys.platform.startswith(k)), ())
+    # On Windows the process architecture counts, because x64 Calibre also runs on ARM64 under emulation.
+    if sys.platform == 'win32':
+        import sysconfig
+        machine = sysconfig.get_platform().rsplit('-', 1)[-1].lower()
+    else:
+        machine = platform.machine().lower()
+    arch = ARCH_ALIASES.get(machine, machine)
+    for name in sorted(names, key=_wheel_version, reverse=True):
+        platform_tag = os.path.basename(name)[:-4].rsplit('-', 1)[-1]
+        if prefixes and _wheel_matches(platform_tag, prefixes, arch):
             return name
     return None
 
@@ -94,21 +120,21 @@ def _install_wheel(plugin_path, entry, log):
     marker = os.path.join(target, '.installed')
     if os.path.exists(marker):
         return target
-    log.info(f'PDF OCR: extracting {os.path.basename(entry)}...')
-    tmp = target + '.tmp-%d' % os.getpid()
-    shutil.rmtree(tmp, ignore_errors=True)
-    with zipfile.ZipFile(plugin_path) as pz, pz.open(entry) as wf, zipfile.ZipFile(wf) as whl:
-        whl.extractall(tmp)
-    with open(os.path.join(tmp, '.installed'), 'w') as f:
-        f.write(entry)
-    try:
+    from calibre.utils.lock import ExclusiveFile
+    # Parallel conversion workers must not delete a directory that another worker installed.
+    with ExclusiveFile(target + '.lock', timeout=300):
+        if os.path.exists(marker):
+            return target
+        log.info(f'PDF OCR: extracting {os.path.basename(entry)}...')
+        tmp = target + '.tmp-%d' % os.getpid()
+        shutil.rmtree(tmp, ignore_errors=True)
+        with zipfile.ZipFile(plugin_path) as pz, pz.open(entry) as wf, zipfile.ZipFile(wf) as whl:
+            whl.extractall(tmp)
+        with open(os.path.join(tmp, '.installed'), 'w') as f:
+            f.write(entry)
+        # Without the marker, the target is a partial copy from a run that stopped.
         shutil.rmtree(target, ignore_errors=True)
         os.replace(tmp, target)
-    except OSError:
-        # Another worker finished first
-        shutil.rmtree(tmp, ignore_errors=True)
-        if not os.path.exists(marker):
-            raise
     return target
 
 

@@ -14,8 +14,9 @@ Calibre PDF input plugin that converts PDFs — including scanned, image-only on
 ## Installation
 
 ```
-python3 build.py          # -> dist/calibre-pdf-ocr-<version>.zip
-./install.sh              # into the portable Calibre (Calibre must be closed)
+python3 build.py                     # -> dist/calibre-pdf-ocr-<version>-{windows,linux,macos}.zip
+python3 build.py --platform windows  # only one zip
+./install.sh                         # the Windows zip into the portable Calibre (Calibre must be closed)
 ```
 
 Or via GUI: **Preferences > Plugins > Load plugin from file**.
@@ -39,9 +40,9 @@ Available via CLI (`ebook-convert input.pdf output.epub --pdf-ocr-*`) and in the
 ### Conversion flow
 
 1. **Plugin load** (`__init__.py`) — only the plugin class and options; no imports of pdf_oxide, Qt or onnxruntime
-2. **First conversion** (`deps.py`) — picks the wheel for the current platform from `wheels/`, extracts it to `pdf_ocr_deps/<wheel-name>/` (versioned, atomic), loads Calibre's onnxruntime by full path, then imports `pdf_oxide`
+2. **First conversion** (`deps.py`) — picks the wheel for this platform from `wheels/` and extracts it to `pdf_ocr_deps/<wheel-name>/` (versioned, atomic). Then it loads Calibre's onnxruntime by full path and imports `pdf_oxide`. A lock file lets only one process extract the wheel.
 3. **Detect text** (`converter.py`) — samples pages to check if extractable text layer exists
-4. **Extract** — `doc.to_html_all()` for text PDFs (no post-processing), `doc.extract_text_ocr()` per page for scanned ones (OCR models downloaded on first OCR use)
+4. **Extract** — `doc.to_html_all()` for text PDFs (no post-processing), `doc.extract_text_ocr()` per page for scanned ones (OCR models downloaded on first OCR use). The log shows each page that OCR cannot read, and the book skips that page. If OCR is necessary but not available, the conversion stops with an error instead of an empty book.
 5. **Output** -> HTML + OPF manifest -> Calibre pipeline -> EPUB/MOBI/AZW3
 
 ### onnxruntime
@@ -72,12 +73,12 @@ Models are downloaded on-demand from HuggingFace (~8 MB per language).
 ## File Structure
 
 ```
-calibre-pdf-ocr-<version>.zip
+calibre-pdf-ocr-<version>-<platform>.zip
 ├── __init__.py                 # Plugin class + options (cheap to import)
 ├── deps.py                     # Lazy: wheel install, Calibre onnxruntime preload, OCR model download
 ├── converter.py                # Conversion logic: text detection, OCR, HTML extraction
 ├── pdf_ocr_converter.py        # GUI widget for the Convert dialog (PluginWidget)
-├── wheels/pdf_oxide-*.whl      # One wheel per platform (cp38-abi3, OCR feature)
+├── wheels/pdf_oxide-*.whl      # PyPI wheels for this platform (cp38-abi3, OCR feature)
 ├── LICENSE-MIT, LICENSE-APACHE
 └── THIRD_PARTY_NOTICES.md
 ```
@@ -94,34 +95,28 @@ Up to 1.7.0 the plugin was called "PDF Oxide Converter" and used `pdf_oxide_deps
 
 ## Building from Source
 
-### Prerequisites (Windows)
+The plugin does not need a local Rust build. `build.py` downloads the official
+pdf_oxide wheels from PyPI. `wheels.json` gives the URL and the SHA-256 of each
+wheel, and the build stops if a hash does not match. The PyPI wheels have the
+`ocr` feature, and `ort` uses `load-dynamic`.
 
-```powershell
-winget install Rustlang.Rustup
-pip install maturin
-```
+| Zip | Wheels | `supported_platforms` |
+|-----|--------|-----------------------|
+| `calibre-pdf-ocr-<version>-windows.zip` | `win_amd64` | `windows` |
+| `calibre-pdf-ocr-<version>-linux.zip` | `manylinux_2_28_x86_64`, `manylinux_2_28_aarch64` | `linux` |
+| `calibre-pdf-ocr-<version>-macos.zip` | `macosx_10_12_x86_64`, `macosx_11_0_arm64` | `osx` |
 
-### Build the wheel (Windows)
+Each zip declares only its own platform. Thus Calibre does not load it on another
+platform, and the built-in PDF Input stays available there. `deps.py` selects the
+wheel for the CPU architecture of the Calibre process.
 
-No onnxruntime is needed to build: `ort` uses `load-dynamic`.
+To change the pdf_oxide version, update `wheels.json` from
+`https://pypi.org/pypi/pdf-oxide/<version>/json` and bump the plugin version.
+If PyPI has no wheel for a platform, add a GitHub Actions job that builds it with
+`maturin build --release --features python,ocr`. Do not build wheels locally.
 
-```powershell
-git clone https://github.com/yfedoseev/pdf_oxide
-cd pdf_oxide
-git checkout v0.3.78
-maturin build --release --features python,ocr --interpreter python
-```
-
-Output: `target/wheels/pdf_oxide-X.X.X-cp38-abi3-win_amd64.whl` — replace the
-wheel in `wheels/` and bump the plugin version.
-
-### Platforms
-
-Only the Windows wheel (pdf_oxide 0.3.78) is bundled so far. For macOS/Linux, build a wheel with
-`maturin build --release --features python,ocr` (no onnxruntime needed at
-build time since 0.3.40) and put it in `wheels/`; `deps.py` selects it by
-platform tag and points `ORT_DYLIB_PATH` at Calibre's `libonnxruntime`. Not yet
-tested on those platforms.
+We tested only the Windows zip with calibre. The Linux x86_64 wheel imports with
+OCR support, but we did not test a full conversion on Linux and macOS yet.
 
 ## Known Issues
 

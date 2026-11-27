@@ -10,3 +10,6 @@ dist/
 
 # Dokumentai (lokaliai, ne į git)
 docs/
+
+# pdf_oxide wheels from PyPI (build.py downloads them, see wheels.json)
+wheels/
