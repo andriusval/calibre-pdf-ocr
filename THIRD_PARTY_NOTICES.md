@@ -3,7 +3,7 @@
 PDF OCR Converter itself is licensed under MIT OR Apache-2.0 (see
 `LICENSE-MIT`, `LICENSE-APACHE`). It uses the following components.
 
-## Downloaded on the first conversion (not bundled)
+## Downloaded on the first OCR (not bundled)
 
 | Component | Version | License | Where |
 |-----------|---------|---------|-------|

@@ -1,4 +1,4 @@
-"""PDF OCR Converter conversion logic — text extraction, OCR, HTML generation."""
+"""PDF OCR Converter conversion logic — text layer check and OCR to HTML."""
 
 import os
 import html as html_mod
@@ -79,67 +79,38 @@ def _create_ocr_engine(pdf_oxide, log, lang_code=None, ocr_language='auto'):
         return None
 
 
-def _detect_needs_ocr(doc, page_count, log):
-    """Sample pages to determine if OCR is needed."""
-    sample_pages = {0}
-    if page_count > 5:
-        sample_pages.add(4)
-    if page_count > 10:
-        sample_pages.add(page_count // 2)
-    if page_count > 20:
-        sample_pages.add(page_count * 3 // 4)
-
-    preview_text = ''
-    for i in sorted(sample_pages):
-        preview_text += doc.extract_text(i)
-
-    text_len = len(preview_text.strip())
-    log.info(f"Text detection: {text_len} chars from {len(sample_pages)} sample pages")
-    return text_len < 50
-
-
-def _body_of(markup):
-    """Inner <body> content if markup is a full HTML document."""
-    import re
-    m = re.search(r'<body[^>]*>(.*?)</body>', markup, re.DOTALL | re.IGNORECASE)
-    return m.group(1) if m else markup
+def _text_pages(pdf_path, log):
+    # calibre ships pdftotext, so the check of the text layer needs no pdf_oxide download.
+    import subprocess
+    from calibre.ebooks.pdf.pdftohtml import PDFTOTEXT, popen
+    try:
+        p = popen([PDFTOTEXT, '-q', '-enc', 'UTF-8', pdf_path, '-'],
+                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        out = p.communicate()[0]
+    except OSError as e:
+        log.warn(f"PDF OCR: could not run pdftotext ({e}), so calibre converts the text layer.")
+        return None
+    if p.returncode != 0:
+        log.warn(f"PDF OCR: pdftotext failed with code {p.returncode}, so calibre converts the PDF.")
+        return None
+    pages = out.decode('utf-8', 'replace').split('\f')
+    if pages and not pages[-1].strip():
+        pages.pop()
+    return pages
 
 
-def _extract_html_standard(doc, page_count, options, log):
-    """Standard text extraction path (no OCR)."""
-    include_images = getattr(options, 'pdf_ocr_images', 'none') != 'none'
-    embed_images = getattr(options, 'pdf_ocr_images', 'none') == 'embed'
-    detect_headings = getattr(options, 'pdf_ocr_detect_headings', False)
-    page_by_page = getattr(options, 'pdf_ocr_page_by_page', False)
-
-    img_dir = None
-    if include_images and not embed_images:
-        img_dir = os.path.join(os.getcwd(), 'images')
-        os.makedirs(img_dir, exist_ok=True)
-
-    log.info(f"Options: images={getattr(options, 'pdf_ocr_images', 'none')}, "
-             f"headings={detect_headings}, page_by_page={page_by_page}")
-
-    if page_by_page:
-        parts = []
-        for i in range(page_count):
-            log.info(f"Extracting page {i + 1}/{page_count}...")
-            page_html = doc.to_html(
-                i,
-                detect_headings=detect_headings,
-                include_images=include_images,
-                embed_images=embed_images,
-                image_output_dir=img_dir,
-            )
-            parts.append(_body_of(page_html))
-        return ''.join(parts)
-    else:
-        return _body_of(doc.to_html_all(
-            detect_headings=detect_headings,
-            include_images=include_images,
-            embed_images=embed_images,
-            image_output_dir=img_dir,
-        ))
+# False means that calibre's own PDF Input converts the PDF.
+def needs_ocr(pdf_path, options, log):
+    if getattr(options, 'pdf_ocr_force_ocr', False):
+        log.info("PDF OCR: Force OCR is on.")
+        return True
+    pages = _text_pages(pdf_path, log)
+    if not pages:
+        return False
+    with_text = sum(1 for t in pages if len(''.join(t.split())) >= 50)
+    log.info(f"PDF OCR: text layer on {with_text} of {len(pages)} pages")
+    # A scanned book often has a text layer only on the cover or the title page.
+    return with_text * 2 < len(pages)
 
 
 def _extract_html_ocr(doc, page_count, engine, log):
@@ -171,8 +142,8 @@ def _page_count(doc):
     return int(pc() if callable(pc) and not hasattr(pc, '__int__') else pc)
 
 
-def run_conversion(plugin, stream, options, file_ext, log):
-    """Main conversion entry point — called from PDFOCRPlugin.convert()."""
+# None means that calibre's own PDF Input converts the PDF.
+def run_ocr(plugin, stream, options, log):
     from calibre.ebooks.metadata.opf2 import OPFCreator
     from calibre.ebooks.metadata.meta import get_metadata
     from calibre_plugins.pdf_ocr import deps
@@ -188,33 +159,19 @@ def run_conversion(plugin, stream, options, file_ext, log):
     if page_count == 0:
         raise ValueError(f"PDF OCR: the PDF has no pages: {pdf_path}")
 
-    lang_code = _get_book_lang(options, log)
     force_ocr = getattr(options, 'pdf_ocr_force_ocr', False)
-
-    needs_ocr = force_ocr or _detect_needs_ocr(doc, page_count, log)
-
-    if needs_ocr:
+    engine = _create_ocr_engine(pdf_oxide, log, _get_book_lang(options, log),
+                                getattr(options, 'pdf_ocr_language', 'auto'))
+    if engine is None:
         if force_ocr:
-            log.info("Force OCR enabled.")
-        else:
-            log.info("Very little text detected — attempting OCR...")
-        engine = _create_ocr_engine(pdf_oxide, log, lang_code,
-                                    getattr(options, 'pdf_ocr_language', 'auto'))
-        if engine:
-            html_body = _extract_html_ocr(doc, page_count, engine, log)
-        elif force_ocr:
-            log.warn("OCR not available — falling back to standard extraction.")
-            html_body = _extract_html_standard(doc, page_count, options, log)
-        else:
-            # Without OCR, a scanned PDF gives an empty book that looks like a good result.
-            raise ValueError(
-                "PDF OCR: the PDF has no text layer and OCR is not available. "
-                "Make sure that the OCR models can download, see the log for the error.")
-    else:
-        log.info("Text layer detected. Using standard extraction...")
-        html_body = _extract_html_standard(doc, page_count, options, log)
+            log.warn("OCR not available, so calibre converts the text layer.")
+            return None
+        # Without OCR, a scanned PDF gives an empty book that looks like a good result.
+        raise ValueError(
+            "PDF OCR: the PDF has no text layer and OCR is not available. "
+            "Make sure that the OCR models can download, see the log for the error.")
+    html_body = _extract_html_ocr(doc, page_count, engine, log)
 
-    # Write output
     with open('index.html', 'w', encoding='utf-8') as f:
         f.write(
             '<html xmlns="http://www.w3.org/1999/xhtml">'
@@ -222,16 +179,9 @@ def run_conversion(plugin, stream, options, file_ext, log):
             f'<body>{html_body}</body></html>'
         )
 
-    # Build manifest
-    manifest = [('index.html', None)]
-    img_dir = os.path.join(os.getcwd(), 'images')
-    if os.path.isdir(img_dir):
-        for img_name in sorted(os.listdir(img_dir)):
-            manifest.append((os.path.join('images', img_name), None))
-
     mi = get_metadata(stream, 'pdf')
     opf = OPFCreator(os.getcwd(), mi)
-    opf.create_manifest(manifest)
+    opf.create_manifest([('index.html', None)])
     opf.create_spine(['index.html'])
     with open('metadata.opf', 'wb') as opffile:
         opf.render(opffile)

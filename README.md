@@ -1,15 +1,15 @@
 # PDF OCR Converter for calibre
 
-Calibre PDF input plugin that converts PDFs — including scanned, image-only ones — to EPUB/MOBI/AZW3. Text extraction and OCR are built on [PDFOxide](https://github.com/yfedoseev/pdf_oxide); OCR runs on the ONNX Runtime that ships with calibre, so nothing else has to be installed.
+calibre's own PDF Input with an OCR engine for scanned, image-only PDFs. A PDF with a text layer goes through calibre's normal PDF conversion, so the result is the same as without the plugin. Only a PDF without a text layer goes to OCR. The OCR uses [PDFOxide](https://github.com/yfedoseev/pdf_oxide) and the ONNX Runtime that ships with calibre, so you do not install anything else.
 
 ## Features
 
-- **Fast text extraction** — Rust-based PDFOxide library
-- **OCR fallback** — PaddleOCR models via ONNX Runtime for scanned/image-only PDFs
-- **Language-aware OCR** — automatically selects OCR model from book metadata (30+ languages)
-- **Lazy loading** — nothing heavy runs at Calibre startup; the wheel is unpacked, pdf_oxide imported and OCR models downloaded only on the first conversion
-- **Uses Calibre's onnxruntime** — no onnxruntime is bundled; OCR runs on the onnxruntime that ships with Calibre (`app/bin/onnxruntime.dll` on Windows)
-- **GUI options panel** — conversion settings available in Calibre's Convert dialog
+- **calibre's PDF conversion for text PDFs** — the plugin class is a subclass of calibre's `PDFInput`, so it has the same options, conversion and later steps
+- **OCR for scanned PDFs** — PaddleOCR models via ONNX Runtime
+- **Language-aware OCR** — automatically selects the OCR model from the book metadata
+- **Lazy loading** — nothing heavy runs at calibre startup; pdf_oxide and the OCR models download only for the first OCR
+- **Uses calibre's onnxruntime** — the plugin has no onnxruntime of its own (`app/bin/onnxruntime.dll` on Windows)
+- **Same options panel as calibre** — the Convert dialog shows calibre's PDF input fields and an OCR group below them
 
 ## Installation
 
@@ -20,29 +20,29 @@ python3 build.py          # -> dist/calibre-pdf-ocr-<version>.zip (all platforms
 
 Or via GUI: **Preferences > Plugins > Load plugin from file**.
 
-The first conversion downloads the pdf_oxide wheel (about 11 MB) from PyPI. OCR models (~5-8 MB per language) download from HuggingFace on first OCR use.
+The first OCR downloads the pdf_oxide wheel (about 11 MB) from PyPI and the OCR models (~5-8 MB per language) from HuggingFace. PDFs with a text layer need no download.
 
 ## Conversion Options
 
-Available via CLI (`ebook-convert input.pdf output.epub --pdf-ocr-*`) and in the GUI conversion dialog:
+The plugin has all options of calibre's PDF Input, with the same names and defaults (`--no-images`, `--unwrap-factor`, `--pdf-engine`, `--pdf-header-skip`, `--pdf-footer-skip`, `--pdf-header-regex`, `--pdf-footer-regex`). It adds two OCR options:
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| `--pdf-ocr-images` | `none` | `none` = no images (fastest), `embed` = base64 inline, `extract` = separate files |
-| `--pdf-ocr-detect-headings` | `false` | Detect headings from font size (pdf_oxide 0.3.78 over-detects, so off) |
-| `--pdf-ocr-force-ocr` | `false` | Force OCR even if text layer exists (OCR is used automatically when there is none) |
+| `--pdf-ocr-force-ocr` | `false` | Use OCR even if the PDF has a text layer |
 | `--pdf-ocr-language` | `auto` | OCR model: `auto` selects it from the book language; or `latin`, `english`, `eslav`, `greek`, `arabic`, `chinese`, `korean`, `hindi`, `tamil`, `telugu`, `thai` |
-| `--pdf-ocr-page-by-page` | `false` | Process one page at a time (less RAM, but paragraphs are split at page breaks) |
+
+The plugin keeps its saved defaults under its own name (`pdf_ocr_input`). Thus defaults that you changed for calibre's PDF Input do not apply to it.
 
 ## How It Works
 
 ### Conversion flow
 
 1. **Plugin load** (`__init__.py`) — only the plugin class and options; no imports of pdf_oxide, Qt or onnxruntime
-2. **First conversion** (`deps.py`) — picks the wheel for this platform from `wheels.json`, downloads it from PyPI and extracts it to `pdf_ocr_deps/<wheel-name>/` (versioned, atomic). Then it loads Calibre's onnxruntime by full path and imports `pdf_oxide`. A lock file lets only one process extract the wheel.
-3. **Detect text** (`converter.py`) — samples pages to check if extractable text layer exists
-4. **Extract** — `doc.to_html_all()` for text PDFs (no post-processing), `doc.extract_text_ocr()` per page for scanned ones (OCR models downloaded on first OCR use). The log shows each page that OCR cannot read, and the book skips that page. If OCR is necessary but not available, the conversion stops with an error instead of an empty book.
-5. **Output** -> HTML + OPF manifest -> Calibre pipeline -> EPUB/MOBI/AZW3
+2. **Check the text layer** (`converter.py`) — calibre's `pdftotext` reads the PDF. If at least half of the pages have 50 or more characters, the PDF has a text layer.
+3. **Text layer** — `PDFInput.convert()` of calibre converts the PDF, and calibre continues as usual. pdf_oxide does not load.
+4. **No text layer, or Force OCR** (`deps.py`) — the first OCR downloads the pdf_oxide wheel for this platform from PyPI (`wheels.json`) and extracts it to `pdf_ocr_deps/<wheel-name>/`. A lock file lets only one process extract the wheel. Then `doc.extract_text_ocr()` reads each page. The log shows each page that OCR cannot read, and the book skips that page.
+5. **OCR not available** — for a PDF without a text layer, the conversion stops with an error instead of an empty book. With Force OCR, calibre converts the text layer.
+6. **Output** -> HTML + OPF manifest -> calibre pipeline -> EPUB/MOBI/AZW3
 
 ### onnxruntime
 
@@ -106,10 +106,10 @@ pdf_oxide wheels on PyPI. The PyPI wheels have the `ocr` feature, and `ort` uses
 | Linux x64, arm64 | `manylinux_2_28_x86_64`, `manylinux_2_28_aarch64` |
 | macOS Intel, Apple silicon | `macosx_10_12_x86_64`, `macosx_11_0_arm64` |
 
-On the first conversion, `deps.py` selects the wheel for the OS and the CPU
+On the first OCR, `deps.py` selects the wheel for the OS and the CPU
 architecture of the Calibre process. It downloads the wheel from
 `files.pythonhosted.org`, checks the SHA-256 and extracts the wheel. Thus the
-first conversion needs a network connection, also for a PDF with a text layer.
+first OCR needs a network connection. PDFs with a text layer need no download.
 
 To change the pdf_oxide version, update `wheels.json` from
 `https://pypi.org/pypi/pdf-oxide/<version>/json` and bump the plugin version.
@@ -121,7 +121,7 @@ support, but we did not test a full conversion on Linux and macOS yet.
 
 ## Known Issues
 
-- **MemoryError on large PDFs** — use `--pdf-ocr-images=none` (default) and `--pdf-ocr-page-by-page`.
+- **OCR output keeps the line breaks of the page** — each OCR line becomes a separate line in the book.
 - **Lithuanian and other diacritics in OCR** — the PP-OCRv5 latin model often drops them (ą→a, ė→è, ų→y); measured CER ~5 % on Lithuanian book pages.
 
 ## License

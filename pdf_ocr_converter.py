@@ -5,76 +5,39 @@ Convert dialog, and Calibre's bulk-convert defaults look up
 calibre_plugins.pdf_ocr.pdf_ocr_converter.PluginWidget by the plugin name.
 """
 
-from qt.core import (
-    QCheckBox, QComboBox, QFormLayout, QLabel, QWidget,
-)
+from qt.core import QCheckBox, QComboBox, QFormLayout, QGroupBox, QLabel
 
-from calibre.gui2.convert import Widget
+from calibre.gui2.convert.pdf_input import PluginWidget as CalibrePDFWidget
 
-from calibre_plugins.pdf_ocr import OCR_MODELS
+from calibre_plugins.pdf_ocr import OCR_MODELS, OCR_OPTIONS
 from calibre_plugins.pdf_ocr.deps import LANG_TO_OCR, ocr_model_for
 
 
-class PluginWidget(Widget):
-    """Options panel shown in Calibre's conversion dialog."""
+# The subclass shows the same fields as calibre's PDF Input, with an OCR group below them.
+class PluginWidget(CalibrePDFWidget):
 
-    TITLE       = 'PDF OCR Input'
-    HELP        = 'Options for the PDF OCR converter'
+    TITLE       = 'PDF OCR input'
     COMMIT_NAME = 'pdf_ocr_input'
-    ICON        = 'mimetypes/pdf.png'
 
-    def __init__(self, parent, get_option, get_help, db=None, book_id=None):
-        # Tell the base Widget which option names we manage
-        Widget.__init__(self, parent, [
-            'pdf_ocr_images',
-            'pdf_ocr_detect_headings',
-            'pdf_ocr_force_ocr',
-            'pdf_ocr_language',
-            'pdf_ocr_page_by_page',
-        ])
-        self.db = db
-        self.book_id = book_id
-
-        # Populate the images combo box from option choices
-        for choice in get_option('pdf_ocr_images').option.choices:
-            self.opt_pdf_ocr_images.addItem(choice)
-
-        self._fill_ocr_languages()
-
-        self.initialize_options(get_option, get_help, db, book_id)
-
-    def setupUi(self, _parent):
-        """Create the UI widgets programmatically (no .ui file needed)."""
-        layout = QFormLayout(self)
-        layout.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
-
-        # ── Images ─────────────────────────────────────────────────────
-        self.opt_pdf_ocr_images = QComboBox(self)
-        layout.addRow(QLabel('Image handling:'), self.opt_pdf_ocr_images)
-
-        # ── Detect headings ────────────────────────────────────────────
-        self.opt_pdf_ocr_detect_headings = QCheckBox(
-            'Detect headings from font size', self
-        )
-        layout.addRow(self.opt_pdf_ocr_detect_headings)
-
-        # ── Force OCR ──────────────────────────────────────────────────
-        self.opt_pdf_ocr_force_ocr = QCheckBox(
-            'Force OCR (ignore text layer)', self
-        )
+    def setupUi(self, form):
+        CalibrePDFWidget.setupUi(self, form)
+        box = QGroupBox('OCR (PDFs without a text layer)', self)
+        layout = QFormLayout(box)
+        self.opt_pdf_ocr_force_ocr = QCheckBox('Force OCR (ignore the text layer)', box)
         layout.addRow(self.opt_pdf_ocr_force_ocr)
+        self.opt_pdf_ocr_language = QComboBox(box)
+        layout.addRow(QLabel('OCR language:', box), self.opt_pdf_ocr_language)
+        grid = self.layout()
+        grid.addWidget(box, grid.rowCount(), 0, 1, grid.columnCount())
 
-        # ── OCR language ───────────────────────────────────────────────
-        self.opt_pdf_ocr_language = QComboBox(self)
-        layout.addRow(QLabel('OCR language:'), self.opt_pdf_ocr_language)
-
-        # ── Page by page ───────────────────────────────────────────────
-        self.opt_pdf_ocr_page_by_page = QCheckBox(
-            'Process page by page (less memory)', self
-        )
-        layout.addRow(self.opt_pdf_ocr_page_by_page)
-
-        self.setLayout(layout)
+    def initialize_options(self, get_option, get_help, db=None, book_id=None):
+        # calibre's widget names only its own options, so the OCR options join the list here.
+        if OCR_OPTIONS[0] not in self._options:
+            self._options = list(self._options) + list(OCR_OPTIONS)
+            for name in OCR_OPTIONS:
+                self.connect_gui_obj(getattr(self, 'opt_' + name))
+            self._fill_ocr_languages()
+        CalibrePDFWidget.initialize_options(self, get_option, get_help, db, book_id)
 
     def _book_language(self):
         # Calibre keeps book languages as ISO 639-2 codes, and LANG_TO_OCR uses ISO 639-1 codes.
@@ -108,11 +71,11 @@ class PluginWidget(Widget):
         # The combo box shows labels, so the option value comes from the item data.
         if g is self.opt_pdf_ocr_language:
             return g.currentData() or 'auto'
-        return Widget.get_value_handler(self, g)
+        return CalibrePDFWidget.get_value_handler(self, g)
 
     def set_value_handler(self, g, val):
         if g is self.opt_pdf_ocr_language:
             idx = g.findData(val or 'auto')
             g.setCurrentIndex(idx if idx >= 0 else 0)
             return True
-        return Widget.set_value_handler(self, g, val)
+        return CalibrePDFWidget.set_value_handler(self, g, val)
