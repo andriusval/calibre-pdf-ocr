@@ -24,11 +24,12 @@ The first OCR downloads the pdf_oxide wheel (about 11 MB) from PyPI and the OCR 
 
 ## Conversion Options
 
-The plugin has all options of calibre's PDF Input, with the same names and defaults (`--no-images`, `--unwrap-factor`, `--pdf-engine`, `--pdf-header-skip`, `--pdf-footer-skip`, `--pdf-header-regex`, `--pdf-footer-regex`). It adds two OCR options:
+The plugin has all options of calibre's PDF Input, with the same names and defaults (`--no-images`, `--unwrap-factor`, `--pdf-engine`, `--pdf-header-skip`, `--pdf-footer-skip`, `--pdf-header-regex`, `--pdf-footer-regex`). It adds three OCR options:
 
 | Option | Default | Description |
 |--------|---------|-------------|
 | `--pdf-ocr-force-ocr` | `false` | Use OCR even if the PDF has a text layer |
+| `--pdf-ocr-no-spell-correction` | `false` | Do not correct OCR words with calibre's spelling dictionary (see below) |
 | `--pdf-ocr-language` | `auto` | OCR model: `auto` selects it from the book language; or `latin`, `english`, `eslav`, `greek`, `arabic`, `chinese`, `korean`, `hindi`, `tamil`, `telugu`, `thai` |
 
 The plugin keeps its saved defaults under its own name (`pdf_ocr_input`). Thus defaults that you changed for calibre's PDF Input do not apply to it.
@@ -42,7 +43,8 @@ The plugin keeps its saved defaults under its own name (`pdf_ocr_input`). Thus d
 3. **Text layer** — `PDFInput.convert()` of calibre converts the PDF, and calibre continues as usual. pdf_oxide does not load.
 4. **No text layer, or Force OCR** (`deps.py`) — the first OCR downloads the pdf_oxide wheel for this platform from PyPI (`requirements.txt`) and extracts it to `pdf_ocr_deps/<wheel-name>/`. A lock file lets only one process extract the wheel. Then `doc.extract_text_ocr()` reads each page. The log shows each page that OCR cannot read, and the book skips that page.
 5. **OCR not available** — for a PDF without a text layer, the conversion stops with an error instead of an empty book. With Force OCR, calibre converts the text layer.
-6. **Output** -> HTML + OPF manifest -> calibre pipeline -> EPUB/MOBI/AZW3
+6. **Spelling correction** (`spellfix.py`) — see below.
+7. **Output** -> HTML + OPF manifest -> calibre pipeline -> EPUB/MOBI/AZW3
 
 ### onnxruntime
 
@@ -51,6 +53,29 @@ the wheel has no link-time dependency on onnxruntime and loads the library
 named by `ORT_DYLIB_PATH`. `deps.py` sets it to Calibre's own onnxruntime
 (1.30.0 in Calibre 9.x, used for its TTS and grammar checker). Verified on
 Calibre 9.19 portable (Windows): OCR runs on `Calibre\app\bin\onnxruntime.dll`.
+
+### Spelling correction of OCR text
+
+OCR often loses or changes the marks on letters (pradejo for pradėjo, hektary for hektarų). After OCR, the plugin uses a hunspell dictionary of calibre to correct these words:
+
+- The book language selects the dictionary that calibre chose for the language. It can be a dictionary of calibre or a dictionary that you added. To add one, use Edit book > Tools > Spelling > Download dictionaries. A language can have more than one dictionary, for example Serbian in Cyrillic and in Latin script. Another dictionary wins only if it knows clearly more of the OCR words, by 10 % of the sample or more. Without a book language, the same rule applies to all dictionaries.
+- Only a word that the dictionary does not know can change. The plugin tries up to three letter changes. A letter can change to a letter with the same base letter, for example e to ė or ę, or l to ł. The alphabet comes from the `TRY` line of the `.aff` file. If the file has no `TRY` line, the letters of the word list give the alphabet. A few OCR confusions are also possible (y to ų, c to o, j to į).
+- A letter with a wrong mark changes to a letter with a correct mark of the language, for example é to ė in Lithuanian. The plugin does not remove a mark. Only when the language has no marked form of the letter, the mark goes (ô to o in Lithuanian).
+- A mark on the same side of the letter costs less than a mark on the other side. OCR finds the side (above or below) more reliably than the shape, so é gives ė before ę, and ü gives ū before ų. The side comes from the Unicode combining class of the mark.
+- The change with the lowest cost wins: a wrong mark costs less than a missing mark.
+- A line break can split a word: "sody- bas" or "sody bas". If the joined word is in the dictionary, or a change of marks makes it known, the two parts become one word. Without a hyphen, the plugin joins the parts only if one of them is not a valid word alone.
+- OCR can give ¬ or ‐ for the hyphen at the end of a line. The plugin reads these as a hyphen. An en dash (–) is punctuation, so it stays.
+- For "X- Y" with a joined word that the dictionary does not know, the plugin decides in this order:
+  1. The document shows "XY" or "X-Y" more often: that form wins, as in calibre's reflow.
+  2. Both parts are valid words: the text stays as OCR gave it. This keeps a suspended hyphen, as in "Vor- und Nachteile".
+  3. Another form of the word is in the document (Vilkapėdis for Vilkapė- džio): the parts become one word.
+  4. The hyphenation patterns of calibre allow a break at this point: the parts become one word.
+  5. Otherwise "X-Y" stays.
+- A capital letter after the hyphen (Baden- Württemberger) shows a compound, so only the space goes.
+- Some languages (Polish, Czech, Portuguese and others) repeat the hyphen of a compound at the start of the next line: "biało- -czerwony". The plugin keeps one hyphen: "biało-czerwony".
+- A word that is still unknown gets a second check with the suggestions of the dictionary. The plugin accepts a suggestion only with three conditions. It is a small edit, no other suggestion is as good, and the suggested word is also in the document. Thus a correct word that the dictionary does not know (colour in an en-US dictionary) does not change. In tests, this check rarely applies, because many suggestions are equally good. Letter frequency from the `TRY` line breaks a tie. If two changes have the same score, the word stays as OCR gave it.
+
+We tested two Lithuanian book pages (about 440 words). The character error rate decreased from 6.0 % to 2.6 %, and the word error rate from 38.7 % to 18.3 %. It cannot correct a wrong word that is in the dictionary (manta for mantą).
 
 ### OCR language support
 

@@ -27,6 +27,8 @@ class PluginWidget(CalibrePDFWidget):
         layout.addRow(self.opt_pdf_ocr_force_ocr)
         self.opt_pdf_ocr_language = QComboBox(box)
         layout.addRow(QLabel('OCR language:', box), self.opt_pdf_ocr_language)
+        self.opt_pdf_ocr_no_spell_correction = QCheckBox('No spelling correction of OCR words', box)
+        layout.addRow(self.opt_pdf_ocr_no_spell_correction)
         grid = self.layout()
         grid.addWidget(box, grid.rowCount(), 0, 1, grid.columnCount())
 

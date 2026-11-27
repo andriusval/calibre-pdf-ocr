@@ -116,9 +116,9 @@ def needs_ocr(pdf_path, options, log):
     return with_text * 2 < len(pages)
 
 
-def _extract_html_ocr(doc, page_count, engine, log):
+def _extract_html_ocr(doc, page_count, engine, log, correct=None):
     """OCR extraction path."""
-    html_parts = []
+    texts = []
     failed = []
     for i in range(page_count):
         log.info(f"OCR page {i + 1}/{page_count}...")
@@ -130,12 +130,14 @@ def _extract_html_ocr(doc, page_count, engine, log):
             failed.append(i + 1)
             continue
         if text.strip():
-            html_parts.append(_text_to_html(text))
+            texts.append(text)
     if failed:
         if len(failed) == page_count:
             raise ValueError(f"PDF OCR: OCR failed on all {page_count} pages, see the log for the errors.")
         log.warn(f"OCR failed on {len(failed)} of {page_count} pages: {', '.join(map(str, failed))}")
-    return '<hr/>'.join(html_parts)
+    if correct is not None:
+        texts = correct(texts)
+    return '<hr/>'.join(_text_to_html(t) for t in texts)
 
 
 def _page_count(doc):
@@ -163,7 +165,8 @@ def run_ocr(plugin, stream, options, log):
         raise ValueError(f"PDF OCR: the PDF has no pages: {pdf_path}")
 
     force_ocr = getattr(options, 'pdf_ocr_force_ocr', False)
-    engine = _create_ocr_engine(pdf_oxide, plugin.plugin_path, log, _get_book_lang(options, log),
+    lang_code = _get_book_lang(options, log)
+    engine = _create_ocr_engine(pdf_oxide, plugin.plugin_path, log, lang_code,
                                 getattr(options, 'pdf_ocr_language', 'auto'))
     if engine is None:
         if force_ocr:
@@ -173,7 +176,12 @@ def run_ocr(plugin, stream, options, log):
         raise ValueError(
             "PDF OCR: the PDF has no text layer and OCR is not available. "
             "Make sure that the OCR models can download, see the log for the error.")
-    html_body = _extract_html_ocr(doc, page_count, engine, log)
+    correct = None
+    if not getattr(options, 'pdf_ocr_no_spell_correction', False):
+        from functools import partial
+        from calibre_plugins.pdf_ocr.spellfix import correct_pages
+        correct = partial(correct_pages, lang_code=lang_code, log=log)
+    html_body = _extract_html_ocr(doc, page_count, engine, log, correct)
 
     with open('index.html', 'w', encoding='utf-8') as f:
         f.write(
