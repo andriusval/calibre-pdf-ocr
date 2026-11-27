@@ -7,7 +7,7 @@ PDF OCR Converter itself is licensed under MIT OR Apache-2.0 (see
 
 | Component | Version | License | Where |
 |-----------|---------|---------|-------|
-| [PDFOxide](https://github.com/yfedoseev/pdf_oxide) (`pdf_oxide` Python wheel) | 0.3.78, official PyPI wheels (SHA-256 in `wheels.json`) | MIT OR Apache-2.0 | PyPI, URL and SHA-256 in `wheels.json`; license texts and a CycloneDX SBOM of its Rust dependencies are inside the wheel's `.dist-info/` |
+| [PDFOxide](https://github.com/yfedoseev/pdf_oxide) (`pdf_oxide` Python wheel) | 0.3.78, official PyPI wheels (SHA-256 in `requirements.txt`) | MIT OR Apache-2.0 | PyPI, version and SHA-256 in `requirements.txt`; license texts and a CycloneDX SBOM of its Rust dependencies are inside the wheel's `.dist-info/` |
 
 "PDFOxide" and "pdf_oxide" are trademarks of Yury Fedoseev. This plugin is
 built on PDFOxide; it is not affiliated with or endorsed by the PDFOxide

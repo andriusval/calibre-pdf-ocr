@@ -40,7 +40,7 @@ The plugin keeps its saved defaults under its own name (`pdf_ocr_input`). Thus d
 1. **Plugin load** (`__init__.py`) — only the plugin class and options; no imports of pdf_oxide, Qt or onnxruntime
 2. **Check the text layer** (`converter.py`) — calibre's `pdftotext` reads the PDF. If at least half of the pages have 50 or more characters, the PDF has a text layer.
 3. **Text layer** — `PDFInput.convert()` of calibre converts the PDF, and calibre continues as usual. pdf_oxide does not load.
-4. **No text layer, or Force OCR** (`deps.py`) — the first OCR downloads the pdf_oxide wheel for this platform from PyPI (`wheels.json`) and extracts it to `pdf_ocr_deps/<wheel-name>/`. A lock file lets only one process extract the wheel. Then `doc.extract_text_ocr()` reads each page. The log shows each page that OCR cannot read, and the book skips that page.
+4. **No text layer, or Force OCR** (`deps.py`) — the first OCR downloads the pdf_oxide wheel for this platform from PyPI (`requirements.txt`) and extracts it to `pdf_ocr_deps/<wheel-name>/`. A lock file lets only one process extract the wheel. Then `doc.extract_text_ocr()` reads each page. The log shows each page that OCR cannot read, and the book skips that page.
 5. **OCR not available** — for a PDF without a text layer, the conversion stops with an error instead of an empty book. With Force OCR, calibre converts the text layer.
 6. **Output** -> HTML + OPF manifest -> calibre pipeline -> EPUB/MOBI/AZW3
 
@@ -77,7 +77,7 @@ calibre-pdf-ocr-<version>.zip
 ├── deps.py                     # Lazy: wheel install, Calibre onnxruntime preload, OCR model download
 ├── converter.py                # Conversion logic: text detection, OCR, HTML extraction
 ├── pdf_ocr_converter.py        # GUI widget for the Convert dialog (PluginWidget)
-├── wheels.json                 # PyPI URL and SHA-256 of the pdf_oxide wheel for each platform
+├── requirements.txt            # pdf-oxide==<version> with the SHA-256 of each PyPI file
 ├── LICENSE-MIT, LICENSE-APACHE
 └── THIRD_PARTY_NOTICES.md
 ```
@@ -96,8 +96,8 @@ Up to 1.7.0 the plugin was called "PDF Oxide Converter" and used `pdf_oxide_deps
 ## Building from Source
 
 The plugin does not need a Rust build. One zip serves Windows, Linux and macOS.
-The zip has no wheel. `wheels.json` gives the URL and the SHA-256 of the official
-pdf_oxide wheels on PyPI. The PyPI wheels have the `ocr` feature, and `ort` uses
+The zip has no wheel. `requirements.txt` pins the pdf_oxide version and the
+SHA-256 of each file of that version on PyPI. The PyPI wheels have the `ocr` feature, and `ort` uses
 `load-dynamic`.
 
 | Platform | Wheel |
@@ -111,8 +111,13 @@ architecture of the Calibre process. It downloads the wheel from
 `files.pythonhosted.org`, checks the SHA-256 and extracts the wheel. Thus the
 first OCR needs a network connection. PDFs with a text layer need no download.
 
-To change the pdf_oxide version, update `wheels.json` from
-`https://pypi.org/pypi/pdf-oxide/<version>/json` and bump the plugin version.
+On the first OCR, `deps.py` reads the file list from the PyPI JSON API and accepts
+only a wheel with a hash from `requirements.txt`. After that, OCR needs no network.
+
+Dependabot checks PyPI each week and opens a PR with the new version and hashes.
+The `check-deps` workflow then makes sure that each calibre platform has a
+pinned wheel and that the Linux wheel has OCR. Test the PR with real PDFs. Then
+bump the plugin version.
 If PyPI has no wheel for a platform, add a GitHub Actions job that builds it with
 `maturin build --release --features python,ocr`. Do not build wheels locally.
 

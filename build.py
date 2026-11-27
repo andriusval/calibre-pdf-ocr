@@ -2,7 +2,7 @@
 """Įskiepio zip'as iš git'e esančių failų: dist/calibre-pdf-ocr-<versija>.zip.
 
 - Versija — iš __init__.py (version = (x, y, z)).
-- Vienas zip'as visoms sistemoms: pdf_oxide wheel'ą įskiepis atsisiunčia iš PyPI per pirmą konvertavimą (wheels.json).
+- Vienas zip'as visoms sistemoms: pdf_oxide wheel'ą įskiepis atsisiunčia iš PyPI per pirmą konvertavimą (requirements.txt).
 - Į zip'ą patenka tik `git ls-files` failai, be kūrimo įrankių ir dokumentacijos (tools/,
   .github/, docs/, build.py, install.sh, .gitignore, *.xcf). Failai — zip'o šaknyje, kaip reikalauja Calibre.
 - Atsisako, jei yra necommit'intų pakeitimų (zip'as visada atitinka commit'ą),
@@ -22,7 +22,7 @@ PLUGIN_DIR = ''  # įskiepio katalogas repo viduje ('' — repo šaknis)
 EXCLUDE_PREFIXES = ('tools/', '.github/', 'dist/', 'docs/')
 EXCLUDE_FILES = {'.gitignore', 'build.py', 'install.sh'}
 EXCLUDE_SUFFIXES = ('.xcf',)
-REQUIRED = ('__init__.py', 'plugin-import-name-pdf_ocr.txt', 'wheels.json')
+REQUIRED = ('__init__.py', 'plugin-import-name-pdf_ocr.txt', 'requirements.txt')
 
 
 def git(*args):

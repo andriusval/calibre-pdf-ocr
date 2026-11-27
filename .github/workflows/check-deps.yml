@@ -1,0 +1,26 @@
+name: check-deps
+
+# A Dependabot PR for requirements.txt must keep a pinned wheel with OCR for each calibre platform.
+on:
+  pull_request:
+    paths: ["requirements.txt", "deps.py", "tools/check_wheels.py", ".github/workflows/check-deps.yml"]
+  push:
+    branches: [main]
+    paths: ["requirements.txt", "deps.py", "tools/check_wheels.py", ".github/workflows/check-deps.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  wheels:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Pinned wheels and OCR import
+        run: python tools/check_wheels.py
+      - name: Plugin zip
+        run: python build.py

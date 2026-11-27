@@ -74,10 +74,56 @@ def deps_dir(*parts):
 
 # ── pdf_oxide wheel ───────────────────────────────────────────────────
 
-def _wheel_spec(plugin_path):
-    # The plugin zip has the wheel list, so one zip serves all platforms.
+PYPI_JSON = 'https://pypi.org/pypi/{name}/{version}/json'
+
+
+def parse_requirements(text):
+    # Only "name==version" with --hash lines, the form that Dependabot keeps in requirements.txt.
+    reqs = {}
+    current = None
+    for raw in text.replace('\\\n', ' ').splitlines():
+        line = raw.split('#', 1)[0].strip()
+        if not line:
+            continue
+        for part in line.split():
+            if part.startswith('--hash=sha256:'):
+                if current is None:
+                    raise ValueError(f'requirements.txt: a hash without a package: {part}')
+                reqs[current]['hashes'].add(part.split(':', 1)[1].lower())
+            elif '==' in part:
+                name, version = part.split('==', 1)
+                current = name.lower().replace('_', '-')
+                reqs[current] = {'version': version, 'hashes': set()}
+            else:
+                raise ValueError(f'requirements.txt: only name==version and --hash are supported: {part}')
+    return reqs
+
+
+def _pdf_oxide_requirement(plugin_path):
+    # The plugin zip has the pinned requirement, so one zip serves all platforms.
     with zipfile.ZipFile(plugin_path) as z:
-        return json.loads(z.read('wheels.json').decode('utf-8'))['wheels']
+        reqs = parse_requirements(z.read('requirements.txt').decode('utf-8'))
+    req = reqs.get('pdf-oxide')
+    if req is None or not req['hashes']:
+        raise RuntimeError('PDF OCR: requirements.txt has no pdf-oxide==<version> with hashes')
+    return req
+
+
+def pypi_wheels(name, version):
+    with urllib.request.urlopen(PYPI_JSON.format(name=name, version=version), timeout=60) as r:
+        data = json.load(r)
+    return [{'file': u['filename'], 'url': u['url'], 'sha256': u['digests']['sha256']}
+            for u in data['urls'] if u['packagetype'] == 'bdist_wheel']
+
+
+def _installed_wheel(version):
+    # A wheel that a previous run extracted needs no network, so OCR also works offline later.
+    from calibre.utils.config import config_dir
+    root = os.path.join(config_dir, 'plugins', 'pdf_ocr_deps')
+    names = [n + '.whl' for n in (os.listdir(root) if os.path.isdir(root) else ())
+             if n.startswith(f'pdf_oxide-{version}-') and os.path.exists(os.path.join(root, n, '.installed'))]
+    name = _wheel_for_platform(names)
+    return os.path.join(root, name[:-4]) if name else None
 
 
 def _sha256(path):
@@ -98,7 +144,7 @@ def _download_wheel(wheel, log):
         with urllib.request.urlopen(wheel['url'], timeout=120) as r, open(tmp, 'wb') as f:
             shutil.copyfileobj(r, f)
         digest = _sha256(tmp)
-        # The hash in wheels.json protects against a changed or damaged download.
+        # The hash from requirements.txt protects against a changed or damaged download.
         if digest != wheel['sha256']:
             raise RuntimeError(f"PDF OCR: SHA-256 mismatch for {wheel['file']}: {digest}")
         os.replace(tmp, path)
@@ -235,20 +281,35 @@ def load_pdf_oxide(plugin, log):
     with _lock:
         if 'module' in _state:
             return _state['module']
-        spec = _wheel_spec(plugin.plugin_path)
-        name = _wheel_for_platform([w['file'] for w in spec])
-        if name is None:
-            import platform
-            raise RuntimeError(
-                f'PDF OCR: pdf_oxide has no wheel for {sys.platform} {platform.machine()} '
-                f'(wheels.json: {", ".join(w["file"] for w in spec)})')
-        wheel = next(w for w in spec if w['file'] == name)
-        try:
-            path = _install_wheel(wheel, log)
-        except OSError as e:
-            raise RuntimeError(
-                f"PDF OCR: could not download pdf_oxide from PyPI ({e}). "
-                f"Make sure that this computer can connect to files.pythonhosted.org.") from e
+        req = _pdf_oxide_requirement(plugin.plugin_path)
+        path = _installed_wheel(req['version'])
+        if path is None:
+            try:
+                wheels = pypi_wheels('pdf-oxide', req['version'])
+            except OSError as e:
+                raise RuntimeError(
+                    f"PDF OCR: could not read pdf_oxide {req['version']} from PyPI ({e}). "
+                    f"Make sure that this computer can connect to pypi.org.") from e
+            # Only a wheel with a hash from requirements.txt is acceptable.
+            pinned = [w for w in wheels if w['sha256'] in req['hashes']]
+            if wheels and not pinned:
+                raise RuntimeError(
+                    f"PDF OCR: no pdf_oxide {req['version']} wheel on PyPI has a hash "
+                    f"from requirements.txt, so the plugin does not install it.")
+            wheels = pinned
+            name = _wheel_for_platform([w['file'] for w in wheels])
+            if name is None:
+                import platform
+                raise RuntimeError(
+                    f"PDF OCR: pdf_oxide {req['version']} has no wheel for {sys.platform} "
+                    f"{platform.machine()} (PyPI: {', '.join(w['file'] for w in wheels)})")
+            wheel = next(w for w in wheels if w['file'] == name)
+            try:
+                path = _install_wheel(wheel, log)
+            except OSError as e:
+                raise RuntimeError(
+                    f"PDF OCR: could not download pdf_oxide from PyPI ({e}). "
+                    f"Make sure that this computer can connect to files.pythonhosted.org.") from e
         _preload_calibre_onnxruntime(log)
         if path not in sys.path:
             sys.path.insert(0, path)
