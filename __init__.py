@@ -16,7 +16,7 @@ OCR_MODELS = ('latin', 'english', 'eslav', 'greek', 'arabic', 'chinese',
 class PDFOCRPlugin(InputFormatPlugin):
     name        = 'PDF OCR Converter'
     author      = 'Andrius'
-    version     = (1, 9, 1)
+    version     = (1, 10, 0)
     description = ('Converts PDFs, including scanned ones (language-aware OCR), '
                    'to e-books. Built on PDFOxide; OCR runs on Calibre\'s onnxruntime.')
     file_types  = {'pdf'}

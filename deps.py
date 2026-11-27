@@ -11,6 +11,8 @@ API is backward compatible, so a newer Calibre onnxruntime is fine.
 """
 
 import glob
+import hashlib
+import json
 import os
 import shutil
 import sys
@@ -72,9 +74,38 @@ def deps_dir(*parts):
 
 # ── pdf_oxide wheel ───────────────────────────────────────────────────
 
-def _bundled_wheels(plugin_path):
+def _wheel_spec(plugin_path):
+    # The plugin zip has the wheel list, so one zip serves all platforms.
     with zipfile.ZipFile(plugin_path) as z:
-        return [n for n in z.namelist() if n.startswith('wheels/') and n.endswith('.whl')]
+        return json.loads(z.read('wheels.json').decode('utf-8'))['wheels']
+
+
+def _sha256(path):
+    h = hashlib.sha256()
+    with open(path, 'rb') as f:
+        for block in iter(lambda: f.read(1 << 20), b''):
+            h.update(block)
+    return h.hexdigest()
+
+
+def _download_wheel(wheel, log):
+    path = os.path.join(deps_dir('downloads'), wheel['file'])
+    if os.path.exists(path) and _sha256(path) == wheel['sha256']:
+        return path
+    log.info(f"PDF OCR: downloading {wheel['url']}")
+    tmp = path + '.part-%d' % os.getpid()
+    try:
+        with urllib.request.urlopen(wheel['url'], timeout=120) as r, open(tmp, 'wb') as f:
+            shutil.copyfileobj(r, f)
+        digest = _sha256(tmp)
+        # The hash in wheels.json protects against a changed or damaged download.
+        if digest != wheel['sha256']:
+            raise RuntimeError(f"PDF OCR: SHA-256 mismatch for {wheel['file']}: {digest}")
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+    return path
 
 
 def _wheel_version(name):
@@ -110,31 +141,29 @@ def _wheel_for_platform(names):
     return None
 
 
-def _install_wheel(plugin_path, entry, log):
-    """Extract the wheel into a versioned directory, atomically.
-
-    A new directory per wheel version means an upgrade never has to
-    overwrite a .pyd that another Calibre process still has loaded.
-    """
-    target = deps_dir(os.path.basename(entry)[:-4])
+def _install_wheel(wheel, log):
+    # One directory per wheel version, so an upgrade never overwrites a .pyd that another process uses.
+    target = deps_dir(wheel['file'][:-4])
     marker = os.path.join(target, '.installed')
     if os.path.exists(marker):
         return target
     from calibre.utils.lock import ExclusiveFile
     # Parallel conversion workers must not delete a directory that another worker installed.
-    with ExclusiveFile(target + '.lock', timeout=300):
+    with ExclusiveFile(target + '.lock', timeout=600):
         if os.path.exists(marker):
             return target
-        log.info(f'PDF OCR: extracting {os.path.basename(entry)}...')
+        whl_path = _download_wheel(wheel, log)
+        log.info(f"PDF OCR: extracting {wheel['file']}...")
         tmp = target + '.tmp-%d' % os.getpid()
         shutil.rmtree(tmp, ignore_errors=True)
-        with zipfile.ZipFile(plugin_path) as pz, pz.open(entry) as wf, zipfile.ZipFile(wf) as whl:
+        with zipfile.ZipFile(whl_path) as whl:
             whl.extractall(tmp)
         with open(os.path.join(tmp, '.installed'), 'w') as f:
-            f.write(entry)
+            f.write(wheel['file'])
         # Without the marker, the target is a partial copy from a run that stopped.
         shutil.rmtree(target, ignore_errors=True)
         os.replace(tmp, target)
+        os.remove(whl_path)
     return target
 
 
@@ -206,13 +235,20 @@ def load_pdf_oxide(plugin, log):
     with _lock:
         if 'module' in _state:
             return _state['module']
-        names = _bundled_wheels(plugin.plugin_path)
-        entry = _wheel_for_platform(names)
-        if entry is None:
+        spec = _wheel_spec(plugin.plugin_path)
+        name = _wheel_for_platform([w['file'] for w in spec])
+        if name is None:
+            import platform
             raise RuntimeError(
-                f'PDF OCR: no pdf_oxide wheel for {sys.platform} in the plugin '
-                f'(bundled: {", ".join(os.path.basename(n) for n in names) or "none"})')
-        path = _install_wheel(plugin.plugin_path, entry, log)
+                f'PDF OCR: pdf_oxide has no wheel for {sys.platform} {platform.machine()} '
+                f'(wheels.json: {", ".join(w["file"] for w in spec)})')
+        wheel = next(w for w in spec if w['file'] == name)
+        try:
+            path = _install_wheel(wheel, log)
+        except OSError as e:
+            raise RuntimeError(
+                f"PDF OCR: could not download pdf_oxide from PyPI ({e}). "
+                f"Make sure that this computer can connect to files.pythonhosted.org.") from e
         _preload_calibre_onnxruntime(log)
         if path not in sys.path:
             sys.path.insert(0, path)

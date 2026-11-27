@@ -2,8 +2,8 @@
 # ============================================================================
 #  install.sh — įdiegia įskiepio zip'ą į portable Calibre (iš WSL).
 #
-#     ./install.sh                         # naujausias dist/calibre-pdf-ocr-*-windows.zip
-#     ./install.sh dist/calibre-pdf-ocr-1.9.1-windows.zip
+#     ./install.sh                         # naujausias dist/calibre-pdf-ocr-*.zip
+#     ./install.sh dist/calibre-pdf-ocr-1.10.0.zip
 #
 #  Senasis „PDF OCR Converter.zip" pasiliekamas kaip „PDF OCR Converter.zip.bak-<versija>".
 #  Atsisako, jei Calibre GUI veikia (GUI naują kodą paimtų tik po perkrovimo,
@@ -16,7 +16,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PLUGINS="${CALIBRE_PLUGINS:-/mnt/c/Portable/Calibre Portable/Calibre Settings/plugins}"
 TARGET="$PLUGINS/PDF OCR Converter.zip"
 
-ZIP="${1:-$(ls -1t "$HERE"/dist/calibre-pdf-ocr-*-windows.zip 2>/dev/null | head -1 || true)}"
+ZIP="${1:-$(ls -1t "$HERE"/dist/calibre-pdf-ocr-*.zip 2>/dev/null | head -1 || true)}"
 if [[ -z "$ZIP" || ! -f "$ZIP" ]]; then
     echo "[KLAIDA] nerastas zip'as — pirmiausia paleisk: python3 build.py" >&2
     exit 1

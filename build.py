@@ -1,30 +1,28 @@
 #!/usr/bin/env python3
-"""Įskiepio zip'ai iš git'e esančių failų: dist/calibre-pdf-ocr-<versija>-<platforma>.zip.
+"""Įskiepio zip'as iš git'e esančių failų: dist/calibre-pdf-ocr-<versija>.zip.
 
 - Versija — iš __init__.py (version = (x, y, z)).
+- Vienas zip'as visoms sistemoms: pdf_oxide wheel'ą įskiepis atsisiunčia iš PyPI per pirmą konvertavimą (wheels.json).
 - Į zip'ą patenka tik `git ls-files` failai, be kūrimo įrankių ir dokumentacijos (tools/,
   .github/, docs/, build.py, install.sh, .gitignore, *.xcf). Failai — zip'o šaknyje, kaip reikalauja Calibre.
 - Atsisako, jei yra necommit'intų pakeitimų (zip'as visada atitinka commit'ą),
   nebent nurodyta --allow-dirty.
 
-Paleidimas: python3 build.py [--allow-dirty] [--platform windows|linux|macos|all]
+Paleidimas: python3 build.py [--allow-dirty]
 """
 import argparse
-import hashlib
-import json
 import os
 import re
 import subprocess
 import sys
-import urllib.request
 import zipfile
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 PLUGIN_DIR = ''  # įskiepio katalogas repo viduje ('' — repo šaknis)
 EXCLUDE_PREFIXES = ('tools/', '.github/', 'dist/', 'docs/')
-EXCLUDE_FILES = {'.gitignore', 'build.py', 'install.sh', 'wheels.json'}
+EXCLUDE_FILES = {'.gitignore', 'build.py', 'install.sh'}
 EXCLUDE_SUFFIXES = ('.xcf',)
-REQUIRED = ('__init__.py', 'plugin-import-name-pdf_ocr.txt')
+REQUIRED = ('__init__.py', 'plugin-import-name-pdf_ocr.txt', 'wheels.json')
 
 
 def git(*args):
@@ -57,74 +55,10 @@ def plugin_files():
     return sorted(files)
 
 
-# Calibre names for supported_platforms, per zip platform.
-CALIBRE_PLATFORMS = {'windows': 'windows', 'linux': 'linux', 'macos': 'osx'}
-
-
-def sha256_of(path):
-    h = hashlib.sha256()
-    with open(path, 'rb') as f:
-        for block in iter(lambda: f.read(1 << 20), b''):
-            h.update(block)
-    return h.hexdigest()
-
-
-def fetch_wheels(platform):
-    # The wheels come from PyPI and stay out of git, so a check of the hash protects the zip.
-    with open(os.path.join(ROOT, 'wheels.json'), encoding='utf-8') as f:
-        spec = json.load(f)
-    cache = os.path.join(ROOT, 'wheels')
-    os.makedirs(cache, exist_ok=True)
-    paths = []
-    for w in spec['wheels']:
-        if w['platform'] != platform:
-            continue
-        path = os.path.join(cache, w['file'])
-        if not os.path.exists(path) or sha256_of(path) != w['sha256']:
-            print('Downloading %s' % w['file'])
-            tmp = path + '.part'
-            with urllib.request.urlopen(w['url'], timeout=120) as r, open(tmp, 'wb') as f:
-                f.write(r.read())
-            os.replace(tmp, path)
-        if sha256_of(path) != w['sha256']:
-            sys.exit('SHA-256 mismatch: %s' % w['file'])
-        paths.append(path)
-    if not paths:
-        sys.exit('wheels.json has no wheel for %s' % platform)
-    return paths
-
-
-def platform_init(platform):
-    # A zip that declares only its own platform cannot take PDF input away from Calibre on another platform.
-    with open(os.path.join(ROOT, PLUGIN_DIR, '__init__.py'), encoding='utf-8') as f:
-        src = f.read()
-    new, n = re.subn(r'^(\s*supported_platforms\s*=\s*)\[[^\]]*\]',
-                     lambda m: "%s['%s']" % (m.group(1), CALIBRE_PLATFORMS[platform]), src, flags=re.M)
-    if n != 1:
-        sys.exit('__init__.py has no supported_platforms = [...] line')
-    return new
-
-
-def build_zip(platform, version, files):
-    out = os.path.join(ROOT, 'dist', 'calibre-pdf-ocr-%s-%s.zip' % (version, platform))
-    wheels = fetch_wheels(platform)
-    with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as z:
-        for path in files:
-            if path == '__init__.py':
-                z.writestr(path, platform_init(platform))
-            else:
-                z.write(os.path.join(ROOT, PLUGIN_DIR, path), path)
-        for wheel in wheels:
-            z.write(wheel, 'wheels/' + os.path.basename(wheel))
-    return out, len(files) + len(wheels)
-
-
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument('--allow-dirty', action='store_true',
                     help='leisti necommit\'intus pakeitimus (tik bandymams)')
-    ap.add_argument('--platform', choices=sorted(CALIBRE_PLATFORMS) + ['all'], default='all',
-                    help='the zip platform, or all for one zip per platform')
     args = ap.parse_args()
 
     dirty = git('status', '--porcelain', '--untracked-files=no').strip()
@@ -134,14 +68,15 @@ def main():
     version = plugin_version()
     out_dir = os.path.join(ROOT, 'dist')
     os.makedirs(out_dir, exist_ok=True)
+    out = os.path.join(out_dir, 'calibre-pdf-ocr-%s.zip' % version)
     files = plugin_files()
+    with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as z:
+        for path in files:
+            z.write(os.path.join(ROOT, PLUGIN_DIR, path), path)
     commit = git('rev-parse', '--short', 'HEAD').strip()
-    platforms = sorted(CALIBRE_PLATFORMS) if args.platform == 'all' else [args.platform]
-    for platform in platforms:
-        out, count = build_zip(platform, version, files)
-        print('%s — %d failų, %d KB, commit %s%s' % (
-            os.path.relpath(out, ROOT), count, os.path.getsize(out) // 1024, commit,
-            ' (+ necommit\'inti pakeitimai)' if dirty else ''))
+    print('%s — %d failų, %d KB, commit %s%s' % (
+        os.path.relpath(out, ROOT), len(files), os.path.getsize(out) // 1024, commit,
+        ' (+ necommit\'inti pakeitimai)' if dirty else ''))
 
 
 if __name__ == '__main__':
