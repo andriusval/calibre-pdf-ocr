@@ -78,6 +78,7 @@ calibre-pdf-ocr-<version>.zip
 ├── converter.py                # Conversion logic: text detection, OCR, HTML extraction
 ├── pdf_ocr_converter.py        # GUI widget for the Convert dialog (PluginWidget)
 ├── requirements.txt            # pdf-oxide==<version> with the SHA-256 of each PyPI file
+├── ocr_models.json             # OCR model URLs, pinned to a HuggingFace commit, with SHA-256
 ├── LICENSE-MIT, LICENSE-APACHE
 └── THIRD_PARTY_NOTICES.md
 ```
@@ -114,10 +115,18 @@ first OCR needs a network connection. PDFs with a text layer need no download.
 On the first OCR, `deps.py` reads the file list from the PyPI JSON API and accepts
 only a wheel with a hash from `requirements.txt`. After that, OCR needs no network.
 
+The OCR models are not Python packages, so `ocr_models.json` pins them. Each URL
+has a HuggingFace commit instead of `main`, and `deps.py` accepts a file only with
+its SHA-256. A model file that is already on disk with the correct SHA-256 needs
+no download. To change a model, update the commit and the SHA-256 in
+`ocr_models.json`, and run `python tools/check_models.py`.
+
 Dependabot checks PyPI each week and opens a PR with the new version and hashes.
 The `check-deps` workflow then makes sure that each calibre platform has a
-pinned wheel and that the Linux wheel has OCR. Test the PR with real PDFs. Then
-bump the plugin version.
+pinned wheel and that the Linux wheel has OCR. It also checks each pinned OCR model.
+A monthly run shows a notice when the model repositories have new commits.
+
+Test each PR with real PDFs. Then bump the plugin version.
 If PyPI has no wheel for a platform, add a GitHub Actions job that builds it with
 `maturin build --release --features python,ocr`. Do not build wheels locally.
 

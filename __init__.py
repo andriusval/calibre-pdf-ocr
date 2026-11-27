@@ -21,7 +21,7 @@ OCR_OPTIONS = ('pdf_ocr_force_ocr', 'pdf_ocr_language')
 class PDFOCRPlugin(PDFInput):
     name        = 'PDF OCR Converter'
     author      = 'Andrius'
-    version     = (1, 12, 0)
+    version     = (1, 12, 1)
     description = ('calibre\'s PDF Input with OCR for scanned PDFs. PDFs with a text '
                    'layer use calibre\'s own conversion; OCR is built on PDFOxide.')
     file_types  = {'pdf'}

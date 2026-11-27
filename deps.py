@@ -20,12 +20,6 @@ import threading
 import urllib.request
 import zipfile
 
-# Detection model is shared across all languages
-DET_MODEL_URL = 'https://huggingface.co/deepghs/paddleocr/resolve/main/det/ch_PP-OCRv4_det/model.onnx'
-
-# HuggingFace base for language-specific recognition models + dictionaries
-HF_LANG_BASE = 'https://huggingface.co/monkt/paddleocr-onnx/resolve/main/languages'
-
 # Map ISO 639-1 language codes to PaddleOCR language folders
 LANG_TO_OCR = {
     'lt': 'latin', 'lv': 'latin', 'et': 'latin',
@@ -328,27 +322,65 @@ def has_ocr():
 
 # ── OCR models ────────────────────────────────────────────────────────
 
-def _download(url, dest, log):
-    if os.path.exists(dest):
+def _ocr_manifest(plugin_path):
+    # ocr_models.json pins each model to a HuggingFace commit and a SHA-256, like requirements.txt for the wheel.
+    with zipfile.ZipFile(plugin_path) as z:
+        return json.loads(z.read('ocr_models.json').decode('utf-8'))
+
+
+def _verified(dest, model):
+    # A marker with the size and the time of the checked file saves a hash of large models on each conversion.
+    marker = dest + '.sha256'
+    try:
+        st = os.stat(dest)
+        with open(marker, encoding='ascii') as f:
+            if f.read().split() == [model['sha256'], str(st.st_size), str(st.st_mtime_ns)]:
+                return True
+    except OSError:
+        return False
+    return False
+
+
+def _mark_verified(dest, model):
+    st = os.stat(dest)
+    with open(dest + '.sha256', 'w', encoding='ascii') as f:
+        f.write(f"{model['sha256']} {st.st_size} {st.st_mtime_ns}\n")
+
+
+def _download(model, dest, log):
+    if _verified(dest, model):
         return dest
-    log.info(f'PDF OCR: downloading {url}')
+    if os.path.exists(dest):
+        if _sha256(dest) == model['sha256']:
+            _mark_verified(dest, model)
+            return dest
+        log.warn(f"PDF OCR: {dest} differs from the pinned SHA-256, so the plugin downloads it again.")
+    log.info(f"PDF OCR: downloading {model['url']}")
     tmp = dest + '.part-%d' % os.getpid()
     try:
-        with urllib.request.urlopen(url, timeout=60) as r, open(tmp, 'wb') as f:
+        with urllib.request.urlopen(model['url'], timeout=60) as r, open(tmp, 'wb') as f:
             shutil.copyfileobj(r, f)
+        digest = _sha256(tmp)
+        if digest != model['sha256']:
+            raise RuntimeError(f"PDF OCR: SHA-256 mismatch for {model['url']}: {digest}")
         os.replace(tmp, dest)
     finally:
         if os.path.exists(tmp):
             os.remove(tmp)
+    _mark_verified(dest, model)
     return dest
 
 
-def ocr_model_paths(lang_folder, log):
+def ocr_model_paths(plugin_path, lang_folder, log):
     """Return (det, rec, dict) paths, downloading missing files."""
-    det = _download(DET_MODEL_URL, os.path.join(deps_dir('ocr_models'), 'det.onnx'), log)
+    manifest = _ocr_manifest(plugin_path)
+    lang = manifest['languages'].get(lang_folder)
+    if lang is None:
+        raise LookupError(f'PDF OCR: ocr_models.json has no OCR model for {lang_folder}')
+    det = _download(manifest['det'], os.path.join(deps_dir('ocr_models'), 'det.onnx'), log)
     lang_dir = deps_dir('ocr_models', lang_folder)
-    rec = _download(f'{HF_LANG_BASE}/{lang_folder}/rec.onnx', os.path.join(lang_dir, 'rec.onnx'), log)
-    dic = _download(f'{HF_LANG_BASE}/{lang_folder}/dict.txt', os.path.join(lang_dir, 'dict.txt'), log)
+    rec = _download(lang['rec'], os.path.join(lang_dir, 'rec.onnx'), log)
+    dic = _download(lang['dict'], os.path.join(lang_dir, 'dict.txt'), log)
     # pdf_oxide >= 0.3.52 appends PaddleOCR's implicit trailing space class itself
     return det, rec, dic
 

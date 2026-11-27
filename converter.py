@@ -48,7 +48,7 @@ def _text_to_html(text):
     )
 
 
-def _create_ocr_engine(pdf_oxide, log, lang_code=None, ocr_language='auto'):
+def _create_ocr_engine(pdf_oxide, plugin_path, log, lang_code=None, ocr_language='auto'):
     """Create and return an OcrEngine, or None if unavailable."""
     from calibre_plugins.pdf_ocr import deps
 
@@ -60,7 +60,10 @@ def _create_ocr_engine(pdf_oxide, log, lang_code=None, ocr_language='auto'):
     log.info(f"OCR language: {lang_code}, setting {ocr_language} → model: {lang_folder}")
 
     try:
-        det_path, rec_path, dict_path = deps.ocr_model_paths(lang_folder, log)
+        det_path, rec_path, dict_path = deps.ocr_model_paths(plugin_path, lang_folder, log)
+    except LookupError as e:
+        # A missing model in ocr_models.json is a plugin error, not a network error.
+        raise ValueError(str(e)) from e
     except Exception as e:
         log.error(f"Failed to download OCR models for '{lang_folder}': {e}")
         return None
@@ -160,7 +163,7 @@ def run_ocr(plugin, stream, options, log):
         raise ValueError(f"PDF OCR: the PDF has no pages: {pdf_path}")
 
     force_ocr = getattr(options, 'pdf_ocr_force_ocr', False)
-    engine = _create_ocr_engine(pdf_oxide, log, _get_book_lang(options, log),
+    engine = _create_ocr_engine(pdf_oxide, plugin.plugin_path, log, _get_book_lang(options, log),
                                 getattr(options, 'pdf_ocr_language', 'auto'))
     if engine is None:
         if force_ocr:
