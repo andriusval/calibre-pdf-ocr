@@ -29,10 +29,12 @@ PX_TO_XML = 72 / DPI * XML_ZOOM
 MIN_VERSION = 4
 WINDOWS_DIRS = (r'C:\Program Files\Tesseract-OCR', r'C:\Program Files (x86)\Tesseract-OCR')
 MAC_DIRS = ('/opt/homebrew/bin', '/usr/local/bin')
-# A line at least this part of the widest line on the page is a full line of a text block.
+# A line at least this part of the widest line on the page is a full line, which gives the line pitch.
 FULL_LINE = 0.6
-# A gap of about two line pitches between full lines is a dropped line; a larger gap is a section break.
+# A gap of about two line pitches between text lines is a dropped line; a larger gap is a section break.
 GAP_MIN, GAP_MAX = 1.7, 2.6
+# Specks in an empty gap give boxes with one letter or none; a short reply such as "No." has two.
+MIN_LOST_LINE_LETTERS = 2
 # Line heights from this part of the median to BODY_MAX of it are body text; descenders and marks change the box height.
 BODY_MIN, BODY_MAX = 0.6, 1.4
 # Heading heights within this part of each other are one heading size.
@@ -191,25 +193,29 @@ def _render(pdftoppm, page, tmp, base, box=None):
 
 
 def _missing_line_bands(lines):
-    # Tesseract sometimes drops a whole line in a block of text; the gap between two full lines then shows its place.
+    # Tesseract sometimes drops a whole line in a block of text; a gap of about two line pitches then shows its place.
     if len(lines) < 4:
-        return []
+        return [], 0
     full = max(line[2] for line in lines)
     body = [line for line in lines if line[2] >= FULL_LINE * full]
     pitches = sorted(b[1] - a[1] for a, b in zip(body, body[1:]) if 0 < b[1] - a[1] <= 1.6 * a[3])
     if len(pitches) < 3:
-        return []
+        return [], 0
     pitch = pitches[len(pitches) // 2]
+    height = _median(line[3] for line in body)
     left = min(line[0] for line in body)
     right = max(line[0] + line[2] for line in body)
+
+    def text_line(line):
+        # Headings and page numbers have other heights, and their gaps are part of the layout.
+        return BODY_MIN * height <= line[3] <= BODY_MAX * height
     bands = []
     for a, b in zip(lines, lines[1:]):
         gap = b[1] - a[1] - a[3]
         # pdftoppm takes a height of 0 as the full page, and a tall box such as a drop cap leaves no real gap.
-        if a[2] >= FULL_LINE * full and b[2] >= FULL_LINE * full and GAP_MIN * pitch < b[1] - a[1] < GAP_MAX * pitch \
-                and gap >= pitch / 2:
+        if text_line(a) and text_line(b) and GAP_MIN * pitch < b[1] - a[1] < GAP_MAX * pitch and gap >= pitch / 2:
             bands.append((left, a[1] + a[3], right - left, gap))
-    return bands
+    return bands, height
 
 
 def _ocr_page(job):
@@ -221,7 +227,8 @@ def _ocr_page(job):
     finally:
         os.remove(os.path.join(tmp, image))
     found = []
-    for n, box in enumerate(_missing_line_bands(lines)):
+    bands, line_height = _missing_line_bands(lines)
+    for n, box in enumerate(bands):
         image = None
         try:
             image = _render(pdftoppm, page, tmp, f'{base}b{n}', box)
@@ -233,8 +240,9 @@ def _ocr_page(job):
         finally:
             if image and os.path.exists(os.path.join(tmp, image)):
                 os.remove(os.path.join(tmp, image))
-        # Only a line as wide as the text block is a lost line; specks of an empty gap give short boxes.
-        found += [(x + box[0], y + box[1], w, h, t) for x, y, w, h, t in band if w >= FULL_LINE * box[2]]
+        # A speck in an empty gap has few letters, and a box of another height is not a text line.
+        found += [(x + box[0], y + box[1], w, h, t) for x, y, w, h, t in band
+                  if len(re.findall(r'\w', t)) >= MIN_LOST_LINE_LETTERS and BODY_MIN * line_height <= h <= BODY_MAX * line_height]
     if found:
         lines = sorted(lines + found, key=lambda line: (line[1], line[0]))
     return page, (width, height, lines), len(found)
