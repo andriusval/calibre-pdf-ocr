@@ -29,6 +29,21 @@ PX_TO_XML = 72 / DPI * XML_ZOOM
 MIN_VERSION = 4
 WINDOWS_DIRS = (r'C:\Program Files\Tesseract-OCR', r'C:\Program Files (x86)\Tesseract-OCR')
 MAC_DIRS = ('/opt/homebrew/bin', '/usr/local/bin')
+# A line at least this part of the widest line on the page is a full line of a text block.
+FULL_LINE = 0.6
+# A gap of about two line pitches between full lines is a dropped line; a larger gap is a section break.
+GAP_MIN, GAP_MAX = 1.7, 2.6
+# Line heights from this part of the median to BODY_MAX of it are body text; descenders and marks change the box height.
+BODY_MIN, BODY_MAX = 0.6, 1.4
+# Heading heights within this part of each other are one heading size.
+HEADING_TOLERANCE = 0.15
+HEADING_LEVELS = 3
+# Offsets up to this part of the text width are indents; a larger offset is text in the centre or at the right.
+INDENT_ZONE = 0.15
+INDENT_TARGET = 0.06
+MIN_CLUSTER_LINES = 3
+# A page with fewer lines, such as a title page, does not set the margins of the book.
+MIN_PAGE_LINES = 5
 VERSION_RE = re.compile(r'tesseract\s+v?((\d+)\.(\d+)\S*)', re.I)
 
 _found = {}
@@ -155,36 +170,113 @@ def parse_tsv(raw):
     return width, height, out
 
 
-def _ocr_page(job):
-    pdftoppm, tess, tessdata, lang, page, tmp = job
-    # Relative names in the temporary folder avoid problems with non-ASCII paths on Windows, as calibre does for pdftohtml.
-    base = f'p{page}'
-    _run([pdftoppm, '-q', '-r', str(DPI), '-gray', '-png', '-singlefile', '-f', str(page), '-l', str(page),
-          'src.pdf', base], cwd=tmp)
-    cmd = [tess, base + '.png', 'stdout', '-l', lang, '--psm', '3']
+def _tesseract_tsv(tess, tessdata, lang, image, psm, tmp):
+    cmd = [tess, image, 'stdout', '-l', lang, '--psm', str(psm)]
     if tessdata:
         cmd[3:3] = ['--tessdata-dir', tessdata]
     # Pages run in parallel, so each Tesseract run uses one thread.
     env = dict(os.environ, OMP_THREAD_LIMIT='1')
     # The tsv config file is not in a downloaded tessdata folder, so the TSV output is set with variables.
     cmd += ['-c', 'tessedit_create_tsv=1', '-c', 'tessedit_create_txt=0']
+    return parse_tsv(_run(cmd, env=env, cwd=tmp))
+
+
+def _render(pdftoppm, page, tmp, base, box=None):
+    # Relative names in the temporary folder avoid problems with non-ASCII paths on Windows, as calibre does for pdftohtml.
+    cmd = [pdftoppm, '-q', '-r', str(DPI), '-gray', '-png', '-singlefile', '-f', str(page), '-l', str(page)]
+    if box:
+        cmd += ['-x', str(box[0]), '-y', str(box[1]), '-W', str(box[2]), '-H', str(box[3])]
+    _run(cmd + ['src.pdf', base], cwd=tmp)
+    return base + '.png'
+
+
+def _missing_line_bands(lines):
+    # Tesseract sometimes drops a whole line in a block of text; the gap between two full lines then shows its place.
+    if len(lines) < 4:
+        return []
+    full = max(line[2] for line in lines)
+    body = [line for line in lines if line[2] >= FULL_LINE * full]
+    pitches = sorted(b[1] - a[1] for a, b in zip(body, body[1:]) if 0 < b[1] - a[1] <= 1.6 * a[3])
+    if len(pitches) < 3:
+        return []
+    pitch = pitches[len(pitches) // 2]
+    left = min(line[0] for line in body)
+    right = max(line[0] + line[2] for line in body)
+    bands = []
+    for a, b in zip(lines, lines[1:]):
+        gap = b[1] - a[1] - a[3]
+        # pdftoppm takes a height of 0 as the full page, and a tall box such as a drop cap leaves no real gap.
+        if a[2] >= FULL_LINE * full and b[2] >= FULL_LINE * full and GAP_MIN * pitch < b[1] - a[1] < GAP_MAX * pitch \
+                and gap >= pitch / 2:
+            bands.append((left, a[1] + a[3], right - left, gap))
+    return bands
+
+
+def _ocr_page(job):
+    pdftoppm, tess, tessdata, lang, page, tmp = job
+    base = f'p{page}'
+    image = _render(pdftoppm, page, tmp, base)
     try:
-        return page, parse_tsv(_run(cmd, env=env, cwd=tmp))
+        width, height, lines = _tesseract_tsv(tess, tessdata, lang, image, 3, tmp)
     finally:
-        os.remove(os.path.join(tmp, base + '.png'))
+        os.remove(os.path.join(tmp, image))
+    found = []
+    for n, box in enumerate(_missing_line_bands(lines)):
+        image = None
+        try:
+            image = _render(pdftoppm, page, tmp, f'{base}b{n}', box)
+            # Mode 6 reads the band as one block, so it also reads a line that mode 3 did not read.
+            _, _, band = _tesseract_tsv(tess, tessdata, lang, image, 6, tmp)
+        except Exception:
+            # The text of the first read stays when the second read of a gap fails.
+            continue
+        finally:
+            if image and os.path.exists(os.path.join(tmp, image)):
+                os.remove(os.path.join(tmp, image))
+        # Only a line as wide as the text block is a lost line; specks of an empty gap give short boxes.
+        found += [(x + box[0], y + box[1], w, h, t) for x, y, w, h, t in band if w >= FULL_LINE * box[2]]
+    if found:
+        lines = sorted(lines + found, key=lambda line: (line[1], line[0]))
+    return page, (width, height, lines), len(found)
 
 
-def _font_sizes(pages):
-    # Body lines vary in height with descenders and marks, so lines near the median height share one size and stay one paragraph style.
-    heights = sorted(line[3] for _, (_, _, lines) in pages for line in lines)
-    median = heights[len(heights) // 2] if heights else 0
+def _median(values, default=0):
+    values = sorted(values)
+    return values[len(values) // 2] if values else default
 
-    def size(h):
-        ratio = h / median if median else 1
-        h = median if 0.8 <= ratio <= 1.25 else h
+
+def _size_classes(pages):
+    # A printed book uses few type sizes, so line heights become one body size, one small size and at most three heading sizes.
+    heights = [line[3] for _, (_, _, lines) in pages for line in lines]
+    median = _median(heights)
+    if not median:
+        return (lambda h: 4), 0, 4
+    large = sorted((h for h in heights if h > BODY_MAX * median), reverse=True)
+    levels = []
+    for h in large:
+        if levels and h >= levels[-1][0] * (1 - HEADING_TOLERANCE):
+            levels[-1].append(h)
+        else:
+            levels.append([h])
+    # Only the largest kinds of headings get their own size; smaller kinds share the third size.
+    levels = levels[:HEADING_LEVELS - 1] + ([sum(levels[HEADING_LEVELS - 1:], [])] if len(levels) >= HEADING_LEVELS else [])
+    small = _median(h for h in heights if h < BODY_MIN * median)
+
+    def points(h):
         # A text line box is about 1.2 times the font size; pdftohtml gives the font size with its zoom of 1.5.
         return max(4, round(h * PX_TO_XML / 1.2))
-    return size, median
+    body = points(median)
+
+    def size(h):
+        if h < BODY_MIN * median:
+            return max(4, min(points(small), body - 1))
+        if h <= BODY_MAX * median:
+            return body
+        for level in levels:
+            if h >= min(level):
+                return max(points(_median(level)), body + 1)
+        return body
+    return size, median, body
 
 
 def _anchor(raw, anchors, tol):
@@ -207,51 +299,140 @@ def _snap_edges(lines, median):
     return out
 
 
-def _compress_indents(lines):
-    # calibre takes an indent of more than 0.10 of the text width as no indent, so wide indents become 0.06; their order stays.
-    counts = {}
-    for line in lines:
-        counts[line[0]] = counts.get(line[0], 0) + 1
-    common = [x for x, n in counts.items() if n >= 2] or list(counts)
-    margin = min(common)
-    width = max(line[0] + line[2] for line in lines) - margin
-    indents = [x - margin for x in counts if 0 < x - margin <= 0.15 * width]
-    if width <= 0 or not indents or max(indents) <= 0.08 * width:
-        return lines
-    factor = 0.06 * width / max(indents)
+def _page_edges(lines):
+    # The margin is the leftmost edge of two or more lines, as the most common left on a dialogue page is the indent.
+    lefts, rights = {}, {}
+    for x, _, w, _, _ in lines:
+        lefts[x] = lefts.get(x, 0) + 1
+        rights[x + w] = rights.get(x + w, 0) + 1
+    left = min([x for x, n in lefts.items() if n >= 2] or lefts)
+    right = max([x for x, n in rights.items() if n >= 2] or rights)
+    return left, right
 
-    def move(x):
-        return margin + round((x - margin) * factor) if 0 < x - margin <= 0.15 * width else x
-    # The right edge stays, so that a full line still reaches the right margin.
-    return [(move(x), y, x + w - move(x), h, t) for x, y, w, h, t in lines]
+
+def _clusters(counts, tol):
+    # Offsets join the most common offset near them, so that each kind of indent gets one center.
+    centers = []
+    for value, n in sorted(counts.items(), key=lambda kv: -kv[1]):
+        for center in centers:
+            if abs(value - center[0]) <= tol:
+                center[1] += n
+                break
+        else:
+            centers.append([value, n])
+    return centers
+
+
+def _indent_map(pages, width, tol):
+    # Returns a function that gives each left offset from the margin its offset in the XML, the same on all pages.
+    counts = {}
+    for left, _, lines in pages:
+        for line in lines:
+            d = line[0] - left
+            if tol < d <= INDENT_ZONE * width:
+                counts[d] = counts.get(d, 0) + 1
+    centers = [c for c in _clusters(counts, tol) if c[1] >= MIN_CLUSTER_LINES]
+    if not centers:
+        # Without a common indent, wide indents still become narrower than calibre's limit; their order stays.
+        widest = max(counts, default=0)
+        factor = min(1, INDENT_TARGET * width / widest) if widest else 1
+        return lambda d: 0 if abs(d) <= tol else round(d * factor) if 0 < d <= INDENT_ZONE * width else d
+    indent = max(centers, key=lambda c: c[1])[0]
+    # calibre takes an indent of more than 0.10 of the text width as no indent.
+    target = min(indent, round(INDENT_TARGET * width))
+    # A block quote has its own margin and its own indent; its lines become body text, so calibre joins them.
+    blocks = [c[0] for c in centers if c[0] != indent and not any(abs(c[0] - b[0] - indent) <= tol for b in centers)]
+    block_indents = [b + indent for b in blocks]
+
+    def offset(d):
+        if abs(d) <= tol or any(abs(d - b) <= tol for b in blocks):
+            return 0
+        if abs(d - indent) <= tol or any(abs(d - b) <= tol for b in block_indents):
+            return target
+        if 0 < d <= INDENT_ZONE * width:
+            return round(d * target / indent)
+        return d
+    return offset
+
+
+def _vertical_limits(pages, pitch):
+    # calibre takes the lowest line of the whole book as the page bottom, so one low cover line breaks every page.
+    tops = [min(line[1] for line in lines) for _, _, lines in pages if len(lines) >= MIN_PAGE_LINES]
+    bottoms = [max(line[1] + line[3] for line in lines) for _, _, lines in pages if len(lines) >= MIN_PAGE_LINES]
+    if not tops:
+        return None
+    return _median(tops) - 2 * pitch, _median(bottoms) + 2 * pitch
+
+
+def _fit_vertically(lines, limits):
+    top, bottom = min(line[1] for line in lines), max(line[1] + line[3] for line in lines)
+    low, high = max(top, limits[0]), min(bottom, limits[1])
+    if (top, bottom) == (low, high) or high <= low:
+        return lines
+    scale = (high - low) / (bottom - top)
+    # Heights get the same scale, so that the lines of a squeezed page do not overlap.
+    return [(x, low + round((y - top) * scale), w, max(1, round(h * scale)), t) for x, y, w, h, t in lines]
+
+
+def _smooth_sizes(lines, sizes, body):
+    # A line between two body lines of the same block is body text, whatever its height.
+    out = list(sizes)
+    for i in range(1, len(lines) - 1):
+        a, b, c = lines[i - 1], lines[i], lines[i + 1]
+        if sizes[i - 1] == body == sizes[i + 1] and b[1] - a[1] <= 2 * a[3] and c[1] - b[1] <= 2 * b[3]:
+            out[i] = body
+    return out
 
 
 def to_xml(pages):
     # pages: list of (page number, (width, height, lines)); the result is pdftohtml XML for calibre's reflow.
-    size_of, median = _font_sizes(pages)
-    fonts, out = {}, ['<?xml version="1.0" encoding="UTF-8"?>', '<pdf2xml producer="calibre-pdf-ocr tesseract">']
+    size_of, median, body = _size_classes(pages)
+    tol = max(8, round(median * 0.3))
+    prepared, widths = [], []
     for number, (width, height, lines) in pages:
-        lines = _snap_edges(lines, median)
-        if lines:
-            lines = _compress_indents(lines)
-        # calibre joins only lines wider than 0.45 of the page, so the page of a scan with wide margins is cut to its text.
-        offset, right = 0, width
-        if lines:
-            x0, x1 = min(line[0] for line in lines), max(line[0] + line[2] for line in lines)
-            # A printed page has margins of about 15 % of the text width, and the last line of a paragraph must stay short.
-            margin = round((x1 - x0) * 0.15)
-            offset = max(0, x0 - margin)
-            right = min(width, x1 + margin)
+        lines = _snap_edges(lines, median) if lines else []
+        left, right = _page_edges(lines) if lines else (0, width)
+        if len(lines) >= MIN_PAGE_LINES:
+            widths.append(right - left)
+        prepared.append((number, width, height, lines, left, right))
+    text_width = _median(widths) or max((p[5] - p[4] for p in prepared), default=0)
+    offset = _indent_map([(p[4], p[5], p[3]) for p in prepared], text_width, tol)
+    limits = _vertical_limits([(p[4], p[5], p[3]) for p in prepared], median * 1.3)
+    # A short page, such as a title page, takes the margin of the book on its side, so that its centred text stays centred.
+    sides = {}
+    for p in prepared:
+        if len(p[3]) >= MIN_PAGE_LINES:
+            sides.setdefault(p[0] % 2, []).append(p[4])
+    book_left = {side: _median(lefts) for side, lefts in sides.items()}
+    # All pages get the same margins, so that calibre finds one margin and one indent for the whole book.
+    margin = round(text_width * 0.15)
+    fonts, out = {}, ['<?xml version="1.0" encoding="UTF-8"?>', '<pdf2xml producer="calibre-pdf-ocr tesseract">']
+    for number, width, height, lines, left, right in prepared:
+        short = len(lines) < MIN_PAGE_LINES
+        if short:
+            left = book_left.get(number % 2, book_left.get(1 - number % 2, left))
+        # The size comes from the height before the vertical fit, which can make a line box smaller.
+        heights = [line[3] for line in lines]
+        if lines and limits:
+            lines = _fit_vertically(lines, limits)
+        placed = []
+        for x, y, w, h, t in lines:
+            line_right = x + w
+            # Lines that end at the right margin of a page end at the same right margin on all pages.
+            if not short and abs(line_right - right) <= tol:
+                line_right = left + text_width
+            x = max(0, margin + (x - left if short else offset(x - left)))
+            placed.append((x, y, max(1, margin + line_right - left - x), h, t))
+        page_width = max([2 * margin + text_width] + [x + w + margin for x, _, w, _, _ in placed])
         out.append(f'<page number="{number}" position="absolute" top="0" left="0" '
-                   f'height="{round(height * PX_TO_XML)}" width="{round((right - offset) * PX_TO_XML)}">')
+                   f'height="{round(height * PX_TO_XML)}" width="{round(page_width * PX_TO_XML)}">')
+        sizes = _smooth_sizes(placed, [size_of(h) for h in heights], body)
         specs, texts = [], []
-        for left, top, w, h, text in lines:
-            left -= offset
-            size = size_of(h)
+        for (x, y, w, h, text), size in zip(placed, sizes):
             if size not in fonts:
                 fonts[size] = len(fonts)
                 specs.append(f'<fontspec id="{fonts[size]}" size="{size}" family="Times" color="#000000"/>')
-            texts.append(f'<text top="{round(top * PX_TO_XML)}" left="{round(left * PX_TO_XML)}" '
+            texts.append(f'<text top="{round(y * PX_TO_XML)}" left="{round(x * PX_TO_XML)}" '
                          f'width="{round(w * PX_TO_XML)}" height="{size}" '
                          f'font="{fonts[size]}">{escape(text)}</text>')
         out.extend(specs + texts)
@@ -286,13 +467,15 @@ def ocr_xml(plugin_path, tess, pdf_path, lang_code, log, workers=None):
         count = page_count(tmp)
         log.info(f'PDF OCR: Tesseract ({lang}) reads {count} pages with {workers} parallel runs')
         jobs = [(get_tools()[1], tess, tessdata, lang, n, tmp) for n in range(1, count + 1)]
-        pages, failed = [], []
+        pages, failed, recovered = [], [], 0
         started = time.monotonic()
         with ThreadPoolExecutor(workers) as ex:
             futures = [ex.submit(_ocr_page, job) for job in jobs]
             for n, fut in enumerate(futures, 1):
                 try:
-                    pages.append(fut.result())
+                    number, page, found = fut.result()
+                    pages.append((number, page))
+                    recovered += found
                 except Exception as e:
                     # One bad page must not discard the OCR text of all other pages.
                     log.error(f'PDF OCR: Tesseract failed on page {n}: {e}')
@@ -301,6 +484,7 @@ def ocr_xml(plugin_path, tess, pdf_path, lang_code, log, workers=None):
     seconds = time.monotonic() - started
     report.note('Tesseract pages', f"{count} pages with {workers} parallel runs, {seconds:.1f} s "
                 f"({seconds / max(1, count):.1f} s per page), failed: {', '.join(map(str, failed)) or 'none'}")
+    report.note('Tesseract lost lines', f'{recovered} read again from the gaps they left')
     if failed and len(failed) == count:
         raise ValueError(f'PDF OCR: Tesseract failed on all {count} pages, see the log for the errors.')
     if failed:
