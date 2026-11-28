@@ -6,6 +6,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from xml.sax.saxutils import escape
@@ -28,7 +29,7 @@ PX_TO_XML = 72 / DPI * XML_ZOOM
 MIN_VERSION = 4
 WINDOWS_DIRS = (r'C:\Program Files\Tesseract-OCR', r'C:\Program Files (x86)\Tesseract-OCR')
 MAC_DIRS = ('/opt/homebrew/bin', '/usr/local/bin')
-VERSION_RE = re.compile(r'tesseract\s+v?(\d+)\.(\d+)', re.I)
+VERSION_RE = re.compile(r'tesseract\s+v?((\d+)\.(\d+)\S*)', re.I)
 
 _found = {}
 
@@ -50,7 +51,8 @@ def _version(path):
     except (OSError, RuntimeError):
         return None
     m = VERSION_RE.search(out.decode('utf-8', 'replace'))
-    return (int(m.group(1)), int(m.group(2))) if m else None
+    # The full version, for example 5.4.0.20240606, goes into the report of the conversion.
+    return (int(m.group(2)), int(m.group(3)), m.group(1)) if m else None
 
 
 def _candidates(setting):
@@ -111,11 +113,18 @@ def tessdata_dir(plugin_path, tess, lang, log):
         folder = deps.deps_dir('tessdata')
         try:
             deps._download(model, os.path.join(folder, lang + '.traineddata'), log)
-            return folder
         except Exception as e:
             log.warn(f'PDF OCR: could not download the Tesseract model {lang}: {e}')
+        else:
+            from calibre_plugins.pdf_ocr import report
+            commit = re.search(r'/([0-9a-f]{40})/', model.get('url', ''))
+            report.note('Tesseract model', f"{lang} from tessdata_best@{commit.group(1)[:7] if commit else '?'}, "
+                        f"SHA-256 {report.short_sha(model.get('sha256'))}")
+            return folder
     if lang in _system_langs(tess):
         log.info(f'PDF OCR: Tesseract uses its own installed model {lang}')
+        from calibre_plugins.pdf_ocr import report
+        report.note('Tesseract model', f'{lang} installed with Tesseract')
         return None
     raise LookupError(f'PDF OCR: no Tesseract model for {lang}: the download failed and Tesseract has no such model')
 
@@ -278,6 +287,7 @@ def ocr_xml(plugin_path, tess, pdf_path, lang_code, log, workers=None):
         log.info(f'PDF OCR: Tesseract ({lang}) reads {count} pages with {workers} parallel runs')
         jobs = [(get_tools()[1], tess, tessdata, lang, n, tmp) for n in range(1, count + 1)]
         pages, failed = [], []
+        started = time.monotonic()
         with ThreadPoolExecutor(workers) as ex:
             futures = [ex.submit(_ocr_page, job) for job in jobs]
             for n, fut in enumerate(futures, 1):
@@ -287,6 +297,10 @@ def ocr_xml(plugin_path, tess, pdf_path, lang_code, log, workers=None):
                     # One bad page must not discard the OCR text of all other pages.
                     log.error(f'PDF OCR: Tesseract failed on page {n}: {e}')
                     failed.append(n)
+    from calibre_plugins.pdf_ocr import report
+    seconds = time.monotonic() - started
+    report.note('Tesseract pages', f"{count} pages with {workers} parallel runs, {seconds:.1f} s "
+                f"({seconds / max(1, count):.1f} s per page), failed: {', '.join(map(str, failed)) or 'none'}")
     if failed and len(failed) == count:
         raise ValueError(f'PDF OCR: Tesseract failed on all {count} pages, see the log for the errors.')
     if failed:

@@ -462,6 +462,31 @@ def find_dictionary(lang_code, sample_words, log):
     return best
 
 
+def correct_html(path, lang_code, log):
+    # Tesseract text is in calibre's HTML after the reflow, so only the text between the tags changes.
+    with open(path, encoding='utf-8') as f:
+        html = f.read()
+    parts = re.split(r'(<[^>]*>)', html)
+    texts = [p for p in parts if not p.startswith('<')]
+    try:
+        d = find_dictionary(lang_code, [w for t in texts for w in WORD_RE.findall(t)], log)
+        if d is None:
+            log.info("PDF OCR: no spelling dictionary, so the OCR text has no spelling correction")
+            return
+        fixer = SpellFixer(d, log)
+        fixer.count_words(texts)
+        parts = [p if p.startswith('<') else WORD_RE.sub(lambda m: fixer.fix_word(m.group(0)), p) for p in parts]
+    except Exception as e:
+        # A bug in the correction must not cost the OCR text of the book.
+        log.warn(f"PDF OCR: spelling correction failed, so the OCR text stays as it is: {e}")
+        return
+    with open(path, 'w', encoding='utf-8') as f:
+        f.write(''.join(parts))
+    from calibre_plugins.pdf_ocr import report
+    report.note('spelling dictionary (OCR words)', f'{fixer.name}: {fixer.fixed} of {fixer.unknown} unknown words corrected')
+    log.info(f"PDF OCR: spelling dictionary {fixer.name}: {fixer.unknown} unknown words, {fixer.fixed} corrected")
+
+
 # Without a suitable dictionary, the pages stay as OCR gave them.
 def correct_pages(pages, lang_code, log):
     words = [w for p in pages for w in WORD_RE.findall(p)]
@@ -481,6 +506,8 @@ def correct_pages(pages, lang_code, log):
         # A bug in the correction must not cost the OCR text of the book.
         log.warn(f"PDF OCR: spelling correction failed, so the OCR text stays as it is: {e}")
         return pages
+    from calibre_plugins.pdf_ocr import report
+    report.note('spelling dictionary (OCR words)', f'{fixer.name}: {fixer.fixed} of {fixer.unknown} unknown words corrected')
     log.info(f"PDF OCR: spelling dictionary {fixer.name}: {fixer.unknown} unknown words, "
              f"{fixer.fixed} corrected ({fixer.suggested} from dictionary suggestions), "
              f"{fixer.joined} split words joined, {fixer.compounds} words kept with a hyphen, "

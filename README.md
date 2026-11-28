@@ -32,7 +32,7 @@ The plugin has all options of calibre's PDF Input, with the same names and defau
 | `--pdf-ocr-engine` | `auto` | `tesseract`, `pdf_oxide`, or `auto`: Tesseract when it is installed, else PDFOxide (see "Tesseract engine") |
 | `--pdf-ocr-tesseract-path` | empty | The path of the Tesseract program or of its folder. Empty: the plugin looks in PATH and in the usual install folders. |
 | `--pdf-ocr-force-ocr` | `false` | Use OCR even if the PDF has a text layer. Tesseract can do it. With PDFOxide it is **not available yet** for a PDF with a text layer, see below. |
-| `--pdf-ocr-no-spell-correction` | `false` | Do not correct OCR words with the installed spelling dictionary (see below). In the Convert dialog, this is the check box "Spell correct OCR words with installed dictionary", which is on by default. |
+| `--pdf-ocr-spell-correction` | `auto` | Correct OCR words with the installed spelling dictionary of the book language (see below): `auto` is on for PDFOxide and for a PDF with a text layer, and off for Tesseract; `on` or `off` for all of them. The old `--pdf-ocr-no-spell-correction` is the same as `off`. |
 | `--pdf-ocr-language` | `auto` | PDFOxide OCR model (Tesseract uses the book language): `auto` selects it from the book language; or `latin`, `english`, `eslav`, `greek`, `arabic`, `chinese`, `korean`, `hindi`, `tamil`, `telugu`, `thai` |
 
 The plugin keeps its saved defaults under its own name (`pdf_ocr_input`). Thus defaults that you changed for calibre's PDF Input do not apply to it.
@@ -48,19 +48,31 @@ The plugin keeps its saved defaults under its own name (`pdf_ocr_input`). Thus d
 5. **No text layer, PDFOxide** (`deps.py`) — the first OCR downloads the pdf_oxide wheel for this platform from PyPI (`requirements.txt`) and extracts it to `pdf_ocr_deps/<wheel-name>/`. A lock file lets only one process extract the wheel. Then `doc.extract_text_ocr()` reads each page. The log shows each page that OCR cannot read, and the book skips that page.
 6. **OCR not available** — for a PDF without a text layer, the conversion stops with an error instead of an empty book.
 7. **Force OCR and a text layer** — Tesseract reads the page images and ignores the text layer. pdf_oxide 0.3.78 cannot OCR a page that has a text layer. It returns the text layer. When the page image does not cover the full page, it adds the OCR text after the text layer. Then the book has the text twice. pdf_oxide needs `extract_text_ocr_only` for this ([pdf_oxide #3335](https://github.com/yfedoseev/pdf_oxide/issues/3335)). Until then, with PDFOxide, a PDF with a text layer goes to calibre's conversion also with Force OCR, and the log shows a warning.
-8. **Spelling correction** (`spellfix.py`) — PDFOxide text only, see below.
+8. **Spelling correction** (`spellfix.py`) — on for PDFOxide text and off for Tesseract text with the default `auto`, see below.
 9. **Output** -> HTML + OPF manifest -> calibre pipeline -> EPUB/MOBI/AZW3
 
 ### Tesseract engine
 
-Tesseract is more accurate than PDFOxide on our test pages: on 65 pages of 14 Lithuanian books, the character error rate was 4.7 % with Tesseract and 7.8 % with PDFOxide and spelling correction. The word error rate was 9.8 % and 20.2 %. Tesseract keeps the Lithuanian marks (ą, ė, į) much better. It is slower: about 4 s per page and CPU thread, against about 2 s.
+| | Tesseract | PDFOxide |
+|---|---|---|
+| Install | You install Tesseract; the plugin downloads the language model | Nothing: the plugin downloads it and uses calibre's ONNX Runtime |
+| Errors on 65 Lithuanian pages (characters / words) | 4.8 % / 10.1 % | 9.8 % / 22.3 % |
+| Marks such as ą, ė, į | Kept | Often lost; the spelling correction repairs a part |
+| Paragraphs | calibre makes them from the line positions | Each page is one paragraph |
+| Speed | About 4 s per page and CPU thread | About 2 s per page |
+| Force OCR for a PDF with a text layer | Works | Not yet (pdf_oxide #3335) |
+| Images in the book | No | No |
+
+If the plugin does not find Tesseract, the option help, the Convert dialog and the conversion log show how to install it on your system. The plugin does not download Tesseract itself.
+
+Tesseract is more accurate than PDFOxide on our test pages: on 65 pages of 14 Lithuanian books, converted with the plugin, the character error rate was 4.8 % with Tesseract and 9.8 % with PDFOxide. The word error rate was 10.1 % and 22.3 %. The PDFOxide numbers include the spelling correction. Tesseract keeps the Lithuanian marks (ą, ė, į) much better. It is slower: about 4 s per page and CPU thread, against about 2 s.
 
 - **Install Tesseract 4 or newer.** Windows: the installer of UB Mannheim (`winget install UB-Mannheim.TesseractOCR`). macOS: `brew install tesseract`. Linux: `apt install tesseract-ocr` or the package of your distribution. The plugin finds it in PATH, in `C:\Program Files\Tesseract-OCR`, in `/opt/homebrew/bin` and in `/usr/local/bin`, or at `--pdf-ocr-tesseract-path`.
 - **Language models.** The book language selects the model (`lt` → `lit`, `de` → `deu`, no language → `eng`). On the first OCR in a language, the plugin downloads the model from `tesseract-ocr/tessdata_best`. `tessdata.json` pins it to a commit and a SHA-256. If the download fails, Tesseract uses its own installed model of the language, if it has one.
 - **Pages.** calibre's `pdftoppm` renders each page at 300 DPI in gray. Up to four pages run at the same time, each Tesseract run with one thread.
 - **Reflow.** Tesseract gives each text line with its position (TSV output). The plugin writes the lines as the XML of pdftohtml, and calibre's PDF engine reflows them, as for a PDF with a text layer. Thus the book gets paragraphs, header and footer removal and the join of split words. Lines of about the same height get one font size, so that marks and descenders do not make false headings.
 - **Images.** The book from the Tesseract engine has only the text. Illustrations of the scanned pages are not in it, also with images on.
-- **Spelling correction** does not apply to Tesseract text. In our test, it did not change the error rates of Tesseract.
+- **Spelling correction** is off for Tesseract text with the default `auto`: in our test, it did not reduce the errors of Tesseract. Without it, the plugin joins only words split with a soft hyphen. With `--pdf-ocr-spell-correction on`, the dictionary also joins split words and corrects OCR words.
 - If Tesseract fails, PDFOxide reads the pages. For a PDF with a text layer, calibre converts the text layer.
 
 ### onnxruntime
@@ -201,6 +213,15 @@ If PyPI has no wheel for a platform, add a GitHub Actions job that builds it wit
 
 We tested only Windows with calibre. The Linux x86_64 wheel imports with OCR
 support, but we did not test a full conversion on Linux and macOS yet.
+
+## Report a Problem
+
+Each conversion writes a report into the conversion log (Jobs > Show job details in calibre). Please attach the log to a bug report. The report has:
+
+- at the start: the versions of the plugin, calibre, the operating system and Python; the plugin options; the PDF file name (not its folder), its size, and its pdfinfo data, such as the producer, the page count and the page size;
+- at the end, after "PDF OCR: summary": the route (calibre text layer, Tesseract OCR or PDFOxide OCR), the text layer check, the OCR engine with its version and path, the OCR models with their SHA-256, the spelling dictionary, the pages, the failed pages, the OCR time and the time of the plugin.
+
+The report does not have the title, the author or the full path of the PDF.
 
 ## Known Issues
 

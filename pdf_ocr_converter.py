@@ -9,7 +9,7 @@ from qt.core import QCheckBox, QComboBox, QFormLayout, QGroupBox, QLabel, QLineE
 
 from calibre.gui2.convert.pdf_input import PluginWidget as CalibrePDFWidget
 
-from calibre_plugins.pdf_ocr import OCR_ENGINES, OCR_MODELS, OCR_OPTIONS, PAGE_SCANS
+from calibre_plugins.pdf_ocr import ENGINE_TIPS, OCR_ENGINES, OCR_MODELS, OCR_OPTIONS, PAGE_SCANS, SPELL_MODES
 from calibre_plugins.pdf_ocr.deps import LANG_TO_OCR, ocr_model_for
 
 # Item tool tips, so that each choice explains itself in the list.
@@ -19,10 +19,12 @@ PAGE_SCAN_TIPS = {
     'remove': 'Extract the images, then remove the images that cover a full page. Smaller images stay. Slow.',
 }
 
-SPELL_TIP = ('Correct OCR words with the spelling dictionary of the book language that is installed in '
-             'calibre, for example a missing or wrong accent (pradejo to pradėjo). Only words that the '
-             'dictionary does not know change, and only to one clear dictionary word. To add a dictionary, '
-             'use Edit book > Tools > Spelling > Download dictionaries.')
+SPELL_TIPS = {
+    'auto': 'On for PDFOxide, which often loses accents (pradejo to pradėjo), and for a PDF with a text layer. '
+            'Off for Tesseract, because in our test the correction did not reduce its errors.',
+    'on': 'Correct the OCR words of both engines with the installed dictionary of the book language.',
+    'off': 'Keep the OCR words as the engine gave them.',
+}
 
 
 # The subclass shows the same fields as calibre's PDF Input, with an OCR group below them.
@@ -38,12 +40,16 @@ class PluginWidget(CalibrePDFWidget):
         self.opt_pdf_ocr_engine = QComboBox(box)
         for value, text in OCR_ENGINES:
             self.opt_pdf_ocr_engine.addItem(text, value)
+            tip = ENGINE_TIPS.get(value) or ENGINE_TIPS['tesseract'] + '\n' + ENGINE_TIPS['pdf_oxide']
+            self.opt_pdf_ocr_engine.setItemData(self.opt_pdf_ocr_engine.count() - 1, tip, Qt.ItemDataRole.ToolTipRole)
         layout.addRow(QLabel('OCR engine:', box), self.opt_pdf_ocr_engine)
         self.opt_pdf_ocr_tesseract_path = QLineEdit(box)
         self.opt_pdf_ocr_tesseract_path.setPlaceholderText('Empty: look in PATH and the usual folders')
         layout.addRow(QLabel('Tesseract path:', box), self.opt_pdf_ocr_tesseract_path)
         self.tesseract_status = QLabel(box)
         self.tesseract_status.setWordWrap(True)
+        # The user can copy the install command from the label.
+        self.tesseract_status.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         layout.addRow(self.tesseract_status)
         self.opt_pdf_ocr_tesseract_path.editingFinished.connect(self.update_tesseract_status)
         self.update_tesseract_status()
@@ -51,9 +57,12 @@ class PluginWidget(CalibrePDFWidget):
         layout.addRow(self.opt_pdf_ocr_force_ocr)
         self.opt_pdf_ocr_language = QComboBox(box)
         layout.addRow(QLabel('OCR language:', box), self.opt_pdf_ocr_language)
-        # calibre options that are on by default are negative on the command line, so only the dialog shows it as positive.
-        self.opt_pdf_ocr_no_spell_correction = QCheckBox('Spell correct OCR words with installed dictionary', box)
-        layout.addRow(self.opt_pdf_ocr_no_spell_correction)
+        self.opt_pdf_ocr_spell_correction = QComboBox(box)
+        for value, text in SPELL_MODES:
+            self.opt_pdf_ocr_spell_correction.addItem(text, value)
+            self.opt_pdf_ocr_spell_correction.setItemData(self.opt_pdf_ocr_spell_correction.count() - 1,
+                                                          SPELL_TIPS[value], Qt.ItemDataRole.ToolTipRole)
+        layout.addRow(QLabel('Spelling correction:', box), self.opt_pdf_ocr_spell_correction)
         grid = self.layout()
         grid.addWidget(box, grid.rowCount(), 0, 1, grid.columnCount())
         scans = QGroupBox('Searchable PDFs (scanned pages with invisible OCR text)', self)
@@ -76,8 +85,10 @@ class PluginWidget(CalibrePDFWidget):
             note = '' if not setting or from_setting else f' (the path {setting} does not work)'
             self.tesseract_status.setText(f'Tesseract {version[0]}.{version[1]} found: {path}{note}')
         else:
-            self.tesseract_status.setText('Tesseract 4 or newer is not found, so OCR uses PDFOxide. '
-                                          'Install Tesseract to use it.')
+            from calibre_plugins.pdf_ocr import tesseract_install_hint
+            self.tesseract_status.setText('Tesseract 4 or newer is not found, so OCR uses PDFOxide. Tesseract makes '
+                                          'about half as many errors and keeps the paragraphs. '
+                                          + tesseract_install_hint())
 
     def update_page_scans(self):
         from calibre_plugins.pdf_ocr.textlayer import calibre_has_fix
@@ -131,8 +142,8 @@ class PluginWidget(CalibrePDFWidget):
             return g.currentData() or 'skip'
         if g is self.opt_pdf_ocr_engine:
             return g.currentData() or 'auto'
-        if g is self.opt_pdf_ocr_no_spell_correction:
-            return not g.isChecked()
+        if g is self.opt_pdf_ocr_spell_correction:
+            return g.currentData() or 'auto'
         return CalibrePDFWidget.get_value_handler(self, g)
 
     def set_value_handler(self, g, val):
@@ -148,16 +159,8 @@ class PluginWidget(CalibrePDFWidget):
             idx = g.findData(val or 'auto')
             g.setCurrentIndex(idx if idx >= 0 else 0)
             return True
-        if g is self.opt_pdf_ocr_no_spell_correction:
-            g.setChecked(not val)
+        if g is self.opt_pdf_ocr_spell_correction:
+            idx = g.findData(val or 'auto')
+            g.setCurrentIndex(idx if idx >= 0 else 0)
             return True
         return CalibrePDFWidget.set_value_handler(self, g, val)
-
-    def setup_help_handler(self, g, help):
-        # The help of the option is negative, so the positive check box gets its own tool tip.
-        if g is self.opt_pdf_ocr_no_spell_correction:
-            g.setToolTip(SPELL_TIP)
-            g.setWhatsThis(SPELL_TIP)
-            g._help = SPELL_TIP
-            return True
-        return CalibrePDFWidget.setup_help_handler(self, g, help)

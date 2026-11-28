@@ -69,6 +69,15 @@ def _create_ocr_engine(pdf_oxide, plugin_path, log, lang_code=None, ocr_language
         return None
 
     try:
+        # The note only reads the manifest, and an error in it must not stop the OCR.
+        from calibre_plugins.pdf_ocr import report
+        manifest = deps._ocr_manifest(plugin_path)
+        report.note('PDFOxide models', f"{lang_folder}: det {report.short_sha(manifest['det'].get('sha256'))}, rec "
+                    f"{report.short_sha(manifest['languages'][lang_folder]['rec'].get('sha256'))} (SHA-256)")
+    except Exception:
+        pass
+
+    try:
         engine = pdf_oxide.OcrEngine(
             det_model_path=det_path,
             rec_model_path=rec_path,
@@ -112,6 +121,8 @@ def ocr_decision(pdf_path, options, log, can_force=False):
         return force, False
     with_text = sum(1 for t in pages if len(''.join(t.split())) >= 50)
     log.info(f"PDF OCR: text layer on {with_text} of {len(pages)} pages")
+    from calibre_plugins.pdf_ocr import report
+    report.note('text layer', f'{with_text} of {len(pages)} pages with 50 or more characters')
     # A scanned book often has a text layer only on the cover or the title page.
     has_layer = with_text * 2 >= len(pages)
     if force and has_layer:
@@ -124,6 +135,17 @@ def ocr_decision(pdf_path, options, log, can_force=False):
     return not has_layer, has_layer
 
 
+def spell_on(options, engine):
+    # "auto" corrects PDFOxide text and the text layer, but not Tesseract text, which the correction did not improve.
+    mode = getattr(options, 'pdf_ocr_spell_correction', 'auto') or 'auto'
+    if getattr(options, 'pdf_ocr_no_spell_correction', False):
+        mode = 'off'
+    on = mode == 'on' or (mode == 'auto' and engine != 'tesseract')
+    from calibre_plugins.pdf_ocr import report
+    report.note('spelling correction', f"{'on' if on else 'off'} (setting {mode}, {engine})")
+    return on
+
+
 def choose_engine(options, log):
     # Returns ('tesseract', path) or ('pdf_oxide', None); "auto" uses Tesseract when it is installed.
     from calibre_plugins.pdf_ocr.tesseract import find_tesseract
@@ -134,16 +156,26 @@ def choose_engine(options, log):
     path, version, from_setting = find_tesseract(setting_path)
     if setting_path and path and not from_setting:
         log.warn(f'PDF OCR: the Tesseract path {setting_path} does not give Tesseract 4 or newer, so the plugin uses {path}')
+    from calibre_plugins.pdf_ocr import report
     if path:
+        report.note('Tesseract', f'{version[2]} at {path}' + ('' if not setting_path or from_setting else
+                                                                         f' (the set path {setting_path} does not work)'))
         return 'tesseract', path
-    if setting == 'tesseract':
-        log.warn("PDF OCR: Tesseract 4 or newer is not found, so PDFOxide reads the pages. Install Tesseract, "
-                 "or set its path in the Convert dialog (--pdf-ocr-tesseract-path).")
+    report.note('Tesseract', 'not found')
+    from calibre_plugins.pdf_ocr import tesseract_install_hint
+    # With "auto", PDFOxide is the usual second choice, so the hint is information; a chosen Tesseract that is not there is a warning.
+    message = ("PDF OCR: Tesseract 4 or newer is not found, so PDFOxide reads the pages. Tesseract makes about "
+               "half as many errors and keeps the paragraphs. "
+               + tesseract_install_hint() + " Or set its path in the Convert dialog (--pdf-ocr-tesseract-path).")
+    (log.warn if setting == 'tesseract' else log.info)(message)
     return 'pdf_oxide', None
 
 
 def _extract_html_ocr(doc, page_count, engine, log, correct=None):
     """OCR extraction path."""
+    import time
+    from calibre_plugins.pdf_ocr import report
+    started = time.monotonic()
     texts = []
     failed = []
     for i in range(page_count):
@@ -157,6 +189,9 @@ def _extract_html_ocr(doc, page_count, engine, log, correct=None):
             continue
         if text.strip():
             texts.append(text)
+    seconds = time.monotonic() - started
+    report.note('PDFOxide pages', f"{page_count} pages, {seconds:.1f} s ({seconds / max(1, page_count):.1f} s per page), "
+                f"failed: {', '.join(map(str, failed)) or 'none'}")
     if failed:
         if len(failed) == page_count:
             raise ValueError(f"PDF OCR: OCR failed on all {page_count} pages, see the log for the errors.")
@@ -199,7 +234,7 @@ def run_ocr(plugin, stream, options, log):
             "PDF OCR: the PDF has no text layer and OCR is not available. "
             "Make sure that the OCR models can download, see the log for the error.")
     correct = None
-    if not getattr(options, 'pdf_ocr_no_spell_correction', False):
+    if spell_on(options, 'pdf_oxide'):
         from functools import partial
         from calibre_plugins.pdf_ocr.spellfix import correct_pages
         correct = partial(correct_pages, lang_code=lang_code, log=log)

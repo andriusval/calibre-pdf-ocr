@@ -266,6 +266,9 @@ def _check_onnxruntime_version(log):
             buf = ctypes.create_unicode_buffer(1024)
             k.GetModuleFileNameW(ctypes.c_void_p(h), buf, 1024)
             log.info(f'PDF OCR: using onnxruntime {buf.value}')
+            from calibre_plugins.pdf_ocr import report
+            _state['onnxruntime'] = buf.value
+            report.note('onnxruntime', buf.value)
     except Exception:
         pass
 
@@ -274,6 +277,10 @@ def load_pdf_oxide(plugin, log):
     """Import and return the pdf_oxide module, installing it on first use."""
     with _lock:
         if 'module' in _state:
+            from calibre_plugins.pdf_ocr import report
+            report.note('pdf_oxide', _state.get('info', ''))
+            if _state.get('onnxruntime'):
+                report.note('onnxruntime', _state['onnxruntime'])
             return _state['module']
         req = _pdf_oxide_requirement(plugin.plugin_path)
         path = _installed_wheel(req['version'])
@@ -310,6 +317,9 @@ def load_pdf_oxide(plugin, log):
         import pdf_oxide
         _check_onnxruntime_version(log)
         _state['module'] = pdf_oxide
+        from calibre_plugins.pdf_ocr import report
+        _state['info'] = f"{getattr(pdf_oxide, '__version__', req['version'])} ({os.path.basename(path)})"
+        report.note('pdf_oxide', _state['info'])
         _state['has_ocr'] = hasattr(pdf_oxide, 'OcrEngine')
         if not _state['has_ocr']:
             log.warn('PDF OCR: this pdf_oxide build has no OCR support.')

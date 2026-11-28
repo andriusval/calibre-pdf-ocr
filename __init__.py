@@ -18,7 +18,14 @@ OCR_MODELS = ('latin', 'english', 'eslav', 'greek', 'arabic', 'chinese',
 
 # The options that this plugin adds to the options of calibre's PDF Input.
 OCR_OPTIONS = ('pdf_ocr_engine', 'pdf_ocr_tesseract_path', 'pdf_ocr_force_ocr', 'pdf_ocr_language',
-               'pdf_ocr_no_spell_correction', 'pdf_ocr_page_scans')
+               'pdf_ocr_spell_correction', 'pdf_ocr_page_scans')
+
+# The choices for the spelling correction, with the text that the Convert dialog shows for them.
+SPELL_MODES = (
+    ('auto', 'Auto: off only for Tesseract text'),
+    ('on', 'On'),
+    ('off', 'Off'),
+)
 
 # The OCR engines, with the text that the Convert dialog shows for them.
 OCR_ENGINES = (
@@ -32,6 +39,34 @@ PAGE_SCANS = (
     ('skip', 'Skip (fast, no images)'),
     ('remove', 'Remove from the book (slow, other images stay)'),
 )
+
+
+# The strong and weak points of each engine, for the option help and the tool tips of the Convert dialog.
+ENGINE_TIPS = {
+    'tesseract': ('Tesseract: more accurate. In our test of 65 Lithuanian book pages, it had 4.8 % character errors, '
+                  'against 9.8 % for PDFOxide, and it keeps marks such as ą, ė, į. It gives each line with its '
+                  'position, so calibre makes paragraphs. Force OCR works also for a PDF with a text layer. '
+                  'Weak points: you must install it, it is about two times slower, and the book has no images.'),
+    'pdf_oxide': ('PDFOxide: nothing to install, as the plugin downloads it and uses the ONNX Runtime of calibre. '
+                  'It is faster. Weak points: more errors, it often loses marks (ą to a) and sometimes whole lines, '
+                  'each page becomes one paragraph, and Force OCR does not work for a PDF with a text layer.'),
+}
+
+
+def tesseract_install_hint():
+    # The steps depend on the system, and calibre.constants is cheap to import at plugin load.
+    from calibre.constants import ismacos, iswindows
+    if iswindows:
+        steps = ('To install Tesseract on Windows, run "winget install UB-Mannheim.TesseractOCR" in a Command '
+                 'Prompt, or get the installer from https://github.com/UB-Mannheim/tesseract/wiki. Keep the default '
+                 'folder C:\\Program Files\\Tesseract-OCR, where the plugin finds it.')
+    elif ismacos:
+        steps = 'To install Tesseract on macOS, install Homebrew from https://brew.sh, then run "brew install tesseract" in a Terminal.'
+    else:
+        steps = ('To install Tesseract on Linux, use the package manager, for example "sudo apt install tesseract-ocr" '
+                 '(Debian, Ubuntu), "sudo dnf install tesseract" (Fedora) or "sudo pacman -S tesseract" (Arch).')
+    return (steps + ' The plugin downloads the language model itself, so you do not need language packages. '
+            'Then convert again; calibre does not need a restart.')
 
 
 # The subclass keeps calibre's options, text conversion and later steps, and only adds OCR.
@@ -66,16 +101,16 @@ class PDFOCRPlugin(PDFInput):
             name='pdf_ocr_engine',
             recommended_value='auto',
             choices=[k for k, _ in OCR_ENGINES],
-            help='The OCR engine. "tesseract" runs the Tesseract program (version 4 or newer), which must be '
-                 'installed; the plugin downloads its language model for the book language. "pdf_oxide" uses '
-                 'PDFOxide and the ONNX Runtime of calibre, with nothing to install. "auto" uses Tesseract when '
-                 'it is installed, else PDFOxide. The book from Tesseract has only the text, without images.'
+            help='The OCR engine. "auto" uses Tesseract when it is installed, else PDFOxide. "tesseract" runs '
+                 'the Tesseract program (version 4 or newer), and the plugin downloads its language model for the '
+                 'book language. "pdf_oxide" uses PDFOxide.\n' + ENGINE_TIPS['tesseract'] + '\n'
+                 + ENGINE_TIPS['pdf_oxide'] + '\n' + tesseract_install_hint()
         ),
         OptionRecommendation(
             name='pdf_ocr_tesseract_path',
             recommended_value='',
             help='The path of the Tesseract program or of its folder. Empty: the plugin looks in PATH and in '
-                 'the usual install folders.'
+                 'the usual install folders. ' + tesseract_install_hint()
         ),
         OptionRecommendation(
             name='pdf_ocr_force_ocr',
@@ -94,11 +129,21 @@ class PDFOCRPlugin(PDFInput):
                  'the model of the book language.'
         ),
         OptionRecommendation(
+            name='pdf_ocr_spell_correction',
+            recommended_value='auto',
+            choices=[k for k, _ in SPELL_MODES],
+            help='Correct OCR words with the spelling dictionary of the book language that is installed in '
+                 'calibre. A word that the dictionary does not know changes to one clear dictionary word, for '
+                 'example a missing or wrong accent (pradejo -> pradėjo). The dictionary also joins words that '
+                 'a line end split. "auto": on for PDFOxide, which often loses accents, and for a PDF with a '
+                 'text layer; off for Tesseract, whose errors the correction did not reduce in our test. '
+                 '"on" and "off" apply to all of them. '
+                 'To add a dictionary, use Edit book > Tools > Spelling > Download dictionaries.'
+        ),
+        OptionRecommendation(
             name='pdf_ocr_no_spell_correction',
             recommended_value=False,
-            help='Do not correct OCR words with calibre\'s spelling dictionary. By default, a word '
-                 'that the dictionary of the book language does not know changes to one clear '
-                 'dictionary word, for example a missing or wrong accent (pradejo -> pradėjo).'
+            help='Old option, kept for scripts: the same as --pdf-ocr-spell-correction off.'
         ),
     }
 
@@ -108,6 +153,18 @@ class PDFOCRPlugin(PDFInput):
         return PluginWidget(parent, get_option_by_name, get_option_help, db, book_id)
 
     def convert(self, stream, options, file_ext, log, accelerators):
+        # Each conversion logs its setup and a summary, so that a user can send a log that explains a problem.
+        from calibre_plugins.pdf_ocr import report
+        report.start(self, options, stream.name, log)
+        try:
+            result = self._convert(stream, options, file_ext, log, accelerators, report)
+        except Exception as e:
+            report.finish(log, e)
+            raise
+        report.finish(log)
+        return result
+
+    def _convert(self, stream, options, file_ext, log, accelerators, report):
         from calibre_plugins.pdf_ocr.converter import _get_book_lang, choose_engine, ocr_decision, run_ocr
         # The engine matters only for OCR, so a PDF with a text layer does not look for Tesseract unless Force OCR is on.
         engine = tess = None
@@ -131,23 +188,35 @@ class PDFOCRPlugin(PDFInput):
                 for name in set(os.listdir(os.getcwd())) - before:
                     path = os.path.join(os.getcwd(), name)
                     shutil.rmtree(path) if os.path.isdir(path) else os.remove(path)
+                report.note('Tesseract error', str(e))
                 use_ocr = not has_layer
             else:
+                report.note('route', 'Tesseract OCR, then calibre reflow')
                 # calibre 9.19 keeps a word split at a line end as "Neži- nau"; the repair joins it with the dictionary.
                 from calibre_plugins.pdf_ocr import textlayer
-                textlayer.repair_html(os.path.join(os.getcwd(), 'index.html'), _get_book_lang(options, log), True,
-                                      not getattr(options, 'pdf_ocr_no_spell_correction', False), log)
+                from calibre_plugins.pdf_ocr.converter import spell_on
+                spell = spell_on(options, 'tesseract')
+                index = os.path.join(os.getcwd(), 'index.html')
+                textlayer.repair_html(index, _get_book_lang(options, log), True, spell, log)
+                if spell:
+                    from calibre_plugins.pdf_ocr.spellfix import correct_html
+                    correct_html(index, _get_book_lang(options, log), log)
                 return result
         if use_ocr:
             result = run_ocr(self, stream, options, log)
             if result is not None:
+                report.note('route', 'PDFOxide OCR')
                 return result
         from calibre_plugins.pdf_ocr import textlayer
         handled = textlayer.calibre_handles(stream.name, getattr(options, 'pdf_engine', 'calibre'), log)
+        report.note('calibre fix for searchable PDFs', f'{textlayer.calibre_has_fix()}, used: {handled}')
         with textlayer.searchable_pdf(stream.name, getattr(options, 'pdf_ocr_page_scans', 'skip'), log, handled) as (searchable, remove_scans):
             result = PDFInput.convert(self, stream, options, file_ext, log, accelerators)
+        report.note('route', f"calibre text layer, engine {getattr(options, 'pdf_engine', 'calibre')}"
+                    + (', searchable PDF' if searchable else ''))
         if remove_scans:
             textlayer.remove_page_scans(os.getcwd(), log)
+        from calibre_plugins.pdf_ocr.converter import spell_on
         textlayer.repair_html(os.path.join(os.getcwd(), 'index.html'), _get_book_lang(options, log), searchable,
-                              not getattr(options, 'pdf_ocr_no_spell_correction', False), log, handled)
+                              spell_on(options, 'text layer'), log, handled)
         return result

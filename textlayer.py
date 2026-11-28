@@ -111,6 +111,8 @@ def searchable_pdf(pdf_path, page_scans, log, handled=False):
             log.warn('PDF OCR: a searchable PDF, so the book has no images: illustrations are part of the '
                      'page scans. To keep them, set "Page scans" to "Remove".')
         log.info(f"PDF OCR: a searchable PDF, page scans: {page_scans}, pdftohtml gets {' '.join(extra) or 'nothing extra'}")
+        from calibre_plugins.pdf_ocr import report
+        report.note('searchable PDF workaround', f"page scans {page_scans}, pdftohtml gets {' '.join(extra) or 'nothing extra'}")
     if not extra:
         yield searchable, searchable and page_scans == 'remove'
         return
@@ -175,6 +177,8 @@ def repair_html(path, lang_code, searchable, use_dictionary, log, handled=False)
     # A soft hyphen is only a place to break a word, so its join is safe in any PDF; a hyphen needs a dictionary.
     use_dictionary = use_dictionary and searchable
     if '\u00ad' not in html and not (use_dictionary and HYPHEN_SPACE_SPLIT_RE.search(html)):
+        from calibre_plugins.pdf_ocr import report
+        report.note('split word repair', 'nothing to join')
         return
     fixer = None
     if use_dictionary:
@@ -220,5 +224,8 @@ def repair_html(path, lang_code, searchable, use_dictionary, log, handled=False)
         return
     with open(path, 'w', encoding='utf-8') as f:
         f.write(fixed)
+    from calibre_plugins.pdf_ocr import report
+    report.note('split word repair', f"{counts['soft']} soft hyphen and {counts['hyphen']} hyphen joins, dictionary: "
+                f"{fixer.name if fixer is not None else 'none'}")
     log.info(f"PDF OCR: text layer repair: {counts['soft']} words with a soft hyphen and "
              f"{counts['hyphen']} words with a hyphen and a space joined")
