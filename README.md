@@ -29,12 +29,11 @@ The plugin has all options of calibre's PDF Input, with the same names and defau
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| `--pdf-ocr-engine` | `auto` | `tesseract`, `pdf_oxide`, or `auto`: Tesseract when it is installed, else PDFOxide (see "Tesseract engine") |
-| `--pdf-ocr-tesseract-path` | empty | The path of the Tesseract program or of its folder. Empty: the plugin looks in PATH and in the usual install folders. |
-| `--pdf-ocr-tesseract-download` | `auto` | Windows only: `auto` downloads the plugin's own Tesseract when Tesseract 5.5 or newer is not installed; `off` downloads no program |
-| `--pdf-ocr-force-ocr` | `false` | Use OCR even if the PDF has a text layer. Tesseract can do it. With PDFOxide it is **not available yet** for a PDF with a text layer, see below. |
-| `--pdf-ocr-spell-correction` | `auto` | Correct OCR words with the installed spelling dictionary of the book language (see below): `auto` is on for PDFOxide and for a PDF with a text layer, and off for Tesseract; `on` or `off` for all of them. The old `--pdf-ocr-no-spell-correction` is the same as `off`. |
-| `--pdf-ocr-language` | `auto` | PDFOxide OCR model (Tesseract uses the book language): `auto` selects it from the book language; or `latin`, `english`, `eslav`, `greek`, `arabic`, `chinese`, `korean`, `hindi`, `tamil`, `telugu`, `thai` |
+| `--pdf-ocr-engine` | `tesseract` | `tesseract`: best for Latin-script languages. `pdf_oxide`: better for non-Latin scripts, with PaddleOCR models. If Tesseract is not available, PDFOxide reads the pages (see "Tesseract engine"). |
+| `--pdf-ocr-language` | `auto` | The OCR language as an ISO 639-1 code, for example `lt`, `de` or `ru`. `auto`: the language of the book. Tesseract uses the model of this language, PDFOxide the model of its script. The spelling correction uses the same language. |
+| `--pdf-ocr-force-ocr` | `false` | Read the page images also when the PDF has a text layer. With Tesseract, the text layer only fills a line that Tesseract did not read. With PDFOxide it is **not available yet** for a PDF with a text layer, see below. |
+| `--pdf-ocr-keep-illustrations` | `false` | For a searchable PDF without Force OCR: keep the illustrations. Slow, see "Searchable PDFs from OCR programs". |
+| `--pdf-ocr-spell-check` | `false` | Correct the words with the spelling dictionary of the OCR language (see below). Useful for PDFOxide. If calibre has no dictionary for the language, the plugin downloads it once. |
 
 The plugin keeps its saved defaults under its own name (`pdf_ocr_input`). Thus defaults that you changed for calibre's PDF Input do not apply to it.
 
@@ -49,7 +48,7 @@ The plugin keeps its saved defaults under its own name (`pdf_ocr_input`). Thus d
 5. **No text layer, PDFOxide** (`deps.py`) — the first OCR downloads the pdf_oxide wheel for this platform from PyPI (`requirements.txt`) and extracts it to `pdf_ocr_deps/<wheel-name>/`. A lock file lets only one process extract the wheel. Then `doc.extract_text_ocr()` reads each page. The log shows each page that OCR cannot read, and the book skips that page.
 6. **OCR not available** — for a PDF without a text layer, the conversion stops with an error instead of an empty book.
 7. **Force OCR and a text layer** — Tesseract reads the page images. The text layer only fills lines that Tesseract did not read. pdf_oxide 0.3.78 cannot OCR a page that has a text layer. It returns the text layer. When the page image does not cover the full page, it adds the OCR text after the text layer. Then the book has the text twice. pdf_oxide needs `extract_text_ocr_only` for this ([pdf_oxide #3335](https://github.com/yfedoseev/pdf_oxide/issues/3335)). Until then, with PDFOxide, a PDF with a text layer goes to calibre's conversion also with Force OCR, and the log shows a warning.
-8. **Spelling correction** (`spellfix.py`) — on for PDFOxide text and off for Tesseract text with the default `auto`, see below.
+8. **Spelling correction** (`spellfix.py`) — off by default; `--pdf-ocr-spell-check` turns it on for all routes, see below.
 9. **Output** -> HTML + OPF manifest -> calibre pipeline -> EPUB/MOBI/AZW3
 
 ### Tesseract engine
@@ -68,8 +67,8 @@ If the plugin does not find Tesseract, the option help, the Convert dialog and t
 
 Tesseract is more accurate than PDFOxide on our test pages: on 65 pages of 14 Lithuanian books, converted with the plugin, the character error rate was 4.8 % with Tesseract and 9.8 % with PDFOxide. The word error rate was 10.1 % and 22.3 %. The PDFOxide numbers include the spelling correction. Tesseract keeps the Lithuanian marks (ą, ė, į) much better. It is slower: about 4 s per page and CPU thread, against about 2 s.
 
-- **Windows download.** If Tesseract 5.5 or newer is not installed, the plugin downloads a portable Tesseract once, about 40 MB, from the releases of [andriusval/tesseract](https://github.com/andriusval/tesseract/releases). `tesseract_bin.json` pins it with a SHA-256. The official Windows build of Tesseract makes it, with one added step that puts the files of the installer into a ZIP archive (branch `nsis-portable-zip`), because the official releases have only an installer. Older versions drop some text lines on each read: in a test book, Tesseract 5.3 and 5.4 lost 4 lines and 5.5.5 lost none. A path set with `--pdf-ocr-tesseract-path` always wins. `--pdf-ocr-tesseract-download off` stops the download.
-- **Install Tesseract 4 or newer.** Windows: not necessary, see above; or the installer from the [Tesseract releases](https://github.com/tesseract-ocr/tesseract/releases). macOS: `brew install tesseract`. Linux: `apt install tesseract-ocr` or the package of your distribution. The plugin finds it in PATH, in `C:\Program Files\Tesseract-OCR`, in `/opt/homebrew/bin` and in `/usr/local/bin`, or at `--pdf-ocr-tesseract-path`.
+- **Windows download.** If Tesseract 5.5 or newer is not installed, the plugin downloads a portable Tesseract once, about 40 MB, from the releases of [andriusval/tesseract](https://github.com/andriusval/tesseract/releases). `tesseract_bin.json` pins it with a SHA-256. The official Windows build of Tesseract makes it, with one added step that puts the files of the installer into a ZIP archive (branch `nsis-portable-zip`), because the official releases have only an installer. Older versions drop some text lines on each read: in a test book, Tesseract 5.3 and 5.4 lost 4 lines and 5.5.5 lost none.
+- **Install Tesseract 4 or newer.** Windows: not necessary, see above; or the installer from the [Tesseract releases](https://github.com/tesseract-ocr/tesseract/releases). macOS: `brew install tesseract`. Linux: `apt install tesseract-ocr` or the package of your distribution. The plugin finds it in PATH, in `C:\Program Files\Tesseract-OCR`, in `/opt/homebrew/bin` and in `/usr/local/bin`.
 - **Language models.** The book language selects the model (`lt` → `lit`, `de` → `deu`, no language → `eng`). On the first OCR in a language, the plugin downloads the model from `tesseract-ocr/tessdata_best`. `tessdata.json` pins it to a commit and a SHA-256. If the download fails, Tesseract uses its own installed model of the language, if it has one.
 - **Pages.** calibre's `pdftoppm` renders each page at 300 DPI in gray. Up to four pages run at the same time, each Tesseract run with one thread.
 - **Reflow.** Tesseract gives each text line with its position (TSV output). The plugin writes the lines as the XML of pdftohtml, and calibre's PDF engine reflows them, as for a PDF with a text layer. Thus the book gets paragraphs, header and footer removal and the join of split words. The plugin puts the text of all pages at the same margin and the same paragraph indent, because a scan moves the text a little on each page. Without this, calibre does not join the lines of a paragraph. A cover or a map with text near the bottom edge is fitted to the usual text area, so that calibre does not start a new page after each page. The lines of a block quote become body text, so that calibre joins them.
@@ -77,7 +76,7 @@ Tesseract is more accurate than PDFOxide on our test pages: on 65 pages of 14 Li
 - **Lost lines.** Tesseract sometimes does not read one line of a text block. A gap of about two lines between two lines of body text shows this, and the plugin reads that band of the page again.
 - **Text layer lines.** With Force OCR on a PDF with a text layer, a text layer line between OCR lines, where Tesseract found no line, goes into the OCR text, for example an underlined heading. Pages where Tesseract found no text get nothing from the text layer. OCR marks inside that line are removed.
 - **Images.** The book from the Tesseract engine has only the text. Illustrations of the scanned pages are not in it, also with images on.
-- **Spelling correction** is off for Tesseract text with the default `auto`: in our test, it did not reduce the errors of Tesseract. Without it, the plugin joins only words split with a soft hyphen. With `--pdf-ocr-spell-correction on`, the dictionary also joins split words and corrects OCR words.
+- **Spelling correction** is off by default: in our test, it did not reduce the errors of Tesseract. Without it, the plugin joins only words split with a soft hyphen. With `--pdf-ocr-spell-check`, the dictionary also joins split words and corrects OCR words.
 - If Tesseract fails, PDFOxide reads the pages. For a PDF with a text layer, calibre converts the text layer.
 
 ### onnxruntime
@@ -95,28 +94,28 @@ ABBYY FineReader, OCRmyPDF and other OCR programs make searchable PDFs: each pag
 calibre 9.19 and older versions convert a searchable PDF to an empty book. For these versions, the plugin gives `-hidden` to calibre's pdftohtml. It also joins the parts of words that calibre leaves split:
 
 - A soft hyphen at the end of a line, with spaces or inline font tags after it, always joins the two parts.
-- In a searchable PDF, a hyphen and a space can split a word too. The plugin joins the parts only if the joined word is elsewhere in the document, or the dictionary knows it. calibre's own check uses the same rule. Otherwise the text stays as calibre gave it. "No spelling correction" turns this off.
+- In a searchable PDF, a hyphen and a space can split a word too. The plugin joins the parts only if the joined word is elsewhere in the document, or the dictionary knows it. calibre's own check uses the same rule. Otherwise the text stays as calibre gave it. Without the spelling correction, the plugin does not join these parts.
 
-calibre after 9.19 has its own fix (calibre PR #3513 and later changes), but only in its calibre PDF engine. It finds the pages with invisible text, uses their text, joins split words and does not extract their page scans. With this engine, the plugin does none of the repairs in this section, and the Convert dialog hides the group "Searchable PDFs". The plugin finds the fix by its functions (`find_ocr_pages` and a function of calibre's podofo), not by the version number.
+calibre after 9.19 has its own fix (calibre PR #3513 and later changes), but only in its calibre PDF engine. It finds the pages with invisible text, uses their text, joins split words and does not extract their page scans. With this engine, the plugin does none of the repairs in this section, and "Keep illustrations of searchable PDFs" is gray in the Convert dialog. The plugin finds the fix by its functions (`find_ocr_pages` and a function of calibre's podofo), not by the version number.
 
 The plugin keeps its own repairs in two cases. With the pdftohtml engine, calibre still extracts every page scan. Its preprocessing of that engine already joins words split by a soft hyphen, so for these words the plugin repair has nothing to do. When calibre cannot read a PDF to find its invisible text (for example some encrypted PDFs), calibre gives no `-hidden`. In a rare case, the pdftotext step of calibre fails, and calibre then keeps the page scans; the plugin does not remove them.
 
-**Page scans** (`--pdf-ocr-page-scans`, calibre 9.19 and older, or the pdftohtml engine) tells what to do with the scanned images of a searchable PDF:
+**Keep illustrations of searchable PDFs** (`--pdf-ocr-keep-illustrations`) tells what to do with the scanned images of a searchable PDF. It works only without Force OCR, with the calibre PDF engine of calibre 9.19 or older:
 
-| Value | Result | 118-page test book |
+| Setting | Result | 118-page test book |
 |---|---|---|
-| `skip` (default) | The images are not extracted. The book has only the text, without illustrations, as they are part of the scans. The log shows a warning. | 6 s, 148 KB EPUB |
-| `remove` | The images are extracted, and the images that cover a full page are removed from the book. Smaller images stay. Only with the calibre PDF engine. | 92 s, 3.5 MB EPUB |
+| off (default) | The images are not extracted. The book has only the text, without illustrations, as they are part of the scans. The log shows a warning. | 6 s, 148 KB EPUB |
+| on | The images are extracted, and the images that cover a full page are removed from the book. Smaller images stay. | 92 s, 3.5 MB EPUB |
 
 Without the plugin, calibre keeps each page scan in the book next to its text (93 s, 22 MB EPUB for the same book). The plugin does not offer this.
 
-The Convert dialog shows these choices in the group "Searchable PDFs", with tool tips for each choice.
+In the Convert dialog, the check box is under Force OCR, with an indent. When it has no effect (Force OCR is on, another PDF engine, or a calibre that skips the page scans itself), it is gray, and its tool tip gives the reason.
 
 ### Spelling correction of OCR text
 
 OCR often loses or changes the marks on letters (pradejo for pradėjo, hektary for hektarų). After OCR, the plugin uses a hunspell dictionary of calibre to correct these words:
 
-- The book language selects the dictionary that calibre chose for the language. It can be a dictionary of calibre or a dictionary that you added with Edit book > Tools > Spelling > Download dictionaries. If calibre has no dictionary for the book language, and the correction is on, the plugin downloads it once from the LibreOffice dictionaries with the same function and nickname as that calibre dialog. calibre then shows it with its other dictionaries. With `--pdf-ocr-spell-correction off`, the plugin downloads nothing. A language can have more than one dictionary, for example Serbian in Cyrillic and in Latin script. Another dictionary wins only if it knows clearly more of the OCR words, by 10 % of the sample or more. Without a book language, the same rule applies to all dictionaries.
+- The book language selects the dictionary that calibre chose for the language. It can be a dictionary of calibre or a dictionary that you added with Edit book > Tools > Spelling > Download dictionaries. If calibre has no dictionary for the language, and the correction is on, the plugin downloads it once from the LibreOffice dictionaries with the same function and nickname as that calibre dialog. calibre then shows it with its other dictionaries. With the correction off (the default), the plugin downloads nothing. A language can have more than one dictionary, for example Serbian in Cyrillic and in Latin script. Another dictionary wins only if it knows clearly more of the OCR words, by 10 % of the sample or more. Without a book language, the same rule applies to all dictionaries.
 - Only a word that the dictionary does not know can change. The plugin tries up to three letter changes. A letter can change to a letter with the same base letter, for example e to ė or ę, or l to ł. The alphabet comes from the `TRY` line of the `.aff` file. If the file has no `TRY` line, the letters of the word list give the alphabet. A few OCR confusions are also possible (y to ų, c to o, j to į).
 - A letter with a wrong mark changes to a letter with a correct mark of the language, for example é to ė in Lithuanian. The plugin does not remove a mark. Only when the language has no marked form of the letter, the mark goes (ô to o in Lithuanian).
 - A mark on the same side of the letter costs less than a mark on the other side. OCR finds the side (above or below) more reliably than the shape, so é gives ė before ę, and ü gives ū before ų. The side comes from the Unicode combining class of the mark.
@@ -137,7 +136,7 @@ We tested two Lithuanian book pages (about 440 words). The character error rate 
 
 ### OCR language support
 
-By default the language comes from the book metadata. When the book has no language, OCR uses the `latin` model, which also reads English text. The **OCR language** setting in the Convert dialog (`--pdf-ocr-language`) selects a model directly. The plugin maps ISO 639-1 codes to PaddleOCR models:
+By default the language comes from the book metadata. The **OCR language** setting in the Convert dialog (`--pdf-ocr-language`) sets another language; the dialog lists the languages of the chosen engine. Tesseract uses the `tessdata_best` model of the language, or English when the book has no language. For PDFOxide, the plugin maps ISO 639-1 codes to PaddleOCR models, and a book without a language uses the `latin` model, which also reads English text.
 
 | Languages | OCR Model |
 |-----------|-----------|

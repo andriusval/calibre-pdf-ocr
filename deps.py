@@ -38,10 +38,7 @@ LANG_TO_OCR = {
 }
 
 
-def ocr_model_for(lang_code, setting='auto'):
-    # A model that the user selected in the Convert dialog wins over the book language.
-    if setting and setting != 'auto':
-        return setting
+def ocr_model_for(lang_code):
     return LANG_TO_OCR.get((lang_code or '').lower(), 'latin')
 
 

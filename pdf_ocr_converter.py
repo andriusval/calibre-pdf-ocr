@@ -5,32 +5,33 @@ Convert dialog, and Calibre's bulk-convert defaults look up
 calibre_plugins.pdf_ocr.pdf_ocr_converter.PluginWidget by the plugin name.
 """
 
-from qt.core import QCheckBox, QComboBox, QFormLayout, QGroupBox, QLabel, QLineEdit, Qt
+from qt.core import QCheckBox, QComboBox, QFormLayout, QGroupBox, QHBoxLayout, QLabel, Qt, QWidget
 
 from calibre.gui2.convert.pdf_input import PluginWidget as CalibrePDFWidget
 
-from calibre_plugins.pdf_ocr import (ENGINE_TIPS, OCR_ENGINES, OCR_MODELS, OCR_OPTIONS, PAGE_SCANS, SPELL_MODES,
-                                     TESSERACT_DOWNLOADS)
+from calibre_plugins.pdf_ocr import ENGINE_TIPS, OCR_ENGINES, OCR_OPTIONS
 from calibre_plugins.pdf_ocr.deps import LANG_TO_OCR, ocr_model_for
+from calibre_plugins.pdf_ocr.tesseract import LANG_TO_TESS
 
-# Item tool tips, so that each choice explains itself in the list.
-PAGE_SCAN_TIPS = {
-    'skip': 'Do not extract the scanned images. About ten times faster. The book has only the text, '
-            'without illustrations, as they are part of the scans.',
-    'remove': 'Extract the images, then remove the images that cover a full page. Smaller images stay. Slow.',
-}
+SPELL_TIP = ('Correct the words with the spelling dictionary of the OCR language, for example a missing mark '
+             '(pradejo to pradėjo). Useful for PDFOxide, which often loses marks. If calibre has no dictionary '
+             'for the language, the plugin downloads it once from the LibreOffice dictionaries.')
 
-SPELL_TIPS = {
-    'auto': 'On for PDFOxide, which often loses accents (pradejo to pradėjo), and for a PDF with a text layer. '
-            'Off for Tesseract, because in our test the correction did not reduce its errors.',
-    'on': 'Correct the OCR words of both engines with the dictionary of the book language.',
-    'off': 'Keep the OCR words as the engine gave them. The plugin downloads no dictionary.',
-}
-# A missing dictionary is downloaded only when the correction runs, so the tool tips say when that is.
-DOWNLOAD_TIP = ('If calibre has no dictionary for the book language, the plugin downloads it once from the '
-                'LibreOffice dictionaries, as Edit book > Download dictionaries does.')
-SPELL_TIPS['auto'] += ' With PDFOxide or a text layer: ' + DOWNLOAD_TIP[0].lower() + DOWNLOAD_TIP[1:]
-SPELL_TIPS['on'] += ' ' + DOWNLOAD_TIP
+KEEP_TIP = ('A searchable PDF has scanned pages with invisible OCR text. By default, the plugin skips the page '
+            'scans: about ten times faster, but the book has no illustrations. With this option, calibre extracts '
+            'the images, and the plugin removes the full-page scans, so smaller illustrations stay.')
+
+FORCE_TIP = ('Read the page images with OCR also when the PDF has a text layer, for example when the text layer is '
+             'wrong. With Tesseract, the text layer only fills a line that Tesseract did not read. PDFOxide cannot '
+             'do this yet, so a PDF with a text layer then goes to calibre\'s conversion.')
+
+
+def language_name(code):
+    try:
+        from calibre.utils.localization import get_language
+        return get_language(code)
+    except Exception:
+        return code
 
 
 # The subclass shows the same fields as calibre's PDF Input, with an OCR group below them.
@@ -41,74 +42,68 @@ class PluginWidget(CalibrePDFWidget):
 
     def setupUi(self, form):
         CalibrePDFWidget.setupUi(self, form)
-        box = QGroupBox('OCR (PDFs without a text layer)', self)
+        box = QGroupBox('OCR', self)
         layout = QFormLayout(box)
         self.opt_pdf_ocr_engine = QComboBox(box)
         for value, text in OCR_ENGINES:
             self.opt_pdf_ocr_engine.addItem(text, value)
-            tip = ENGINE_TIPS.get(value) or ENGINE_TIPS['tesseract'] + '\n' + ENGINE_TIPS['pdf_oxide']
-            self.opt_pdf_ocr_engine.setItemData(self.opt_pdf_ocr_engine.count() - 1, tip, Qt.ItemDataRole.ToolTipRole)
+            self.opt_pdf_ocr_engine.setItemData(self.opt_pdf_ocr_engine.count() - 1, ENGINE_TIPS[value],
+                                                Qt.ItemDataRole.ToolTipRole)
         layout.addRow(QLabel('OCR engine:', box), self.opt_pdf_ocr_engine)
-        self.opt_pdf_ocr_tesseract_path = QLineEdit(box)
-        self.opt_pdf_ocr_tesseract_path.setPlaceholderText('Empty: look in PATH and the usual folders')
-        layout.addRow(QLabel('Tesseract path:', box), self.opt_pdf_ocr_tesseract_path)
         self.tesseract_status = QLabel(box)
         self.tesseract_status.setWordWrap(True)
         # The user can copy the install command from the label.
         self.tesseract_status.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         layout.addRow(self.tesseract_status)
-        self.opt_pdf_ocr_tesseract_path.editingFinished.connect(self.update_tesseract_status)
-        self.opt_pdf_ocr_tesseract_download = QComboBox(box)
-        for value, text in TESSERACT_DOWNLOADS:
-            self.opt_pdf_ocr_tesseract_download.addItem(text, value)
-        layout.addRow(QLabel('Tesseract download (Windows):', box), self.opt_pdf_ocr_tesseract_download)
-        self.opt_pdf_ocr_tesseract_download.currentIndexChanged.connect(self.update_tesseract_status)
-        self.update_tesseract_status()
-        self.opt_pdf_ocr_force_ocr = QCheckBox('Force OCR (read the page images, not the text layer)', box)
-        layout.addRow(self.opt_pdf_ocr_force_ocr)
         self.opt_pdf_ocr_language = QComboBox(box)
         layout.addRow(QLabel('OCR language:', box), self.opt_pdf_ocr_language)
-        self.opt_pdf_ocr_spell_correction = QComboBox(box)
-        for value, text in SPELL_MODES:
-            self.opt_pdf_ocr_spell_correction.addItem(text, value)
-            self.opt_pdf_ocr_spell_correction.setItemData(self.opt_pdf_ocr_spell_correction.count() - 1,
-                                                          SPELL_TIPS[value], Qt.ItemDataRole.ToolTipRole)
-        layout.addRow(QLabel('Spelling correction:', box), self.opt_pdf_ocr_spell_correction)
+        self.opt_pdf_ocr_force_ocr = QCheckBox('Force OCR (read the page images, verify with the text layer if present)', box)
+        self.opt_pdf_ocr_force_ocr.setToolTip(FORCE_TIP)
+        layout.addRow(self.opt_pdf_ocr_force_ocr)
+        # The indent shows that the option belongs to the conversion without Force OCR.
+        keep_row = QWidget(box)
+        keep_layout = QHBoxLayout(keep_row)
+        keep_layout.setContentsMargins(24, 0, 0, 0)
+        self.opt_pdf_ocr_keep_illustrations = QCheckBox('Keep illustrations of searchable PDFs (slow)', keep_row)
+        keep_layout.addWidget(self.opt_pdf_ocr_keep_illustrations)
+        layout.addRow(keep_row)
+        self.opt_pdf_ocr_spell_check = QCheckBox(
+            'Spelling correction with the language dictionary (downloads it if not installed, useful for PDFOxide)', box)
+        self.opt_pdf_ocr_spell_check.setToolTip(SPELL_TIP)
+        layout.addRow(self.opt_pdf_ocr_spell_check)
         grid = self.layout()
         grid.addWidget(box, grid.rowCount(), 0, 1, grid.columnCount())
-        scans = QGroupBox('Searchable PDFs (scanned pages with invisible OCR text)', self)
-        layout = QFormLayout(scans)
-        self.opt_pdf_ocr_page_scans = QComboBox(scans)
-        for value, text in PAGE_SCANS:
-            self.opt_pdf_ocr_page_scans.addItem(text, value)
-            self.opt_pdf_ocr_page_scans.setItemData(self.opt_pdf_ocr_page_scans.count() - 1, PAGE_SCAN_TIPS[value], Qt.ItemDataRole.ToolTipRole)
-        layout.addRow(QLabel('Page scans:', scans), self.opt_pdf_ocr_page_scans)
-        grid.addWidget(scans, grid.rowCount(), 0, 1, grid.columnCount())
-        self.page_scans_box = scans
-        self.opt_pdf_engine.currentIndexChanged.connect(self.update_page_scans)
-        self.update_page_scans()
+        self.opt_pdf_engine.currentIndexChanged.connect(self.update_keep_illustrations)
+        self.opt_pdf_ocr_force_ocr.toggled.connect(self.update_keep_illustrations)
+        self.update_keep_illustrations()
+        self.opt_pdf_ocr_engine.currentIndexChanged.connect(self.engine_changed)
+        self.engine_changed()
+
+    def engine_changed(self):
+        self._fill_ocr_languages()
+        self.update_tesseract_status()
 
     def update_tesseract_status(self):
-        from calibre_plugins.pdf_ocr.tesseract import find_tesseract
-        setting = self.opt_pdf_ocr_tesseract_path.text().strip()
-        path, version, from_setting = find_tesseract(setting)
-        own = self._own_tesseract() if not from_setting and (not path or version[:2] < (5, 5)) else None
+        # Only Tesseract can be missing, as the plugin downloads PDFOxide itself.
+        if self.opt_pdf_ocr_engine.currentData() != 'tesseract':
+            self.tesseract_status.setVisible(False)
+            return
+        self.tesseract_status.setVisible(True)
+        from calibre_plugins.pdf_ocr.tesseract import RECOMMENDED_VERSION, find_tesseract
+        path, version, _ = find_tesseract()
+        own = self._own_tesseract() if not path or version[:2] < RECOMMENDED_VERSION else None
         if own:
             self.tesseract_status.setText(own)
         elif path:
-            note = '' if not setting or from_setting else f' (the path {setting} does not work)'
-            self.tesseract_status.setText(f'Tesseract {version[0]}.{version[1]} found: {path}{note}')
+            self.tesseract_status.setText(f'Tesseract {version[0]}.{version[1]}: {path}')
         else:
             from calibre_plugins.pdf_ocr import tesseract_install_hint
-            self.tesseract_status.setText('Tesseract 4 or newer is not found, so OCR uses PDFOxide. Tesseract makes '
-                                          'about half as many errors and keeps the paragraphs. '
-                                          + tesseract_install_hint())
+            self.tesseract_status.setText('Tesseract is not installed, so OCR uses PDFOxide. ' + tesseract_install_hint())
 
     def _own_tesseract(self):
-        # Returns the status text of the plugin's own Windows Tesseract, or None when it is not used.
+        # Returns the status text of the plugin's own Windows Tesseract, or None on other systems.
         from calibre.constants import iswindows
-        download = getattr(self, 'opt_pdf_ocr_tesseract_download', None)
-        if not iswindows or download is None or download.currentData() == 'off':
+        if not iswindows:
             return None
         try:
             from calibre.customize.ui import find_plugin
@@ -120,14 +115,23 @@ class PluginWidget(CalibrePDFWidget):
         except Exception:
             return None
         if exe:
-            return f"Tesseract {info['version']} of the plugin: {exe}"
+            return f"Tesseract {info['version']} (downloaded by the plugin): {exe}"
         return (f"Tesseract 5.5 or newer is not installed, so the plugin downloads Tesseract {info['version']} "
                 f"(about {info['size'] // 1000000} MB) at the first OCR.")
 
-    def update_page_scans(self):
+    def update_keep_illustrations(self):
+        # A gray option with its reason is clearer than an option that disappears.
         from calibre_plugins.pdf_ocr.textlayer import calibre_has_fix
-        # The calibre engine of calibre after 9.19 does not extract the page scans, so the choice has no effect there.
-        self.page_scans_box.setVisible(not (calibre_has_fix() and self.opt_pdf_engine.currentText() == 'calibre'))
+        if self.opt_pdf_ocr_force_ocr.isChecked():
+            reason = 'Force OCR reads the page images, so the book has no illustrations.'
+        elif calibre_has_fix() and self.opt_pdf_engine.currentText() == 'calibre':
+            reason = 'This calibre skips the page scans of searchable PDFs itself.'
+        elif self.opt_pdf_engine.currentText() != 'calibre':
+            reason = 'This works only with the calibre PDF engine.'
+        else:
+            reason = ''
+        self.opt_pdf_ocr_keep_illustrations.setEnabled(not reason)
+        self.opt_pdf_ocr_keep_illustrations.setToolTip(KEEP_TIP + ('\n\nNot available now: ' + reason if reason else ''))
 
     def initialize_options(self, get_option, get_help, db=None, book_id=None):
         # calibre's widget names only its own options, so the OCR options join the list here.
@@ -135,14 +139,15 @@ class PluginWidget(CalibrePDFWidget):
             self._options = list(self._options) + list(OCR_OPTIONS)
             for name in OCR_OPTIONS:
                 self.connect_gui_obj(getattr(self, 'opt_' + name))
-            self._fill_ocr_languages()
         CalibrePDFWidget.initialize_options(self, get_option, get_help, db, book_id)
-        # The saved path is set only now, and setting the text from code does not emit editingFinished.
+        # The book is known only now, so the "auto" item can name its language.
+        self._fill_ocr_languages()
         self.update_tesseract_status()
+        self.update_keep_illustrations()
 
     def _book_language(self):
-        # Calibre keeps book languages as ISO 639-2 codes, and LANG_TO_OCR uses ISO 639-1 codes.
-        if self.db is None or self.book_id is None:
+        # Calibre keeps book languages as ISO 639-2 codes, and the plugin uses ISO 639-1 codes.
+        if getattr(self, 'db', None) is None or getattr(self, 'book_id', None) is None:
             return None
         try:
             langs = self.db.new_api.field_for('languages', self.book_id)
@@ -154,47 +159,47 @@ class PluginWidget(CalibrePDFWidget):
         return lang_as_iso639_1(langs[0]) or langs[0]
 
     def _fill_ocr_languages(self):
+        # Each engine has its own languages, so the list changes with the engine and keeps the chosen language if it can.
+        combo = self.opt_pdf_ocr_language
+        current = combo.currentData() or getattr(self, '_saved_language', None) or 'auto'
+        tesseract = self.opt_pdf_ocr_engine.currentData() != 'pdf_oxide'
+        codes = sorted(LANG_TO_TESS if tesseract else set(LANG_TO_OCR) | {'en'}, key=language_name)
         lang = self._book_language()
+        combo.blockSignals(True)
+        combo.clear()
         if lang:
-            auto = f'Auto: book language {lang} → {ocr_model_for(lang)}'
-        elif self.book_id is None:
-            auto = "Auto: from the language of each book"
+            auto = f'Auto: book language, {language_name(lang)}'
+        elif getattr(self, 'book_id', None) is None:
+            auto = 'Auto: the language of each book'
         else:
-            auto = f'Auto: no book language → {ocr_model_for(None)}'
-        self.opt_pdf_ocr_language.addItem(auto, 'auto')
-        for model in OCR_MODELS:
-            codes = sorted(c for c, m in LANG_TO_OCR.items() if m == model)
-            shown = ', '.join(codes[:8]) + (', …' if len(codes) > 8 else '')
-            label = f'{model} ({shown})' if codes else model
-            self.opt_pdf_ocr_language.addItem(label, model)
+            auto = 'Auto: no book language, so ' + ('English' if tesseract else 'Latin script')
+        combo.addItem(auto, 'auto')
+        for code in codes:
+            label = f'{language_name(code)} ({code})'
+            if not tesseract:
+                label += f' → {ocr_model_for(code)}'
+            combo.addItem(label, code)
+        idx = combo.findData(current)
+        combo.setCurrentIndex(idx if idx >= 0 else 0)
+        combo.blockSignals(False)
 
     def get_value_handler(self, g):
-        # The combo box shows labels, so the option value comes from the item data.
+        # The combo boxes show labels, so the option value comes from the item data.
         if g is self.opt_pdf_ocr_language:
             return g.currentData() or 'auto'
-        if g is self.opt_pdf_ocr_page_scans:
-            return g.currentData() or 'skip'
         if g is self.opt_pdf_ocr_engine:
-            return g.currentData() or 'auto'
-        if g is self.opt_pdf_ocr_spell_correction or g is self.opt_pdf_ocr_tesseract_download:
-            return g.currentData() or 'auto'
+            return g.currentData() or 'tesseract'
         return CalibrePDFWidget.get_value_handler(self, g)
 
     def set_value_handler(self, g, val):
         if g is self.opt_pdf_ocr_language:
-            idx = g.findData(val or 'auto')
-            g.setCurrentIndex(idx if idx >= 0 else 0)
-            return True
-        if g is self.opt_pdf_ocr_page_scans:
-            idx = g.findData(val or 'skip')
+            # The engine can be set after the language, so the value stays for the next fill of the list.
+            self._saved_language = val or 'auto'
+            idx = g.findData(self._saved_language)
             g.setCurrentIndex(idx if idx >= 0 else 0)
             return True
         if g is self.opt_pdf_ocr_engine:
-            idx = g.findData(val or 'auto')
-            g.setCurrentIndex(idx if idx >= 0 else 0)
-            return True
-        if g is self.opt_pdf_ocr_spell_correction or g is self.opt_pdf_ocr_tesseract_download:
-            idx = g.findData(val or 'auto')
+            idx = g.findData(val or 'tesseract')
             g.setCurrentIndex(idx if idx >= 0 else 0)
             return True
         return CalibrePDFWidget.set_value_handler(self, g, val)

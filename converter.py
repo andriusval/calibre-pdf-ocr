@@ -48,7 +48,7 @@ def _text_to_html(text):
     )
 
 
-def _create_ocr_engine(pdf_oxide, plugin_path, log, lang_code=None, ocr_language='auto'):
+def _create_ocr_engine(pdf_oxide, plugin_path, log, lang_code=None):
     """Create and return an OcrEngine, or None if unavailable."""
     from calibre_plugins.pdf_ocr import deps
 
@@ -56,8 +56,8 @@ def _create_ocr_engine(pdf_oxide, plugin_path, log, lang_code=None, ocr_language
         log.warn("OCR not available in this pdf_oxide build.")
         return None
 
-    lang_folder = deps.ocr_model_for(lang_code, ocr_language)
-    log.info(f"OCR language: {lang_code}, setting {ocr_language} → model: {lang_folder}")
+    lang_folder = deps.ocr_model_for(lang_code)
+    log.info(f"OCR language: {lang_code} → model: {lang_folder}")
 
     try:
         det_path, rec_path, dict_path = deps.ocr_model_paths(plugin_path, lang_folder, log)
@@ -136,32 +136,31 @@ def ocr_decision(pdf_path, options, log, can_force=False):
 
 
 def spell_on(options, engine):
-    # "auto" corrects PDFOxide text and the text layer, but not Tesseract text, which the correction did not improve.
-    mode = getattr(options, 'pdf_ocr_spell_correction', 'auto') or 'auto'
-    if getattr(options, 'pdf_ocr_no_spell_correction', False):
-        mode = 'off'
-    on = mode == 'on' or (mode == 'auto' and engine != 'tesseract')
+    on = bool(getattr(options, 'pdf_ocr_spell_check', False))
     from calibre_plugins.pdf_ocr import report
-    report.note('spelling correction', f"{'on' if on else 'off'} (setting {mode}, {engine})")
+    report.note('spelling correction', f"{'on' if on else 'off'} ({engine})")
     return on
 
 
+def ocr_lang(options, log):
+    # Returns the language code for OCR and the dictionary: the language set in the dialog, else the book language.
+    value = (getattr(options, 'pdf_ocr_language', 'auto') or 'auto').strip().lower()
+    if value == 'auto':
+        return _get_book_lang(options, log)
+    log.info(f"OCR language: {value} (set in the Convert dialog)")
+    return value
+
+
 def choose_engine(options, log, plugin_path=None):
-    # Returns ('tesseract', path) or ('pdf_oxide', None); "auto" uses Tesseract when it is installed or downloaded.
+    # Returns ('tesseract', path) or ('pdf_oxide', None); Tesseract falls back to PDFOxide only if it is not available.
     from calibre_plugins.pdf_ocr.tesseract import RECOMMENDED_VERSION, _version, bundled_tesseract, find_tesseract
-    setting = getattr(options, 'pdf_ocr_engine', 'auto') or 'auto'
-    if setting == 'pdf_oxide':
+    if (getattr(options, 'pdf_ocr_engine', 'tesseract') or 'tesseract') == 'pdf_oxide':
         return 'pdf_oxide', None
-    setting_path = (getattr(options, 'pdf_ocr_tesseract_path', '') or '').strip()
-    path, version, from_setting = find_tesseract(setting_path)
-    if setting_path and path and not from_setting:
-        log.warn(f'PDF OCR: the Tesseract path {setting_path} does not give Tesseract 4 or newer, so the plugin uses {path}')
+    path, version, _ = find_tesseract()
     from calibre_plugins.pdf_ocr import report
     source = ''
-    download = (getattr(options, 'pdf_ocr_tesseract_download', 'auto') or 'auto') != 'off'
-    # A path that the user set always wins; otherwise an old or missing Tesseract gives way to the plugin's own build.
-    # With "off", the plugin uses only an installed Tesseract, also when it downloaded its own one before.
-    if plugin_path and download and not from_setting and (not path or version[:2] < RECOMMENDED_VERSION):
+    # An old or missing Tesseract gives way to the plugin's own build, which exists only for Windows.
+    if plugin_path and (not path or version[:2] < RECOMMENDED_VERSION):
         own = bundled_tesseract(plugin_path, log)
         own_version = _version(own) if own else None
         if own_version:
@@ -170,21 +169,15 @@ def choose_engine(options, log, plugin_path=None):
                          f'so the plugin uses its own Tesseract {own_version[2]}')
             path, version, source = own, own_version, ' (downloaded by the plugin)'
         elif path:
-            from calibre.constants import iswindows
             log.info(f'PDF OCR: Tesseract {version[2]} is older than 5.5 and drops some text lines; '
-                     'the plugin reads them again, but a newer Tesseract is better'
-                     + ('' if iswindows else ' (see the install steps in the README)'))
+                     'the plugin reads them again, but a newer Tesseract is better')
     if path:
-        report.note('Tesseract', f'{version[2]} at {path}{source}' + ('' if not setting_path or from_setting else
-                                                                                 f' (the set path {setting_path} does not work)'))
+        report.note('Tesseract', f'{version[2]} at {path}{source}')
         return 'tesseract', path
     report.note('Tesseract', 'not found')
     from calibre_plugins.pdf_ocr import tesseract_install_hint
-    # With "auto", PDFOxide is the usual second choice, so the hint is information; a chosen Tesseract that is not there is a warning.
-    message = ("PDF OCR: Tesseract 4 or newer is not found, so PDFOxide reads the pages. Tesseract makes about "
-               "half as many errors and keeps the paragraphs. "
-               + tesseract_install_hint() + " Or set its path in the Convert dialog (--pdf-ocr-tesseract-path).")
-    (log.warn if setting == 'tesseract' else log.info)(message)
+    log.warn("PDF OCR: Tesseract 4 or newer is not available, so PDFOxide reads the pages. Tesseract makes about "
+             "half as many errors and keeps the paragraphs. " + tesseract_install_hint())
     return 'pdf_oxide', None
 
 
@@ -242,9 +235,8 @@ def run_ocr(plugin, stream, options, log):
     if page_count == 0:
         raise ValueError(f"PDF OCR: the PDF has no pages: {pdf_path}")
 
-    lang_code = _get_book_lang(options, log)
-    engine = _create_ocr_engine(pdf_oxide, plugin.plugin_path, log, lang_code,
-                                getattr(options, 'pdf_ocr_language', 'auto'))
+    lang_code = ocr_lang(options, log)
+    engine = _create_ocr_engine(pdf_oxide, plugin.plugin_path, log, lang_code)
     if engine is None:
         # Without OCR, a scanned PDF gives an empty book that looks like a good result.
         raise ValueError(

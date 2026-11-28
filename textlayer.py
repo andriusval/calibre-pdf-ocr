@@ -90,31 +90,30 @@ def is_searchable(pdf_path):
 
 
 @contextlib.contextmanager
-def searchable_pdf(pdf_path, page_scans, log, handled=False):
+def searchable_pdf(pdf_path, keep_illustrations, log, handled=False):
     # Yields (searchable, remove_scans): remove_scans is True when the page scans must go from the book.
     if handled:
-        # calibre uses the invisible text itself and does not extract the page scans, so "Page scans" has no effect.
-        if page_scans == 'remove':
-            log.info('PDF OCR: this calibre converts searchable PDFs itself, without page scans, so "Page scans" has no effect')
+        # calibre uses the invisible text itself and does not extract the page scans, so the option has no effect.
+        if keep_illustrations:
+            log.info('PDF OCR: this calibre converts searchable PDFs itself, without page scans, so "Keep '
+                     'illustrations" has no effect')
         yield False, False
         return
-    if page_scans not in ('skip', 'remove'):  # an old saved "keep", which the plugin no longer offers
-        page_scans = 'skip'
     searchable = is_searchable(pdf_path)
     extra = []
     if searchable:
         # Without -hidden, pdftohtml leaves out invisible text; calibre's own fix adds it only with no visible text at all.
         extra.append('-hidden')
-        if page_scans == 'skip':
+        if not keep_illustrations:
             # Each page is one scanned image, and its extraction takes most of the conversion time.
             extra.append('-i')
             log.warn('PDF OCR: a searchable PDF, so the book has no images: illustrations are part of the '
-                     'page scans. To keep them, set "Page scans" to "Remove".')
-        log.info(f"PDF OCR: a searchable PDF, page scans: {page_scans}, pdftohtml gets {' '.join(extra) or 'nothing extra'}")
+                     'page scans. To keep them, turn on "Keep illustrations of searchable PDFs".')
+        log.info(f"PDF OCR: a searchable PDF, keep illustrations: {keep_illustrations}, pdftohtml gets {' '.join(extra) or 'nothing extra'}")
         from calibre_plugins.pdf_ocr import report
-        report.note('searchable PDF workaround', f"page scans {page_scans}, pdftohtml gets {' '.join(extra) or 'nothing extra'}")
+        report.note('searchable PDF workaround', f"keep illustrations {keep_illustrations}, pdftohtml gets {' '.join(extra) or 'nothing extra'}")
     if not extra:
-        yield searchable, searchable and page_scans == 'remove'
+        yield searchable, searchable and keep_illustrations
         return
     from calibre.ebooks.pdf import pdftohtml
     original = pdftohtml.popen
@@ -126,7 +125,7 @@ def searchable_pdf(pdf_path, page_scans, log, handled=False):
 
     pdftohtml.popen = popen
     try:
-        yield searchable, searchable and page_scans == 'remove'
+        yield searchable, searchable and keep_illustrations
     finally:
         pdftohtml.popen = original
 
