@@ -3,6 +3,7 @@
 import bisect
 import codecs
 import itertools
+import os
 import re
 import unicodedata
 
@@ -432,6 +433,48 @@ def _known_count(d, sample, log):
         return -1
 
 
+def _download_dictionary(locale, log):
+    # calibre's own Download dictionaries uses this catalog, function and nickname, so the result is an ordinary calibre dictionary.
+    import time
+    from calibre.spell.dictionary import catalog_online_dictionaries, custom_dictionaries, get_dictionary
+    from calibre.spell.import_from import import_from_online
+    from calibre.utils.config import config_dir
+    entries = [e for e in catalog_online_dictionaries() if e['primary_locale'].langcode == locale.langcode]
+    if not entries:
+        log.info(f'PDF OCR: the LibreOffice dictionaries have no dictionary for {locale.langcode}')
+        return None
+    entry = next((e for e in entries if e['primary_locale'].countrycode == locale.countrycode), entries[0])
+    nick = 'online-' + entry['name']
+    folder = os.path.join(config_dir, 'dictionaries')
+    os.makedirs(folder, exist_ok=True)
+    lock = os.path.join(folder, '.pdf_ocr_download.lock')
+    try:
+        # Two conversions at the same time must not install the same dictionary twice; a lock older than 10 minutes is stale.
+        if os.path.exists(lock) and time.time() - os.path.getmtime(lock) > 600:
+            os.remove(lock)
+        fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+    except OSError:
+        log.info('PDF OCR: another conversion downloads a spelling dictionary, so this one goes on without it')
+        return None
+    try:
+        if nick not in {d.name for d in custom_dictionaries(reread=True)}:
+            log.info(f"PDF OCR: downloading the spelling dictionary {entry['name']} from LibreOffice dictionaries "
+                     f"({entry['directory']}), as Edit book > Download dictionaries does")
+            if not import_from_online(entry['directory'], nick):
+                log.warn(f"PDF OCR: the LibreOffice folder {entry['directory']} has no usable dictionary")
+                return None
+            custom_dictionaries(reread=True)
+            from calibre_plugins.pdf_ocr import report
+            report.note('spelling dictionary download', f"{entry['name']} from LibreOffice/dictionaries/{entry['directory']}")
+    except Exception as e:
+        log.warn(f'PDF OCR: could not download a spelling dictionary for {locale.langcode}: {e}')
+        return None
+    finally:
+        os.close(fd)
+        os.remove(lock)
+    return get_dictionary(locale)
+
+
 def find_dictionary(lang_code, sample_words, log):
     # The book language selects the dictionary; without it, the dictionary that knows most of the text wins.
     from calibre.spell.dictionary import builtin_dictionaries, custom_dictionaries, get_dictionary
@@ -439,6 +482,9 @@ def find_dictionary(lang_code, sample_words, log):
     if lang_code:
         locale = _locale(lang_code)
         d = get_dictionary(locale) if locale is not None else None
+        if d is None and locale is not None:
+            # This runs only when the spelling correction is on, so the dictionary is downloaded only when it is used.
+            d = _download_dictionary(locale, log)
         if d is None:
             log.info(f"PDF OCR: no spelling dictionary for the book language {lang_code}")
             return None

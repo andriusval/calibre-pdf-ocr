@@ -138,7 +138,10 @@ class PDFOCRPlugin(PDFInput):
                  'a line end split. "auto": on for PDFOxide, which often loses accents, and for a PDF with a '
                  'text layer; off for Tesseract, whose errors the correction did not reduce in our test. '
                  '"on" and "off" apply to all of them. '
-                 'To add a dictionary, use Edit book > Tools > Spelling > Download dictionaries.'
+                 'If calibre has no dictionary for the book language, the plugin downloads it once, when the '
+                 'correction is on, from the LibreOffice dictionaries, as Edit book > Tools > Spelling > '
+                 'Download dictionaries does. calibre then keeps it with its other dictionaries. Choose "off" to '
+                 'download nothing.'
         ),
         OptionRecommendation(
             name='pdf_ocr_no_spell_correction',

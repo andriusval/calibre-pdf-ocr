@@ -22,9 +22,14 @@ PAGE_SCAN_TIPS = {
 SPELL_TIPS = {
     'auto': 'On for PDFOxide, which often loses accents (pradejo to pradėjo), and for a PDF with a text layer. '
             'Off for Tesseract, because in our test the correction did not reduce its errors.',
-    'on': 'Correct the OCR words of both engines with the installed dictionary of the book language.',
-    'off': 'Keep the OCR words as the engine gave them.',
+    'on': 'Correct the OCR words of both engines with the dictionary of the book language.',
+    'off': 'Keep the OCR words as the engine gave them. The plugin downloads no dictionary.',
 }
+# With "auto" or "on", a missing dictionary is downloaded, so the tool tips say it.
+DOWNLOAD_TIP = (' If calibre has no dictionary for the book language, the plugin downloads it once from the '
+                'LibreOffice dictionaries, as Edit book > Download dictionaries does.')
+SPELL_TIPS['auto'] += DOWNLOAD_TIP
+SPELL_TIPS['on'] += DOWNLOAD_TIP
 
 
 # The subclass shows the same fields as calibre's PDF Input, with an OCR group below them.
