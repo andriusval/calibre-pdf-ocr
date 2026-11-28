@@ -1,4 +1,4 @@
-# Workarounds for the invisible text layer of OCR programs, until calibre's PDF Input handles it itself.
+# Workarounds for the invisible text layer of OCR programs, for calibre 9.19 and older; newer calibre handles it itself.
 
 import contextlib
 import os
@@ -21,10 +21,38 @@ def _tags(*groups):
     return ''.join(re.sub(r'\s+(?=<)', '', g) for g in groups)
 
 
-def calibre_has_fix():
-    # The calibre fix adds this function, so its presence shows that calibre needs no workaround.
-    from calibre.ebooks.pdf import pdftohtml
-    return hasattr(pdftohtml, 'has_visible_text')
+_has_fix = False
+
+
+def calibre_has_fix(log=None):
+    # calibre after 9.19 finds the pages with invisible text itself, with find_ocr_pages and a function of its podofo.
+    global _has_fix
+    if _has_fix:
+        return True
+    try:
+        from calibre.ebooks.pdf import pdftohtml
+        if not hasattr(pdftohtml, 'find_ocr_pages'):
+            return False
+        # The Python code can be newer than the binaries (CALIBRE_DEVELOP_FROM), and then find_ocr_pages finds nothing.
+        from calibre.utils.podofo import get_podofo
+        # A failure is not kept, because one error must not turn on the old workarounds for the whole session.
+        _has_fix = hasattr(get_podofo().PDFDoc, 'page_content_stats')
+    except Exception as e:
+        if log is not None:
+            log.warn(f'PDF OCR: could not check for the searchable PDF support of calibre, so the plugin uses its own: {e}')
+    return _has_fix
+
+
+def calibre_handles(pdf_path, engine, log):
+    # Only the calibre engine of a newer calibre leaves out page scans and joins split words; the pdftohtml engine does not.
+    if engine != 'calibre' or not calibre_has_fix(log):
+        return False
+    from calibre.ebooks.pdf.pdftohtml import find_ocr_pages
+    # calibre gives no -hidden when podofo cannot read the PDF, so then the workaround of the plugin stays.
+    if find_ocr_pages(pdf_path) is None:
+        log.warn('PDF OCR: calibre could not read the PDF to find invisible text, so the plugin uses its own workaround')
+        return False
+    return True
 
 
 def text_stats(pdf_path, hidden):
@@ -62,8 +90,14 @@ def is_searchable(pdf_path):
 
 
 @contextlib.contextmanager
-def searchable_pdf(pdf_path, page_scans, log):
+def searchable_pdf(pdf_path, page_scans, log, handled=False):
     # Yields (searchable, remove_scans): remove_scans is True when the page scans must go from the book.
+    if handled:
+        # calibre uses the invisible text itself and does not extract the page scans, so "Page scans" has no effect.
+        if page_scans == 'remove':
+            log.info('PDF OCR: this calibre converts searchable PDFs itself, without page scans, so "Page scans" has no effect')
+        yield False, False
+        return
     if page_scans not in ('skip', 'remove'):  # an old saved "keep", which the plugin no longer offers
         page_scans = 'skip'
     searchable = is_searchable(pdf_path)
@@ -132,9 +166,9 @@ def remove_page_scans(folder, log):
     log.info(f'PDF OCR: removed {removed[0]} page scans from the book, other images stay')
 
 
-def repair_html(path, lang_code, searchable, use_dictionary, log):
+def repair_html(path, lang_code, searchable, use_dictionary, log, handled=False):
     # OCR programs end lines with a soft hyphen or with spaces after the hyphen, which calibre leaves as broken words.
-    if calibre_has_fix() or not os.path.exists(path):
+    if handled or not os.path.exists(path):
         return
     with open(path, encoding='utf-8') as f:
         html = f.read()

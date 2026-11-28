@@ -49,7 +49,9 @@ class PDFOCRPlugin(PDFInput):
                  'book has only the text. Illustrations are lost too, as they are part of the page scans.\n'
                  '"remove": extract the images, but remove the images that cover a full page from the '
                  'book. Smaller images stay. The conversion is slow, as calibre extracts every page scan. '
-                 'This works only with the calibre PDF engine.'
+                 'This works only with the calibre PDF engine.\n'
+                 'With the calibre engine, calibre after 9.19 converts searchable PDFs itself, without '
+                 'the page scans, so there this setting has no effect. The pdftohtml engine still uses it.'
         ),
         OptionRecommendation(
             name='pdf_ocr_force_ocr',
@@ -86,10 +88,11 @@ class PDFOCRPlugin(PDFInput):
                 return result
         from calibre_plugins.pdf_ocr import textlayer
         from calibre_plugins.pdf_ocr.converter import _get_book_lang
-        with textlayer.searchable_pdf(stream.name, getattr(options, 'pdf_ocr_page_scans', 'skip'), log) as (searchable, remove_scans):
+        handled = textlayer.calibre_handles(stream.name, getattr(options, 'pdf_engine', 'calibre'), log)
+        with textlayer.searchable_pdf(stream.name, getattr(options, 'pdf_ocr_page_scans', 'skip'), log, handled) as (searchable, remove_scans):
             result = PDFInput.convert(self, stream, options, file_ext, log, accelerators)
         if remove_scans:
             textlayer.remove_page_scans(os.getcwd(), log)
         textlayer.repair_html(os.path.join(os.getcwd(), 'index.html'), _get_book_lang(options, log), searchable,
-                              not getattr(options, 'pdf_ocr_no_spell_correction', False), log)
+                              not getattr(options, 'pdf_ocr_no_spell_correction', False), log, handled)
         return result

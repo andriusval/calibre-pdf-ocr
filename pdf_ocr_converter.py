@@ -52,6 +52,14 @@ class PluginWidget(CalibrePDFWidget):
             self.opt_pdf_ocr_page_scans.setItemData(self.opt_pdf_ocr_page_scans.count() - 1, PAGE_SCAN_TIPS[value], Qt.ItemDataRole.ToolTipRole)
         layout.addRow(QLabel('Page scans:', scans), self.opt_pdf_ocr_page_scans)
         grid.addWidget(scans, grid.rowCount(), 0, 1, grid.columnCount())
+        self.page_scans_box = scans
+        self.opt_pdf_engine.currentIndexChanged.connect(self.update_page_scans)
+        self.update_page_scans()
+
+    def update_page_scans(self):
+        from calibre_plugins.pdf_ocr.textlayer import calibre_has_fix
+        # The calibre engine of calibre after 9.19 does not extract the page scans, so the choice has no effect there.
+        self.page_scans_box.setVisible(not (calibre_has_fix() and self.opt_pdf_engine.currentText() == 'calibre'))
 
     def initialize_options(self, get_option, get_help, db=None, book_id=None):
         # calibre's widget names only its own options, so the OCR options join the list here.

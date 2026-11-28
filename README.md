@@ -58,14 +58,16 @@ Calibre 9.19 portable (Windows): OCR runs on `Calibre\app\bin\onnxruntime.dll`.
 
 ABBYY FineReader, OCRmyPDF and other OCR programs make searchable PDFs: each page is one scanned image with invisible OCR text over it. The plugin (`textlayer.py`) finds such a PDF with two fast checks without images. With `-hidden`, most pages must have text; without it, fewer than half of them.
 
-calibre 9.19 and older versions convert a searchable PDF to an empty book. Until calibre fixes this (calibre PR #3513), the plugin gives `-hidden` to calibre's pdftohtml. It also joins the parts of words that calibre leaves split:
+calibre 9.19 and older versions convert a searchable PDF to an empty book. For these versions, the plugin gives `-hidden` to calibre's pdftohtml. It also joins the parts of words that calibre leaves split:
 
 - A soft hyphen at the end of a line, with spaces or inline font tags after it, always joins the two parts.
 - In a searchable PDF, a hyphen and a space can split a word too. The plugin joins the parts only if the joined word is elsewhere in the document, or the dictionary knows it. calibre's own check uses the same rule. Otherwise the text stays as calibre gave it. "No spelling correction" turns this off.
 
-When calibre has the fix, these repairs do nothing.
+calibre after 9.19 has its own fix (calibre PR #3513 and later changes), but only in its calibre PDF engine. It finds the pages with invisible text, uses their text, joins split words and does not extract their page scans. With this engine, the plugin does none of the repairs in this section, and the Convert dialog hides the group "Searchable PDFs". The plugin finds the fix by its functions (`find_ocr_pages` and a function of calibre's podofo), not by the version number.
 
-**Page scans** (`--pdf-ocr-page-scans`) tells what to do with the scanned images of a searchable PDF:
+The plugin keeps its own repairs in two cases. With the pdftohtml engine, calibre still extracts every page scan and does not join split words. When calibre cannot read a PDF to find its invisible text (for example some encrypted PDFs), calibre gives no `-hidden`. In a rare case, the pdftotext step of calibre fails, and calibre then keeps the page scans; the plugin does not remove them.
+
+**Page scans** (`--pdf-ocr-page-scans`, calibre 9.19 and older, or the pdftohtml engine) tells what to do with the scanned images of a searchable PDF:
 
 | Value | Result | 118-page test book |
 |---|---|---|
