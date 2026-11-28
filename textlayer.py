@@ -44,7 +44,7 @@ def calibre_has_fix(log=None):
 
 
 def calibre_handles(pdf_path, engine, log):
-    # Only the calibre engine of a newer calibre leaves out page scans and joins split words; the pdftohtml engine does not.
+    # Only the calibre engine of a newer calibre leaves out the page scans; the pdftohtml engine still extracts them.
     if engine != 'calibre' or not calibre_has_fix(log):
         return False
     from calibre.ebooks.pdf.pdftohtml import find_ocr_pages

@@ -65,7 +65,7 @@ calibre 9.19 and older versions convert a searchable PDF to an empty book. For t
 
 calibre after 9.19 has its own fix (calibre PR #3513 and later changes), but only in its calibre PDF engine. It finds the pages with invisible text, uses their text, joins split words and does not extract their page scans. With this engine, the plugin does none of the repairs in this section, and the Convert dialog hides the group "Searchable PDFs". The plugin finds the fix by its functions (`find_ocr_pages` and a function of calibre's podofo), not by the version number.
 
-The plugin keeps its own repairs in two cases. With the pdftohtml engine, calibre still extracts every page scan and does not join split words. When calibre cannot read a PDF to find its invisible text (for example some encrypted PDFs), calibre gives no `-hidden`. In a rare case, the pdftotext step of calibre fails, and calibre then keeps the page scans; the plugin does not remove them.
+The plugin keeps its own repairs in two cases. With the pdftohtml engine, calibre still extracts every page scan. Its preprocessing of that engine already joins words split by a soft hyphen, so for these words the plugin repair has nothing to do. When calibre cannot read a PDF to find its invisible text (for example some encrypted PDFs), calibre gives no `-hidden`. In a rare case, the pdftotext step of calibre fails, and calibre then keeps the page scans; the plugin does not remove them.
 
 **Page scans** (`--pdf-ocr-page-scans`, calibre 9.19 and older, or the pdftohtml engine) tells what to do with the scanned images of a searchable PDF:
 
