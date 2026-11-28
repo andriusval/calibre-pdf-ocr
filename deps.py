@@ -132,7 +132,7 @@ def _download_wheel(wheel, log):
     path = os.path.join(deps_dir('downloads'), wheel['file'])
     if os.path.exists(path) and _sha256(path) == wheel['sha256']:
         return path
-    log.info(f"PDF OCR: downloading {wheel['url']}")
+    log.info(f"PDF OCR: download of {wheel['url']}")
     tmp = path + '.part-%d' % os.getpid()
     try:
         with urllib.request.urlopen(wheel['url'], timeout=120) as r, open(tmp, 'wb') as f:
@@ -365,7 +365,7 @@ def _download(model, dest, log):
             _mark_verified(dest, model)
             return dest
         log.warn(f"PDF OCR: {dest} differs from the pinned SHA-256, so the plugin downloads it again.")
-    log.info(f"PDF OCR: downloading {model['url']}")
+    log.info(f"PDF OCR: download of {model['url']}")
     tmp = dest + '.part-%d' % os.getpid()
     try:
         with urllib.request.urlopen(model['url'], timeout=60) as r, open(tmp, 'wb') as f:

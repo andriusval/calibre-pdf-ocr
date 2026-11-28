@@ -25,11 +25,11 @@ SPELL_TIPS = {
     'on': 'Correct the OCR words of both engines with the dictionary of the book language.',
     'off': 'Keep the OCR words as the engine gave them. The plugin downloads no dictionary.',
 }
-# With "auto" or "on", a missing dictionary is downloaded, so the tool tips say it.
-DOWNLOAD_TIP = (' If calibre has no dictionary for the book language, the plugin downloads it once from the '
+# A missing dictionary is downloaded only when the correction runs, so the tool tips say when that is.
+DOWNLOAD_TIP = ('If calibre has no dictionary for the book language, the plugin downloads it once from the '
                 'LibreOffice dictionaries, as Edit book > Download dictionaries does.')
-SPELL_TIPS['auto'] += DOWNLOAD_TIP
-SPELL_TIPS['on'] += DOWNLOAD_TIP
+SPELL_TIPS['auto'] += ' With PDFOxide or a text layer: ' + DOWNLOAD_TIP[0].lower() + DOWNLOAD_TIP[1:]
+SPELL_TIPS['on'] += ' ' + DOWNLOAD_TIP
 
 
 # The subclass shows the same fields as calibre's PDF Input, with an OCR group below them.

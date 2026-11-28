@@ -433,12 +433,89 @@ def _known_count(d, sample, log):
         return -1
 
 
+# Languages whose dictionary download failed in this process, so that one conversion does not try twice.
+_failed_downloads = set()
+FAILED_MARK_SECONDS = 24 * 3600
+STALE_LOCK_SECONDS = 600
+LOCK_WAIT_SECONDS = 60
+
+
+def _valid_dictionary(path):
+    # calibre reads a dictionary folder by its locales file, so a folder without its .dic and .aff files must not stay.
+    try:
+        with open(os.path.join(path, 'locales'), encoding='utf-8') as f:
+            locale = f.read().splitlines()[1]
+        return all(os.path.getsize(os.path.join(path, locale + ext)) > 0 for ext in ('.dic', '.aff'))
+    except (OSError, IndexError):
+        return False
+
+
+def _has_word_list(d):
+    try:
+        return os.path.getsize(d.dicpath) > 0 and os.path.getsize(d.affpath) > 0
+    except (OSError, TypeError):
+        return False
+
+
+def _remove_broken(folder, nick):
+    # An older version of this download could leave a folder with only its locales file.
+    for name in os.listdir(folder):
+        path = os.path.join(folder, name)
+        try:
+            with open(os.path.join(path, 'locales'), encoding='utf-8') as f:
+                own = f.readline().strip() == nick
+        except OSError:
+            continue
+        if own and not _valid_dictionary(path):
+            import shutil
+            shutil.rmtree(path, ignore_errors=True)
+
+
+def _take_lock(lock, log):
+    # Returns the open lock file, or None after LOCK_WAIT_SECONDS; a stale lock goes away by an atomic rename.
+    import time
+    end = time.monotonic() + LOCK_WAIT_SECONDS
+    while True:
+        try:
+            return os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        except FileExistsError:
+            pass
+        except OSError as e:
+            log.warn(f'PDF OCR: could not make the lock file of the dictionary download: {e}')
+            return None
+        try:
+            if time.time() - os.path.getmtime(lock) > STALE_LOCK_SECONDS:
+                # Only one process can rename the stale lock, so only one process removes it.
+                stale = f'{lock}.stale-{os.getpid()}'
+                os.replace(lock, stale)
+                os.remove(stale)
+                continue
+        except OSError:
+            continue
+        if time.monotonic() > end:
+            log.info('PDF OCR: another conversion still downloads a spelling dictionary, so this one goes on without it')
+            return None
+        time.sleep(1)
+
+
+def _release_lock(fd, lock):
+    os.close(fd)
+    try:
+        os.remove(lock)
+    except FileNotFoundError:
+        pass
+
+
 def _download_dictionary(locale, log):
     # calibre's own Download dictionaries uses this catalog, function and nickname, so the result is an ordinary calibre dictionary.
+    import shutil
+    import tempfile
     import time
     from calibre.spell.dictionary import catalog_online_dictionaries, custom_dictionaries, get_dictionary
     from calibre.spell.import_from import import_from_online
     from calibre.utils.config import config_dir
+    if locale.langcode in _failed_downloads:
+        return None
     entries = [e for e in catalog_online_dictionaries() if e['primary_locale'].langcode == locale.langcode]
     if not entries:
         log.info(f'PDF OCR: the LibreOffice dictionaries have no dictionary for {locale.langcode}')
@@ -447,32 +524,50 @@ def _download_dictionary(locale, log):
     nick = 'online-' + entry['name']
     folder = os.path.join(config_dir, 'dictionaries')
     os.makedirs(folder, exist_ok=True)
-    lock = os.path.join(folder, '.pdf_ocr_download.lock')
-    try:
-        # Two conversions at the same time must not install the same dictionary twice; a lock older than 10 minutes is stale.
-        if os.path.exists(lock) and time.time() - os.path.getmtime(lock) > 600:
-            os.remove(lock)
-        fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-    except OSError:
-        log.info('PDF OCR: another conversion downloads a spelling dictionary, so this one goes on without it')
+    mark = os.path.join(folder, f".pdf_ocr_failed-{entry['name']}")
+    if os.path.exists(mark) and time.time() - os.path.getmtime(mark) < FAILED_MARK_SECONDS:
+        log.info(f"PDF OCR: the LibreOffice dictionary {entry['name']} gave no usable dictionary less than 24 hours "
+                 "ago, so the plugin does not download it again yet")
+        _failed_downloads.add(locale.langcode)
         return None
+    lock = os.path.join(folder, '.pdf_ocr_download.lock')
+    fd = _take_lock(lock, log)
+    if fd is None:
+        # The other conversion installs the dictionary while this one waits, so the plugin looks for it again.
+        custom_dictionaries(reread=True)
+        d = get_dictionary(locale)
+        return d if d is not None and _has_word_list(d) else None
     try:
-        if nick not in {d.name for d in custom_dictionaries(reread=True)}:
-            log.info(f"PDF OCR: downloading the spelling dictionary {entry['name']} from LibreOffice dictionaries "
-                     f"({entry['directory']}), as Edit book > Download dictionaries does")
-            if not import_from_online(entry['directory'], nick):
+        _remove_broken(folder, nick)
+        custom_dictionaries(reread=True)
+        d = get_dictionary(locale)
+        if d is not None and _has_word_list(d):
+            return d
+        log.info(f"PDF OCR: the plugin downloads the spelling dictionary {entry['name']} from LibreOffice "
+                 f"dictionaries ({entry['directory']}), as Edit book > Download dictionaries does")
+        # calibre writes the locales file before it downloads the word list, so the download goes to a folder that calibre does not read.
+        with tempfile.TemporaryDirectory(prefix='.pdf_ocr_download-', dir=folder) as tmp:
+            import_from_online(entry['directory'], nick, dest_dir=tmp)
+            good = [name for name in os.listdir(tmp) if _valid_dictionary(os.path.join(tmp, name))]
+            if not good:
+                with open(mark, 'w', encoding='utf-8') as f:
+                    f.write(f"{entry['directory']}\n")
                 log.warn(f"PDF OCR: the LibreOffice folder {entry['directory']} has no usable dictionary")
+                _failed_downloads.add(locale.langcode)
                 return None
-            custom_dictionaries(reread=True)
-            from calibre_plugins.pdf_ocr import report
-            report.note('spelling dictionary download', f"{entry['name']} from LibreOffice/dictionaries/{entry['directory']}")
+            for name in good:
+                os.replace(os.path.join(tmp, name), os.path.join(folder, name))
+        custom_dictionaries(reread=True)
+        from calibre_plugins.pdf_ocr import report
+        report.note('spelling dictionary download', f"{entry['name']} from LibreOffice/dictionaries/{entry['directory']}")
     except Exception as e:
         log.warn(f'PDF OCR: could not download a spelling dictionary for {locale.langcode}: {e}')
+        _failed_downloads.add(locale.langcode)
         return None
     finally:
-        os.close(fd)
-        os.remove(lock)
-    return get_dictionary(locale)
+        _release_lock(fd, lock)
+    d = get_dictionary(locale)
+    return d if d is not None and _has_word_list(d) else None
 
 
 def find_dictionary(lang_code, sample_words, log):
@@ -482,6 +577,10 @@ def find_dictionary(lang_code, sample_words, log):
     if lang_code:
         locale = _locale(lang_code)
         d = get_dictionary(locale) if locale is not None else None
+        if d is not None and not _has_word_list(d):
+            # A dictionary without its word list knows no word, so the plugin replaces it as if it were not there.
+            log.warn(f'PDF OCR: the spelling dictionary {d.name} has no word list, so the plugin downloads it again')
+            d = None
         if d is None and locale is not None:
             # This runs only when the spelling correction is on, so the dictionary is downloaded only when it is used.
             d = _download_dictionary(locale, log)
