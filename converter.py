@@ -104,16 +104,21 @@ def _text_pages(pdf_path, log):
 
 # False means that calibre's own PDF Input converts the PDF.
 def needs_ocr(pdf_path, options, log):
-    if getattr(options, 'pdf_ocr_force_ocr', False):
-        log.info("PDF OCR: Force OCR is on.")
-        return True
+    force = getattr(options, 'pdf_ocr_force_ocr', False)
     pages = _text_pages(pdf_path, log)
     if not pages:
-        return False
+        if force:
+            log.info("PDF OCR: Force OCR is on.")
+        return force
     with_text = sum(1 for t in pages if len(''.join(t.split())) >= 50)
     log.info(f"PDF OCR: text layer on {with_text} of {len(pages)} pages")
     # A scanned book often has a text layer only on the cover or the title page.
-    return with_text * 2 < len(pages)
+    has_layer = with_text * 2 >= len(pages)
+    if force and has_layer:
+        # pdf_oxide 0.3.78 returns the text layer, or the text layer and the OCR text together, so the book gets the text twice.
+        log.warn("PDF OCR: Force OCR is not available yet for a PDF with a text layer, so calibre converts the text layer. "
+                 "It needs extract_text_ocr_only of pdf_oxide (issue #3335).")
+    return not has_layer
 
 
 def _extract_html_ocr(doc, page_count, engine, log, correct=None):
@@ -164,14 +169,10 @@ def run_ocr(plugin, stream, options, log):
     if page_count == 0:
         raise ValueError(f"PDF OCR: the PDF has no pages: {pdf_path}")
 
-    force_ocr = getattr(options, 'pdf_ocr_force_ocr', False)
     lang_code = _get_book_lang(options, log)
     engine = _create_ocr_engine(pdf_oxide, plugin.plugin_path, log, lang_code,
                                 getattr(options, 'pdf_ocr_language', 'auto'))
     if engine is None:
-        if force_ocr:
-            log.warn("OCR not available, so calibre converts the text layer.")
-            return None
         # Without OCR, a scanned PDF gives an empty book that looks like a good result.
         raise ValueError(
             "PDF OCR: the PDF has no text layer and OCR is not available. "

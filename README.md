@@ -28,7 +28,7 @@ The plugin has all options of calibre's PDF Input, with the same names and defau
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| `--pdf-ocr-force-ocr` | `false` | Use OCR even if the PDF has a text layer |
+| `--pdf-ocr-force-ocr` | `false` | Use OCR even if the PDF has a text layer. **Not available yet** for a PDF with a text layer, see below. |
 | `--pdf-ocr-no-spell-correction` | `false` | Do not correct OCR words with the installed spelling dictionary (see below). In the Convert dialog, this is the check box "Spell correct OCR words with installed dictionary", which is on by default. |
 | `--pdf-ocr-language` | `auto` | OCR model: `auto` selects it from the book language; or `latin`, `english`, `eslav`, `greek`, `arabic`, `chinese`, `korean`, `hindi`, `tamil`, `telugu`, `thai` |
 
@@ -41,10 +41,11 @@ The plugin keeps its saved defaults under its own name (`pdf_ocr_input`). Thus d
 1. **Plugin load** (`__init__.py`) — only the plugin class and options; no imports of pdf_oxide, Qt or onnxruntime
 2. **Check the text layer** (`converter.py`) — calibre's `pdftotext` reads the PDF. If at least half of the pages have 50 or more characters, the PDF has a text layer.
 3. **Text layer** — `PDFInput.convert()` of calibre converts the PDF, and calibre continues as usual. pdf_oxide does not load.
-4. **No text layer, or Force OCR** (`deps.py`) — the first OCR downloads the pdf_oxide wheel for this platform from PyPI (`requirements.txt`) and extracts it to `pdf_ocr_deps/<wheel-name>/`. A lock file lets only one process extract the wheel. Then `doc.extract_text_ocr()` reads each page. The log shows each page that OCR cannot read, and the book skips that page.
-5. **OCR not available** — for a PDF without a text layer, the conversion stops with an error instead of an empty book. With Force OCR, calibre converts the text layer.
-6. **Spelling correction** (`spellfix.py`) — see below.
-7. **Output** -> HTML + OPF manifest -> calibre pipeline -> EPUB/MOBI/AZW3
+4. **No text layer** (`deps.py`) — the first OCR downloads the pdf_oxide wheel for this platform from PyPI (`requirements.txt`) and extracts it to `pdf_ocr_deps/<wheel-name>/`. A lock file lets only one process extract the wheel. Then `doc.extract_text_ocr()` reads each page. The log shows each page that OCR cannot read, and the book skips that page.
+5. **OCR not available** — for a PDF without a text layer, the conversion stops with an error instead of an empty book.
+6. **Force OCR and a text layer** — pdf_oxide 0.3.78 cannot OCR a page that has a text layer. It returns the text layer. When the page image does not cover the full page, it adds the OCR text after the text layer. Then the book has the text twice. pdf_oxide needs `extract_text_ocr_only` for this ([pdf_oxide #3335](https://github.com/yfedoseev/pdf_oxide/issues/3335)). Until then, a PDF with a text layer goes to calibre's conversion also with Force OCR, and the log shows a warning.
+7. **Spelling correction** (`spellfix.py`) — see below.
+8. **Output** -> HTML + OPF manifest -> calibre pipeline -> EPUB/MOBI/AZW3
 
 ### onnxruntime
 

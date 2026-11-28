@@ -57,7 +57,9 @@ class PDFOCRPlugin(PDFInput):
             name='pdf_ocr_force_ocr',
             recommended_value=False,
             help='Use OCR even if the PDF has a text layer. '
-                 'Useful when the text layer is incorrect or garbled.'
+                 'Useful when the text layer is incorrect or garbled. '
+                 'Not available yet: with pdf_oxide 0.3.78 OCR cannot ignore a text layer, '
+                 'so a PDF with a text layer still goes to calibre\'s conversion, and the log shows a warning.'
         ),
         OptionRecommendation(
             name='pdf_ocr_language',
