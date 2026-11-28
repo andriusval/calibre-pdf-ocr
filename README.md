@@ -31,6 +31,7 @@ The plugin has all options of calibre's PDF Input, with the same names and defau
 |--------|---------|-------------|
 | `--pdf-ocr-engine` | `auto` | `tesseract`, `pdf_oxide`, or `auto`: Tesseract when it is installed, else PDFOxide (see "Tesseract engine") |
 | `--pdf-ocr-tesseract-path` | empty | The path of the Tesseract program or of its folder. Empty: the plugin looks in PATH and in the usual install folders. |
+| `--pdf-ocr-tesseract-download` | `auto` | Windows only: `auto` downloads the plugin's own Tesseract when Tesseract 5.5 or newer is not installed; `off` downloads no program |
 | `--pdf-ocr-force-ocr` | `false` | Use OCR even if the PDF has a text layer. Tesseract can do it. With PDFOxide it is **not available yet** for a PDF with a text layer, see below. |
 | `--pdf-ocr-spell-correction` | `auto` | Correct OCR words with the installed spelling dictionary of the book language (see below): `auto` is on for PDFOxide and for a PDF with a text layer, and off for Tesseract; `on` or `off` for all of them. The old `--pdf-ocr-no-spell-correction` is the same as `off`. |
 | `--pdf-ocr-language` | `auto` | PDFOxide OCR model (Tesseract uses the book language): `auto` selects it from the book language; or `latin`, `english`, `eslav`, `greek`, `arabic`, `chinese`, `korean`, `hindi`, `tamil`, `telugu`, `thai` |
@@ -55,7 +56,7 @@ The plugin keeps its saved defaults under its own name (`pdf_ocr_input`). Thus d
 
 | | Tesseract | PDFOxide |
 |---|---|---|
-| Install | You install Tesseract; the plugin downloads the language model | Nothing: the plugin downloads it and uses calibre's ONNX Runtime |
+| Install | Windows: nothing, the plugin downloads Tesseract 5.5 if no new Tesseract is installed. macOS and Linux: you install Tesseract. The plugin downloads the language model | Nothing: the plugin downloads it and uses calibre's ONNX Runtime |
 | Errors on 65 Lithuanian pages (characters / words) | 4.8 % / 10.1 % | 9.8 % / 22.3 % |
 | Marks such as ą, ė, į | Kept | Often lost; the spelling correction repairs a part |
 | Paragraphs | calibre makes them from the line positions | Each page is one paragraph |
@@ -63,11 +64,12 @@ The plugin keeps its saved defaults under its own name (`pdf_ocr_input`). Thus d
 | Force OCR for a PDF with a text layer | Works | Not yet (pdf_oxide #3335) |
 | Images in the book | No | No |
 
-If the plugin does not find Tesseract, the option help, the Convert dialog and the conversion log show how to install it on your system. The plugin does not download Tesseract itself.
+If the plugin does not find Tesseract, the option help, the Convert dialog and the conversion log show how to install it on your system. On Windows, the plugin downloads its own Tesseract when Tesseract 5.5 or newer is not installed (see below). On macOS and Linux, it downloads no program.
 
 Tesseract is more accurate than PDFOxide on our test pages: on 65 pages of 14 Lithuanian books, converted with the plugin, the character error rate was 4.8 % with Tesseract and 9.8 % with PDFOxide. The word error rate was 10.1 % and 22.3 %. The PDFOxide numbers include the spelling correction. Tesseract keeps the Lithuanian marks (ą, ė, į) much better. It is slower: about 4 s per page and CPU thread, against about 2 s.
 
-- **Install Tesseract 4 or newer.** Windows: the installer of UB Mannheim (`winget install UB-Mannheim.TesseractOCR`). macOS: `brew install tesseract`. Linux: `apt install tesseract-ocr` or the package of your distribution. The plugin finds it in PATH, in `C:\Program Files\Tesseract-OCR`, in `/opt/homebrew/bin` and in `/usr/local/bin`, or at `--pdf-ocr-tesseract-path`.
+- **Windows download.** If Tesseract 5.5 or newer is not installed, the plugin downloads a portable Tesseract once, about 40 MB, from the releases of [andriusval/tesseract](https://github.com/andriusval/tesseract/releases). `tesseract_bin.json` pins it with a SHA-256. The official Windows build of Tesseract makes it, with one added step that puts the files of the installer into a ZIP archive (branch `nsis-portable-zip`), because the official releases have only an installer. Older versions drop some text lines on each read: in a test book, Tesseract 5.3 and 5.4 lost 4 lines and 5.5.5 lost none. A path set with `--pdf-ocr-tesseract-path` always wins. `--pdf-ocr-tesseract-download off` stops the download.
+- **Install Tesseract 4 or newer.** Windows: not necessary, see above; or the installer from the [Tesseract releases](https://github.com/tesseract-ocr/tesseract/releases). macOS: `brew install tesseract`. Linux: `apt install tesseract-ocr` or the package of your distribution. The plugin finds it in PATH, in `C:\Program Files\Tesseract-OCR`, in `/opt/homebrew/bin` and in `/usr/local/bin`, or at `--pdf-ocr-tesseract-path`.
 - **Language models.** The book language selects the model (`lt` → `lit`, `de` → `deu`, no language → `eng`). On the first OCR in a language, the plugin downloads the model from `tesseract-ocr/tessdata_best`. `tessdata.json` pins it to a commit and a SHA-256. If the download fails, Tesseract uses its own installed model of the language, if it has one.
 - **Pages.** calibre's `pdftoppm` renders each page at 300 DPI in gray. Up to four pages run at the same time, each Tesseract run with one thread.
 - **Reflow.** Tesseract gives each text line with its position (TSV output). The plugin writes the lines as the XML of pdftohtml, and calibre's PDF engine reflows them, as for a PDF with a text layer. Thus the book gets paragraphs, header and footer removal and the join of split words. The plugin puts the text of all pages at the same margin and the same paragraph indent, because a scan moves the text a little on each page. Without this, calibre does not join the lines of a paragraph. A cover or a map with text near the bottom edge is fitted to the usual text area, so that calibre does not start a new page after each page. The lines of a block quote become body text, so that calibre joins them.
@@ -162,6 +164,7 @@ calibre-pdf-ocr-<version>.zip
 ├── requirements.txt            # pdf-oxide==<version> with the SHA-256 of each PyPI file
 ├── ocr_models.json             # OCR model URLs, pinned to a HuggingFace commit, with SHA-256
 ├── tessdata.json               # Tesseract language models, pinned to a tessdata_best commit, with SHA-256
+├── tesseract_bin.json          # Portable Tesseract for Windows, pinned to a release of andriusval/tesseract, with SHA-256
 ├── LICENSE-MIT, LICENSE-APACHE
 └── THIRD_PARTY_NOTICES.md
 ```
@@ -175,6 +178,7 @@ calibre-pdf-ocr-<version>.zip
 | `{calibre_config}/plugins/pdf_ocr_deps/ocr_models/det.onnx` | Detection model |
 | `{calibre_config}/plugins/pdf_ocr_deps/ocr_models/{lang}/` | Per-language rec.onnx + dict.txt |
 | `{calibre_config}/plugins/pdf_ocr_deps/tessdata/` | Tesseract language models (`<lang>.traineddata`) |
+| `{calibre_config}/plugins/pdf_ocr_deps/tesseract/tesseract-<version>-win64/` | The plugin's own Tesseract on Windows |
 
 Up to 1.7.0 the plugin was called "PDF Oxide Converter" and used `pdf_oxide_deps/`; that directory can be deleted (copy `ocr_models/` over to skip re-downloading). `install.sh` moves the old `PDF Oxide Converter.zip` aside.
 

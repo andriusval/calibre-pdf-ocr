@@ -9,7 +9,8 @@ from qt.core import QCheckBox, QComboBox, QFormLayout, QGroupBox, QLabel, QLineE
 
 from calibre.gui2.convert.pdf_input import PluginWidget as CalibrePDFWidget
 
-from calibre_plugins.pdf_ocr import ENGINE_TIPS, OCR_ENGINES, OCR_MODELS, OCR_OPTIONS, PAGE_SCANS, SPELL_MODES
+from calibre_plugins.pdf_ocr import (ENGINE_TIPS, OCR_ENGINES, OCR_MODELS, OCR_OPTIONS, PAGE_SCANS, SPELL_MODES,
+                                     TESSERACT_DOWNLOADS)
 from calibre_plugins.pdf_ocr.deps import LANG_TO_OCR, ocr_model_for
 
 # Item tool tips, so that each choice explains itself in the list.
@@ -57,6 +58,11 @@ class PluginWidget(CalibrePDFWidget):
         self.tesseract_status.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         layout.addRow(self.tesseract_status)
         self.opt_pdf_ocr_tesseract_path.editingFinished.connect(self.update_tesseract_status)
+        self.opt_pdf_ocr_tesseract_download = QComboBox(box)
+        for value, text in TESSERACT_DOWNLOADS:
+            self.opt_pdf_ocr_tesseract_download.addItem(text, value)
+        layout.addRow(QLabel('Tesseract download (Windows):', box), self.opt_pdf_ocr_tesseract_download)
+        self.opt_pdf_ocr_tesseract_download.currentIndexChanged.connect(self.update_tesseract_status)
         self.update_tesseract_status()
         self.opt_pdf_ocr_force_ocr = QCheckBox('Force OCR (read the page images, not the text layer)', box)
         layout.addRow(self.opt_pdf_ocr_force_ocr)
@@ -86,7 +92,10 @@ class PluginWidget(CalibrePDFWidget):
         from calibre_plugins.pdf_ocr.tesseract import find_tesseract
         setting = self.opt_pdf_ocr_tesseract_path.text().strip()
         path, version, from_setting = find_tesseract(setting)
-        if path:
+        own = self._own_tesseract() if not from_setting and (not path or version[:2] < (5, 5)) else None
+        if own:
+            self.tesseract_status.setText(own)
+        elif path:
             note = '' if not setting or from_setting else f' (the path {setting} does not work)'
             self.tesseract_status.setText(f'Tesseract {version[0]}.{version[1]} found: {path}{note}')
         else:
@@ -94,6 +103,26 @@ class PluginWidget(CalibrePDFWidget):
             self.tesseract_status.setText('Tesseract 4 or newer is not found, so OCR uses PDFOxide. Tesseract makes '
                                           'about half as many errors and keeps the paragraphs. '
                                           + tesseract_install_hint())
+
+    def _own_tesseract(self):
+        # Returns the status text of the plugin's own Windows Tesseract, or None when it is not used.
+        from calibre.constants import iswindows
+        download = getattr(self, 'opt_pdf_ocr_tesseract_download', None)
+        if not iswindows or download is None or download.currentData() == 'off':
+            return None
+        try:
+            from calibre.customize.ui import find_plugin
+            from calibre.utils.logging import default_log
+            from calibre_plugins.pdf_ocr.tesseract import bundled_info, bundled_tesseract
+            plugin_path = find_plugin('PDF OCR Converter').plugin_path
+            info = bundled_info(plugin_path)
+            exe = bundled_tesseract(plugin_path, default_log, download=False)
+        except Exception:
+            return None
+        if exe:
+            return f"Tesseract {info['version']} of the plugin: {exe}"
+        return (f"Tesseract 5.5 or newer is not installed, so the plugin downloads Tesseract {info['version']} "
+                f"(about {info['size'] // 1000000} MB) at the first OCR.")
 
     def update_page_scans(self):
         from calibre_plugins.pdf_ocr.textlayer import calibre_has_fix
@@ -147,7 +176,7 @@ class PluginWidget(CalibrePDFWidget):
             return g.currentData() or 'skip'
         if g is self.opt_pdf_ocr_engine:
             return g.currentData() or 'auto'
-        if g is self.opt_pdf_ocr_spell_correction:
+        if g is self.opt_pdf_ocr_spell_correction or g is self.opt_pdf_ocr_tesseract_download:
             return g.currentData() or 'auto'
         return CalibrePDFWidget.get_value_handler(self, g)
 
@@ -164,7 +193,7 @@ class PluginWidget(CalibrePDFWidget):
             idx = g.findData(val or 'auto')
             g.setCurrentIndex(idx if idx >= 0 else 0)
             return True
-        if g is self.opt_pdf_ocr_spell_correction:
+        if g is self.opt_pdf_ocr_spell_correction or g is self.opt_pdf_ocr_tesseract_download:
             idx = g.findData(val or 'auto')
             g.setCurrentIndex(idx if idx >= 0 else 0)
             return True

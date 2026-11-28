@@ -436,8 +436,6 @@ def _known_count(d, sample, log):
 # Languages whose dictionary download failed in this process, so that one conversion does not try twice.
 _failed_downloads = set()
 FAILED_MARK_SECONDS = 24 * 3600
-STALE_LOCK_SECONDS = 600
-LOCK_WAIT_SECONDS = 60
 
 
 def _valid_dictionary(path):
@@ -471,41 +469,6 @@ def _remove_broken(folder, nick):
             shutil.rmtree(path, ignore_errors=True)
 
 
-def _take_lock(lock, log):
-    # Returns the open lock file, or None after LOCK_WAIT_SECONDS; a stale lock goes away by an atomic rename.
-    import time
-    end = time.monotonic() + LOCK_WAIT_SECONDS
-    while True:
-        try:
-            return os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-        except FileExistsError:
-            pass
-        except OSError as e:
-            log.warn(f'PDF OCR: could not make the lock file of the dictionary download: {e}')
-            return None
-        try:
-            if time.time() - os.path.getmtime(lock) > STALE_LOCK_SECONDS:
-                # Only one process can rename the stale lock, so only one process removes it.
-                stale = f'{lock}.stale-{os.getpid()}'
-                os.replace(lock, stale)
-                os.remove(stale)
-                continue
-        except OSError:
-            continue
-        if time.monotonic() > end:
-            log.info('PDF OCR: another conversion still downloads a spelling dictionary, so this one goes on without it')
-            return None
-        time.sleep(1)
-
-
-def _release_lock(fd, lock):
-    os.close(fd)
-    try:
-        os.remove(lock)
-    except FileNotFoundError:
-        pass
-
-
 def _download_dictionary(locale, log):
     # calibre's own Download dictionaries uses this catalog, function and nickname, so the result is an ordinary calibre dictionary.
     import shutil
@@ -531,7 +494,8 @@ def _download_dictionary(locale, log):
         _failed_downloads.add(locale.langcode)
         return None
     lock = os.path.join(folder, '.pdf_ocr_download.lock')
-    fd = _take_lock(lock, log)
+    from calibre_plugins.pdf_ocr.deps import release_lock, take_lock
+    fd = take_lock(lock, log, 'spelling dictionary')
     if fd is None:
         # The other conversion installs the dictionary while this one waits, so the plugin looks for it again.
         custom_dictionaries(reread=True)
@@ -565,7 +529,7 @@ def _download_dictionary(locale, log):
         _failed_downloads.add(locale.langcode)
         return None
     finally:
-        _release_lock(fd, lock)
+        release_lock(fd, lock)
     d = get_dictionary(locale)
     return d if d is not None and _has_word_list(d) else None
 

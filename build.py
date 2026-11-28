@@ -22,7 +22,8 @@ PLUGIN_DIR = ''  # įskiepio katalogas repo viduje ('' — repo šaknis)
 EXCLUDE_PREFIXES = ('tools/', '.github/', 'dist/', 'docs/')
 EXCLUDE_FILES = {'.gitignore', 'build.py', 'install.sh'}
 EXCLUDE_SUFFIXES = ('.xcf',)
-REQUIRED = ('__init__.py', 'plugin-import-name-pdf_ocr.txt', 'requirements.txt', 'ocr_models.json', 'tessdata.json')
+REQUIRED = ('__init__.py', 'plugin-import-name-pdf_ocr.txt', 'requirements.txt', 'ocr_models.json', 'tessdata.json',
+            'tesseract_bin.json')
 
 
 def git(*args):

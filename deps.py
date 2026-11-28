@@ -59,6 +59,45 @@ _lock = threading.Lock()
 _state = {}
 
 
+STALE_LOCK_SECONDS = 600
+LOCK_WAIT_SECONDS = 60
+
+
+def take_lock(lock, log, what, wait=LOCK_WAIT_SECONDS):
+    # Returns the open lock file, or None after wait seconds; a stale lock goes away by an atomic rename.
+    import time
+    end = time.monotonic() + wait
+    while True:
+        try:
+            return os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        except FileExistsError:
+            pass
+        except OSError as e:
+            log.warn(f'PDF OCR: could not make the lock file of the {what} download: {e}')
+            return None
+        try:
+            if time.time() - os.path.getmtime(lock) > STALE_LOCK_SECONDS:
+                # Only one process can rename the stale lock, so only one process removes it.
+                stale = f'{lock}.stale-{os.getpid()}'
+                os.replace(lock, stale)
+                os.remove(stale)
+                continue
+        except OSError:
+            continue
+        if time.monotonic() > end:
+            log.info(f'PDF OCR: another conversion still downloads the {what}, so this one goes on without it')
+            return None
+        time.sleep(1)
+
+
+def release_lock(fd, lock):
+    os.close(fd)
+    try:
+        os.remove(lock)
+    except FileNotFoundError:
+        pass
+
+
 def deps_dir(*parts):
     from calibre.utils.config import config_dir
     path = os.path.join(config_dir, 'plugins', 'pdf_ocr_deps', *parts)

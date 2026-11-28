@@ -83,7 +83,7 @@ def _start(plugin, options, pdf_path, log):
     log.info(f'PDF OCR: {plugin.name} {version}, calibre {calibre_version}, {platform.platform()} '
              f'{platform.machine()}, Python {sys.version.split()[0]}')
     names = ('pdf_ocr_engine', 'pdf_ocr_tesseract_path', 'pdf_ocr_force_ocr', 'pdf_ocr_language',
-             'pdf_ocr_spell_correction', 'pdf_ocr_no_spell_correction', 'pdf_ocr_page_scans', 'pdf_engine', 'no_images', 'unwrap_factor', 'language')
+             'pdf_ocr_spell_correction', 'pdf_ocr_no_spell_correction', 'pdf_ocr_page_scans', 'pdf_ocr_tesseract_download', 'pdf_engine', 'no_images', 'unwrap_factor', 'language')
     # The OCR model option and the book language have similar names, so the log names them apart.
     labels = {'pdf_ocr_language': 'ocr_language', 'language': 'book_language'}
     values = ', '.join(f'{labels.get(n, n.replace("pdf_ocr_", ""))}={getattr(options, n, None)!r}' for n in names)

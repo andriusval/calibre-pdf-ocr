@@ -146,9 +146,9 @@ def spell_on(options, engine):
     return on
 
 
-def choose_engine(options, log):
-    # Returns ('tesseract', path) or ('pdf_oxide', None); "auto" uses Tesseract when it is installed.
-    from calibre_plugins.pdf_ocr.tesseract import find_tesseract
+def choose_engine(options, log, plugin_path=None):
+    # Returns ('tesseract', path) or ('pdf_oxide', None); "auto" uses Tesseract when it is installed or downloaded.
+    from calibre_plugins.pdf_ocr.tesseract import RECOMMENDED_VERSION, _version, bundled_tesseract, find_tesseract
     setting = getattr(options, 'pdf_ocr_engine', 'auto') or 'auto'
     if setting == 'pdf_oxide':
         return 'pdf_oxide', None
@@ -157,9 +157,26 @@ def choose_engine(options, log):
     if setting_path and path and not from_setting:
         log.warn(f'PDF OCR: the Tesseract path {setting_path} does not give Tesseract 4 or newer, so the plugin uses {path}')
     from calibre_plugins.pdf_ocr import report
+    source = ''
+    download = (getattr(options, 'pdf_ocr_tesseract_download', 'auto') or 'auto') != 'off'
+    # A path that the user set always wins; otherwise an old or missing Tesseract gives way to the plugin's own build.
+    # With "off", the plugin uses only an installed Tesseract, also when it downloaded its own one before.
+    if plugin_path and download and not from_setting and (not path or version[:2] < RECOMMENDED_VERSION):
+        own = bundled_tesseract(plugin_path, log)
+        own_version = _version(own) if own else None
+        if own_version:
+            if path:
+                log.info(f'PDF OCR: Tesseract {version[2]} at {path} is older than 5.5 and drops some text lines, '
+                         f'so the plugin uses its own Tesseract {own_version[2]}')
+            path, version, source = own, own_version, ' (downloaded by the plugin)'
+        elif path:
+            from calibre.constants import iswindows
+            log.info(f'PDF OCR: Tesseract {version[2]} is older than 5.5 and drops some text lines; '
+                     'the plugin reads them again, but a newer Tesseract is better'
+                     + ('' if iswindows else ' (see the install steps in the README)'))
     if path:
-        report.note('Tesseract', f'{version[2]} at {path}' + ('' if not setting_path or from_setting else
-                                                                         f' (the set path {setting_path} does not work)'))
+        report.note('Tesseract', f'{version[2]} at {path}{source}' + ('' if not setting_path or from_setting else
+                                                                                 f' (the set path {setting_path} does not work)'))
         return 'tesseract', path
     report.note('Tesseract', 'not found')
     from calibre_plugins.pdf_ocr import tesseract_install_hint

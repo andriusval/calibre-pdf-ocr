@@ -18,7 +18,13 @@ OCR_MODELS = ('latin', 'english', 'eslav', 'greek', 'arabic', 'chinese',
 
 # The options that this plugin adds to the options of calibre's PDF Input.
 OCR_OPTIONS = ('pdf_ocr_engine', 'pdf_ocr_tesseract_path', 'pdf_ocr_force_ocr', 'pdf_ocr_language',
-               'pdf_ocr_spell_correction', 'pdf_ocr_page_scans')
+               'pdf_ocr_spell_correction', 'pdf_ocr_page_scans', 'pdf_ocr_tesseract_download')
+
+# The choices for the Tesseract download on Windows, with the text that the Convert dialog shows for them.
+TESSERACT_DOWNLOADS = (
+    ('auto', 'Auto: if Tesseract 5.5 or newer is not installed'),
+    ('off', 'Off: use only an installed Tesseract'),
+)
 
 # The choices for the spelling correction, with the text that the Convert dialog shows for them.
 SPELL_MODES = (
@@ -57,9 +63,11 @@ def tesseract_install_hint():
     # The steps depend on the system, and calibre.constants is cheap to import at plugin load.
     from calibre.constants import ismacos, iswindows
     if iswindows:
-        steps = ('To install Tesseract on Windows, run "winget install UB-Mannheim.TesseractOCR" in a Command '
-                 'Prompt, or get the installer from https://github.com/UB-Mannheim/tesseract/wiki. Keep the default '
-                 'folder C:\\Program Files\\Tesseract-OCR, where the plugin finds it.')
+        # The plugin downloads Tesseract itself on Windows, so this text helps only when the download is off or fails.
+        steps = ('On Windows, the plugin downloads Tesseract itself unless --pdf-ocr-tesseract-download is off; '
+                 'check the network if the download failed. Or get the installer from '
+                 'https://github.com/tesseract-ocr/tesseract/releases and keep the default folder '
+                 'C:\\Program Files\\Tesseract-OCR, where the plugin finds it.')
     elif ismacos:
         steps = 'To install Tesseract on macOS, install Homebrew from https://brew.sh, then run "brew install tesseract" in a Terminal.'
     else:
@@ -111,6 +119,15 @@ class PDFOCRPlugin(PDFInput):
             recommended_value='',
             help='The path of the Tesseract program or of its folder. Empty: the plugin looks in PATH and in '
                  'the usual install folders. ' + tesseract_install_hint()
+        ),
+        OptionRecommendation(
+            name='pdf_ocr_tesseract_download',
+            recommended_value='auto',
+            choices=[k for k, _ in TESSERACT_DOWNLOADS],
+            help='Windows only. "auto": if Tesseract 5.5 or newer is not installed, the plugin downloads its own '
+                 'Tesseract once (about 40 MB, from github.com/andriusval/tesseract, checked with SHA-256) into '
+                 'the calibre settings. Older Tesseract versions drop some text lines. A path set with '
+                 '--pdf-ocr-tesseract-path always wins. "off": the plugin downloads no program.'
         ),
         OptionRecommendation(
             name='pdf_ocr_force_ocr',
@@ -173,10 +190,10 @@ class PDFOCRPlugin(PDFInput):
         # The engine matters only for OCR, so a PDF with a text layer does not look for Tesseract unless Force OCR is on.
         engine = tess = None
         if getattr(options, 'pdf_ocr_force_ocr', False):
-            engine, tess = choose_engine(options, log)
+            engine, tess = choose_engine(options, log, self.plugin_path)
         use_ocr, has_layer = ocr_decision(stream.name, options, log, can_force=engine == 'tesseract')
         if use_ocr and engine is None:
-            engine, tess = choose_engine(options, log)
+            engine, tess = choose_engine(options, log, self.plugin_path)
         if use_ocr and engine == 'tesseract':
             from calibre_plugins.pdf_ocr import tesseract
             log.info(f'PDF OCR: engine Tesseract ({tess})')

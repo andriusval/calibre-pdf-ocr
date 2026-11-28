@@ -28,6 +28,10 @@ DPI = 300
 XML_ZOOM = 1.5
 PX_TO_XML = 72 / DPI * XML_ZOOM
 MIN_VERSION = 4
+# Tesseract before 5.5 drops some text lines on each read, so on Windows the plugin prefers its own newer build.
+RECOMMENDED_VERSION = (5, 5)
+# The Tesseract zip is about 40 MB, so a second conversion waits longer for it than for a dictionary.
+TESSERACT_LOCK_WAIT = 300
 WINDOWS_DIRS = (r'C:\Program Files\Tesseract-OCR', r'C:\Program Files (x86)\Tesseract-OCR')
 MAC_DIRS = ('/opt/homebrew/bin', '/usr/local/bin')
 # A line at least this part of the widest line on the page is a full line, which gives the line pitch.
@@ -109,6 +113,67 @@ def find_tesseract(setting=''):
                 _found[setting] = (path, version, bool(setting) and i == 0)
                 return _found[setting]
     return None, None, False
+
+
+def bundled_info(plugin_path):
+    # tesseract_bin.json pins the portable Windows build of the fork andriusval/tesseract to a SHA-256.
+    with zipfile.ZipFile(plugin_path) as z:
+        return json.loads(z.read('tesseract_bin.json').decode('utf-8'))
+
+
+def bundled_tesseract(plugin_path, log, download=True):
+    # Returns the path of the plugin's own Tesseract on Windows, after a download if needed, or None.
+    from calibre.constants import iswindows
+    if not iswindows:
+        return None
+    from calibre_plugins.pdf_ocr import deps
+    info = bundled_info(plugin_path)
+    # Only a ZIP archive can be extracted without a program; an installer would need administrator rights.
+    if info.get('archive', 'zip') != 'zip':
+        log.warn(f"PDF OCR: tesseract_bin.json gives the archive type {info.get('archive')}, which this plugin cannot use")
+        return None
+    folder = deps.deps_dir('tesseract')
+    target = os.path.join(folder, info['folder'])
+    exe = os.path.join(target, 'tesseract.exe')
+    marker = os.path.join(target, '.pdf_ocr_sha256')
+
+    def ready():
+        try:
+            with open(marker, encoding='ascii') as f:
+                return f.read().strip() == info['sha256'] and os.path.isfile(exe)
+        except OSError:
+            return False
+    if ready() or not download:
+        return exe if ready() else None
+    lock = os.path.join(folder, '.pdf_ocr_download.lock')
+    fd = deps.take_lock(lock, log, 'Tesseract program', wait=TESSERACT_LOCK_WAIT)
+    if fd is None:
+        return exe if ready() else None
+    archive = os.path.join(folder, info['folder'] + '.zip')
+    tmp = f'{target}.part-{os.getpid()}'
+    try:
+        if ready():
+            return exe
+        log.info(f"PDF OCR: the plugin downloads Tesseract {info['version']} for Windows ({info['size'] // 1000000} MB)")
+        deps._download(info, archive, log)
+        shutil.rmtree(tmp, ignore_errors=True)
+        with zipfile.ZipFile(archive) as z:
+            z.extractall(tmp)
+        # The folder appears in one rename, so a second conversion never sees a half extracted Tesseract.
+        shutil.rmtree(target, ignore_errors=True)
+        os.replace(os.path.join(tmp, info['folder']), target)
+        with open(marker, 'w', encoding='ascii') as f:
+            f.write(info['sha256'])
+        return exe
+    except Exception as e:
+        log.warn(f"PDF OCR: could not download Tesseract {info['version']}: {e}")
+        return None
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+        for path in (archive, archive + '.sha256'):
+            if os.path.exists(path):
+                os.remove(path)
+        deps.release_lock(fd, lock)
 
 
 def tess_lang(lang_code):

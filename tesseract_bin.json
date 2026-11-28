@@ -1,0 +1,9 @@
+{
+  "source": "https://github.com/andriusval/tesseract/releases/tag/portable-5.5.5.20261128",
+  "version": "5.5.5",
+  "archive": "zip",
+  "folder": "tesseract-ocr-w64-portable-5.5.5.20261128",
+  "url": "https://github.com/andriusval/tesseract/releases/download/portable-5.5.5.20261128/tesseract-ocr-w64-portable-5.5.5.20261128.zip",
+  "sha256": "c2bccea393854dd6cc8d1bef35d7f33b8954a9235ed0210590c78cba1a03ca32",
+  "size": 39267130
+}
