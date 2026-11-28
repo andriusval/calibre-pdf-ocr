@@ -54,10 +54,15 @@ class PluginWidget(CalibrePDFWidget):
         box = QGroupBox('OCR', self)
         layout = QFormLayout(box)
         self.opt_pdf_ocr_engine = QComboBox(box)
+        from calibre.constants import iswindows
+        from calibre_plugins.pdf_ocr import tesseract_install_hint
         for value, text in OCR_ENGINES:
             self.opt_pdf_ocr_engine.addItem(text, value)
-            self.opt_pdf_ocr_engine.setItemData(self.opt_pdf_ocr_engine.count() - 1, ENGINE_TIPS[value],
-                                                Qt.ItemDataRole.ToolTipRole)
+            tip = ENGINE_TIPS[value]
+            # On macOS and Linux the user installs Tesseract, so its item tells how.
+            if value == 'tesseract' and not iswindows:
+                tip += '\n\n' + tesseract_install_hint()
+            self.opt_pdf_ocr_engine.setItemData(self.opt_pdf_ocr_engine.count() - 1, tip, Qt.ItemDataRole.ToolTipRole)
         layout.addRow(QLabel('OCR engine:', box), self.opt_pdf_ocr_engine)
         self.engine_status = QLabel(box)
         self.engine_status.setWordWrap(True)
@@ -103,7 +108,11 @@ class PluginWidget(CalibrePDFWidget):
         if own:
             self.engine_status.setText(own)
         elif path:
-            self.engine_status.setText(ready_text('Tesseract', version[2], 'installed', path))
+            text = ready_text('Tesseract', version[2], 'installed', path)
+            if version[:2] < RECOMMENDED_VERSION:
+                from calibre_plugins.pdf_ocr import tesseract_install_hint
+                text += ' The plugin reads the lost lines again, but a newer Tesseract is better. ' + tesseract_install_hint()
+            self.engine_status.setText(text)
         else:
             from calibre_plugins.pdf_ocr import tesseract_install_hint
             self.engine_status.setText('Tesseract is not available, so OCR uses PDFOxide. ' + self._pdf_oxide_status()

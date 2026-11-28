@@ -49,12 +49,17 @@ def tesseract_install_hint():
                  'Or get the installer from https://github.com/tesseract-ocr/tesseract/releases and keep the '
                  'default folder C:\\Program Files\\Tesseract-OCR, where the plugin finds it.')
     elif ismacos:
-        steps = 'To install Tesseract on macOS, install Homebrew from https://brew.sh, then run "brew install tesseract" in a Terminal.'
+        steps = ('To install Tesseract on macOS, install Homebrew from https://brew.sh, then run "brew install '
+                 'tesseract" in a Terminal. Homebrew has Tesseract 5.5. To update it, run "brew upgrade tesseract".')
     else:
-        steps = ('To install Tesseract on Linux, use the package manager, for example "sudo apt install tesseract-ocr" '
-                 '(Debian, Ubuntu), "sudo dnf install tesseract" (Fedora) or "sudo pacman -S tesseract" (Arch).')
-    return (steps + ' The plugin downloads the language model itself, so you do not need language packages. '
-            'Then convert again; calibre does not need a restart.')
+        # Some distributions have a Tesseract older than 5.5, which drops some text lines, so the hint names a way to 5.5.
+        steps = ('To install Tesseract on Linux, use the package manager: "sudo apt install tesseract-ocr" (Debian, '
+                 'Ubuntu), "sudo dnf install tesseract" (Fedora) or "sudo pacman -S tesseract" (Arch). Check the '
+                 'version with "tesseract --version". Version 5.5 or newer is best, as older versions drop some text '
+                 'lines. Ubuntu 24.04 has 5.3; then use "conda install -c conda-forge tesseract" or a newer release '
+                 'of the distribution.')
+    return (steps + ' You do not need language packages (such as tesseract-ocr-lit or tesseract-lang): the plugin '
+            'downloads the language model itself. Then convert again; calibre does not need a restart.')
 
 
 # The subclass keeps calibre's options, text conversion and later steps, and only adds OCR.
