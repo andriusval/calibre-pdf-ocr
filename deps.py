@@ -156,6 +156,12 @@ def _installed_wheel(version):
     return os.path.join(root, name[:-4]) if name else None
 
 
+def pdf_oxide_status(plugin_path):
+    # Returns (pinned version, folder of the installed wheel or None) without network, for the Convert dialog.
+    version = _pdf_oxide_requirement(plugin_path)['version']
+    return version, _installed_wheel(version)
+
+
 def _sha256(path):
     h = hashlib.sha256()
     with open(path, 'rb') as f:

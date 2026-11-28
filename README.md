@@ -29,7 +29,7 @@ The plugin has all options of calibre's PDF Input, with the same names and defau
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| `--pdf-ocr-engine` | `tesseract` | `tesseract`: best for Latin-script languages. `pdf_oxide`: better for non-Latin scripts, with PaddleOCR models. If Tesseract is not available, PDFOxide reads the pages (see "Tesseract engine"). |
+| `--pdf-ocr-engine` | `tesseract` | `tesseract`: slow, best accuracy for Latin-script languages. `pdf_oxide`: fast, better accuracy for non-Latin scripts, with PaddleOCR models. If Tesseract is not available, PDFOxide reads the pages (see "Tesseract engine"). |
 | `--pdf-ocr-language` | `auto` | The OCR language as an ISO 639-1 code, for example `lt`, `de` or `ru`. `auto`: the language of the book. Tesseract uses the model of this language, PDFOxide the model of its script. The spelling correction uses the same language. |
 | `--pdf-ocr-force-ocr` | `false` | Read the page images also when the PDF has a text layer. With Tesseract, the text layer only fills a line that Tesseract did not read. With PDFOxide it is **not available yet** for a PDF with a text layer, see below. |
 | `--pdf-ocr-keep-illustrations` | `false` | For a searchable PDF without Force OCR: keep the illustrations. Slow, see "Searchable PDFs from OCR programs". |

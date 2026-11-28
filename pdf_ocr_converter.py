@@ -26,6 +26,15 @@ FORCE_TIP = ('Read the page images with OCR also when the PDF has a text layer, 
              'do this yet, so a PDF with a text layer then goes to calibre\'s conversion.')
 
 
+# Both engines use the same two texts, so that the status line reads the same for each engine.
+def ready_text(engine, version, source, path):
+    return f'{engine} {version} ({source}): {path}. The model of a language downloads at its first OCR.'
+
+
+def download_text(engine, version):
+    return f'{engine} {version} downloads at the first OCR, with the model of the language.'
+
+
 def language_name(code):
     try:
         from calibre.utils.localization import get_language
@@ -50,11 +59,11 @@ class PluginWidget(CalibrePDFWidget):
             self.opt_pdf_ocr_engine.setItemData(self.opt_pdf_ocr_engine.count() - 1, ENGINE_TIPS[value],
                                                 Qt.ItemDataRole.ToolTipRole)
         layout.addRow(QLabel('OCR engine:', box), self.opt_pdf_ocr_engine)
-        self.tesseract_status = QLabel(box)
-        self.tesseract_status.setWordWrap(True)
+        self.engine_status = QLabel(box)
+        self.engine_status.setWordWrap(True)
         # The user can copy the install command from the label.
-        self.tesseract_status.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        layout.addRow(self.tesseract_status)
+        self.engine_status.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        layout.addRow(self.engine_status)
         self.opt_pdf_ocr_language = QComboBox(box)
         layout.addRow(QLabel('OCR language:', box), self.opt_pdf_ocr_language)
         self.opt_pdf_ocr_force_ocr = QCheckBox('Force OCR (read the page images, verify with the text layer if present)', box)
@@ -81,24 +90,34 @@ class PluginWidget(CalibrePDFWidget):
 
     def engine_changed(self):
         self._fill_ocr_languages()
-        self.update_tesseract_status()
+        self.update_engine_status()
 
-    def update_tesseract_status(self):
-        # Only Tesseract can be missing, as the plugin downloads PDFOxide itself.
-        if self.opt_pdf_ocr_engine.currentData() != 'tesseract':
-            self.tesseract_status.setVisible(False)
+    def update_engine_status(self):
+        # Each engine can be missing for a different reason, so the line names what the conversion will use or download.
+        if self.opt_pdf_ocr_engine.currentData() == 'pdf_oxide':
+            self.engine_status.setText(self._pdf_oxide_status())
             return
-        self.tesseract_status.setVisible(True)
         from calibre_plugins.pdf_ocr.tesseract import RECOMMENDED_VERSION, find_tesseract
         path, version, _ = find_tesseract()
         own = self._own_tesseract() if not path or version[:2] < RECOMMENDED_VERSION else None
         if own:
-            self.tesseract_status.setText(own)
+            self.engine_status.setText(own)
         elif path:
-            self.tesseract_status.setText(f'Tesseract {version[0]}.{version[1]}: {path}')
+            self.engine_status.setText(ready_text('Tesseract', version[2], 'installed', path))
         else:
             from calibre_plugins.pdf_ocr import tesseract_install_hint
-            self.tesseract_status.setText('Tesseract is not installed, so OCR uses PDFOxide. ' + tesseract_install_hint())
+            self.engine_status.setText('Tesseract is not available, so OCR uses PDFOxide. ' + self._pdf_oxide_status()
+                                       + ' ' + tesseract_install_hint())
+
+    def _pdf_oxide_status(self):
+        from calibre.customize.ui import find_plugin
+        from calibre_plugins.pdf_ocr.deps import pdf_oxide_status
+        try:
+            version, path = pdf_oxide_status(find_plugin('PDF OCR Converter').plugin_path)
+        except Exception as e:
+            # A broken plugin zip must show in the dialog, not hide behind a promise of a download.
+            return f'PDFOxide status unknown: {e}'
+        return ready_text('PDFOxide', version, 'downloaded by the plugin', path) if path else download_text('PDFOxide', version)
 
     def _own_tesseract(self):
         # Returns the status text of the plugin's own Windows Tesseract, or None on other systems.
@@ -114,10 +133,8 @@ class PluginWidget(CalibrePDFWidget):
             exe = bundled_tesseract(plugin_path, default_log, download=False)
         except Exception:
             return None
-        if exe:
-            return f"Tesseract {info['version']} (downloaded by the plugin): {exe}"
-        return (f"Tesseract 5.5 or newer is not installed, so the plugin downloads Tesseract {info['version']} "
-                f"(about {info['size'] // 1000000} MB) at the first OCR.")
+        version = info['folder'].rsplit('-', 1)[-1]
+        return ready_text('Tesseract', version, 'downloaded by the plugin', exe) if exe else download_text('Tesseract', version)
 
     def update_keep_illustrations(self):
         # A gray option with its reason is clearer than an option that disappears.
@@ -142,7 +159,7 @@ class PluginWidget(CalibrePDFWidget):
         CalibrePDFWidget.initialize_options(self, get_option, get_help, db, book_id)
         # The book is known only now, so the "auto" item can name its language.
         self._fill_ocr_languages()
-        self.update_tesseract_status()
+        self.update_engine_status()
         self.update_keep_illustrations()
 
     def _book_language(self):

@@ -22,8 +22,8 @@ OCR_OPTIONS = ('pdf_ocr_engine', 'pdf_ocr_language', 'pdf_ocr_force_ocr', 'pdf_o
 
 # The OCR engines, with the text that the Convert dialog shows for them.
 OCR_ENGINES = (
-    ('tesseract', 'Tesseract (best for Latin-script languages)'),
-    ('pdf_oxide', 'PDFOxide (better for non-Latin scripts, uses PaddleOCR models)'),
+    ('tesseract', 'Tesseract (slow, best accuracy for Latin-script languages)'),
+    ('pdf_oxide', 'PDFOxide (fast, better accuracy for non-Latin scripts, uses PaddleOCR models)'),
 )
 
 # The strong and weak points of each engine, for the option help and the tool tips of the Convert dialog.
@@ -74,8 +74,8 @@ class PDFOCRPlugin(PDFInput):
             name='pdf_ocr_engine',
             recommended_value='tesseract',
             choices=[k for k, _ in OCR_ENGINES],
-            help='The OCR engine. "tesseract": best for Latin-script languages. "pdf_oxide": better for '
-                 'non-Latin scripts.\n' + ENGINE_TIPS['tesseract'] + '\n' + ENGINE_TIPS['pdf_oxide']
+            help='The OCR engine. "tesseract": slow, best accuracy for Latin-script languages. "pdf_oxide": fast, '
+                 'better accuracy for non-Latin scripts, uses PaddleOCR models.\n' + ENGINE_TIPS['tesseract'] + '\n' + ENGINE_TIPS['pdf_oxide']
         ),
         OptionRecommendation(
             name='pdf_ocr_language',
