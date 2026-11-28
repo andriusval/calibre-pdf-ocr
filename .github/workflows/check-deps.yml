@@ -3,10 +3,10 @@ name: check-deps
 # Pinned dependencies: a pdf_oxide wheel with OCR for each calibre platform, and the OCR models with their SHA-256.
 on:
   pull_request:
-    paths: ["requirements.txt", "ocr_models.json", "deps.py", "tools/**", ".github/workflows/check-deps.yml"]
+    paths: ["requirements.txt", "ocr_models.json", "tessdata.json", "tesseract.py", "deps.py", "tools/**", ".github/workflows/check-deps.yml"]
   push:
     branches: [main]
-    paths: ["requirements.txt", "ocr_models.json", "deps.py", "tools/**", ".github/workflows/check-deps.yml"]
+    paths: ["requirements.txt", "ocr_models.json", "tessdata.json", "tesseract.py", "deps.py", "tools/**", ".github/workflows/check-deps.yml"]
   # A monthly run shows if a pinned file disappeared, or if the model repositories have new commits.
   schedule:
     - cron: "17 6 1 * *"
@@ -27,5 +27,7 @@ jobs:
         run: python tools/check_wheels.py
       - name: Pinned OCR models
         run: python tools/check_models.py
+      - name: Tesseract models in tessdata.json
+        run: python tools/check_tessdata.py
       - name: Plugin zip
         run: python build.py

@@ -102,23 +102,44 @@ def _text_pages(pdf_path, log):
     return pages
 
 
-# False means that calibre's own PDF Input converts the PDF.
-def needs_ocr(pdf_path, options, log):
+# Returns (use OCR, has a text layer); with no OCR, calibre's own PDF Input converts the PDF.
+def ocr_decision(pdf_path, options, log, can_force=False):
     force = getattr(options, 'pdf_ocr_force_ocr', False)
     pages = _text_pages(pdf_path, log)
     if not pages:
         if force:
             log.info("PDF OCR: Force OCR is on.")
-        return force
+        return force, False
     with_text = sum(1 for t in pages if len(''.join(t.split())) >= 50)
     log.info(f"PDF OCR: text layer on {with_text} of {len(pages)} pages")
     # A scanned book often has a text layer only on the cover or the title page.
     has_layer = with_text * 2 >= len(pages)
     if force and has_layer:
+        if can_force:
+            log.info("PDF OCR: Force OCR is on, so Tesseract reads the page images and the text layer is not used.")
+            return True, True
         # pdf_oxide 0.3.78 returns the text layer, or the text layer and the OCR text together, so the book gets the text twice.
-        log.warn("PDF OCR: Force OCR is not available yet for a PDF with a text layer, so calibre converts the text layer. "
-                 "It needs extract_text_ocr_only of pdf_oxide (issue #3335).")
-    return not has_layer
+        log.warn("PDF OCR: Force OCR with PDFOxide is not available yet for a PDF with a text layer, so calibre "
+                 "converts the text layer. Tesseract can do it, or PDFOxide after extract_text_ocr_only (issue #3335).")
+    return not has_layer, has_layer
+
+
+def choose_engine(options, log):
+    # Returns ('tesseract', path) or ('pdf_oxide', None); "auto" uses Tesseract when it is installed.
+    from calibre_plugins.pdf_ocr.tesseract import find_tesseract
+    setting = getattr(options, 'pdf_ocr_engine', 'auto') or 'auto'
+    if setting == 'pdf_oxide':
+        return 'pdf_oxide', None
+    setting_path = (getattr(options, 'pdf_ocr_tesseract_path', '') or '').strip()
+    path, version, from_setting = find_tesseract(setting_path)
+    if setting_path and path and not from_setting:
+        log.warn(f'PDF OCR: the Tesseract path {setting_path} does not give Tesseract 4 or newer, so the plugin uses {path}')
+    if path:
+        return 'tesseract', path
+    if setting == 'tesseract':
+        log.warn("PDF OCR: Tesseract 4 or newer is not found, so PDFOxide reads the pages. Install Tesseract, "
+                 "or set its path in the Convert dialog (--pdf-ocr-tesseract-path).")
+    return 'pdf_oxide', None
 
 
 def _extract_html_ocr(doc, page_count, engine, log, correct=None):

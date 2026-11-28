@@ -5,11 +5,11 @@ Convert dialog, and Calibre's bulk-convert defaults look up
 calibre_plugins.pdf_ocr.pdf_ocr_converter.PluginWidget by the plugin name.
 """
 
-from qt.core import QCheckBox, QComboBox, QFormLayout, QGroupBox, QLabel, Qt
+from qt.core import QCheckBox, QComboBox, QFormLayout, QGroupBox, QLabel, QLineEdit, Qt
 
 from calibre.gui2.convert.pdf_input import PluginWidget as CalibrePDFWidget
 
-from calibre_plugins.pdf_ocr import OCR_MODELS, OCR_OPTIONS, PAGE_SCANS
+from calibre_plugins.pdf_ocr import OCR_ENGINES, OCR_MODELS, OCR_OPTIONS, PAGE_SCANS
 from calibre_plugins.pdf_ocr.deps import LANG_TO_OCR, ocr_model_for
 
 # Item tool tips, so that each choice explains itself in the list.
@@ -35,6 +35,18 @@ class PluginWidget(CalibrePDFWidget):
         CalibrePDFWidget.setupUi(self, form)
         box = QGroupBox('OCR (PDFs without a text layer)', self)
         layout = QFormLayout(box)
+        self.opt_pdf_ocr_engine = QComboBox(box)
+        for value, text in OCR_ENGINES:
+            self.opt_pdf_ocr_engine.addItem(text, value)
+        layout.addRow(QLabel('OCR engine:', box), self.opt_pdf_ocr_engine)
+        self.opt_pdf_ocr_tesseract_path = QLineEdit(box)
+        self.opt_pdf_ocr_tesseract_path.setPlaceholderText('Empty: look in PATH and the usual folders')
+        layout.addRow(QLabel('Tesseract path:', box), self.opt_pdf_ocr_tesseract_path)
+        self.tesseract_status = QLabel(box)
+        self.tesseract_status.setWordWrap(True)
+        layout.addRow(self.tesseract_status)
+        self.opt_pdf_ocr_tesseract_path.editingFinished.connect(self.update_tesseract_status)
+        self.update_tesseract_status()
         self.opt_pdf_ocr_force_ocr = QCheckBox('Force OCR (ignore the text layer)', box)
         layout.addRow(self.opt_pdf_ocr_force_ocr)
         self.opt_pdf_ocr_language = QComboBox(box)
@@ -56,6 +68,17 @@ class PluginWidget(CalibrePDFWidget):
         self.opt_pdf_engine.currentIndexChanged.connect(self.update_page_scans)
         self.update_page_scans()
 
+    def update_tesseract_status(self):
+        from calibre_plugins.pdf_ocr.tesseract import find_tesseract
+        setting = self.opt_pdf_ocr_tesseract_path.text().strip()
+        path, version, from_setting = find_tesseract(setting)
+        if path:
+            note = '' if not setting or from_setting else f' (the path {setting} does not work)'
+            self.tesseract_status.setText(f'Tesseract {version[0]}.{version[1]} found: {path}{note}')
+        else:
+            self.tesseract_status.setText('Tesseract 4 or newer is not found, so OCR uses PDFOxide. '
+                                          'Install Tesseract to use it.')
+
     def update_page_scans(self):
         from calibre_plugins.pdf_ocr.textlayer import calibre_has_fix
         # The calibre engine of calibre after 9.19 does not extract the page scans, so the choice has no effect there.
@@ -69,6 +92,8 @@ class PluginWidget(CalibrePDFWidget):
                 self.connect_gui_obj(getattr(self, 'opt_' + name))
             self._fill_ocr_languages()
         CalibrePDFWidget.initialize_options(self, get_option, get_help, db, book_id)
+        # The saved path is set only now, and setting the text from code does not emit editingFinished.
+        self.update_tesseract_status()
 
     def _book_language(self):
         # Calibre keeps book languages as ISO 639-2 codes, and LANG_TO_OCR uses ISO 639-1 codes.
@@ -104,6 +129,8 @@ class PluginWidget(CalibrePDFWidget):
             return g.currentData() or 'auto'
         if g is self.opt_pdf_ocr_page_scans:
             return g.currentData() or 'skip'
+        if g is self.opt_pdf_ocr_engine:
+            return g.currentData() or 'auto'
         if g is self.opt_pdf_ocr_no_spell_correction:
             return not g.isChecked()
         return CalibrePDFWidget.get_value_handler(self, g)
@@ -115,6 +142,10 @@ class PluginWidget(CalibrePDFWidget):
             return True
         if g is self.opt_pdf_ocr_page_scans:
             idx = g.findData(val or 'skip')
+            g.setCurrentIndex(idx if idx >= 0 else 0)
+            return True
+        if g is self.opt_pdf_ocr_engine:
+            idx = g.findData(val or 'auto')
             g.setCurrentIndex(idx if idx >= 0 else 0)
             return True
         if g is self.opt_pdf_ocr_no_spell_correction:
