@@ -9,6 +9,7 @@ import tempfile
 import time
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
+from html import unescape
 from xml.sax.saxutils import escape
 
 # Book language (ISO 639-1) to the Tesseract language model.
@@ -35,6 +36,8 @@ FULL_LINE = 0.6
 GAP_MIN, GAP_MAX = 1.7, 2.6
 # Specks in an empty gap give boxes with one letter or none; a short reply such as "No." has two.
 MIN_LOST_LINE_LETTERS = 2
+# A text layer line is in the OCR text when an OCR line covers this part of its height.
+LAYER_OVERLAP = 0.4
 # Line heights from this part of the median to BODY_MAX of it are body text; descenders and marks change the box height.
 BODY_MIN, BODY_MAX = 0.6, 1.4
 # Heading heights within this part of each other are one heading size.
@@ -459,7 +462,87 @@ def page_count(folder):
     return int(m.group(1))
 
 
-def ocr_xml(plugin_path, tess, pdf_path, lang_code, log, workers=None):
+TEXT_RE = re.compile(r'<text top="(-?\d+)" left="(-?\d+)" width="(\d+)" height="(\d+)"[^>]*>(.*?)</text>', re.S)
+PAGE_RE = re.compile(r'<page number="(\d+)"[^>]*height="(\d+)" width="(\d+)">(.*?)</page>', re.S)
+
+
+def text_layer_lines(tmp):
+    # Returns {page number: (width, height, lines)} of the text layer in pdftohtml units, or {} when pdftohtml fails.
+    from calibre.constants import isbsd
+    from calibre.ebooks.pdf.pdftohtml import PDFTOHTML
+    # OCR programs make the text layer invisible, so pdftohtml needs -hidden to give it.
+    cmd = [PDFTOHTML, '-hidden', '-enc', 'UTF-8', '-xml', '-i', '-q', '-nodrm', 'src.pdf', 'layer.xml']
+    if isbsd:
+        cmd.remove('-nodrm')
+    try:
+        _run(cmd, cwd=tmp)
+        with open(os.path.join(tmp, 'layer.xml'), encoding='utf-8', errors='replace') as f:
+            raw = f.read()
+    except Exception:
+        return {}
+    pages = {}
+    for page in PAGE_RE.finditer(raw):
+        rows = []
+        for m in TEXT_RE.finditer(page.group(4)):
+            top, left, w, h = (int(v) for v in m.groups()[:4])
+            text = unescape(re.sub(r'<[^>]+>', '', m.group(5))).strip()
+            if not text:
+                continue
+            # Parts of one line have about the same top; a wide gap between them separates two columns.
+            for row in rows:
+                if abs(row[1] - top) <= h / 4 and left - row[2] <= 3 * h and row[0] - (left + w) <= 3 * h:
+                    row[0], row[2], row[3] = min(row[0], left), max(row[2], left + w), max(row[3], top + h)
+                    row[4].append((left, text))
+                    break
+            else:
+                rows.append([left, top, left + w, top + h, [(left, text)]])
+        lines = [(x0, y0, x1 - x0, y1 - y0, ' '.join(t for _, t in sorted(parts))) for x0, y0, x1, y1, parts in rows]
+        pages[int(page.group(1))] = (int(page.group(3)), int(page.group(2)), lines)
+    return pages
+
+
+def fill_from_text_layer(pages, layer):
+    # A text layer line where OCR found no line is text that Tesseract did not read, such as underlined words.
+    out, added = [], 0
+    for number, (width, height, lines) in pages:
+        layer_width, layer_height, layer_lines = layer.get(number, (0, 0, []))
+        # On a page with no OCR text, such as a photo, the text layer can only be old OCR of the picture.
+        if not (width and height and layer_width and layer_height and lines):
+            out.append((number, (width, height, lines)))
+            continue
+        sx, sy = width / layer_width, height / layer_height
+        # The text layer box is the full font height; an added line gets the height of the OCR lines of the page.
+        line_height = _median(line[3] for line in lines)
+        found = []
+        for x, y, w, h, text in layer_lines:
+            x0, y0, x1, y1 = x * sx, y * sy, (x + w) * sx, (y + h) * sy
+            # A line of small letters has a low OCR box, so the overlap uses the lower box.
+            over = [t for lx, ly, lw, lh, t in lines
+                    if min(y1, ly + lh) - max(y0, ly) > LAYER_OVERLAP * min(y1 - y0, lh) and min(x1, lx + lw) > max(x0, lx)]
+            letters = len(re.findall(r'\w', text))
+            # Marks read from an underline also overlap the line, so OCR text covers it only with half of its letters.
+            covered = len(re.findall(r'\w', ' '.join(over))) * 2 >= letters
+            # A lost line is between text lines; text near the edge of a page is more often a picture or a mark.
+            between = any(ly + lh <= y0 for _, ly, _, lh, _ in lines) and any(ly >= y1 for _, ly, _, _, _ in lines)
+            if covered or not between or letters < MIN_LOST_LINE_LETTERS:
+                continue
+            # OCR programs end a split word with a soft hyphen, and calibre joins words only at a hyphen.
+            text = re.sub(r'\s+', ' ', text.replace('\xad', '-'))
+            top = round((y0 + y1 - line_height) / 2)
+            found.append((round(x0), top, round(x1 - x0), line_height, text))
+        added += len(found)
+
+        def inside(line):
+            # An OCR box inside an added line is a misread part of it, such as marks read from an underline.
+            cy = line[1] + line[3] / 2
+            return any(fx - fh / 2 <= line[0] and line[0] + line[2] <= fx + fw + fh / 2 and fy <= cy <= fy + fh
+                       for fx, fy, fw, fh, _ in found)
+        lines = sorted([line for line in lines if not inside(line)] + found, key=lambda line: (line[1], line[0])) if found else lines
+        out.append((number, (width, height, lines)))
+    return out, added
+
+
+def ocr_xml(plugin_path, tess, pdf_path, lang_code, log, workers=None, use_layer=False):
     from calibre.ebooks.metadata.pdf import get_tools
     lang = tess_lang(lang_code)
     tessdata = tessdata_dir(plugin_path, tess, lang, log)
@@ -488,11 +571,15 @@ def ocr_xml(plugin_path, tess, pdf_path, lang_code, log, workers=None):
                     # One bad page must not discard the OCR text of all other pages.
                     log.error(f'PDF OCR: Tesseract failed on page {n}: {e}')
                     failed.append(n)
+        seconds = time.monotonic() - started
+        layer = text_layer_lines(tmp) if use_layer else {}
     from calibre_plugins.pdf_ocr import report
-    seconds = time.monotonic() - started
     report.note('Tesseract pages', f"{count} pages with {workers} parallel runs, {seconds:.1f} s "
                 f"({seconds / max(1, count):.1f} s per page), failed: {', '.join(map(str, failed)) or 'none'}")
     report.note('Tesseract lost lines', f'{recovered} read again from the gaps they left')
+    pages, added = fill_from_text_layer(pages, layer)
+    if any(lines for _, _, lines in layer.values()):
+        report.note('text layer lines', f'{added} added where Tesseract found no line')
     if failed and len(failed) == count:
         raise ValueError(f'PDF OCR: Tesseract failed on all {count} pages, see the log for the errors.')
     if failed:
@@ -500,11 +587,11 @@ def ocr_xml(plugin_path, tess, pdf_path, lang_code, log, workers=None):
     return to_xml(pages)
 
 
-def convert(plugin, stream, options, file_ext, log, accelerators, tess, lang_code):
+def convert(plugin, stream, options, file_ext, log, accelerators, tess, lang_code, use_layer=False):
     # calibre's PDF Input reflows the OCR lines as it reflows the XML of pdftohtml, with the calibre engine.
     from calibre.ebooks.conversion.plugins.pdf_input import PDFInput
     from calibre.ebooks.pdf import pdftohtml as pdftohtml_module
-    xml = ocr_xml(plugin.plugin_path, tess, stream.name, lang_code, log)
+    xml = ocr_xml(plugin.plugin_path, tess, stream.name, lang_code, log, use_layer=use_layer)
     original, engine = pdftohtml_module.pdftohtml, options.pdf_engine
 
     def ocr_pdftohtml(output_dir, pdf_path, no_images, as_xml=False):

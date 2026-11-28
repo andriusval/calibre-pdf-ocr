@@ -117,6 +117,7 @@ class PDFOCRPlugin(PDFInput):
             recommended_value=False,
             help='Use OCR even if the PDF has a text layer. '
                  'Useful when the text layer is incorrect or garbled. '
+                 'With Tesseract, a line of the text layer goes into the book only where Tesseract read no line. '
                  'Tesseract can do this. With PDFOxide 0.3.78 it is not available yet: a PDF with a text '
                  'layer still goes to calibre\'s conversion, and the log shows a warning.'
         ),
@@ -181,8 +182,9 @@ class PDFOCRPlugin(PDFInput):
             log.info(f'PDF OCR: engine Tesseract ({tess})')
             before = set(os.listdir(os.getcwd()))
             try:
+                # Only Force OCR on a PDF with a text layer can fill the lines that Tesseract did not read.
                 result = tesseract.convert(self, stream, options, file_ext, log, accelerators, tess,
-                                           _get_book_lang(options, log))
+                                           _get_book_lang(options, log), use_layer=has_layer)
             except Exception as e:
                 # PDFOxide would give the text layer twice, so a PDF with a text layer goes to calibre's conversion.
                 log.error(f'PDF OCR: Tesseract failed ({e}), so ' +

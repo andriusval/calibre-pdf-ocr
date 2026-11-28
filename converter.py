@@ -127,7 +127,7 @@ def ocr_decision(pdf_path, options, log, can_force=False):
     has_layer = with_text * 2 >= len(pages)
     if force and has_layer:
         if can_force:
-            log.info("PDF OCR: Force OCR is on, so Tesseract reads the page images and the text layer is not used.")
+            log.info("PDF OCR: Force OCR is on, so Tesseract reads the page images. The text layer only fills lines that Tesseract does not read.")
             return True, True
         # pdf_oxide 0.3.78 returns the text layer, or the text layer and the OCR text together, so the book gets the text twice.
         log.warn("PDF OCR: Force OCR with PDFOxide is not available yet for a PDF with a text layer, so calibre "

@@ -58,7 +58,7 @@ class PluginWidget(CalibrePDFWidget):
         layout.addRow(self.tesseract_status)
         self.opt_pdf_ocr_tesseract_path.editingFinished.connect(self.update_tesseract_status)
         self.update_tesseract_status()
-        self.opt_pdf_ocr_force_ocr = QCheckBox('Force OCR (ignore the text layer)', box)
+        self.opt_pdf_ocr_force_ocr = QCheckBox('Force OCR (read the page images, not the text layer)', box)
         layout.addRow(self.opt_pdf_ocr_force_ocr)
         self.opt_pdf_ocr_language = QComboBox(box)
         layout.addRow(QLabel('OCR language:', box), self.opt_pdf_ocr_language)
