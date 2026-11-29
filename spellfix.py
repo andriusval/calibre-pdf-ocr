@@ -559,7 +559,8 @@ def find_dictionary(lang_code, sample_words, log, download=True):
             # The chosen dictionary stays unless another one knows clearly more words, as for another script.
             counts = {x: _known_count(x, sample, log) for x in same}
             other = max(same, key=counts.get)
-            if counts[other] - counts[d] > 0.1 * len(sample):
+            # calibre can give a dictionary that matches only by a second locale, which is not in this list.
+            if counts[other] - counts.get(d, -1) > 0.1 * len(sample):
                 return other
         return d
     if not sample:

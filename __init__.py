@@ -220,7 +220,7 @@ class PDFOCRPlugin(PDFInput):
         from calibre_plugins.pdf_ocr.converter import spell_on
         index = os.path.join(os.getcwd(), 'index.html')
         spell = spell_on(options, 'text layer')
-        textlayer.repair_html(index, _get_book_lang(options, log), searchable, spell, log, handled)
+        textlayer.repair_html(index, ocr_lang(options, log), searchable, spell, log, handled)
         # Only an OCR text layer has OCR errors; the text of a born-digital PDF stays as it is.
         if spell and (searchable or textlayer.is_ocr_text_layer(stream.name)):
             from calibre_plugins.pdf_ocr.spellfix import correct_html

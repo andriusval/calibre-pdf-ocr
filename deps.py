@@ -1,14 +1,4 @@
-"""Lazy runtime dependencies: the pdf_oxide wheel, onnxruntime and OCR models.
-
-Nothing here runs when Calibre loads the plugin; converter.py calls
-load_pdf_oxide() / ocr_model_paths() during a conversion.
-
-onnxruntime is NOT bundled: Calibre ships onnxruntime itself for its TTS and
-grammar features. pdf_oxide >= 0.3.40 is built with ort's load-dynamic
-feature, so it has no link-time dependency on onnxruntime and loads the
-library named by ORT_DYLIB_PATH, which we point at Calibre's copy. The ORT C
-API is backward compatible, so a newer Calibre onnxruntime is fine.
-"""
+# Lazy runtime dependencies: pdf_oxide finds calibre's onnxruntime through ORT_DYLIB_PATH, so the plugin bundles none.
 
 import glob
 import hashlib
@@ -274,13 +264,7 @@ def _calibre_onnxruntime_candidates():
 
 
 def _preload_calibre_onnxruntime(log):
-    """Point pdf_oxide at Calibre's onnxruntime before importing it.
-
-    ORT_DYLIB_PATH is what ort's load-dynamic reads (pdf_oxide >= 0.3.40).
-    Older wheels import "onnxruntime.dll" by name instead; preloading the
-    library by full path makes the OS loader reuse Calibre's copy for those.
-    An ORT_DYLIB_PATH the user already set is respected.
-    """
+    # pdf_oxide reads ORT_DYLIB_PATH, and older wheels load onnxruntime by name, so a preload by full path serves both.
     import ctypes
     for path in _calibre_onnxruntime_candidates():
         if not os.path.exists(path):
@@ -300,7 +284,6 @@ def _preload_calibre_onnxruntime(log):
 
 
 def _check_onnxruntime_version(log):
-    """Log which onnxruntime got loaded (Windows only, best effort)."""
     if sys.platform != 'win32':
         return
     try:
@@ -320,7 +303,6 @@ def _check_onnxruntime_version(log):
 
 
 def load_pdf_oxide(plugin, log):
-    """Import and return the pdf_oxide module, installing it on first use."""
     with _lock:
         if 'module' in _state:
             from calibre_plugins.pdf_ocr import report
@@ -428,7 +410,7 @@ def _download(model, dest, log):
 
 
 def ocr_model_paths(plugin_path, lang_folder, log):
-    """Return (det, rec, dict) paths, downloading missing files."""
+    # Returns the (det, rec, dict) paths and downloads a missing file.
     manifest = _ocr_manifest(plugin_path)
     lang = manifest['languages'].get(lang_folder)
     if lang is None:

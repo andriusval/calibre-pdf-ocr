@@ -609,11 +609,17 @@ def page_sizes(folder, count):
     # Returns {page number: (width, height)} in points; a page that pdfinfo does not list gets the usual DPI.
     from calibre.ebooks.metadata.pdf import get_tools
     try:
-        out = _run([get_tools()[0], '-enc', 'UTF-8', '-f', '1', '-l', str(count), 'src.pdf'], cwd=folder)
+        out = _run([get_tools()[0], '-box', '-enc', 'UTF-8', '-f', '1', '-l', str(count), 'src.pdf'], cwd=folder)
     except RuntimeError:
         return {}
-    return {int(n): (float(w), float(h)) for n, w, h in
-            re.findall(r'^Page\s+(\d+)\s+size:\s+([\d.]+)\s+x\s+([\d.]+)', out.decode('utf-8', 'replace'), re.M)}
+    sizes = {}
+    # pdftoppm renders the MediaBox, and "Page size" is the CropBox, so the larger of the boxes counts.
+    for n, box, x0, y0, x1, y1 in re.findall(r'^Page\s+(\d+)\s+(MediaBox|CropBox):\s+([-\d.]+)\s+([-\d.]+)\s+([-\d.]+)\s+([-\d.]+)',
+                                             out.decode('utf-8', 'replace'), re.M):
+        w, h = abs(float(x1) - float(x0)), abs(float(y1) - float(y0))
+        old = sizes.get(int(n), (0, 0))
+        sizes[int(n)] = (w, h) if w * h > old[0] * old[1] else old
+    return sizes
 
 
 TEXT_RE = re.compile(r'<text top="(-?\d+)" left="(-?\d+)" width="(\d+)" height="(\d+)"[^>]*>(.*?)</text>', re.S)

@@ -1,11 +1,11 @@
-"""PDF OCR Converter conversion logic — text layer check and OCR to HTML."""
+# PDF OCR Converter conversion logic: the text layer check, the engine choice and the OCR to HTML.
 
 import os
+import re
 import html as html_mod
 
 
 def _get_book_lang(options, log):
-    """Extract ISO 639-1 language code from Calibre conversion options."""
     lang = getattr(options, 'language', None)
     if not lang:
         opf_path = getattr(options, 'read_metadata_from_opf', None)
@@ -19,19 +19,19 @@ def _get_book_lang(options, log):
             except Exception:
                 pass
     if lang:
-        lang = lang.strip().lower()
-        if len(lang) > 3:
-            from calibre.utils.localization import lang_as_iso639_1
-            try:
-                lang = lang_as_iso639_1(lang) or lang
-            except Exception:
-                pass
+        from calibre.utils.localization import lang_as_iso639_1
+        # A region, as in pt-br, does not change the OCR model or the dictionary, so only the language part counts.
+        lang = re.split(r'[-_]', lang.strip().lower())[0]
         if len(lang) == 3:
-            from calibre.utils.localization import lang_as_iso639_1
             try:
-                lang = lang_as_iso639_1(lang) or lang[:2]
+                code = lang_as_iso639_1(lang)
             except Exception:
-                lang = lang[:2]
+                code = None
+            # The first two letters of a three-letter code can name another language, so an unknown code gives none.
+            if not code:
+                log.info(f"Book language: {lang}, which has no two-letter code")
+                return None
+            lang = code
         log.info(f"Book language: {lang}")
         return lang
     log.info("Book language: none in the metadata")
@@ -39,7 +39,6 @@ def _get_book_lang(options, log):
 
 
 def _text_to_html(text):
-    """Convert plain OCR text to simple HTML paragraphs."""
     escaped = html_mod.escape(text)
     paragraphs = escaped.split('\n\n')
     return ''.join(
@@ -49,7 +48,7 @@ def _text_to_html(text):
 
 
 def _create_ocr_engine(pdf_oxide, plugin_path, log, lang_code=None):
-    """Create and return an OcrEngine, or None if unavailable."""
+    # Returns a PDFOxide OcrEngine, or None if this pdf_oxide build or the models cannot do OCR.
     from calibre_plugins.pdf_ocr import deps
 
     if not deps.has_ocr():
@@ -93,25 +92,29 @@ def _create_ocr_engine(pdf_oxide, plugin_path, log, lang_code=None):
 
 def _text_pages(pdf_path, log):
     # calibre ships pdftotext, so the check of the text layer needs no pdf_oxide download.
+    import shutil
     import subprocess
+    import tempfile
     from calibre.ebooks.pdf.pdftohtml import PDFTOTEXT, popen
-    try:
-        p = popen([PDFTOTEXT, '-q', '-enc', 'UTF-8', pdf_path, '-'],
-                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-        from calibre_plugins.pdf_ocr.tesseract import TOOL_TIMEOUT
+    from calibre_plugins.pdf_ocr.tesseract import TOOL_TIMEOUT
+    with tempfile.TemporaryDirectory() as tdir:
         try:
-            out = p.communicate(timeout=TOOL_TIMEOUT)[0]
-        except subprocess.TimeoutExpired:
-            # A damaged PDF can make pdftotext hang; then calibre converts the PDF as without the plugin.
-            p.kill()
-            p.communicate()
-            log.warn(f'PDF OCR: pdftotext took more than {TOOL_TIMEOUT} s, so calibre converts the PDF.')
+            # poppler on Windows cannot open a non-ASCII path, so it reads a copy with a short name, as calibre does.
+            shutil.copyfile(pdf_path, os.path.join(tdir, 'src.pdf'))
+            p = popen([PDFTOTEXT, '-q', '-enc', 'UTF-8', 'src.pdf', '-'], cwd=tdir,
+                      stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
+            try:
+                out = p.communicate(timeout=TOOL_TIMEOUT)[0]
+            except subprocess.TimeoutExpired:
+                p.kill()
+                p.communicate()
+                log.warn(f'PDF OCR: pdftotext took more than {TOOL_TIMEOUT} s, so the plugin cannot check the text layer.')
+                return None
+        except OSError as e:
+            log.warn(f'PDF OCR: could not run pdftotext ({e}), so the plugin cannot check the text layer.')
             return None
-    except OSError as e:
-        log.warn(f"PDF OCR: could not run pdftotext ({e}), so calibre converts the text layer.")
-        return None
     if p.returncode != 0:
-        log.warn(f"PDF OCR: pdftotext failed with code {p.returncode}, so calibre converts the PDF.")
+        log.warn(f'PDF OCR: pdftotext failed with code {p.returncode}, so the plugin cannot check the text layer.')
         return None
     pages = out.decode('utf-8', 'replace').split('\f')
     if pages and not pages[-1].strip():
@@ -123,6 +126,10 @@ def _text_pages(pdf_path, log):
 def ocr_decision(pdf_path, options, log, can_force=False):
     force = getattr(options, 'pdf_ocr_force_ocr', False)
     pages = _text_pages(pdf_path, log)
+    if pages is None:
+        # When pdftotext fails, the PDF is most likely a scan, and calibre alone would give an empty book.
+        log.warn('PDF OCR: the text layer cannot be read, so the plugin reads the page images with OCR.')
+        return True, False
     if not pages:
         if force:
             log.info("PDF OCR: Force OCR is on.")
@@ -190,7 +197,6 @@ def choose_engine(options, log, plugin_path=None):
 
 
 def _extract_html_ocr(doc, page_count, engine, log, correct=None):
-    """OCR extraction path."""
     import time
     from calibre_plugins.pdf_ocr import report
     started = time.monotonic()
@@ -220,8 +226,7 @@ def _extract_html_ocr(doc, page_count, engine, log, correct=None):
 
 
 def _page_count(doc):
-    """doc.page_count is an attribute in pdf_oxide >= 0.3.55 (int() works);
-    older versions only have the doc.page_count() method."""
+    # pdf_oxide 0.3.55 and newer have page_count as an attribute; older versions have a method.
     pc = doc.page_count
     return int(pc() if callable(pc) and not hasattr(pc, '__int__') else pc)
 

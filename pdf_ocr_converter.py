@@ -92,6 +92,8 @@ class PluginWidget(CalibrePDFWidget):
         self.opt_pdf_ocr_force_ocr.toggled.connect(self.update_keep_illustrations)
         self.update_keep_illustrations()
         self.opt_pdf_ocr_engine.currentIndexChanged.connect(self.engine_changed)
+        # A fill without the chosen language shows Auto, so only a choice of the user changes the remembered language.
+        self.opt_pdf_ocr_language.activated.connect(self._language_chosen)
         self.engine_changed()
 
     def engine_changed(self):
@@ -188,7 +190,7 @@ class PluginWidget(CalibrePDFWidget):
     def _fill_ocr_languages(self):
         # Each engine has its own languages, so the list changes with the engine and keeps the chosen language if it can.
         combo = self.opt_pdf_ocr_language
-        current = combo.currentData() or getattr(self, '_saved_language', None) or 'auto'
+        current = getattr(self, '_saved_language', None) or combo.currentData() or 'auto'
         tesseract = self.opt_pdf_ocr_engine.currentData() != 'pdf_oxide'
         codes = sorted(LANG_TO_TESS if tesseract else set(LANG_TO_OCR) | {'en'}, key=language_name)
         lang = self._book_language()
@@ -209,6 +211,9 @@ class PluginWidget(CalibrePDFWidget):
         idx = combo.findData(current)
         combo.setCurrentIndex(idx if idx >= 0 else 0)
         combo.blockSignals(False)
+
+    def _language_chosen(self, *args):
+        self._saved_language = self.opt_pdf_ocr_language.currentData() or 'auto'
 
     def get_value_handler(self, g):
         # The combo boxes show labels, so the option value comes from the item data.
