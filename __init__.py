@@ -150,7 +150,7 @@ class PDFOCRPlugin(PDFInput):
         return result
 
     def _convert(self, stream, options, file_ext, log, accelerators, report):
-        from calibre_plugins.pdf_ocr.converter import _get_book_lang, choose_engine, ocr_decision, ocr_lang, run_ocr
+        from calibre_plugins.pdf_ocr.converter import choose_engine, ocr_decision, ocr_lang, run_ocr
         # The engine matters only for OCR, so a PDF with a text layer does not look for Tesseract unless Force OCR is on.
         engine = tess = None
         if getattr(options, 'pdf_ocr_force_ocr', False):
@@ -220,13 +220,14 @@ class PDFOCRPlugin(PDFInput):
         from calibre_plugins.pdf_ocr.converter import spell_on
         index = os.path.join(os.getcwd(), 'index.html')
         spell = spell_on(options, 'text layer')
-        textlayer.repair_html(index, ocr_lang(options, log), searchable, spell, log, handled)
+        lang = ocr_lang(options, log)
+        textlayer.repair_html(index, lang, searchable, spell, log, handled)
         # Only an OCR text layer has OCR errors; the text of a born-digital PDF stays as it is.
         if spell and (searchable or textlayer.is_ocr_text_layer(stream.name)):
             from calibre_plugins.pdf_ocr.spellfix import correct_html
-            correct_html(index, ocr_lang(options, log), log)
+            correct_html(index, lang, log)
         elif spell:
             log.info('PDF OCR: the text layer is not OCR text, so autocorrect does not change it')
         from calibre_plugins.pdf_ocr import quality
-        quality.check(index, ocr_lang(options, log), log)
+        quality.check(index, lang, log)
         return result

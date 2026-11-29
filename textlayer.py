@@ -8,8 +8,10 @@ import tempfile
 
 # Only inline tags can be between the parts of a split word; a block tag shows a new heading, paragraph or item.
 TAGS = r'((?:\s*</?(?:span|a|b|i|u|em|strong|font|small|sub|sup)\b[^>]*>)*)'
-SOFT_SPLIT_RE = re.compile(r'([^\W\d_]+)' + TAGS + '\u00ad' + TAGS + r'\s*' + TAGS + r'([^\W\d_]+)')
-HYPHEN_SPACE_SPLIT_RE = re.compile(r'([^\W\d_]+)' + TAGS + '-' + TAGS + r'[ \t]+' + TAGS + r'([^\W\d_]+)')
+SOFT_SPLIT_RE = re.compile(r'(?<![^\W\d_])([^\W\d_]+)' + TAGS + '\u00ad' + TAGS + r'\s*' + TAGS + r'([^\W\d_]+)')
+# calibre 9.19 ends a paragraph after a line with a soft hyphen, though the word continues in the next paragraph.
+SOFT_PARA_SPLIT_RE = re.compile(r'(?<![^\W\d_])([^\W\d_]+)' + TAGS + '\u00ad' + TAGS + r'\s*</p>\s*<p\b([^>]*)>' + TAGS + r'([^\W\d_]+)')
+HYPHEN_SPACE_SPLIT_RE = re.compile(r'(?<![^\W\d_])([^\W\d_]+)' + TAGS + '-' + TAGS + r'[ \t]+' + TAGS + r'([^\W\d_]+)')
 TEXT_RE = re.compile(rb'<text[^>]*>(.*?)</text>', re.S)
 # A searchable PDF has invisible text on most pages; visible page numbers or stamps are a small part of its text.
 SEARCHABLE_MIN_PAGES = 0.5
@@ -238,10 +240,17 @@ def repair_html(path, lang_code, searchable, use_dictionary, log, handled=False,
 
     def join_soft(m):
         # A capital letter after the break shows a compound, such as Baden-Württemberg, not a split word.
-        if not m.group(5)[:1].islower():
+        if m.group(5)[:1].isupper():
             return m.group(0)
         counts['soft'] += 1
         return m.group(1) + _tags(m.group(2), m.group(3), m.group(4)) + m.group(5)
+
+    def join_soft_para(m):
+        # The join keeps the attributes of the first paragraph only, so a second paragraph with attributes stays.
+        if m.group(4).strip() or m.group(6)[:1].isupper():
+            return m.group(0)
+        counts['soft'] += 1
+        return m.group(1) + _tags(m.group(2), m.group(3), m.group(5)) + m.group(6)
 
     def join_hyphen(m):
         a, b = m.group(1), m.group(5)
@@ -258,7 +267,14 @@ def repair_html(path, lang_code, searchable, use_dictionary, log, handled=False,
         return a + _tags(m.group(2), m.group(3), m.group(4)) + b
 
     try:
-        fixed = SOFT_SPLIT_RE.sub(join_soft, html)
+        fixed = html
+        # A match takes the start of the next paragraph, so a word split over three lines needs a second pass.
+        for _ in range(5):
+            joined = SOFT_PARA_SPLIT_RE.sub(join_soft_para, fixed)
+            if joined == fixed:
+                break
+            fixed = joined
+        fixed = SOFT_SPLIT_RE.sub(join_soft, fixed)
         if fixer is not None:
             fixed = HYPHEN_SPACE_SPLIT_RE.sub(join_hyphen, fixed)
     except Exception as e:

@@ -26,6 +26,8 @@ Or via GUI: **Preferences > Plugins > Load plugin from file**.
 
 The plugin needs calibre 7.18 or newer, the first version with ONNX Runtime for the PDFOxide engine. We tested it with calibre 9.19 on Windows and Linux.
 
+We recommend calibre 9.20 or newer. Its PDF reflow joins the lines of a paragraph better, also in a PDF with a text layer, which goes to calibre's conversion. With calibre 9.19 and older, the plugin repairs only some of these paragraphs.
+
 The first OCR downloads the pdf_oxide wheel (about 11 MB) from PyPI and the OCR models (~5-8 MB per language) from HuggingFace. PDFs with a text layer need no download.
 
 ## Conversion Options
