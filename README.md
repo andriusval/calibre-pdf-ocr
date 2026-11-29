@@ -1,16 +1,19 @@
 # PDF OCR Converter for calibre
 
-calibre's own PDF Input with an OCR engine for scanned, image-only PDFs. A PDF with a text layer goes through calibre's normal PDF conversion, so the result is the same as without the plugin. Only a PDF without a text layer goes to OCR. The OCR uses [PDFOxide](https://github.com/yfedoseev/pdf_oxide) and the ONNX Runtime that ships with calibre, so you do not install anything else.
+calibre's own PDF Input with OCR for scanned PDFs. A PDF with a text layer goes through calibre's normal PDF conversion, so the result is the same as without the plugin. A scanned PDF without a text layer goes to OCR, and calibre's own reflow then makes the paragraphs from the OCR lines. The OCR runs during the conversion (for example PDF to EPUB); the PDF in the library does not change.
 
 ## Features
 
-- **calibre's PDF conversion for text PDFs** — the plugin class is a subclass of calibre's `PDFInput`, so it has the same options, conversion and later steps
-- **OCR for scanned PDFs** — Tesseract when it is installed, else PaddleOCR models via PDFOxide and ONNX Runtime
-- **Tesseract engine** — the plugin finds an installed Tesseract and downloads its language model; calibre's reflow builds the paragraphs from the OCR lines
-- **Language-aware OCR** — automatically selects the OCR model from the book metadata
-- **Lazy loading** — nothing heavy runs at calibre startup; pdf_oxide and the OCR models download only for the first OCR
-- **Uses calibre's onnxruntime** — the plugin has no onnxruntime of its own (`app/bin/onnxruntime.dll` on Windows)
-- **Same options panel as calibre** — the Convert dialog shows calibre's PDF input fields and an OCR group below them
+- **calibre's PDF conversion for text PDFs** — the plugin class is a subclass of calibre's `PDFInput`, so it has the same options, conversion and later steps.
+- **Two OCR engines** — Tesseract (the default, best accuracy for Latin-script languages, with the `tessdata_fast` or `tessdata_best` models) or PDFOxide with PaddleOCR models and calibre's ONNX Runtime (better for non-Latin scripts).
+- **Little to install** — on Windows, the plugin downloads a portable Tesseract if Tesseract 5.5 or newer is not installed. On macOS and Linux, you install Tesseract with the package manager. The plugin downloads the language models itself, so no language packages are necessary.
+- **Paragraphs, not lines** — the plugin puts the text of all pages at the same margin and indent, and gives the lines few type sizes, so calibre joins the lines of each paragraph.
+- **Force OCR** — for a PDF with a bad text layer. With Tesseract, the text layer only fills lines that Tesseract did not read and repairs some OCR words.
+- **Word repairs after OCR** — with an installed spelling dictionary: paragraphs split inside a sentence, words split at a line end, merged words. Only clear cases change.
+- **Optional autocorrect** — with the spelling dictionary of the OCR language, recommended for PDFOxide.
+- **Quality check in the log** — paragraphs that end inside a sentence, unknown words, and advice when a number is bad.
+- **Language-aware** — the book language selects the OCR model and the dictionary; the Convert dialog can set another language.
+- **Lazy loading** — nothing heavy runs at calibre startup; programs and models download only for the first OCR, each pinned with a SHA-256.
 
 ## Installation
 
@@ -228,8 +231,7 @@ Test each PR with real PDFs. Then bump the plugin version.
 If PyPI has no wheel for a platform, add a GitHub Actions job that builds it with
 `maturin build --release --features python,ocr`. Do not build wheels locally.
 
-We tested only Windows with calibre. The Linux x86_64 wheel imports with OCR
-support, but we did not test a full conversion on Linux and macOS yet.
+We tested full conversions with calibre 9.19 on Windows and Linux x86_64. macOS is not tested yet.
 
 ## Report a Problem
 
@@ -249,8 +251,11 @@ The report does not have the title, the author or the full path of the PDF.
 
 ## Known Issues
 
-- **OCR output keeps the line breaks of the page** — each OCR line becomes a separate line in the book.
-- **Lithuanian and other diacritics in OCR** — the PP-OCRv5 latin model often drops them (ą→a, ė→è, ų→y); measured CER ~5 % on Lithuanian book pages.
+- **The Tesseract book has only the text** — the illustrations of the scanned pages are not in it.
+- **PDFOxide and marks on letters** — the PP-OCRv5 latin model often drops marks (ą→a, ė→è, ų→y). Autocorrect repairs a part of them.
+- **PDFOxide and paragraphs** — each PDFOxide page becomes one block of lines; the Tesseract engine gives paragraphs.
+- **PDFOxide and Force OCR** — PDFOxide cannot yet do Force OCR on a PDF with a text layer; such a PDF goes to calibre's conversion.
+- **Word repairs need an installed dictionary** — without a dictionary of the book language, the word repairs after OCR do not run. Autocorrect downloads a missing dictionary.
 
 ## License
 
