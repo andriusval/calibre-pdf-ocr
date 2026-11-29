@@ -576,6 +576,11 @@ def correct_html(path, lang_code, log):
     # Tesseract text is in calibre's HTML after the reflow, so only the text between the tags changes.
     with open(path, encoding='utf-8') as f:
         html = f.read()
+    from calibre_plugins.pdf_ocr.layerfix import script_traits
+    # A script without spaces gives phrases, not words, to the dictionary.
+    if not script_traits(re.sub(r'<[^>]*>', ' ', html))[1]:
+        log.info('PDF OCR: the script puts no spaces between words, so autocorrect does not run')
+        return
     parts = re.split(r'(<[^>]*>)', html)
     texts = [p for p in parts if not p.startswith('<')]
     try:
@@ -599,6 +604,11 @@ def correct_html(path, lang_code, log):
 
 # Without a suitable dictionary, the pages stay as OCR gave them.
 def correct_pages(pages, lang_code, log):
+    from calibre_plugins.pdf_ocr.layerfix import script_traits
+    # A script without spaces gives phrases, not words, to the dictionary.
+    if not script_traits(' '.join(pages))[1]:
+        log.info('PDF OCR: the script puts no spaces between words, so autocorrect does not run')
+        return pages
     words = [w for p in pages for w in WORD_RE.findall(p)]
     try:
         d = find_dictionary(lang_code, words, log)

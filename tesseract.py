@@ -29,6 +29,7 @@ DPI = 300
 XML_ZOOM = 1.5
 PX_TO_XML = 72 / DPI * XML_ZOOM
 MIN_VERSION = 4
+MAX_WORKERS = 8
 # Tesseract before 5.5 drops some text lines on each read, so on Windows the plugin prefers its own newer build.
 RECOMMENDED_VERSION = (5, 5)
 # The Tesseract zip is about 40 MB, so a second conversion waits longer for it than for a dictionary.
@@ -306,12 +307,12 @@ def _tesseract_tsv(tess, tessdata, lang, image, psm, tmp):
 
 
 def _render(pdftoppm, page, tmp, base, box=None):
-    # Relative names in the temporary folder avoid problems with non-ASCII paths on Windows, as calibre does for pdftohtml.
-    cmd = [pdftoppm, '-q', '-r', str(DPI), '-gray', '-png', '-singlefile', '-f', str(page), '-l', str(page)]
+    # Relative names avoid problems with non-ASCII paths on Windows, and PGM has no slow compression as PNG has.
+    cmd = [pdftoppm, '-q', '-r', str(DPI), '-gray', '-singlefile', '-f', str(page), '-l', str(page)]
     if box:
         cmd += ['-x', str(box[0]), '-y', str(box[1]), '-W', str(box[2]), '-H', str(box[3])]
     _run(cmd + ['src.pdf', base], cwd=tmp)
-    return base + '.png'
+    return base + '.pgm'
 
 
 def _missing_line_bands(lines):
@@ -665,7 +666,8 @@ def ocr_xml(plugin_path, tess, pdf_path, lang_code, log, workers=None, use_layer
     from calibre.ebooks.metadata.pdf import get_tools
     lang = tess_lang(lang_code)
     tessdata = tessdata_dir(plugin_path, tess, lang, log, variant)
-    workers = workers or max(1, min(4, (os.cpu_count() or 2) - 1))
+    # calibre can run more than one conversion at a time, so one conversion uses at most MAX_WORKERS processors.
+    workers = workers or max(1, min(MAX_WORKERS, (os.cpu_count() or 2) - 1))
     with tempfile.TemporaryDirectory(prefix='pdf_ocr_tess_') as tmp:
         # As calibre does, a copy with a short name avoids problems with non-ASCII paths on Windows.
         shutil.copyfile(pdf_path, os.path.join(tmp, 'src.pdf'))

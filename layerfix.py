@@ -6,6 +6,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unicodedata
 
@@ -27,6 +28,37 @@ def fold(word):
     return ''.join(unicodedata.normalize('NFD', c.lower())[0] for c in word)
 
 
+def opcodes(a, b):
+    # Like difflib's get_opcodes, but words found once in each text anchor the match, so a whole book takes seconds.
+    import bisect
+    ca, cb = collections.Counter(a), collections.Counter(b)
+    where = {w: j for j, w in enumerate(b) if cb[w] == 1}
+    pairs = [(i, where[w]) for i, w in enumerate(a) if ca[w] == 1 and w in where]
+    # The longest chain of anchors in the same order in both texts, as in patience diff.
+    tails, links, prev = [], [], [-1] * len(pairs)
+    for k, (_, j) in enumerate(pairs):
+        n = bisect.bisect_left(tails, j)
+        if n == len(tails):
+            tails.append(j)
+            links.append(k)
+        else:
+            tails[n], links[n] = j, k
+        prev[k] = links[n - 1] if n else -1
+    chain, k = [], links[-1] if links else -1
+    while k >= 0:
+        chain.append(pairs[k])
+        k = prev[k]
+    out, i0, j0 = [], 0, 0
+    for i1, j1 in list(reversed(chain)) + [(len(a), len(b))]:
+        # Only the short stretch between two anchors needs the slower full match.
+        for op, x1, x2, y1, y2 in difflib.SequenceMatcher(None, a[i0:i1], b[j0:j1], autojunk=False).get_opcodes():
+            out.append((op, i0 + x1, i0 + x2, j0 + y1, j0 + y2))
+        if i1 < len(a):
+            out.append(('equal', i1, i1 + 1, j1, j1 + 1))
+        i0, j0 = i1 + 1, j1 + 1
+    return out
+
+
 def edits(a, b):
     prev = list(range(len(b) + 1))
     for i, ca in enumerate(a, 1):
@@ -37,7 +69,20 @@ def edits(a, b):
     return prev[-1]
 
 
+_layer_cache = {}
+
+
 def text_layer(pdf_path):
+    # The word repairs and the quality check both need the text layer, so it is read once for each PDF.
+    st = os.stat(pdf_path)
+    key = (os.path.abspath(pdf_path), st.st_size, st.st_mtime_ns)
+    if key not in _layer_cache:
+        _layer_cache.clear()
+        _layer_cache[key] = read_text_layer(pdf_path)
+    return _layer_cache[key]
+
+
+def read_text_layer(pdf_path):
     # pdftotext also gives invisible text, which is the usual form of an OCR text layer.
     from calibre.ebooks.pdf.pdftohtml import PDFTOTEXT, popen
     with tempfile.TemporaryDirectory() as tdir:
@@ -67,8 +112,7 @@ def body_parts(html):
 def layer_repairs(ocr, layer, recognized):
     # A text layer word at the same place replaces an OCR word only if the dictionary knows only the text layer word.
     repairs = {}
-    sm = difflib.SequenceMatcher(None, [fold(w) for w in ocr], [fold(w) for w in layer], autojunk=False)
-    for op, i1, i2, j1, j2 in sm.get_opcodes():
+    for op, i1, i2, j1, j2 in opcodes([fold(w) for w in ocr], [fold(w) for w in layer]):
         # Only words at the same place count; other splits of the words can be merged words or names.
         if op not in ('equal', 'replace') or i2 - i1 != j2 - j1:
             continue
@@ -110,11 +154,46 @@ def split_repairs(ocr, texts, layer_text, recognized):
     return repairs
 
 
+# Every comma of every script, such as the Arabic and the ideographic comma, leaves a sentence open.
+COMMAS = ''.join(c for c in map(chr, range(sys.maxunicode + 1))
+                 if unicodedata.category(c) == 'Po' and 'COMMA' in unicodedata.name(c, ''))
+# A hyphen at a line end splits a word; a dash, as at the end of an interrupted line of dialogue, does not.
+HYPHENS = '-\u2010'
+# These scripts put no spaces between words, so a word pattern finds phrases, not words.
+NO_SPACE_SCRIPTS = ('CJK', 'HIRAGANA', 'KATAKANA', 'HALFWIDTH KATAKANA', 'THAI', 'LAO', 'KHMER', 'MYANMAR', 'TIBETAN')
 # A paragraph that ends inside a sentence, and the next paragraph that starts with a word.
-PARA_SPLIT_RE = re.compile(r'([^\W\d_]+)(-|,)?</p>\s*<p\b([^>]*)>(\s*)([^\W\d_]+)', re.UNICODE)
+PARA_SPLIT_RE = re.compile(r'([^\W\d_]+)([' + re.escape(HYPHENS + COMMAS) + r'])?</p>\s*<p\b([^>]*)>(\s*)([^\W\d_]+)',
+                           re.UNICODE)
 INNER_HYPHEN_RE = re.compile(r'(?<![\w-])([^\W\d_]+)-([^\W\d_]+)(?![\w-])', re.UNICODE)
 # Verse lines, list items and captions are short; a page break splits a long paragraph of prose.
 MIN_JOIN_CHARS = 120
+SAMPLE_LETTERS = 20000
+
+
+def open_end(text):
+    # A paragraph that ends with a letter, a mark, a comma or a hyphen did not end its sentence.
+    text = text.rstrip()
+    return bool(text) and (unicodedata.category(text[-1])[0] in 'LM' or text[-1] in COMMAS + HYPHENS)
+
+
+def continues(end, start):
+    # A lower-case start continues a sentence; a script without capitals needs a comma or a hyphen at the end instead.
+    first = start[:1]
+    if first.islower():
+        return True
+    return bool(first) and first.isalpha() and not first.isupper() and end.rstrip()[-1:] in COMMAS + HYPHENS
+
+
+def script_traits(text):
+    # Names keep their text only by a capital letter, and word repairs need spaces, so both depend on the script.
+    letters = [c for c in text if c.isalpha()]
+    if not letters:
+        return True, True
+    # Letters from the whole book, so that a long foreign preface does not decide for the book.
+    letters = letters[::max(1, len(letters) // SAMPLE_LETTERS)]
+    cased = sum(c.isupper() or c.islower() for c in letters) >= 0.5 * len(letters)
+    unspaced = sum(unicodedata.name(c, '').startswith(NO_SPACE_SCRIPTS) for c in letters)
+    return cased, unspaced < 0.3 * len(letters)
 
 
 def join_splits(html, recognized):
@@ -134,13 +213,13 @@ def join_splits(html, recognized):
     def para(m):
         a, sep, attrs, space, b = m.groups()
         # A link target on the second paragraph would be lost.
-        if not b[0].islower() or re.search(r'\b(id|name)\s*=', attrs):
+        if not continues(a + (sep or ''), b) or re.search(r'\b(id|name)\s*=', attrs):
             return m.group(0)
         start = m.string.rfind('<p', 0, m.start())
-        if sep != '-' and len(re.sub(r'<[^>]*>', '', m.string[start:m.end(1)])) < MIN_JOIN_CHARS:
+        if not (sep and sep in HYPHENS) and len(re.sub(r'<[^>]*>', '', m.string[start:m.end(1)])) < MIN_JOIN_CHARS:
             return m.group(0)
         counts['paragraphs'] += 1
-        if sep == '-':
+        if sep and sep in HYPHENS:
             return a + b if joins(a, b) else f'{a}-{b}'
         return f'{a}{sep or ""} {b}'
 
@@ -176,6 +255,11 @@ def repair_html(index, pdf_path, lang_code, log):
     try:
         with open(index, encoding='utf-8') as f:
             html = f.read()
+        from html import unescape
+        cased, spaced = script_traits(unescape(re.sub(r'<[^>]*>', ' ', html)))
+        if not spaced:
+            log.info('PDF OCR: the script puts no spaces between words, so the plugin does not repair OCR words')
+            return
         from calibre_plugins.pdf_ocr.spellfix import SpellFixer, find_dictionary
         # Only autocorrect downloads a dictionary, so these repairs use an installed one or do nothing.
         d = find_dictionary(lang_code, WORD_RE.findall(re.sub(r'<[^>]*>', ' ', html)), log, download=False)
@@ -195,8 +279,11 @@ def repair_html(index, pdf_path, lang_code, log):
         ocr = [m.group(0) for _, m in places]
         layer_text = text_layer(pdf_path)
         layer = WORD_RE.findall(layer_text)
-        from_layer = layer_repairs(ocr, layer, recognized) if len(layer) >= MIN_LAYER_WORDS else {}
-        merged = split_repairs(ocr, [parts[i] for i in texts], layer_text, recognized)
+        # Without capital letters, nothing marks a name, so the repairs that can change a name do not run.
+        from_layer = layer_repairs(ocr, layer, recognized) if cased and len(layer) >= MIN_LAYER_WORDS else {}
+        merged = split_repairs(ocr, [parts[i] for i in texts], layer_text, recognized) if cased else {}
+        if not cased:
+            log.info('PDF OCR: the script has no capital letters, so the text layer repairs and word splits do not run')
         repairs = {**merged, **from_layer}
         if not repairs and not any(joins.values()):
             log.info('PDF OCR: no OCR words to repair')

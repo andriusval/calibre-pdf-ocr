@@ -1,6 +1,5 @@
 # Measures the text of the finished book for the log; it changes nothing, so it can show what the repairs left.
 
-import difflib
 import re
 
 PARA_RE = re.compile(r'<p\b[^>]*>(.*?)</p>', re.S | re.I)
@@ -8,11 +7,9 @@ WORD_RE = re.compile(r'[^\W\d_]+', re.UNICODE)
 # Above these limits, the log suggests another setting; below them, the book is usually good.
 MAX_UNKNOWN = 0.05
 MAX_SPLIT_SHARE = 0.02
-MIN_LAYER_AGREEMENT = 0.8
+MIN_LAYER_AGREEMENT = 0.75
 # A short book has few paragraphs, so a few splits are no reason for advice.
 MIN_SPLITS_FOR_ADVICE = 10
-# A paragraph that ends with a letter, a comma or a hyphen continues; a page number or a heading number does not.
-OPEN_END_RE = re.compile(r'([^\W\d_]|[,\-])\s*$')
 EXAMPLES = 3
 
 
@@ -33,16 +30,25 @@ def check(index, lang_code, log, pdf_path=None, ocr=False):
         if not paras:
             return
         notes = []
-        splits = [(a, b) for a, b in zip(paras, paras[1:]) if OPEN_END_RE.search(a) and b[:1].islower()]
+        from calibre_plugins.pdf_ocr.layerfix import continues, open_end, script_traits
+        # A page number or a heading number closes a paragraph; a letter, a comma or a hyphen leaves it open.
+        splits = [(a, b) for a, b in zip(paras, paras[1:]) if open_end(a) and continues(a, b)]
         text = ' '.join(paras)
+        cased, spaced = script_traits(text)
         hyphens = len(re.findall(r'[^\W\d_]- [^\W\d_]', text)) + len(re.findall(r'[^\W\d_]-</p>', html))
         examples = '; '.join(f'"…{a[-30:]} | {b[:20]}…"' for a, b in splits[:EXAMPLES])
         notes.append(f'{len(splits)} of {len(paras)} paragraphs end inside a sentence'
                      + (f', for example {examples}' if examples else '') + f'; {hyphens} words still split with a hyphen')
-        unknown = unknown_share(text, lang_code, log)
+        # In a script without spaces, a word pattern finds phrases, so the word measures say nothing.
+        unknown = unknown_share(text, lang_code, log) if spaced and cased else None
         if unknown is not None:
             notes.append(f'{unknown:.1%} of the lower-case words are unknown to the dictionary')
-        agreement = layer_agreement(text, pdf_path) if ocr and pdf_path else None
+        if not spaced:
+            notes.append('no word measures, as the script puts no spaces between words')
+        if not cased:
+            # Without capitals, only a comma or a hyphen at the end shows a split, so the count can be too low.
+            notes.append('the split count has only paragraphs that end with a comma or a hyphen, as the script has no capitals')
+        agreement = layer_agreement(text, pdf_path) if ocr and pdf_path and spaced else None
         if agreement is not None:
             notes.append(f'{agreement:.1%} of the text layer words are also in the OCR text')
         advice = []
@@ -86,6 +92,5 @@ def layer_agreement(text, pdf_path):
     if len(layer) < MIN_LAYER_WORDS:
         return None
     ocr = [fold(w) for w in WORD_RE.findall(text)]
-    # With autojunk, the match of a whole book takes seconds instead of minutes, and the share stays the same.
-    sm = difflib.SequenceMatcher(None, layer, ocr, autojunk=True)
-    return sum(b.size for b in sm.get_matching_blocks()) / len(layer)
+    from calibre_plugins.pdf_ocr.layerfix import opcodes
+    return sum(i2 - i1 for op, i1, i2, _, _ in opcodes(layer, ocr) if op == 'equal') / len(layer)
