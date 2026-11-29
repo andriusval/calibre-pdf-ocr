@@ -13,9 +13,10 @@ from calibre_plugins.pdf_ocr import ENGINE_TIPS, OCR_ENGINES, OCR_OPTIONS
 from calibre_plugins.pdf_ocr.deps import LANG_TO_OCR, ocr_model_for
 from calibre_plugins.pdf_ocr.tesseract import LANG_TO_TESS
 
-SPELL_TIP = ('Correct the words with the spelling dictionary of the OCR language, for example a missing mark '
-             '(pradejo to pradėjo). Useful for PDFOxide, which often loses marks. If calibre has no dictionary '
-             'for the language, the plugin downloads it once from the LibreOffice dictionaries.')
+SPELL_TIP = ('Autocorrect the words with the spelling dictionary of the OCR language, for example a missing mark '
+             '(pradejo to pradėjo). Recommended for PDFOxide, which often loses marks. It works also for Tesseract '
+             'and, without Force OCR, for the text layer of a searchable PDF. If calibre has no dictionary for the '
+             'language, the plugin downloads it once from the LibreOffice dictionaries.')
 
 KEEP_TIP = ('A searchable PDF has scanned pages with invisible OCR text. By default, the plugin skips the page '
             'scans: about ten times faster, but the book has no illustrations. With this option, calibre extracts '
@@ -60,7 +61,7 @@ class PluginWidget(CalibrePDFWidget):
             self.opt_pdf_ocr_engine.addItem(text, value)
             tip = ENGINE_TIPS[value]
             # On macOS and Linux the user installs Tesseract, so its item tells how.
-            if value == 'tesseract' and not iswindows:
+            if value != 'pdf_oxide' and not iswindows:
                 tip += '\n\n' + tesseract_install_hint()
             self.opt_pdf_ocr_engine.setItemData(self.opt_pdf_ocr_engine.count() - 1, tip, Qt.ItemDataRole.ToolTipRole)
         layout.addRow(QLabel('OCR engine:', box), self.opt_pdf_ocr_engine)
@@ -81,10 +82,9 @@ class PluginWidget(CalibrePDFWidget):
         self.opt_pdf_ocr_keep_illustrations = QCheckBox('Keep illustrations of searchable PDFs (slow)', keep_row)
         keep_layout.addWidget(self.opt_pdf_ocr_keep_illustrations)
         layout.addRow(keep_row)
-        self.opt_pdf_ocr_spell_check = QCheckBox(
-            'Spelling correction with the language dictionary (downloads it if not installed, useful for PDFOxide)', box)
-        self.opt_pdf_ocr_spell_check.setToolTip(SPELL_TIP)
-        layout.addRow(self.opt_pdf_ocr_spell_check)
+        self.opt_pdf_ocr_autocorrect = QCheckBox('Autocorrect with spelling dictionary', box)
+        self.opt_pdf_ocr_autocorrect.setToolTip(SPELL_TIP)
+        layout.addRow(self.opt_pdf_ocr_autocorrect)
         grid = self.layout()
         grid.addWidget(box, grid.rowCount(), 0, 1, grid.columnCount())
         self.opt_pdf_engine.currentIndexChanged.connect(self.update_keep_illustrations)

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Makes or checks tessdata.json: each Tesseract language model pinned to a tessdata_best commit with its SHA-256.
+# Makes or checks tessdata_fast.json and tessdata_best.json: each Tesseract model pinned to a commit with its SHA-256.
 import ast
 import hashlib
 import json
@@ -8,8 +8,16 @@ import sys
 import urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-REPO = 'tesseract-ocr/tessdata_best'
+VARIANTS = ('fast', 'best')
 URL = 'https://raw.githubusercontent.com/{repo}/{rev}/{lang}.traineddata'
+
+
+def repo(variant):
+    return f'tesseract-ocr/tessdata_{variant}'
+
+
+def manifest_path(variant):
+    return os.path.join(ROOT, f'tessdata_{variant}.json')
 
 
 def get(url):
@@ -27,18 +35,18 @@ def plugin_languages():
     sys.exit('tesseract.py has no LANG_TO_TESS')
 
 
-def entry(rev, lang):
-    url = URL.format(repo=REPO, rev=rev, lang=lang)
+def entry(variant, rev, lang):
+    url = URL.format(repo=repo(variant), rev=rev, lang=lang)
     data = get(url)
     return {'url': url, 'sha256': hashlib.sha256(data).hexdigest(), 'size': len(data)}
 
 
-def update(rev):
-    langs = {lang: entry(rev, lang) for lang in plugin_languages()}
-    with open(os.path.join(ROOT, 'tessdata.json'), 'w', encoding='utf-8') as f:
-        json.dump({'source': f'https://github.com/{REPO}/tree/{rev}', 'languages': langs}, f, indent=2)
+def update(variant, rev):
+    langs = {lang: entry(variant, rev, lang) for lang in plugin_languages()}
+    with open(manifest_path(variant), 'w', encoding='utf-8') as f:
+        json.dump({'source': f'https://github.com/{repo(variant)}/tree/{rev}', 'languages': langs}, f, indent=2)
         f.write('\n')
-    print(f'tessdata.json: {len(langs)} languages from {REPO}@{rev}')
+    print(f'tessdata_{variant}.json: {len(langs)} languages from {repo(variant)}@{rev}')
 
 
 def remote_size(url):
@@ -47,9 +55,9 @@ def remote_size(url):
         return int(r.headers.get('Content-Length', -1))
 
 
-def check(full):
-    # The default check reads only the sizes; --full downloads every model (about 440 MB) to check its SHA-256.
-    with open(os.path.join(ROOT, 'tessdata.json'), encoding='utf-8') as f:
+def check(variant, full):
+    # The default check reads only the sizes; --full downloads every model to check its SHA-256.
+    with open(manifest_path(variant), encoding='utf-8') as f:
         manifest = json.load(f)
     errors = [f'{lang}: no entry' for lang in plugin_languages() if lang not in manifest['languages']]
     for lang, model in sorted(manifest['languages'].items()):
@@ -61,13 +69,17 @@ def check(full):
         if not ok:
             errors.append(f"{lang}: {'SHA-256 or size' if full else 'size'} differs from {model['url']}")
     for e in errors:
-        print(e)
-    print(f"{len(manifest['languages'])} languages checked ({'full' if full else 'sizes'}), {len(errors)} errors")
-    return 1 if errors else 0
+        print(f'{variant}: {e}')
+    print(f"tessdata_{variant}: {len(manifest['languages'])} languages checked ({'full' if full else 'sizes'}), "
+          f"{len(errors)} errors")
+    return len(errors)
 
 
 if __name__ == '__main__':
-    if len(sys.argv) == 3 and sys.argv[1] == '--update':
-        update(sys.argv[2])
+    if len(sys.argv) == 4 and sys.argv[1] == '--update' and sys.argv[2] in VARIANTS:
+        update(sys.argv[2], sys.argv[3])
+    elif len(sys.argv) > 1 and sys.argv[1] == '--update':
+        sys.exit('usage: check_tessdata.py --update fast|best <commit>')
     else:
-        sys.exit(check('--full' in sys.argv[1:]))
+        full = '--full' in sys.argv[1:]
+        sys.exit(1 if sum(check(v, full) for v in VARIANTS) else 0)

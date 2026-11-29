@@ -1,5 +1,6 @@
 # Tesseract OCR engine: calibre's pdftoppm renders each page, the Tesseract program reads it, and calibre's reflow gets its lines.
 
+import glob
 import json
 import os
 import re
@@ -121,6 +122,57 @@ def bundled_info(plugin_path):
         return json.loads(z.read('tesseract_bin.json').decode('utf-8'))
 
 
+def pe_imports(path):
+    # Returns the DLL names that a Windows program or DLL imports, from the import table of its PE header.
+    import struct
+    with open(path, 'rb') as f:
+        data = f.read()
+    pe = struct.unpack_from('<I', data, 0x3c)[0]
+    sections, opt_size = struct.unpack_from('<H', data, pe + 6)[0], struct.unpack_from('<H', data, pe + 20)[0]
+    opt = pe + 24
+    import_rva = struct.unpack_from('<I', data, opt + (112 if struct.unpack_from('<H', data, opt)[0] == 0x20b else 96) + 8)[0]
+    table = [struct.unpack_from('<8sIIII', data, opt + opt_size + i * 40) for i in range(sections)]
+
+    def offset(rva):
+        for _, vsize, vaddr, rsize, raw in table:
+            if vaddr <= rva < vaddr + max(vsize, rsize):
+                return rva - vaddr + raw
+        raise ValueError(f'RVA {rva:#x} is in no section of {path}')
+    names, pos = [], offset(import_rva)
+    while True:
+        name_rva = struct.unpack_from('<I', data, pos + 12)[0]
+        if not name_rva:
+            return names
+        start = offset(name_rva)
+        names.append(data[start:data.index(b'\0', start)].decode('ascii'))
+        pos += 20
+
+
+def prune_tesseract(folder, log):
+    # The ZIP has the files of the official installer; OCR needs only tesseract.exe and its DLLs, about half of them.
+    try:
+        files = {name.lower(): name for name in os.listdir(folder)}
+        needed, todo = {'tesseract.exe'}, ['tesseract.exe']
+        while todo:
+            for dll in pe_imports(os.path.join(folder, files[todo.pop()])):
+                if dll.lower() in files and dll.lower() not in needed:
+                    needed.add(dll.lower())
+                    todo.append(dll.lower())
+    except Exception as e:
+        log.warn(f'PDF OCR: could not read the DLL imports of Tesseract, so all its files stay: {e}')
+        return
+    removed = 0
+    for low, name in files.items():
+        if low.endswith(('.exe', '.dll', '.html')) and low not in needed:
+            os.remove(os.path.join(folder, name))
+            removed += 1
+    for jar in glob.glob(os.path.join(folder, 'tessdata', '*.jar')):
+        # The jar files are for the ScrollView viewer of the training tools.
+        os.remove(jar)
+        removed += 1
+    log.info(f'PDF OCR: removed {removed} files that OCR does not use from the Tesseract folder')
+
+
 def bundled_tesseract(plugin_path, log, download=True):
     # Returns the path of the plugin's own Tesseract on Windows, after a download if needed, or None.
     from calibre.constants import iswindows
@@ -159,6 +211,7 @@ def bundled_tesseract(plugin_path, log, download=True):
         shutil.rmtree(tmp, ignore_errors=True)
         with zipfile.ZipFile(archive) as z:
             z.extractall(tmp)
+        prune_tesseract(os.path.join(tmp, info['folder']), log)
         # The folder appears in one rename, so a second conversion never sees a half extracted Tesseract.
         shutil.rmtree(target, ignore_errors=True)
         os.replace(os.path.join(tmp, info['folder']), target)
@@ -188,22 +241,23 @@ def _system_langs(tess):
     return {line.strip() for line in out.splitlines()[1:] if line.strip()}
 
 
-def tessdata_dir(plugin_path, tess, lang, log):
-    # Returns the tessdata folder for the language: the pinned tessdata_best download, or None for Tesseract's own folder.
+def tessdata_dir(plugin_path, tess, lang, log, variant='fast'):
+    # Returns the tessdata folder for the language: the pinned download of the variant, or None for Tesseract's own folder.
     from calibre_plugins.pdf_ocr import deps
     with zipfile.ZipFile(plugin_path) as z:
-        manifest = json.loads(z.read('tessdata.json').decode('utf-8'))
+        manifest = json.loads(z.read(f'tessdata_{variant}.json').decode('utf-8'))
     model = manifest['languages'].get(lang)
     if model is not None:
-        folder = deps.deps_dir('tessdata')
+        # Each variant has its own folder, as the models of both variants have the same file names.
+        folder = deps.deps_dir(f'tessdata_{variant}')
         try:
             deps._download(model, os.path.join(folder, lang + '.traineddata'), log)
         except Exception as e:
             log.warn(f'PDF OCR: could not download the Tesseract model {lang}: {e}')
         else:
             from calibre_plugins.pdf_ocr import report
-            commit = re.search(r'/([0-9a-f]{40})/', model.get('url', ''))
-            report.note('Tesseract model', f"{lang} from tessdata_best@{commit.group(1)[:7] if commit else '?'}, "
+            source = re.search(r'/(tessdata\w*)/([0-9a-f]{40})/', model.get('url', ''))
+            report.note('Tesseract model', f"{lang} from {source.group(1) + '@' + source.group(2)[:7] if source else '?'}, "
                         f"SHA-256 {report.short_sha(model.get('sha256'))}")
             return folder
     if lang in _system_langs(tess):
@@ -607,10 +661,10 @@ def fill_from_text_layer(pages, layer):
     return out, added
 
 
-def ocr_xml(plugin_path, tess, pdf_path, lang_code, log, workers=None, use_layer=False):
+def ocr_xml(plugin_path, tess, pdf_path, lang_code, log, workers=None, use_layer=False, variant='fast'):
     from calibre.ebooks.metadata.pdf import get_tools
     lang = tess_lang(lang_code)
-    tessdata = tessdata_dir(plugin_path, tess, lang, log)
+    tessdata = tessdata_dir(plugin_path, tess, lang, log, variant)
     workers = workers or max(1, min(4, (os.cpu_count() or 2) - 1))
     with tempfile.TemporaryDirectory(prefix='pdf_ocr_tess_') as tmp:
         # As calibre does, a copy with a short name avoids problems with non-ASCII paths on Windows.
@@ -656,7 +710,8 @@ def convert(plugin, stream, options, file_ext, log, accelerators, tess, lang_cod
     # calibre's PDF Input reflows the OCR lines as it reflows the XML of pdftohtml, with the calibre engine.
     from calibre.ebooks.conversion.plugins.pdf_input import PDFInput
     from calibre.ebooks.pdf import pdftohtml as pdftohtml_module
-    xml = ocr_xml(plugin.plugin_path, tess, stream.name, lang_code, log, use_layer=use_layer)
+    variant = 'best' if getattr(options, 'pdf_ocr_engine', '') == 'tesseract_best' else 'fast'
+    xml = ocr_xml(plugin.plugin_path, tess, stream.name, lang_code, log, use_layer=use_layer, variant=variant)
     original, engine = pdftohtml_module.pdftohtml, options.pdf_engine
 
     def ocr_pdftohtml(output_dir, pdf_path, no_images, as_xml=False):

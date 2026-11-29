@@ -136,9 +136,9 @@ def ocr_decision(pdf_path, options, log, can_force=False):
 
 
 def spell_on(options, engine):
-    on = bool(getattr(options, 'pdf_ocr_spell_check', False))
+    on = bool(getattr(options, 'pdf_ocr_autocorrect', False))
     from calibre_plugins.pdf_ocr import report
-    report.note('spelling correction', f"{'on' if on else 'off'} ({engine})")
+    report.note('autocorrect', f"{'on' if on else 'off'} ({engine})")
     return on
 
 
