@@ -29,6 +29,11 @@ DPI = 300
 XML_ZOOM = 1.5
 PX_TO_XML = 72 / DPI * XML_ZOOM
 MIN_VERSION = 4
+# A damaged PDF can make a tool hang, so a page tool stops after PAGE_TIMEOUT and a whole-book tool after TOOL_TIMEOUT.
+PAGE_TIMEOUT = 120
+TOOL_TIMEOUT = 600
+# A PDF can give a huge page size; above this many pixels, the page renders at a lower DPI.
+MAX_PAGE_PIXELS = 60_000_000
 MAX_WORKERS = 8
 # Tesseract before 5.5 drops some text lines on each read, so on Windows the plugin prefers its own newer build.
 RECOMMENDED_VERSION = (5, 5)
@@ -60,11 +65,16 @@ VERSION_RE = re.compile(r'tesseract\s+v?((\d+)\.(\d+)\S*)', re.I)
 _found = {}
 
 
-def _run(cmd, **kw):
+def _run(cmd, timeout=TOOL_TIMEOUT, **kw):
     # calibre's popen hides the console window of a child process on Windows.
     from calibre.ebooks.pdf.pdftohtml import popen
     p = popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, **kw)
-    out, err = p.communicate()
+    try:
+        out, err = p.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        p.kill()
+        p.communicate()
+        raise RuntimeError(f'{os.path.basename(cmd[0])} took more than {timeout} s, so the plugin stopped it')
     if p.returncode != 0:
         raise RuntimeError(f"{os.path.basename(cmd[0])} failed with code {p.returncode}: "
                            f"{err.decode('utf-8', 'replace').strip()[:300]}")
@@ -303,16 +313,24 @@ def _tesseract_tsv(tess, tessdata, lang, image, psm, tmp):
     env = dict(os.environ, OMP_THREAD_LIMIT='1')
     # The tsv config file is not in a downloaded tessdata folder, so the TSV output is set with variables.
     cmd += ['-c', 'tessedit_create_tsv=1', '-c', 'tessedit_create_txt=0']
-    return parse_tsv(_run(cmd, env=env, cwd=tmp))
+    return parse_tsv(_run(cmd, timeout=PAGE_TIMEOUT, env=env, cwd=tmp))
 
 
-def _render(pdftoppm, page, tmp, base, box=None):
+def _render(pdftoppm, page, tmp, base, box=None, dpi=DPI):
     # Relative names avoid problems with non-ASCII paths on Windows, and PGM has no slow compression as PNG has.
-    cmd = [pdftoppm, '-q', '-r', str(DPI), '-gray', '-singlefile', '-f', str(page), '-l', str(page)]
+    cmd = [pdftoppm, '-q', '-r', str(dpi), '-gray', '-singlefile', '-f', str(page), '-l', str(page)]
     if box:
         cmd += ['-x', str(box[0]), '-y', str(box[1]), '-W', str(box[2]), '-H', str(box[3])]
-    _run(cmd + ['src.pdf', base], cwd=tmp)
+    _run(cmd + ['src.pdf', base], timeout=PAGE_TIMEOUT, cwd=tmp)
     return base + '.pgm'
+
+
+def page_dpi(size):
+    # size is (width, height) in points; a huge page gets a lower DPI, so that its image stays below MAX_PAGE_PIXELS.
+    if not size:
+        return DPI
+    pixels = size[0] / 72 * DPI * size[1] / 72 * DPI
+    return DPI if pixels <= MAX_PAGE_PIXELS else max(1, int(DPI * (MAX_PAGE_PIXELS / pixels) ** 0.5))
 
 
 def _missing_line_bands(lines):
@@ -342,9 +360,9 @@ def _missing_line_bands(lines):
 
 
 def _ocr_page(job):
-    pdftoppm, tess, tessdata, lang, page, tmp = job
+    pdftoppm, tess, tessdata, lang, page, tmp, dpi = job
     base = f'p{page}'
-    image = _render(pdftoppm, page, tmp, base)
+    image = _render(pdftoppm, page, tmp, base, dpi=dpi)
     try:
         width, height, lines = _tesseract_tsv(tess, tessdata, lang, image, 3, tmp)
     finally:
@@ -354,7 +372,7 @@ def _ocr_page(job):
     for n, box in enumerate(bands):
         image = None
         try:
-            image = _render(pdftoppm, page, tmp, f'{base}b{n}', box)
+            image = _render(pdftoppm, page, tmp, f'{base}b{n}', box, dpi)
             # Mode 6 reads the band as one block, so it also reads a line that mode 3 did not read.
             _, _, band = _tesseract_tsv(tess, tessdata, lang, image, 6, tmp)
         except Exception:
@@ -368,6 +386,11 @@ def _ocr_page(job):
                   if len(re.findall(r'\w', t)) >= MIN_LOST_LINE_LETTERS and BODY_MIN * line_height <= h <= BODY_MAX * line_height]
     if found:
         lines = sorted(lines + found, key=lambda line: (line[1], line[0]))
+    if dpi != DPI:
+        # The XML takes pixels at DPI, so the boxes of a page read at a lower DPI grow to that scale.
+        f = DPI / dpi
+        width, height = round(width * f), round(height * f)
+        lines = [(round(x * f), round(y * f), round(w * f), round(h * f), t) for x, y, w, h, t in lines]
     return page, (width, height, lines), len(found)
 
 
@@ -582,6 +605,17 @@ def page_count(folder):
     return int(m.group(1))
 
 
+def page_sizes(folder, count):
+    # Returns {page number: (width, height)} in points; a page that pdfinfo does not list gets the usual DPI.
+    from calibre.ebooks.metadata.pdf import get_tools
+    try:
+        out = _run([get_tools()[0], '-enc', 'UTF-8', '-f', '1', '-l', str(count), 'src.pdf'], cwd=folder)
+    except RuntimeError:
+        return {}
+    return {int(n): (float(w), float(h)) for n, w, h in
+            re.findall(r'^Page\s+(\d+)\s+size:\s+([\d.]+)\s+x\s+([\d.]+)', out.decode('utf-8', 'replace'), re.M)}
+
+
 TEXT_RE = re.compile(r'<text top="(-?\d+)" left="(-?\d+)" width="(\d+)" height="(\d+)"[^>]*>(.*?)</text>', re.S)
 PAGE_RE = re.compile(r'<page number="(\d+)"[^>]*height="(\d+)" width="(\d+)">(.*?)</page>', re.S)
 
@@ -678,7 +712,13 @@ def ocr_xml(plugin_path, tess, pdf_path, lang_code, log, workers=None, use_layer
             tessdata = 'tessdata'
         count = page_count(tmp)
         log.info(f'PDF OCR: Tesseract ({lang}) reads {count} pages with {workers} parallel runs')
-        jobs = [(get_tools()[1], tess, tessdata, lang, n, tmp) for n in range(1, count + 1)]
+        sizes = page_sizes(tmp, count)
+        dpis = {n: page_dpi(sizes.get(n)) for n in range(1, count + 1)}
+        low = [n for n, d in dpis.items() if d < DPI]
+        if low:
+            log.warn(f"PDF OCR: {len(low)} pages are very large, so they render at less than {DPI} DPI: "
+                     + ', '.join(map(str, low[:10])) + ('…' if len(low) > 10 else ''))
+        jobs = [(get_tools()[1], tess, tessdata, lang, n, tmp, dpis[n]) for n in range(1, count + 1)]
         pages, failed, recovered = [], [], 0
         started = time.monotonic()
         with ThreadPoolExecutor(workers) as ex:

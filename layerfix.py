@@ -70,6 +70,16 @@ def edits(a, b):
     return prev[-1]
 
 
+def wait(p, timeout):
+    # A damaged PDF can make a tool hang, so it stops after timeout and counts as failed.
+    try:
+        return p.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        p.kill()
+        p.wait()
+        return -1
+
+
 _layer_cache = {}
 
 
@@ -91,7 +101,8 @@ def read_text_layer(pdf_path):
         shutil.copyfile(pdf_path, os.path.join(tdir, 'src.pdf'))
         p = popen([PDFTOTEXT, '-q', '-enc', 'UTF-8', 'src.pdf', 'layer.txt'], cwd=tdir,
                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
-        if p.wait() != 0:
+        from calibre_plugins.pdf_ocr.tesseract import TOOL_TIMEOUT
+        if wait(p, TOOL_TIMEOUT) != 0:
             return ''
         with open(os.path.join(tdir, 'layer.txt'), encoding='utf-8', errors='replace') as f:
             text = f.read()

@@ -74,7 +74,9 @@ def text_stats(pdf_path, hidden):
         try:
             shutil.copyfile(pdf_path, os.path.join(tdir, 'src.pdf'))
             p = popen(cmd, cwd=tdir, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.PIPE)
-            if p.wait() != 0:
+            from calibre_plugins.pdf_ocr.layerfix import wait
+            from calibre_plugins.pdf_ocr.tesseract import TOOL_TIMEOUT
+            if wait(p, TOOL_TIMEOUT) != 0:
                 return None
             with open(os.path.join(tdir, 'probe.xml'), 'rb') as f:
                 raw = f.read()
@@ -111,7 +113,9 @@ def is_ocr_text_layer(pdf_path):
         try:
             shutil.copyfile(pdf_path, os.path.join(tdir, 'src.pdf'))
             p = popen(cmd, cwd=tdir, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.PIPE)
-            if p.wait() != 0:
+            from calibre_plugins.pdf_ocr.layerfix import wait
+            from calibre_plugins.pdf_ocr.tesseract import TOOL_TIMEOUT
+            if wait(p, TOOL_TIMEOUT) != 0:
                 return False
             with open(os.path.join(tdir, 'sample.xml'), 'rb') as f:
                 raw = f.read()

@@ -98,7 +98,15 @@ def _text_pages(pdf_path, log):
     try:
         p = popen([PDFTOTEXT, '-q', '-enc', 'UTF-8', pdf_path, '-'],
                   stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-        out = p.communicate()[0]
+        from calibre_plugins.pdf_ocr.tesseract import TOOL_TIMEOUT
+        try:
+            out = p.communicate(timeout=TOOL_TIMEOUT)[0]
+        except subprocess.TimeoutExpired:
+            # A damaged PDF can make pdftotext hang; then calibre converts the PDF as without the plugin.
+            p.kill()
+            p.communicate()
+            log.warn(f'PDF OCR: pdftotext took more than {TOOL_TIMEOUT} s, so calibre converts the PDF.')
+            return None
     except OSError as e:
         log.warn(f"PDF OCR: could not run pdftotext ({e}), so calibre converts the text layer.")
         return None
