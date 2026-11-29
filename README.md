@@ -16,7 +16,7 @@ calibre's own PDF Input with an OCR engine for scanned, image-only PDFs. A PDF w
 
 ```
 python3 build.py          # -> dist/calibre-pdf-ocr-<version>.zip (all platforms)
-./install.sh              # into the portable Calibre (Calibre must be closed)
+CALIBRE_PLUGINS="/path/to/Calibre Settings/plugins" ./install.sh   # for development; calibre must be closed
 ```
 
 Or via GUI: **Preferences > Plugins > Load plugin from file**.
@@ -173,7 +173,7 @@ calibre-pdf-ocr-<version>.zip
 ├── tessdata_fast.json          # Tesseract fast language models, pinned to a tessdata_fast commit, with SHA-256
 ├── tessdata_best.json          # Tesseract best language models, pinned to a tessdata_best commit, with SHA-256
 ├── tesseract_bin.json          # Portable Tesseract for Windows, pinned to a release of andriusval/tesseract, with SHA-256
-├── LICENSE-MIT, LICENSE-APACHE
+├── LICENSE                     # GPL-3.0, as calibre
 └── THIRD_PARTY_NOTICES.md
 ```
 
@@ -252,9 +252,7 @@ The report does not have the title, the author or the full path of the PDF.
 
 ## License
 
-Licensed under either of [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at
-your option — the same terms as PDFOxide. Third-party components and their
-licenses are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+Licensed under the [GNU General Public License, version 3](LICENSE) (GPL-3.0), the same license as calibre. Third-party components and their licenses are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 "PDFOxide" and "pdf_oxide" are trademarks of Yury Fedoseev. This plugin is
 built on PDFOxide and is not affiliated with or endorsed by the PDFOxide

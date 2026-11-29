@@ -1,7 +1,8 @@
 # Third-party components
 
-PDF OCR Converter itself is licensed under MIT OR Apache-2.0 (see
-`LICENSE-MIT`, `LICENSE-APACHE`). It uses the following components.
+PDF OCR Converter itself is licensed under the GNU General Public License,
+version 3 (GPL-3.0), the same license as calibre (see `LICENSE`). It uses the
+following components.
 
 ## Downloaded on the first OCR (not bundled)
 
@@ -37,6 +38,7 @@ The models are stored in `{calibre_config}/plugins/pdf_ocr_deps/ocr_models/`.
 | [ONNX Runtime](https://github.com/microsoft/onnxruntime) | MIT |
 | [calibre](https://calibre-ebook.com/) | GPL-3.0 |
 
-The plugin runs inside calibre and calls its Python API. MIT and Apache-2.0
-are both compatible with GPL-3.0, so the plugin can be distributed under its
-own permissive license; calibre together with the plugin is a GPL-3.0 work.
+The plugin runs inside calibre, subclasses its PDF Input and calls its Python
+API, so it uses the license of calibre, GPL-3.0. The components above keep
+their own licenses (MIT, Apache-2.0 and others), which are compatible with
+GPL-3.0.

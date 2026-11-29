@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""Įskiepio zip'as iš git'e esančių failų: dist/calibre-pdf-ocr-<versija>.zip.
+"""Makes the plugin zip from the files in git: dist/calibre-pdf-ocr-<version>.zip.
 
-- Versija — iš __init__.py (version = (x, y, z)).
-- Vienas zip'as visoms sistemoms: pdf_oxide wheel'ą įskiepis atsisiunčia iš PyPI per pirmą konvertavimą (requirements.txt).
-- Į zip'ą patenka tik `git ls-files` failai, be kūrimo įrankių ir dokumentacijos (tools/,
-  .github/, docs/, build.py, install.sh, .gitignore, *.xcf). Failai — zip'o šaknyje, kaip reikalauja Calibre.
-- Atsisako, jei yra necommit'intų pakeitimų (zip'as visada atitinka commit'ą),
-  nebent nurodyta --allow-dirty.
+- The version comes from __init__.py (version = (x, y, z)).
+- One zip serves all systems: the plugin downloads the pdf_oxide wheel from PyPI at the first OCR (requirements.txt).
+- The zip has only the files from `git ls-files`, without the development tools and docs (tools/,
+  .github/, docs/, build.py, install.sh, .gitignore, *.xcf). The files are at the root of the zip, as calibre needs.
+- It stops if there are changes that are not committed (the zip always matches a commit),
+  unless --allow-dirty is given.
 
-Paleidimas: python3 build.py [--allow-dirty]
+Usage: python3 build.py [--allow-dirty]
 """
 import argparse
 import os
@@ -18,7 +18,7 @@ import sys
 import zipfile
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
-PLUGIN_DIR = ''  # įskiepio katalogas repo viduje ('' — repo šaknis)
+PLUGIN_DIR = ''  # The plugin folder inside the repository; '' is the root.
 EXCLUDE_PREFIXES = ('tools/', '.github/', 'dist/', 'docs/')
 EXCLUDE_FILES = {'.gitignore', 'build.py', 'install.sh'}
 EXCLUDE_SUFFIXES = ('.xcf',)
@@ -35,7 +35,7 @@ def plugin_version():
     with open(os.path.join(ROOT, PLUGIN_DIR, '__init__.py'), encoding='utf-8') as f:
         m = re.search(r'^\s*version\s*=\s*\((\d+),\s*(\d+),\s*(\d+)\)', f.read(), re.M)
     if not m:
-        sys.exit('__init__.py nerasta version = (x, y, z)')
+        sys.exit('__init__.py has no version = (x, y, z)')
     return '.'.join(m.groups())
 
 
@@ -52,19 +52,19 @@ def plugin_files():
         files.append(path)
     missing = [r for r in REQUIRED if r not in files]
     if missing:
-        sys.exit('Trūksta privalomų failų: %s' % ', '.join(missing))
+        sys.exit('Required files are missing: %s' % ', '.join(missing))
     return sorted(files)
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument('--allow-dirty', action='store_true',
-                    help='leisti necommit\'intus pakeitimus (tik bandymams)')
+                    help='allow changes that are not committed (for tests only)')
     args = ap.parse_args()
 
     dirty = git('status', '--porcelain', '--untracked-files=no').strip()
     if dirty and not args.allow_dirty:
-        sys.exit('Yra necommit\'intų pakeitimų — commit\'ink arba naudok --allow-dirty:\n' + dirty)
+        sys.exit('There are changes that are not committed; commit them or use --allow-dirty:\n' + dirty)
 
     version = plugin_version()
     out_dir = os.path.join(ROOT, 'dist')
@@ -75,9 +75,9 @@ def main():
         for path in files:
             z.write(os.path.join(ROOT, PLUGIN_DIR, path), path)
     commit = git('rev-parse', '--short', 'HEAD').strip()
-    print('%s — %d failų, %d KB, commit %s%s' % (
+    print('%s: %d files, %d KB, commit %s%s' % (
         os.path.relpath(out, ROOT), len(files), os.path.getsize(out) // 1024, commit,
-        ' (+ necommit\'inti pakeitimai)' if dirty else ''))
+        ' (+ changes that are not committed)' if dirty else ''))
 
 
 if __name__ == '__main__':

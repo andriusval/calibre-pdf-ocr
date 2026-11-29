@@ -5,8 +5,8 @@ __pycache__/
 .env
 logs/
 
-# Įskiepio zip'ai (build.py)
+# Plugin zips (build.py)
 dist/
 
-# Dokumentai (lokaliai, ne į git)
+# Local working notes, not in git
 docs/

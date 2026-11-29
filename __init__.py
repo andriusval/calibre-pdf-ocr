@@ -191,7 +191,8 @@ class PDFOCRPlugin(PDFInput):
                     from calibre_plugins.pdf_ocr.spellfix import correct_html
                     correct_html(index, lang, log)
                 from calibre_plugins.pdf_ocr import quality
-                quality.check(index, lang, log, stream.name, ocr=True)
+                quality.check(index, lang, log, stream.name, ocr=True,
+                              autocorrect=bool(getattr(options, 'pdf_ocr_autocorrect', False)))
                 return result
         if use_ocr:
             lang = ocr_lang(options, log)
@@ -203,7 +204,8 @@ class PDFOCRPlugin(PDFInput):
                 index = os.path.join(os.getcwd(), 'index.html')
                 layerfix.repair_html(index, stream.name, lang, log)
                 from calibre_plugins.pdf_ocr import quality
-                quality.check(index, lang, log, stream.name, ocr=True)
+                quality.check(index, lang, log, stream.name, ocr=True,
+                              autocorrect=bool(getattr(options, 'pdf_ocr_autocorrect', False)))
                 return result
         from calibre_plugins.pdf_ocr import textlayer
         handled = textlayer.calibre_handles(stream.name, getattr(options, 'pdf_engine', 'calibre'), log)

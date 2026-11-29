@@ -22,7 +22,7 @@ def plain(fragment):
     return unicodedata.normalize('NFC', ' '.join(unescape(re.sub(r'<[^>]*>', '', fragment)).split()))
 
 
-def check(index, lang_code, log, pdf_path=None, ocr=False):
+def check(index, lang_code, log, pdf_path=None, ocr=False, autocorrect=False):
     try:
         with open(index, encoding='utf-8') as f:
             html = f.read()
@@ -60,8 +60,12 @@ def check(index, lang_code, log, pdf_path=None, ocr=False):
             notes.append(f'{agreement:.1%} of the text layer words are also in the OCR text')
         advice = []
         if unknown is not None and unknown > MAX_UNKNOWN:
-            advice.append('many unknown words: check the OCR language, or try Tesseract best or autocorrect' if ocr else
-                          'many unknown words: check the book language; if the text layer is bad, try Force OCR')
+            # The advice names only the settings that the conversion did not use yet.
+            if ocr:
+                advice.append('many unknown words: check the OCR language, or try Tesseract best'
+                              + ('' if autocorrect else ' or autocorrect'))
+            else:
+                advice.append('many unknown words: check the book language; if the text layer is bad, try Force OCR')
         if len(splits) >= MIN_SPLITS_FOR_ADVICE and len(splits) > MAX_SPLIT_SHARE * len(paras):
             advice.append('many paragraphs end inside a sentence: check the paragraphs of the book')
         if agreement is not None and agreement < MIN_LAYER_AGREEMENT:
