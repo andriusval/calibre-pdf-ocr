@@ -14,6 +14,10 @@ TEXT_RE = re.compile(rb'<text[^>]*>(.*?)</text>', re.S)
 # A searchable PDF has invisible text on most pages; visible page numbers or stamps are a small part of its text.
 SEARCHABLE_MIN_PAGES = 0.5
 SEARCHABLE_MAX_VISIBLE = 0.1
+# A scanned page with OCR text has one image that covers about the whole page, whatever program made the PDF.
+SCAN_MIN_AREA = 0.85
+SCAN_SAMPLE_PAGES = 10
+SCAN_MIN_LETTERS = 50
 
 
 # The spaces of the line break are in the tag groups, so a join keeps only the tags.
@@ -87,6 +91,42 @@ def is_searchable(pdf_path):
         return False
     visible = text_stats(pdf_path, False)
     return visible is not None and visible[2] < SEARCHABLE_MAX_VISIBLE * hidden[2]
+
+
+def is_ocr_text_layer(pdf_path):
+    # True when most sample pages with text are also covered by one image: the text layer is then OCR text of scans.
+    import shutil
+    from calibre.constants import isbsd
+    from calibre.ebooks.pdf.pdftohtml import PDFTOHTML, popen
+    stats = text_stats(pdf_path, True)
+    if not stats or not stats[0]:
+        return False
+    # Pages from the middle of the book avoid the cover and the title pages; only these pages give their images.
+    first = max(1, stats[0] // 2 - SCAN_SAMPLE_PAGES // 2)
+    last = min(stats[0], first + SCAN_SAMPLE_PAGES - 1)
+    cmd = [PDFTOHTML, '-hidden', '-enc', 'UTF-8', '-xml', '-q', '-nodrm', '-f', str(first), '-l', str(last), 'src.pdf', 'sample.xml']
+    if isbsd:
+        cmd.remove('-nodrm')
+    with tempfile.TemporaryDirectory() as tdir:
+        try:
+            shutil.copyfile(pdf_path, os.path.join(tdir, 'src.pdf'))
+            p = popen(cmd, cwd=tdir, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.PIPE)
+            if p.wait() != 0:
+                return False
+            with open(os.path.join(tdir, 'sample.xml'), 'rb') as f:
+                raw = f.read()
+        except OSError:
+            return False
+    text_pages = scans = 0
+    for page in re.finditer(rb'<page\b[^>]*height="(\d+)" width="(\d+)"[^>]*>(.*?)</page>', raw, re.S):
+        if sum(len(re.sub(rb'<[^>]*>|\s', b'', t)) for t in TEXT_RE.findall(page.group(3))) < SCAN_MIN_LETTERS:
+            continue
+        text_pages += 1
+        area = int(page.group(1)) * int(page.group(2))
+        images = re.findall(rb'<image\b[^>]*width="(\d+)" height="(\d+)"', page.group(3))
+        if area and any(int(w) * int(h) >= SCAN_MIN_AREA * area for w, h in images):
+            scans += 1
+    return bool(text_pages) and scans * 2 >= text_pages
 
 
 @contextlib.contextmanager
