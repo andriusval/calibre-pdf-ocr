@@ -543,7 +543,8 @@ def find_dictionary(lang_code, sample_words, log, download=True):
         d = get_dictionary(locale) if locale is not None else None
         if d is not None and not _has_word_list(d):
             # A dictionary without its word list knows no word, so the plugin replaces it as if it were not there.
-            log.warn(f'PDF OCR: the spelling dictionary {d.name} has no word list, so the plugin downloads it again')
+            log.warn(f'PDF OCR: the spelling dictionary {d.name} has no word list, so the plugin '
+                     + ('downloads it again' if download else 'does not use it'))
             d = None
         # Only autocorrect downloads a dictionary; the word joins and text layer repairs use an installed one.
         if d is None and locale is not None and download:

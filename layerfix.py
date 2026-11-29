@@ -49,8 +49,10 @@ def text_layer(pdf_path):
             return ''
         with open(os.path.join(tdir, 'layer.txt'), encoding='utf-8', errors='replace') as f:
             text = f.read()
-    # Only a soft hyphen surely marks a break inside a word; a hard hyphen can be part of a compound.
-    return re.sub('­\\s*\n\\s*', '', text)
+    text = re.sub('­\\s*\n\\s*', '', text)
+    # The reflowed OCR text joins a word split at a line end, so the text layer must too; a capital starts a compound name.
+    return re.sub(r'([^\W\d_])-\s*\n\s*([^\W\d_])',
+                  lambda m: m.group(0) if m.group(2).isupper() else m.group(1) + m.group(2), text)
 
 
 def body_parts(html):
@@ -79,49 +81,67 @@ def layer_repairs(ocr, layer, recognized):
 
 
 def split_repairs(ocr, texts, layer_text, recognized):
-    # An unknown word splits into two known words only if the book has them as a pair, and never the merged form.
-    pairs = collections.Counter()
-    for text in texts + [layer_text]:
-        tokens = [t.lower() for t in LETTERS_RE.findall(text)]
-        pairs.update(zip(tokens, tokens[1:]))
-    words = collections.Counter(t.lower() for t in LETTERS_RE.findall(layer_text))
+    # An unknown word splits into two known words only if the book has them as a pair more often than the merged word.
+    def counts(sources):
+        pairs, words = collections.Counter(), collections.Counter()
+        for text in sources:
+            tokens = [t.lower() for t in LETTERS_RE.findall(text)]
+            words.update(tokens)
+            pairs.update(zip(tokens, tokens[1:]))
+        return pairs, words
+    ocr_pairs, ocr_words = counts(texts)
+    layer_pairs, layer_words = counts([layer_text])
     repairs = {}
     for n, w in enumerate(ocr):
         if len(w) < 4 or '-' in w or recognized(w):
             continue
-        splits = [(w[:i], w[i:]) for i in range(1, len(w) - 1)
-                  if pairs[(w[:i].lower(), w[i:].lower())] >= MIN_PAIR_COUNT and recognized(w[:i]) and recognized(w[i:])]
+        low = w.lower()
+        splits = []
+        for i in range(1, len(w) - 1):
+            # The text layer and the OCR text hold the same sentences, so the larger count counts, not the sum.
+            pair = max(ocr_pairs[(low[:i], low[i:])], layer_pairs[(low[:i], low[i:])])
+            # A name that the book repeats more often than the pair stays one word.
+            if pair >= MIN_PAIR_COUNT and pair > ocr_words[low] and recognized(w[:i]) and recognized(w[i:]):
+                splits.append((w[:i], w[i:]))
         # A merged word that the text layer has as one word is a real word, such as a name.
-        if len(splits) == 1 and not words[w.lower()]:
+        if len(splits) == 1 and not layer_words[low]:
             repairs[n] = ' '.join(splits[0])
     return repairs
 
 
-# A paragraph that ends inside a sentence, and the next paragraph that starts with a lower-case letter.
-PARA_SPLIT_RE = re.compile(r'([^\W\d_]+)(-?|,)</p>\s*<p\b[^>]*>(\s*)([^\W\d_]+)', re.UNICODE)
+# A paragraph that ends inside a sentence, and the next paragraph that starts with a word.
+PARA_SPLIT_RE = re.compile(r'([^\W\d_]+)(-|,)?</p>\s*<p\b([^>]*)>(\s*)([^\W\d_]+)', re.UNICODE)
 INNER_HYPHEN_RE = re.compile(r'(?<![\w-])([^\W\d_]+)-([^\W\d_]+)(?![\w-])', re.UNICODE)
+# Verse lines, list items and captions are short; a page break splits a long paragraph of prose.
+MIN_JOIN_CHARS = 120
 
 
 def join_splits(html, recognized):
     # calibre's reflow can end a paragraph inside a sentence, often at a page break, and keep the hyphen of a split word.
     counts = {'paragraphs': 0, 'hyphens': 0}
-    words = set(w.lower() for w in LETTERS_RE.findall(re.sub(r'<[^>]*>', ' ', html)))
+    plain = re.sub(r'<[^>]*>', ' ', html)
+    words = collections.Counter(w.lower() for w in LETTERS_RE.findall(plain))
+    hyphenated = collections.Counter(m.group(0).lower() for m in INNER_HYPHEN_RE.finditer(plain))
 
     def joins(a, b):
         # The rule of calibre's dehyphenator: the document or the dictionary must know the joined word.
-        return (a + b).lower() in words or recognized(a + b)
-
-    def join_words(a, b):
-        return a + b if joins(a, b) else f'{a}-{b}'
+        if hyphenated[f'{a}-{b}'.lower()] > 1 and hyphenated[f'{a}-{b}'.lower()] >= words[(a + b).lower()]:
+            # The book writes the word with the hyphen at least as often, so it is a compound such as e-mail.
+            return False
+        return words[(a + b).lower()] > 0 or recognized(a + b)
 
     def para(m):
-        a, sep, space, b = m.groups()
-        if not b[0].islower():
+        a, sep, attrs, space, b = m.groups()
+        # A link target on the second paragraph would be lost.
+        if not b[0].islower() or re.search(r'\b(id|name)\s*=', attrs):
+            return m.group(0)
+        start = m.string.rfind('<p', 0, m.start())
+        if sep != '-' and len(re.sub(r'<[^>]*>', '', m.string[start:m.end(1)])) < MIN_JOIN_CHARS:
             return m.group(0)
         counts['paragraphs'] += 1
         if sep == '-':
-            return join_words(a, b)
-        return f'{a}{sep} {b}'
+            return a + b if joins(a, b) else f'{a}-{b}'
+        return f'{a}{sep or ""} {b}'
 
     def inner(m):
         a, b = m.groups()
@@ -131,7 +151,13 @@ def join_splits(html, recognized):
         counts['hyphens'] += 1
         return a + b
     parts = re.split(r'(<body\b[^>]*>)', html, maxsplit=1)
-    body = PARA_SPLIT_RE.sub(para, parts[-1])
+    body = parts[-1]
+    # A match takes the first word of the next paragraph, so a chain of splits needs more than one pass.
+    for _ in range(5):
+        joined = PARA_SPLIT_RE.sub(para, body)
+        if joined == body:
+            break
+        body = joined
     # Only text between tags changes, so that no attribute value loses a hyphen.
     body = ''.join(p if p.startswith('<') else INNER_HYPHEN_RE.sub(inner, p) for p in re.split(r'(<[^>]*>)', body))
     return ''.join(parts[:-1]) + body, counts
@@ -192,5 +218,6 @@ def repair_html(index, pdf_path, lang_code, log):
     report.note('OCR word repairs', f"{len(from_layer)} from the text layer, {len(merged)} merged words split, "
                 f"{joins['paragraphs']} paragraphs joined inside a sentence, {joins['hyphens']} hyphens removed")
     examples = ', '.join(f'{ocr[n]} → {w}' for n, w in list(repairs.items())[:6])
-    log.info(f'PDF OCR: {len(from_layer)} OCR words repaired from the text layer, {len(merged)} merged words split, '
-             f'for example {examples}')
+    log.info(f"PDF OCR: {joins['paragraphs']} paragraphs joined inside a sentence, {joins['hyphens']} hyphens removed, "
+             f"{len(merged)} merged words split, {len(from_layer)} OCR words repaired from the text layer"
+             + (f', for example {examples}' if examples else ''))
