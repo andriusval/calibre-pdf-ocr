@@ -30,21 +30,26 @@ def check(index, lang_code, log, pdf_path=None, ocr=False):
         if not paras:
             return
         notes = []
-        from calibre_plugins.pdf_ocr.layerfix import continues, open_end, script_traits
-        # A page number or a heading number closes a paragraph; a letter, a comma or a hyphen leaves it open.
-        splits = [(a, b) for a, b in zip(paras, paras[1:]) if open_end(a) and continues(a, b)]
+        from calibre_plugins.pdf_ocr.layerfix import HYPHENS, continues, open_end, script_traits
         text = ' '.join(paras)
         cased, spaced = script_traits(text)
-        hyphens = len(re.findall(r'[^\W\d_]- [^\W\d_]', text)) + len(re.findall(r'[^\W\d_]-</p>', html))
-        examples = '; '.join(f'"…{a[-30:]} | {b[:20]}…"' for a, b in splits[:EXAMPLES])
-        notes.append(f'{len(splits)} of {len(paras)} paragraphs end inside a sentence'
-                     + (f', for example {examples}' if examples else '') + f'; {hyphens} words still split with a hyphen')
+        # The plugin joins no paragraphs in a script without spaces, so a count of splits there would only alarm.
+        if spaced:
+            # A page number or a heading number closes a paragraph; a letter, a comma or a hyphen leaves it open.
+            splits = [(a, b) for a, b in zip(paras, paras[1:]) if open_end(a) and continues(a, b)]
+            h = '[' + re.escape(HYPHENS) + ']'
+            hyphens = len(re.findall(r'[^\W\d_]' + h + r' [^\W\d_]', text)) + len(re.findall(r'[^\W\d_]' + h + '</p>', html))
+            examples = '; '.join(f'"…{a[-30:]} | {b[:20]}…"' for a, b in splits[:EXAMPLES])
+            notes.append(f'{len(splits)} of {len(paras)} paragraphs end inside a sentence'
+                         + (f', for example {examples}' if examples else '') + f'; {hyphens} words still split with a hyphen')
+        else:
+            splits = []
         # In a script without spaces, a word pattern finds phrases, so the word measures say nothing.
         unknown = unknown_share(text, lang_code, log) if spaced and cased else None
         if unknown is not None:
             notes.append(f'{unknown:.1%} of the lower-case words are unknown to the dictionary')
         if not spaced:
-            notes.append('no word measures, as the script puts no spaces between words')
+            notes.append('no split count and no word measures, as the script puts no spaces between words')
         if not cased:
             # Without capitals, only a comma or a hyphen at the end shows a split, so the count can be too low.
             notes.append('the split count has only paragraphs that end with a comma or a hyphen, as the script has no capitals')

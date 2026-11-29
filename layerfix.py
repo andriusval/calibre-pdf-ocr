@@ -51,7 +51,8 @@ def opcodes(a, b):
     out, i0, j0 = [], 0, 0
     for i1, j1 in list(reversed(chain)) + [(len(a), len(b))]:
         # Only the short stretch between two anchors needs the slower full match.
-        for op, x1, x2, y1, y2 in difflib.SequenceMatcher(None, a[i0:i1], b[j0:j1], autojunk=False).get_opcodes():
+        quick = (i1 - i0) * (j1 - j0) > MAX_EXACT_STRETCH
+        for op, x1, x2, y1, y2 in difflib.SequenceMatcher(None, a[i0:i1], b[j0:j1], autojunk=quick).get_opcodes():
             out.append((op, i0 + x1, i0 + x2, j0 + y1, j0 + y2))
         if i1 < len(a):
             out.append(('equal', i1, i1 + 1, j1, j1 + 1))
@@ -161,9 +162,14 @@ COMMAS = ''.join(c for c in map(chr, range(sys.maxunicode + 1))
 HYPHENS = '-\u2010'
 # These scripts put no spaces between words, so a word pattern finds phrases, not words.
 NO_SPACE_SCRIPTS = ('CJK', 'HIRAGANA', 'KATAKANA', 'HALFWIDTH KATAKANA', 'THAI', 'LAO', 'KHMER', 'MYANMAR', 'TIBETAN')
+# Many scripts, such as Devanagari, end a word with a vowel sign, which Python's word pattern does not take as a letter.
+MARKS = ''.join(c for c in map(chr, range(sys.maxunicode + 1)) if unicodedata.category(c) in ('Mn', 'Mc'))
+WORD = r'(?:[^\W\d_]|[' + re.escape(MARKS) + r'])+'
 # A paragraph that ends inside a sentence, and the next paragraph that starts with a word.
-PARA_SPLIT_RE = re.compile(r'([^\W\d_]+)([' + re.escape(HYPHENS + COMMAS) + r'])?</p>\s*<p\b([^>]*)>(\s*)([^\W\d_]+)',
+PARA_SPLIT_RE = re.compile('(' + WORD + ')([' + re.escape(HYPHENS + COMMAS) + r'])?</p>\s*<p\b([^>]*)>(\s*)(' + WORD + ')',
                            re.UNICODE)
+# A stretch between two anchors this large gets difflib's quick heuristic, so that a book without anchors takes seconds.
+MAX_EXACT_STRETCH = 2000 * 2000
 INNER_HYPHEN_RE = re.compile(r'(?<![\w-])([^\W\d_]+)-([^\W\d_]+)(?![\w-])', re.UNICODE)
 # Verse lines, list items and captions are short; a page break splits a long paragraph of prose.
 MIN_JOIN_CHARS = 120
@@ -181,7 +187,15 @@ def continues(end, start):
     first = start[:1]
     if first.islower():
         return True
-    return bool(first) and first.isalpha() and not first.isupper() and end.rstrip()[-1:] in COMMAS + HYPHENS
+    tail = end.rstrip()[-1:]
+    return bool(first and tail) and first.isalpha() and not first.isupper() and tail in COMMAS + HYPHENS
+
+
+def body_text(html):
+    # All checks of the script read the same text: the body without tags and with the entities decoded.
+    from html import unescape
+    body = re.split(r'<body\b[^>]*>', html, maxsplit=1)[-1]
+    return unescape(re.sub(r'<[^>]*>', ' ', body))
 
 
 def script_traits(text):
@@ -191,7 +205,9 @@ def script_traits(text):
         return True, True
     # Letters from the whole book, so that a long foreign preface does not decide for the book.
     letters = letters[::max(1, len(letters) // SAMPLE_LETTERS)]
-    cased = sum(c.isupper() or c.islower() for c in letters) >= 0.5 * len(letters)
+    # Georgian has only lower-case letters in its text, so a script counts as cased only with some capitals.
+    cased = (sum(c.isupper() or c.islower() for c in letters) >= 0.5 * len(letters)
+             and sum(c.isupper() for c in letters) >= 0.01 * len(letters))
     unspaced = sum(unicodedata.name(c, '').startswith(NO_SPACE_SCRIPTS) for c in letters)
     return cased, unspaced < 0.3 * len(letters)
 
@@ -255,8 +271,7 @@ def repair_html(index, pdf_path, lang_code, log):
     try:
         with open(index, encoding='utf-8') as f:
             html = f.read()
-        from html import unescape
-        cased, spaced = script_traits(unescape(re.sub(r'<[^>]*>', ' ', html)))
+        cased, spaced = script_traits(body_text(html))
         if not spaced:
             log.info('PDF OCR: the script puts no spaces between words, so the plugin does not repair OCR words')
             return
