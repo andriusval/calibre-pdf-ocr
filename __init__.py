@@ -80,7 +80,8 @@ class PDFOCRPlugin(PDFInput):
                    'own conversion; OCR uses Tesseract or PDFOxide.')
     file_types  = {'pdf'}
     supported_platforms = ['windows', 'osx', 'linux']
-    minimum_calibre_version = (7, 0, 0)
+    # calibre 7.18 is the first version with ONNX Runtime, which the PDFOxide engine needs; only 9.19 is tested yet.
+    minimum_calibre_version = (7, 18, 0)
     commit_name = 'pdf_ocr_input'
 
     options = PDFInput.options | {
