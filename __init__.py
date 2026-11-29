@@ -105,8 +105,8 @@ class PDFOCRPlugin(PDFInput):
             recommended_value=False,
             help='Read the page images with OCR also when the PDF has a text layer. Use it when the text layer '
                  'is wrong or garbled. With Tesseract, the text layer fills a line that Tesseract did not read, '
-                 'for example an underlined heading, and repairs an unknown OCR word that differs from the text '
-                 'layer word by two letters or less. PDFOxide cannot do this yet: a PDF with a text '
+                 'for example an underlined heading. After OCR with either engine, the text layer also repairs '
+                 'some OCR words (see the README). PDFOxide cannot do this yet: a PDF with a text '
                  'layer still goes to calibre\'s conversion, and the log shows a warning.'
         ),
         OptionRecommendation(
@@ -183,7 +183,8 @@ class PDFOCRPlugin(PDFInput):
                 from calibre_plugins.pdf_ocr.converter import spell_on
                 spell = spell_on(options, 'tesseract')
                 index = os.path.join(os.getcwd(), 'index.html')
-                textlayer.repair_html(index, lang, True, spell, log)
+                # The joins of words split at a line end change no letters, so they run also without autocorrect.
+                textlayer.repair_html(index, lang, True, True, log, download=spell)
                 from calibre_plugins.pdf_ocr import layerfix
                 layerfix.repair_html(index, stream.name, lang, log)
                 if spell:
@@ -191,12 +192,13 @@ class PDFOCRPlugin(PDFInput):
                     correct_html(index, lang, log)
                 return result
         if use_ocr:
-            result = run_ocr(self, stream, options, log)
+            lang = ocr_lang(options, log)
+            result = run_ocr(self, stream, options, log, lang)
             if result is not None:
                 report.note('route', 'PDFOxide OCR')
                 # The text layer can repair the words of any OCR engine, so PDFOxide text gets the same check.
                 from calibre_plugins.pdf_ocr import layerfix
-                layerfix.repair_html(os.path.join(os.getcwd(), 'index.html'), stream.name, ocr_lang(options, log), log)
+                layerfix.repair_html(os.path.join(os.getcwd(), 'index.html'), stream.name, lang, log)
                 return result
         from calibre_plugins.pdf_ocr import textlayer
         handled = textlayer.calibre_handles(stream.name, getattr(options, 'pdf_engine', 'calibre'), log)

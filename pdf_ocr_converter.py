@@ -23,8 +23,8 @@ KEEP_TIP = ('A searchable PDF has scanned pages with invisible OCR text. By defa
             'the images, and the plugin removes the full-page scans, so smaller illustrations stay.')
 
 FORCE_TIP = ('Read the page images with OCR also when the PDF has a text layer, for example when the text layer is '
-             'wrong. With Tesseract, the text layer fills a line that Tesseract did not read and repairs an unknown OCR '
-             'word that differs from the text layer word by two letters or less. PDFOxide cannot '
+             'wrong. With Tesseract, the text layer fills a line that Tesseract did not read. After OCR with either engine, '
+             'the text layer also repairs some OCR words. PDFOxide cannot '
              'do this yet, so a PDF with a text layer then goes to calibre\'s conversion.')
 
 

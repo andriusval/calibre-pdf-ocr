@@ -207,7 +207,7 @@ def remove_page_scans(folder, log):
     log.info(f'PDF OCR: removed {removed[0]} page scans from the book, other images stay')
 
 
-def repair_html(path, lang_code, searchable, use_dictionary, log, handled=False):
+def repair_html(path, lang_code, searchable, use_dictionary, log, handled=False, download=True):
     # OCR programs end lines with a soft hyphen or with spaces after the hyphen, which calibre leaves as broken words.
     if handled or not os.path.exists(path):
         return
@@ -224,7 +224,7 @@ def repair_html(path, lang_code, searchable, use_dictionary, log, handled=False)
         try:
             from calibre_plugins.pdf_ocr.spellfix import SpellFixer, WORD_RE, find_dictionary
             texts = re.split(r'<[^>]*>', html)
-            d = find_dictionary(lang_code, [w for t in texts for w in WORD_RE.findall(t)], log)
+            d = find_dictionary(lang_code, [w for t in texts for w in WORD_RE.findall(t)], log, download)
             if d is not None:
                 fixer = SpellFixer(d, log)
                 fixer.count_words(texts)

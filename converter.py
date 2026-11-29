@@ -219,7 +219,7 @@ def _page_count(doc):
 
 
 # None means that calibre's own PDF Input converts the PDF.
-def run_ocr(plugin, stream, options, log):
+def run_ocr(plugin, stream, options, log, lang_code=None):
     from calibre.ebooks.metadata.opf2 import OPFCreator
     from calibre.ebooks.metadata.meta import get_metadata
     from calibre_plugins.pdf_ocr import deps
@@ -235,7 +235,7 @@ def run_ocr(plugin, stream, options, log):
     if page_count == 0:
         raise ValueError(f"PDF OCR: the PDF has no pages: {pdf_path}")
 
-    lang_code = ocr_lang(options, log)
+    lang_code = lang_code or ocr_lang(options, log)
     engine = _create_ocr_engine(pdf_oxide, plugin.plugin_path, log, lang_code)
     if engine is None:
         # Without OCR, a scanned PDF gives an empty book that looks like a good result.

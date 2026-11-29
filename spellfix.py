@@ -534,7 +534,7 @@ def _download_dictionary(locale, log):
     return d if d is not None and _has_word_list(d) else None
 
 
-def find_dictionary(lang_code, sample_words, log):
+def find_dictionary(lang_code, sample_words, log, download=True):
     # The book language selects the dictionary; without it, the dictionary that knows most of the text wins.
     from calibre.spell.dictionary import builtin_dictionaries, custom_dictionaries, get_dictionary
     sample = [w for w in dict.fromkeys(sample_words) if len(w) > 2][:200]
@@ -545,8 +545,8 @@ def find_dictionary(lang_code, sample_words, log):
             # A dictionary without its word list knows no word, so the plugin replaces it as if it were not there.
             log.warn(f'PDF OCR: the spelling dictionary {d.name} has no word list, so the plugin downloads it again')
             d = None
-        if d is None and locale is not None:
-            # This runs only when the spelling correction is on, so the dictionary is downloaded only when it is used.
+        # Only autocorrect downloads a dictionary; the word joins and text layer repairs use an installed one.
+        if d is None and locale is not None and download:
             d = _download_dictionary(locale, log)
         if d is None:
             log.info(f"PDF OCR: no spelling dictionary for the book language {lang_code}")
