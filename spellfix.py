@@ -581,8 +581,9 @@ def correct_html(path, lang_code, log):
     if not script_traits(body_text(html))[1]:
         log.info('PDF OCR: the script puts no spaces between words, so autocorrect does not run')
         return
-    parts = re.split(r'(<[^>]*>)', html)
-    texts = [p for p in parts if not p.startswith('<')]
+    # An entity such as &amp; is markup too, so its letters must not change.
+    parts = re.split(r'(<[^>]*>|&[#\w]+;)', html)
+    texts = [p for p in parts if not p.startswith(('<', '&'))]
     try:
         d = find_dictionary(lang_code, [w for t in texts for w in WORD_RE.findall(t)], log)
         if d is None:
@@ -590,7 +591,7 @@ def correct_html(path, lang_code, log):
             return
         fixer = SpellFixer(d, log)
         fixer.count_words(texts)
-        parts = [p if p.startswith('<') else WORD_RE.sub(lambda m: fixer.fix_word(m.group(0)), p) for p in parts]
+        parts = [p if p.startswith(('<', '&')) else WORD_RE.sub(lambda m: fixer.fix_word(m.group(0)), p) for p in parts]
     except Exception as e:
         # A bug in the correction must not cost the OCR text of the book.
         log.warn(f"PDF OCR: spelling correction failed, so the OCR text stays as it is: {e}")

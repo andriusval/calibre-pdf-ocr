@@ -320,7 +320,6 @@ def repair_html(index, pdf_path, lang_code, log):
     from calibre_plugins.pdf_ocr import report
     report.note('OCR word repairs', f"{len(from_layer)} from the text layer, {len(merged)} merged words split, "
                 f"{joins['paragraphs']} paragraphs joined inside a sentence, {joins['hyphens']} hyphens removed")
-    examples = ', '.join(f'{ocr[n]} → {w}' for n, w in list(repairs.items())[:6])
+    # A log goes into public bug reports, so it gives the counts, not words of the book.
     log.info(f"PDF OCR: {joins['paragraphs']} paragraphs joined inside a sentence, {joins['hyphens']} hyphens removed, "
-             f"{len(merged)} merged words split, {len(from_layer)} OCR words repaired from the text layer"
-             + (f', for example {examples}' if examples else ''))
+             f"{len(merged)} merged words split, {len(from_layer)} OCR words repaired from the text layer")

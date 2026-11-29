@@ -14,6 +14,7 @@ import glob
 import hashlib
 import json
 import os
+import re
 import shutil
 import sys
 import threading
@@ -142,8 +143,11 @@ def _pdf_oxide_requirement(plugin_path):
 def pypi_wheels(name, version):
     with urllib.request.urlopen(PYPI_JSON.format(name=name, version=version), timeout=60) as r:
         data = json.load(r)
+    # The file name becomes a path on disk, so only a plain wheel name of the package is taken.
+    good = re.compile(r'^' + re.escape(name.replace('-', '_')) + r'-[\w.]+-[\w.]+-[\w.]+-[\w.]+\.whl$')
     return [{'file': u['filename'], 'url': u['url'], 'sha256': u['digests']['sha256']}
-            for u in data['urls'] if u['packagetype'] == 'bdist_wheel']
+            for u in data['urls'] if u['packagetype'] == 'bdist_wheel'
+            and u['filename'] == os.path.basename(u['filename']) and good.match(u['filename'])]
 
 
 def _installed_wheel(version):

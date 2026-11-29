@@ -36,12 +36,14 @@ def check(index, lang_code, log, pdf_path=None, ocr=False):
         # The plugin joins no paragraphs in a script without spaces, so a count of splits there would only alarm.
         if spaced:
             # A page number or a heading number closes a paragraph; a letter, a comma or a hyphen leaves it open.
-            splits = [(a, b) for a, b in zip(paras, paras[1:]) if open_end(a) and continues(a, b)]
+            where = [i for i, (a, b) in enumerate(zip(paras, paras[1:])) if open_end(a) and continues(a, b)]
+            splits = [(paras[i], paras[i + 1]) for i in where]
             h = '[' + re.escape(HYPHENS) + ']'
             hyphens = len(re.findall(r'[^\W\d_]' + h + r' [^\W\d_]', text)) + len(re.findall(r'[^\W\d_]' + h + '</p>', html))
-            examples = '; '.join(f'"…{a[-30:]} | {b[:20]}…"' for a, b in splits[:EXAMPLES])
+            # A log goes into public bug reports, so it gives the places of the splits, not the text of the book.
+            places = ', '.join(f'{100 * i // len(paras)} %' for i in where[:EXAMPLES])
             notes.append(f'{len(splits)} of {len(paras)} paragraphs end inside a sentence'
-                         + (f', for example {examples}' if examples else '') + f'; {hyphens} words still split with a hyphen')
+                         + (f', first at {places} of the book' if places else '') + f'; {hyphens} words still split with a hyphen')
         else:
             splits = []
         # In a script without spaces, a word pattern finds phrases, so the word measures say nothing.
