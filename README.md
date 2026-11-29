@@ -164,6 +164,7 @@ calibre-pdf-ocr-<version>.zip
 ├── __init__.py                 # Plugin class + options (cheap to import)
 ├── deps.py                     # Lazy: wheel install, Calibre onnxruntime preload, OCR model download
 ├── converter.py                # Conversion logic: text detection, engine choice, PDFOxide OCR, HTML extraction
+├── quality.py                  # Quality check of the finished book for the log; it changes nothing
 ├── layerfix.py                 # Word repairs after OCR: paragraph and hyphen joins, merged words, text layer repairs
 ├── tesseract.py                # Tesseract engine: page images, Tesseract TSV, pdftohtml XML for calibre's reflow
 ├── pdf_ocr_converter.py        # GUI widget for the Convert dialog (PluginWidget)
@@ -234,6 +235,13 @@ Each conversion writes a report into the conversion log (Jobs > Show job details
 
 - at the start: the versions of the plugin, calibre, the operating system and Python; the plugin options; the PDF file name (not its folder), its size, and its pdfinfo data, such as the producer, the page count and the page size;
 - at the end, after "PDF OCR: summary": the route (calibre text layer, Tesseract OCR or PDFOxide OCR), the text layer check, the OCR engine with its version and path, the OCR models with their SHA-256, the spelling dictionary, the pages, the failed pages, the OCR time and the time of the plugin.
+- in the same summary, a quality check of the finished book (`quality.py`), which changes nothing:
+  - how many paragraphs end inside a sentence, with up to three examples, and how many words are still split with a hyphen;
+  - the share of lower-case words that the installed dictionary does not know (names do not count);
+  - after OCR of a PDF with a text layer, the share of the text layer words that are also in the OCR text;
+  - advice when a number is bad, for example to check the OCR language or to try Tesseract best.
+
+The repairs after OCR change only clear cases. The quality check shows how many unclear cases are left, so that you can decide whether to check the book or to change a setting.
 
 The report does not have the title, the author or the full path of the PDF.
 

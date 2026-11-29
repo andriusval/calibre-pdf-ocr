@@ -1,0 +1,91 @@
+# Measures the text of the finished book for the log; it changes nothing, so it can show what the repairs left.
+
+import difflib
+import re
+
+PARA_RE = re.compile(r'<p\b[^>]*>(.*?)</p>', re.S | re.I)
+WORD_RE = re.compile(r'[^\W\d_]+', re.UNICODE)
+# Above these limits, the log suggests another setting; below them, the book is usually good.
+MAX_UNKNOWN = 0.05
+MAX_SPLIT_SHARE = 0.02
+MIN_LAYER_AGREEMENT = 0.8
+# A short book has few paragraphs, so a few splits are no reason for advice.
+MIN_SPLITS_FOR_ADVICE = 10
+# A paragraph that ends with a letter, a comma or a hyphen continues; a page number or a heading number does not.
+OPEN_END_RE = re.compile(r'([^\W\d_]|[,\-])\s*$')
+EXAMPLES = 3
+
+
+def plain(fragment):
+    # Inline tags can split a word ("Prolo<span>gas</span>"), so only a line break gives a space.
+    from html import unescape
+    import unicodedata
+    fragment = re.sub(r'<br\b[^>]*>', ' ', fragment, flags=re.I)
+    # Some PDFs give a letter and its mark as two characters, which a word pattern takes as two words.
+    return unicodedata.normalize('NFC', ' '.join(unescape(re.sub(r'<[^>]*>', '', fragment)).split()))
+
+
+def check(index, lang_code, log, pdf_path=None, ocr=False):
+    try:
+        with open(index, encoding='utf-8') as f:
+            html = f.read()
+        paras = [p for p in (plain(m) for m in PARA_RE.findall(html)) if p]
+        if not paras:
+            return
+        notes = []
+        splits = [(a, b) for a, b in zip(paras, paras[1:]) if OPEN_END_RE.search(a) and b[:1].islower()]
+        text = ' '.join(paras)
+        hyphens = len(re.findall(r'[^\W\d_]- [^\W\d_]', text)) + len(re.findall(r'[^\W\d_]-</p>', html))
+        examples = '; '.join(f'"…{a[-30:]} | {b[:20]}…"' for a, b in splits[:EXAMPLES])
+        notes.append(f'{len(splits)} of {len(paras)} paragraphs end inside a sentence'
+                     + (f', for example {examples}' if examples else '') + f'; {hyphens} words still split with a hyphen')
+        unknown = unknown_share(text, lang_code, log)
+        if unknown is not None:
+            notes.append(f'{unknown:.1%} of the lower-case words are unknown to the dictionary')
+        agreement = layer_agreement(text, pdf_path) if ocr and pdf_path else None
+        if agreement is not None:
+            notes.append(f'{agreement:.1%} of the text layer words are also in the OCR text')
+        advice = []
+        if unknown is not None and unknown > MAX_UNKNOWN:
+            advice.append('many unknown words: check the OCR language, or try Tesseract best or autocorrect' if ocr else
+                          'many unknown words: check the book language; if the text layer is bad, try Force OCR')
+        if len(splits) >= MIN_SPLITS_FOR_ADVICE and len(splits) > MAX_SPLIT_SHARE * len(paras):
+            advice.append('many paragraphs end inside a sentence: check the paragraphs of the book')
+        if agreement is not None and agreement < MIN_LAYER_AGREEMENT:
+            advice.append('the OCR text and the text layer differ much: one of them can be of another edition or bad')
+    except Exception as e:
+        # The check only reports, so an error in it must not stop the conversion.
+        log.warn(f'PDF OCR: the quality check failed: {e}')
+        return
+    from calibre_plugins.pdf_ocr import report
+    report.note('quality', '; '.join(notes))
+    if advice:
+        report.note('advice', '; '.join(advice))
+    log.info('PDF OCR: quality: ' + '; '.join(notes + advice))
+
+
+def unknown_share(text, lang_code, log):
+    # A capital letter can start a name, which the dictionary does not know, so only lower-case words count.
+    words = [w for w in WORD_RE.findall(text) if len(w) > 2 and w[0].islower()]
+    if not words:
+        return None
+    from calibre_plugins.pdf_ocr.spellfix import SpellFixer, find_dictionary
+    d = find_dictionary(lang_code, words, log, download=False)
+    if d is None:
+        return None
+    fixer, known = SpellFixer(d, log), {}
+    for w in words:
+        if w not in known:
+            known[w] = fixer.recognized(w)
+    return sum(not known[w] for w in words) / len(words)
+
+
+def layer_agreement(text, pdf_path):
+    from calibre_plugins.pdf_ocr.layerfix import MIN_LAYER_WORDS, fold, text_layer
+    layer = [fold(w) for w in WORD_RE.findall(text_layer(pdf_path))]
+    if len(layer) < MIN_LAYER_WORDS:
+        return None
+    ocr = [fold(w) for w in WORD_RE.findall(text)]
+    # With autojunk, the match of a whole book takes seconds instead of minutes, and the share stays the same.
+    sm = difflib.SequenceMatcher(None, layer, ocr, autojunk=True)
+    return sum(b.size for b in sm.get_matching_blocks()) / len(layer)

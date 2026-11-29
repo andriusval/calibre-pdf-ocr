@@ -49,7 +49,8 @@ def text_layer(pdf_path):
             return ''
         with open(os.path.join(tdir, 'layer.txt'), encoding='utf-8', errors='replace') as f:
             text = f.read()
-    text = re.sub('­\\s*\n\\s*', '', text)
+    # Some PDFs give a letter and its mark as two characters, which a word pattern takes as two words.
+    text = re.sub('­\\s*\n\\s*', '', unicodedata.normalize('NFC', text))
     # The reflowed OCR text joins a word split at a line end, so the text layer must too; a capital starts a compound name.
     return re.sub(r'([^\W\d_])-\s*\n\s*([^\W\d_])',
                   lambda m: m.group(0) if m.group(2).isupper() else m.group(1) + m.group(2), text)

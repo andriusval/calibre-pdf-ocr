@@ -190,6 +190,8 @@ class PDFOCRPlugin(PDFInput):
                 if spell:
                     from calibre_plugins.pdf_ocr.spellfix import correct_html
                     correct_html(index, lang, log)
+                from calibre_plugins.pdf_ocr import quality
+                quality.check(index, lang, log, stream.name, ocr=True)
                 return result
         if use_ocr:
             lang = ocr_lang(options, log)
@@ -198,7 +200,10 @@ class PDFOCRPlugin(PDFInput):
                 report.note('route', 'PDFOxide OCR')
                 # The text layer can repair the words of any OCR engine, so PDFOxide text gets the same check.
                 from calibre_plugins.pdf_ocr import layerfix
-                layerfix.repair_html(os.path.join(os.getcwd(), 'index.html'), stream.name, lang, log)
+                index = os.path.join(os.getcwd(), 'index.html')
+                layerfix.repair_html(index, stream.name, lang, log)
+                from calibre_plugins.pdf_ocr import quality
+                quality.check(index, lang, log, stream.name, ocr=True)
                 return result
         from calibre_plugins.pdf_ocr import textlayer
         handled = textlayer.calibre_handles(stream.name, getattr(options, 'pdf_engine', 'calibre'), log)
@@ -219,4 +224,6 @@ class PDFOCRPlugin(PDFInput):
             correct_html(index, ocr_lang(options, log), log)
         elif spell:
             log.info('PDF OCR: the text layer is not OCR text, so autocorrect does not change it')
+        from calibre_plugins.pdf_ocr import quality
+        quality.check(index, ocr_lang(options, log), log)
         return result
