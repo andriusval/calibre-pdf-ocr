@@ -113,6 +113,8 @@ calibre after 9.19 has its own fix (calibre PR #3513 and later changes), but onl
 
 The plugin keeps its own repairs in two cases. With the pdftohtml engine, calibre still extracts every page scan. Its preprocessing of that engine already joins words split by a soft hyphen, so for these words the plugin repair has nothing to do. When calibre cannot read a PDF to find its invisible text (for example some encrypted PDFs), calibre gives no `-hidden`. In a rare case, the pdftotext step of calibre fails, and calibre then keeps the page scans; the plugin does not remove them.
 
+calibre after 9.19 also has the PDF engine "images". It makes each page an image and extracts no text, as for a comic. The plugin does OCR and repairs only with the PDF engines "calibre" and "pdftohtml". With any other engine, calibre converts the PDF alone, and the plugin options have no effect. The Convert dialog then shows a note, and the OCR group is gray. If Force OCR or autocorrect is set, the log shows a warning.
+
 **Keep illustrations of searchable PDFs** (`--pdf-ocr-keep-illustrations`) tells what to do with the scanned images of a searchable PDF. It works only without Force OCR, with the calibre PDF engine of calibre 9.19 or older:
 
 | Setting | Result | 118-page test book |

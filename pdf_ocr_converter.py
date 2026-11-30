@@ -9,7 +9,7 @@ from qt.core import QCheckBox, QComboBox, QFormLayout, QGroupBox, QHBoxLayout, Q
 
 from calibre.gui2.convert.pdf_input import PluginWidget as CalibrePDFWidget
 
-from calibre_plugins.pdf_ocr import ENGINE_TIPS, OCR_ENGINES, OCR_OPTIONS
+from calibre_plugins.pdf_ocr import ENGINE_TIPS, OCR_ENGINES, OCR_OPTIONS, OCR_PDF_ENGINES
 from calibre_plugins.pdf_ocr.deps import LANG_TO_OCR, ocr_model_for
 from calibre_plugins.pdf_ocr.tesseract import LANG_TO_TESS
 
@@ -53,7 +53,7 @@ class PluginWidget(CalibrePDFWidget):
 
     def setupUi(self, form):
         CalibrePDFWidget.setupUi(self, form)
-        box = QGroupBox('OCR', self)
+        box = self.ocr_box = QGroupBox('OCR', self)
         layout = QFormLayout(box)
         self.opt_pdf_ocr_engine = QComboBox(box)
         from calibre.constants import iswindows
@@ -87,8 +87,14 @@ class PluginWidget(CalibrePDFWidget):
         self.opt_pdf_ocr_autocorrect.setToolTip(SPELL_TIP)
         layout.addRow(self.opt_pdf_ocr_autocorrect)
         grid = self.layout()
+        # The note is outside the group, so it stays readable when the group is gray.
+        self.pass_through_note = QLabel(self)
+        self.pass_through_note.setWordWrap(True)
+        grid.addWidget(self.pass_through_note, grid.rowCount(), 0, 1, grid.columnCount())
         grid.addWidget(box, grid.rowCount(), 0, 1, grid.columnCount())
         self.opt_pdf_engine.currentIndexChanged.connect(self.update_keep_illustrations)
+        self.opt_pdf_engine.currentIndexChanged.connect(self.update_ocr_box)
+        self.update_ocr_box()
         self.opt_pdf_ocr_force_ocr.toggled.connect(self.update_keep_illustrations)
         self.update_keep_illustrations()
         self.opt_pdf_ocr_engine.currentIndexChanged.connect(self.engine_changed)
@@ -148,6 +154,19 @@ class PluginWidget(CalibrePDFWidget):
         version = info['folder'].rsplit('-', 1)[-1]
         return ready_text('Tesseract', version, 'downloaded by the plugin', exe) if exe else download_text('Tesseract', version)
 
+    def update_ocr_box(self):
+        # An engine without text, such as "images", makes the OCR options useless, so the group is gray with a note.
+        engine = self.opt_pdf_engine.currentText()
+        # calibre fills the engine list after it builds the widget, so an empty name needs no note.
+        pass_through = bool(engine) and engine not in OCR_PDF_ENGINES
+        self.ocr_box.setEnabled(not pass_through)
+        self.ocr_box.setTitle('OCR (not used)' if pass_through else 'OCR')
+        text = (f'The PDF engine "{engine}" extracts no text, so the plugin does no OCR and calibre converts the PDF '
+                'alone. For OCR, choose the PDF engine "calibre" or "pdftohtml".') if pass_through else ''
+        self.pass_through_note.setText(text)
+        self.pass_through_note.setVisible(pass_through)
+        self.ocr_box.setToolTip(text)
+
     def update_keep_illustrations(self):
         # A gray option with its reason is clearer than an option that disappears.
         from calibre_plugins.pdf_ocr.textlayer import calibre_has_fix
@@ -173,6 +192,7 @@ class PluginWidget(CalibrePDFWidget):
         self._fill_ocr_languages()
         self.update_engine_status()
         self.update_keep_illustrations()
+        self.update_ocr_box()
 
     def _book_language(self):
         # Calibre keeps book languages as ISO 639-2 codes, and the plugin uses ISO 639-1 codes.

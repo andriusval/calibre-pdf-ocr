@@ -20,6 +20,9 @@ OCR_MODELS = ('latin', 'english', 'eslav', 'greek', 'arabic', 'chinese',
 OCR_OPTIONS = ('pdf_ocr_engine', 'pdf_ocr_language', 'pdf_ocr_force_ocr', 'pdf_ocr_keep_illustrations',
                'pdf_ocr_autocorrect')
 
+# The calibre PDF engines that extract text, so OCR can replace it; calibre after 9.19 adds "images", which does not.
+OCR_PDF_ENGINES = ('calibre', 'pdftohtml')
+
 # The OCR engines, with the text that the Convert dialog shows for them.
 OCR_ENGINES = (
     ('tesseract', 'Tesseract fast (best accuracy for Latin-script languages)'),
@@ -149,7 +152,23 @@ class PDFOCRPlugin(PDFInput):
         report.finish(log)
         return result
 
+    def _pass_through(self, pdf_engine, stream, options, file_ext, log, accelerators, report):
+        # An engine that extracts no text, such as "images", gives OCR nothing to replace, so calibre converts alone.
+        text = f'PDF OCR: the calibre PDF engine "{pdf_engine}" extracts no text, so the plugin does no OCR and no repairs'
+        ignored = [name for name in ('pdf_ocr_force_ocr', 'pdf_ocr_autocorrect') if getattr(options, name, False)]
+        if ignored:
+            log.warn(text + '. Ignored options: ' + ', '.join('--' + name.replace('_', '-') for name in ignored))
+        else:
+            log.info(text)
+        report.note('route', f'calibre PDF engine {pdf_engine}, no OCR')
+        return PDFInput.convert(self, stream, options, file_ext, log, accelerators)
+
     def _convert(self, stream, options, file_ext, log, accelerators, report):
+        # calibre sets these only in PDFInput.convert, and the PDFOxide route skips it, so a reused plugin keeps old values.
+        self.is_image_collection, self.pages_input = False, None
+        pdf_engine = getattr(options, 'pdf_engine', 'calibre')
+        if pdf_engine not in OCR_PDF_ENGINES:
+            return self._pass_through(pdf_engine, stream, options, file_ext, log, accelerators, report)
         from calibre_plugins.pdf_ocr.converter import choose_engine, ocr_decision, ocr_lang, run_ocr
         # The engine matters only for OCR, so a PDF with a text layer does not look for Tesseract unless Force OCR is on.
         engine = tess = None
