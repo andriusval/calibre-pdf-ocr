@@ -5,7 +5,9 @@ Convert dialog, and Calibre's bulk-convert defaults look up
 calibre_plugins.pdf_ocr.pdf_ocr_converter.PluginWidget by the plugin name.
 """
 
-from qt.core import QCheckBox, QComboBox, QFormLayout, QGroupBox, QLabel, QPalette, Qt, QWidget
+from html import escape
+
+from qt.core import QCheckBox, QComboBox, QFormLayout, QGroupBox, QHBoxLayout, QLabel, QPalette, Qt, QWidget
 
 from calibre.gui2.convert.pdf_input import PluginWidget as CalibrePDFWidget
 
@@ -19,13 +21,41 @@ GROUP_TITLE = 'OCR (Optical Character Recognition)'
 GROUP_INTRO = 'OCR runs on scanned PDFs with no text. For searchable PDFs, use Force OCR.'
 
 
-# Both engines use the same two texts, so that the status line reads the same for each engine.
-def ready_text(engine, version, source):
-    return f'{engine} {version} ({source}). The model of a language downloads at its first OCR.'
+CALIBRE_NOTE = 'Upgrade to calibre 9.20 or later is recommended for the best paragraphs.'
+
+CALIBRE_NOTE_TIP = ('calibre 9.20 joins the lines of a paragraph better: also on scanned pages whose text an OCR '
+                    'program moved to the side, and in the text of searchable PDFs, which it also reads itself. '
+                    'With calibre 9.19 and older, the plugin repairs only some of these paragraphs.')
+
+OLD_TESSERACT_TIP = ('Tesseract older than 5.5 drops whole text lines on some pages. The plugin finds the gaps and '
+                     'reads these lines again, which takes more time. Tesseract 5.5 reads them at once.')
+
+
+def rich_tip(*paragraphs):
+    # Rich text wraps in a tool tip, as in the tool tips that calibre makes from the option help.
+    return ''.join(f'<p>{escape(p)}</p>' for p in paragraphs)
+
+
+def calibre_is_old():
+    # A preview build has the version 9.19.100 or higher, so the check also looks for a function of the new reflow.
+    from calibre.constants import numeric_version
+    if numeric_version >= (9, 20, 0):
+        return False
+    try:
+        from calibre.ebooks.pdf import reflow
+    except Exception:
+        # A failed import says nothing about the version, and a wrong red note is worse than no note.
+        return False
+    return not hasattr(reflow, 'align_page_margins')
+
+
+# Both engines use the same two texts, so that the status line reads the same for each engine; they are rich text.
+def ready_text(engine, version, source, warning=''):
+    return escape(f'{engine} {version} ({source}).') + (' ' + warning if warning else '')
 
 
 def download_text(engine, version):
-    return f'{engine} {version} downloads at the first OCR, with the model of the language.'
+    return escape(f'{engine} {version} downloads on first use.')
 
 
 def language_name(code):
@@ -49,6 +79,13 @@ class PluginWidget(CalibrePDFWidget):
         intro = QLabel(GROUP_INTRO, box)
         intro.setWordWrap(True)
         layout.addRow(intro)
+        self.calibre_note = QLabel(box)
+        self.calibre_note.setWordWrap(True)
+        self.calibre_note.setText(self.warning_html(CALIBRE_NOTE))
+        self.calibre_note.setToolTip(rich_tip(CALIBRE_NOTE_TIP))
+        layout.addRow(self.calibre_note)
+        # A hidden widget keeps the spacing of its form row, so the whole row is hidden.
+        layout.setRowVisible(self.calibre_note, calibre_is_old())
         # Force OCR changes the whole conversion, so it is the last check box, next to the OCR engine and language.
         self.opt_pdf_ocr_keep_illustrations = QCheckBox(
             'Keep illustrations of searchable PDFs (slow, keep unchecked if only cover is in a book)', box)
@@ -58,23 +95,27 @@ class PluginWidget(CalibrePDFWidget):
         self.opt_pdf_ocr_force_ocr = QCheckBox('Force OCR for searchable PDFs (reads page images, verifies with the text layer if present)', box)
         layout.addRow(self.opt_pdf_ocr_force_ocr)
         self.opt_pdf_ocr_engine = QComboBox(box)
-        from calibre.constants import iswindows
-        from calibre_plugins.pdf_ocr import tesseract_install_hint
         for value, text in OCR_ENGINES:
             self.opt_pdf_ocr_engine.addItem(text, value)
-            tip = ENGINE_TIPS[value]
-            # On macOS and Linux the user installs Tesseract, so its item tells how.
-            if value != 'pdf_oxide' and not iswindows:
-                tip += '\n\n' + tesseract_install_hint()
-            self.opt_pdf_ocr_engine.setItemData(self.opt_pdf_ocr_engine.count() - 1, tip, Qt.ItemDataRole.ToolTipRole)
+            self.opt_pdf_ocr_engine.setItemData(self.opt_pdf_ocr_engine.count() - 1, ENGINE_TIPS[value],
+                                                Qt.ItemDataRole.ToolTipRole)
         layout.addRow(QLabel('OCR engine:', box), self.opt_pdf_ocr_engine)
         self.engine_status = QLabel(box)
         self.engine_status.setWordWrap(True)
+        # Some states have a red warning, so every state is rich text with escaped plain parts.
+        self.engine_status.setTextFormat(Qt.TextFormat.RichText)
         # The user can copy the install command from the label.
         self.engine_status.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         layout.addRow(self.engine_status)
         self.opt_pdf_ocr_language = QComboBox(box)
-        layout.addRow(QLabel('OCR language:', box), self.opt_pdf_ocr_language)
+        # The note is next to the list, because a long label makes the label column and the dialog wider.
+        language_row = QWidget(box)
+        language_layout = QHBoxLayout(language_row)
+        language_layout.setContentsMargins(0, 0, 0, 0)
+        language_layout.addWidget(self.opt_pdf_ocr_language)
+        language_layout.addWidget(QLabel('(downloads on first use)', language_row))
+        language_layout.addStretch()
+        layout.addRow(QLabel('OCR language model:', box), language_row)
         # The calibre palette has black disabled WindowText, so disabled check boxes and labels look enabled without this.
         for widget in [box] + box.findChildren(QWidget):
             palette = widget.palette()
@@ -103,24 +144,42 @@ class PluginWidget(CalibrePDFWidget):
 
     def update_engine_status(self):
         # Each engine can be missing for a different reason, so the line names what the conversion will use or download.
+        self.engine_status.setToolTip('')
         if self.opt_pdf_ocr_engine.currentData() == 'pdf_oxide':
             self.engine_status.setText(self._pdf_oxide_status())
             return
         from calibre_plugins.pdf_ocr.tesseract import RECOMMENDED_VERSION, find_tesseract
         path, version, _ = find_tesseract()
+        self._set_tesseract_tips(missing=not path)
         own = self._own_tesseract() if not path or version[:2] < RECOMMENDED_VERSION else None
         if own:
             self.engine_status.setText(own)
         elif path:
-            text = ready_text('Tesseract', version[2], 'installed')
             if version[:2] < RECOMMENDED_VERSION:
                 from calibre_plugins.pdf_ocr import tesseract_install_hint
-                text += ' The plugin reads the lost lines again, but a newer Tesseract is better. ' + tesseract_install_hint()
+                upgrade = self.warning_html('Upgrade to Tesseract 5.5 or later is recommended.')
+                # The install steps stay in the label, because a user can copy text from a label but not from a tool tip.
+                text = ready_text('Tesseract', version[2], 'installed', upgrade) + ' ' + escape(tesseract_install_hint(upgrade=True))
+                self.engine_status.setToolTip(rich_tip(OLD_TESSERACT_TIP))
+            else:
+                text = ready_text('Tesseract', version[2], 'installed')
             self.engine_status.setText(text)
         else:
             from calibre_plugins.pdf_ocr import tesseract_install_hint
-            self.engine_status.setText('Tesseract is not available, so OCR uses PDFOxide. ' + self._pdf_oxide_status()
-                                       + ' ' + tesseract_install_hint())
+            self.engine_status.setText(escape('Tesseract is not available, so OCR uses PDFOxide. ') + self._pdf_oxide_status()
+                                       + ' ' + escape(tesseract_install_hint()))
+
+    def _set_tesseract_tips(self, missing):
+        # The install steps help only when Tesseract is missing; on Windows the plugin downloads it itself.
+        from calibre.constants import iswindows
+        from calibre_plugins.pdf_ocr import tesseract_install_hint
+        combo = self.opt_pdf_ocr_engine
+        for i in range(combo.count()):
+            value = combo.itemData(i)
+            if value == 'pdf_oxide':
+                continue
+            tip = ENGINE_TIPS[value] + ('\n\n' + tesseract_install_hint() if missing and not iswindows else '')
+            combo.setItemData(i, tip, Qt.ItemDataRole.ToolTipRole)
 
     def _pdf_oxide_status(self):
         from calibre.customize.ui import find_plugin
@@ -129,7 +188,7 @@ class PluginWidget(CalibrePDFWidget):
             version, path = pdf_oxide_status(find_plugin('PDF OCR Converter').plugin_path)
         except Exception as e:
             # A broken plugin zip must show in the dialog, not hide behind a promise of a download.
-            return f'PDFOxide status unknown: {e}'
+            return escape(f'PDFOxide status unknown: {e}')
         return ready_text('PDFOxide', version, 'downloaded by the plugin') if path else download_text('PDFOxide', version)
 
     def _own_tesseract(self):
@@ -149,12 +208,25 @@ class PluginWidget(CalibrePDFWidget):
         version = info['folder'].rsplit('-', 1)[-1]
         return ready_text('Tesseract', version, 'downloaded by the plugin') if exe else download_text('Tesseract', version)
 
+    def warning_html(self, text):
+        # Bold red, as calibre shows a warning, but gray in a disabled group, where an inline color would stay red.
+        style = 'color: red' if self.ocr_box.isEnabled() else ''
+        return f'<b style="{style}">{escape(text)}</b>'
+
+    def update_upgrade_notes(self):
+        self.calibre_note.setText(self.warning_html(CALIBRE_NOTE))
+        self.update_engine_status()
+
     def update_ocr_box(self):
         # An engine without text, such as "images", makes the OCR options useless, so the group is gray with a note.
         engine = self.opt_pdf_engine.currentText()
         # calibre fills the engine list after it builds the widget, so an empty name needs no note.
         pass_through = bool(engine) and engine not in OCR_PDF_ENGINES
+        was_enabled = self.ocr_box.isEnabled()
         self.ocr_box.setEnabled(not pass_through)
+        # The status can start a Tesseract process, so it is made again only when the warning color must change.
+        if was_enabled != self.ocr_box.isEnabled():
+            self.update_upgrade_notes()
         self.ocr_box.setTitle('OCR (not used)' if pass_through else GROUP_TITLE)
         text = (f'The PDF engine "{engine}" extracts no text, so the plugin does no OCR and calibre converts the PDF '
                 'alone. For OCR, choose the PDF engine "calibre" or "pdftohtml".') if pass_through else ''
@@ -174,10 +246,7 @@ class PluginWidget(CalibrePDFWidget):
         else:
             reason = ''
         self.opt_pdf_ocr_keep_illustrations.setEnabled(not reason)
-        # Rich text wraps in a tool tip, as in the tool tips that calibre makes from the option help.
-        from html import escape
-        tip = f'<p>{escape(KEEP_HELP)}</p>' + (f'<p>Not available now: {escape(reason)}</p>' if reason else '')
-        self.opt_pdf_ocr_keep_illustrations.setToolTip(tip)
+        self.opt_pdf_ocr_keep_illustrations.setToolTip(rich_tip(KEEP_HELP, *(['Not available now: ' + reason] if reason else [])))
 
     def initialize_options(self, get_option, get_help, db=None, book_id=None):
         # calibre's widget names only its own options, so the OCR options join the list here.

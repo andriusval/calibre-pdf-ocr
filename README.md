@@ -124,7 +124,7 @@ calibre after 9.19 also has the PDF engine "images". It makes each page an image
 
 Without the plugin, calibre keeps each page scan in the book next to its text (93 s, 22 MB EPUB for the same book). The plugin does not offer this.
 
-In the Convert dialog, the OCR group first has the check boxes Keep illustrations, Autocorrect and "Force OCR for searchable PDFs", then the OCR engine and the OCR language. When Keep illustrations has no effect (Force OCR is on, another PDF engine, or a calibre that skips the page scans itself), it is gray, and its tool tip gives the reason.
+In the Convert dialog, the OCR group first has the check boxes Keep illustrations, Autocorrect and "Force OCR for searchable PDFs", then the OCR engine and the OCR language (the list "OCR language model"). When Keep illustrations has no effect (Force OCR is on, another PDF engine, or a calibre that skips the page scans itself), it is gray, and its tool tip gives the reason.
 
 ### Autocorrect of OCR text
 
@@ -151,7 +151,7 @@ We tested two Lithuanian book pages (about 440 words). The character error rate 
 
 ### OCR language support
 
-By default the language comes from the book metadata. The **OCR language** setting in the Convert dialog (`--pdf-ocr-language`) sets another language; the dialog lists the languages of the chosen engine. Tesseract uses the `tessdata_fast` model of the language, or English when the book has no language. For PDFOxide, the plugin maps ISO 639-1 codes to PaddleOCR models, and a book without a language uses the `latin` model, which also reads English text.
+By default the language comes from the book metadata. The **OCR language** (`--pdf-ocr-language`, the list "OCR language model" in the Convert dialog) sets another language; the dialog lists the languages of the chosen engine. Tesseract uses the `tessdata_fast` model of the language, or English when the book has no language. For PDFOxide, the plugin maps ISO 639-1 codes to PaddleOCR models, and a book without a language uses the `latin` model, which also reads English text.
 
 | Languages | OCR Model |
 |-----------|-----------|

@@ -67,26 +67,59 @@ ENGINE_TIPS = {
 }
 
 
-def tesseract_install_hint():
-    # The steps depend on the system, and calibre.constants is cheap to import at plugin load.
+# The package command of each Linux family; a distribution names its family in ID or ID_LIKE of /etc/os-release.
+LINUX_INSTALL = (
+    (('debian', 'ubuntu'), 'run "sudo apt install tesseract-ocr"'),
+    # RHEL and its rebuilds have Tesseract only in EPEL, and their ID_LIKE also names fedora, so they come first.
+    (('rhel', 'centos'), 'run "sudo dnf install epel-release", then "sudo dnf install tesseract"'),
+    (('fedora',), 'run "sudo dnf install tesseract"'),
+    (('arch',), 'run "sudo pacman -S tesseract"'),
+    (('suse', 'opensuse'), 'run "sudo zypper install tesseract-ocr"'),
+)
+
+# Every install text ends with this, because users often install language packages that the plugin does not use.
+NO_LANGUAGE_PACKAGES = ' You do not need language packages: the plugin downloads the language models itself.'
+
+
+def linux_distribution():
+    # Returns the name and the ID words of the distribution, or ('Linux', set()) when os-release is missing.
+    fields = {}
+    # The os-release specification names /usr/lib/os-release as the fallback when /etc/os-release is missing.
+    for path in ('/etc/os-release', '/usr/lib/os-release'):
+        try:
+            with open(path, encoding='utf-8') as f:
+                for line in f:
+                    key, _, value = line.strip().partition('=')
+                    fields[key] = value.strip('"\'')
+            break
+        except OSError:
+            continue
+    ids = set((fields.get('ID', '') + ' ' + fields.get('ID_LIKE', '')).lower().split())
+    return fields.get('NAME') or 'Linux', ids
+
+
+def tesseract_install_hint(upgrade=False):
+    # Only the steps of the user's system, so that the hint stays short; upgrade=True is for a Tesseract older than 5.5.
     from calibre.constants import ismacos, iswindows
     if iswindows:
         # The plugin downloads Tesseract itself on Windows, so this text helps only when the download failed.
-        steps = ('On Windows, the plugin downloads Tesseract itself; check the network if the download failed. '
-                 'Or get the installer from https://github.com/tesseract-ocr/tesseract/releases and keep the '
-                 'default folder C:\\Program Files\\Tesseract-OCR, where the plugin finds it.')
-    elif ismacos:
-        steps = ('To install Tesseract on macOS, install Homebrew from https://brew.sh, then run "brew install '
-                 'tesseract" in a Terminal. Homebrew has Tesseract 5.5. To update it, run "brew upgrade tesseract".')
-    else:
-        # Some distributions have a Tesseract older than 5.5, which drops some text lines, so the hint names a way to 5.5.
-        steps = ('To install Tesseract on Linux, use the package manager: "sudo apt install tesseract-ocr" (Debian, '
-                 'Ubuntu), "sudo dnf install tesseract" (Fedora) or "sudo pacman -S tesseract" (Arch). Check the '
-                 'version with "tesseract --version". Version 5.5 or newer is best, as older versions drop some text '
-                 'lines. Ubuntu 24.04 has 5.3; then use "conda install -c conda-forge tesseract" or a newer release '
-                 'of the distribution.')
-    return (steps + ' You do not need language packages (such as tesseract-ocr-lit or tesseract-lang): the plugin '
-            'downloads the language model itself. Then convert again; calibre does not need a restart.')
+        return ('The plugin downloads Tesseract itself; check the network if the download failed. Or install Tesseract '
+                'from https://github.com/tesseract-ocr/tesseract/releases into C:\\Program Files\\Tesseract-OCR.'
+                + NO_LANGUAGE_PACKAGES)
+    if ismacos:
+        return ('Run "brew upgrade tesseract" in a Terminal.' if upgrade else
+                'To install Tesseract, install Homebrew from https://brew.sh, then run "brew install tesseract" in a '
+                'Terminal.' + NO_LANGUAGE_PACKAGES)
+    name, ids = linux_distribution()
+    steps = next((text for family, text in LINUX_INSTALL if ids & set(family)), None)
+    if upgrade:
+        # The package of an older release is often older than 5.5, so the hint names a source of 5.5.
+        release = name if ids else 'the distribution'
+        return f'For Tesseract 5.5, run "conda install -c conda-forge tesseract", or use a newer release of {release}.'
+    if steps:
+        return f'To install Tesseract on {name}, {steps}.' + NO_LANGUAGE_PACKAGES
+    return ('To install Tesseract, use the package manager of the distribution (package "tesseract" or '
+            '"tesseract-ocr").' + NO_LANGUAGE_PACKAGES)
 
 
 # The subclass keeps calibre's options, text conversion and later steps, and only adds OCR.

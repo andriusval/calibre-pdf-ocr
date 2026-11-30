@@ -192,7 +192,9 @@ def choose_engine(options, log, plugin_path=None):
     report.note('Tesseract', 'not found')
     from calibre_plugins.pdf_ocr import tesseract_install_hint
     log.warn("PDF OCR: Tesseract 4 or newer is not available, so PDFOxide reads the pages. Tesseract makes about "
-             "half as many errors and keeps the paragraphs. " + tesseract_install_hint())
+             "half as many errors and keeps the paragraphs. " + tesseract_install_hint()
+             + " Use Tesseract 5.5 or later, because older versions drop some text lines. "
+             + tesseract_install_hint(upgrade=True))
     return 'pdf_oxide', None
 
 
