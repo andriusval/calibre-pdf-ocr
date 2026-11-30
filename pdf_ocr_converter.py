@@ -5,7 +5,7 @@ Convert dialog, and Calibre's bulk-convert defaults look up
 calibre_plugins.pdf_ocr.pdf_ocr_converter.PluginWidget by the plugin name.
 """
 
-from qt.core import QCheckBox, QComboBox, QFormLayout, QGroupBox, QHBoxLayout, QLabel, Qt, QWidget
+from qt.core import QCheckBox, QComboBox, QFormLayout, QGroupBox, QHBoxLayout, QLabel, QPalette, Qt, QWidget
 
 from calibre.gui2.convert.pdf_input import PluginWidget as CalibrePDFWidget
 
@@ -86,6 +86,12 @@ class PluginWidget(CalibrePDFWidget):
         self.opt_pdf_ocr_autocorrect = QCheckBox('Autocorrect with spelling dictionary', box)
         self.opt_pdf_ocr_autocorrect.setToolTip(SPELL_TIP)
         layout.addRow(self.opt_pdf_ocr_autocorrect)
+        # The calibre palette has black disabled WindowText, so disabled check boxes and labels look enabled without this.
+        for widget in [box] + box.findChildren(QWidget):
+            palette = widget.palette()
+            palette.setColor(QPalette.ColorGroup.Disabled, QPalette.ColorRole.WindowText,
+                             palette.color(QPalette.ColorGroup.Disabled, QPalette.ColorRole.Text))
+            widget.setPalette(palette)
         grid = self.layout()
         # The note is outside the group, so it stays readable when the group is gray.
         self.pass_through_note = QLabel(self)
