@@ -124,7 +124,7 @@ calibre after 9.19 also has the PDF engine "images". It makes each page an image
 
 Without the plugin, calibre keeps each page scan in the book next to its text (93 s, 22 MB EPUB for the same book). The plugin does not offer this.
 
-In the Convert dialog, the check box is under Force OCR, with an indent. When it has no effect (Force OCR is on, another PDF engine, or a calibre that skips the page scans itself), it is gray, and its tool tip gives the reason.
+In the Convert dialog, the OCR group first has the check boxes Keep illustrations, Autocorrect and "Force OCR for searchable PDFs", then the OCR engine and the OCR language. When Keep illustrations has no effect (Force OCR is on, another PDF engine, or a calibre that skips the page scans itself), it is gray, and its tool tip gives the reason.
 
 ### Autocorrect of OCR text
 

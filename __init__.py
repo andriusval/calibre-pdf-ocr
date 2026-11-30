@@ -23,6 +23,21 @@ OCR_OPTIONS = ('pdf_ocr_engine', 'pdf_ocr_language', 'pdf_ocr_force_ocr', 'pdf_o
 # The calibre PDF engines that extract text, so OCR can replace it; calibre after 9.19 adds "images", which does not.
 OCR_PDF_ENGINES = ('calibre', 'pdftohtml')
 
+# calibre shows the option help as the tool tip and in the help panel of the Convert dialog, so it is for users.
+FORCE_HELP = ('Read the page images with OCR also for a searchable PDF, which already has invisible text from an '
+              'earlier OCR (for example from ABBYY FineReader or OCRmyPDF). Use it when that text has many errors. '
+              'With Tesseract, the text of the PDF fills in the lines that OCR missed, for example an underlined '
+              'heading, and repairs some OCR words. With PDFOxide, this option has no effect yet: the PDF goes to '
+              'calibre\'s conversion, and the log shows a warning.')
+
+KEEP_HELP = ('For a searchable PDF, which has scanned pages with invisible OCR text (for example from ABBYY '
+             'FineReader or OCRmyPDF). By default, the plugin skips the page scans: about ten times faster, but the '
+             'book has no illustrations, as they are part of the scans. With this option, calibre extracts the '
+             'images, and the plugin removes the full-page scans, so smaller illustrations stay. A book whose only '
+             'image is the cover does not need this option: calibre makes the cover from the first page of the '
+             'PDF, or uses the cover of the book in the library. It works only without Force OCR, with the PDF '
+             'engine "calibre" of calibre 9.19 or older. Newer calibre versions skip the page scans themselves.')
+
 # The OCR engines, with the text that the Convert dialog shows for them.
 OCR_ENGINES = (
     ('tesseract', 'Tesseract fast (best accuracy for Latin-script languages)'),
@@ -107,28 +122,19 @@ class PDFOCRPlugin(PDFInput):
         OptionRecommendation(
             name='pdf_ocr_force_ocr',
             recommended_value=False,
-            help='Read the page images with OCR also when the PDF has a text layer. Use it when the text layer '
-                 'is wrong or garbled. With Tesseract, the text layer fills a line that Tesseract did not read, '
-                 'for example an underlined heading. After OCR with either engine, the text layer also repairs '
-                 'some OCR words (see the README). PDFOxide cannot do this yet: a PDF with a text '
-                 'layer still goes to calibre\'s conversion, and the log shows a warning.'
+            help=FORCE_HELP
         ),
         OptionRecommendation(
             name='pdf_ocr_keep_illustrations',
             recommended_value=False,
-            help='For a searchable PDF, which has scanned pages with invisible OCR text (for example from ABBYY '
-                 'FineReader or OCRmyPDF). By default, the plugin skips the page scans: about ten times faster, '
-                 'but the book has no illustrations, as they are part of the scans. With this option, calibre '
-                 'extracts the images, and the plugin removes the full-page scans, so smaller illustrations '
-                 'stay. It works only without Force OCR, with the calibre PDF engine of calibre 9.19 or older. '
-                 'calibre 9.20 and newer skip the page scans themselves.'
+            help=KEEP_HELP
         ),
         OptionRecommendation(
             name='pdf_ocr_autocorrect',
             recommended_value=False,
             help='Autocorrect the words with the spelling dictionary of the OCR language. A word that the '
-                 'dictionary does not know changes to one clear dictionary word, for example a missing mark '
-                 '(pradejo -> pradėjo). Recommended for PDFOxide, which often loses marks. It works also for '
+                 'dictionary does not know changes to one clear dictionary word, for example a missing accent mark '
+                 '(pradejo -> pradėjo). Recommended for PDFOxide, which often loses accent marks. It works also for '
                  'Tesseract and, without Force OCR, for the text layer of a searchable PDF. In our test, it did '
                  'not reduce the errors of Tesseract. If calibre has no dictionary for the language, the plugin '
                  'downloads it once from the LibreOffice dictionaries, and calibre keeps it.'
