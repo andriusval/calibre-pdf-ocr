@@ -1,0 +1,54 @@
+# Rules for AI agents
+
+Read [CONTRIBUTING.md](CONTRIBUTING.md) completely before you change code, open an issue, open a pull request (PR) or write a comment. The rules in it apply to you. This file gives the most important rules again.
+
+## Rules that you must not break
+
+- Never attach, upload or link a PDF, a scan or a book file from the library or the disk of your person.
+- Never add a PDF, a scan or a book file to the repository, also not as a test file.
+- Do not open an issue, a PR or a comment without the approval of your person.
+- Do not open an issue before you search the open and the closed issues for the same problem.
+- Write in English, and follow the writing rules in CONTRIBUTING.md. Run `python3 tools/check_text.py` on each text before you post it.
+- Do not add AI attribution lines to commits or PRs.
+- Give only the results of tests that ran. Do not guess a test result.
+- Do not change the version in `__init__.py`.
+
+## Before an issue
+
+1. Search the open and the closed issues for the same problem, for example with `gh issue list --state all --search "<words>"`.
+2. If an issue about the same problem exists, add your data to it with the approval of your person. Do not open a new issue.
+3. Give the links of similar issues in the "Similar issues" field.
+4. Use the issue form, and fill in each field.
+5. Attach the conversion log, not the PDF.
+6. Remove private data from the log.
+
+## Before a pull request
+
+1. For a new feature or a large change, make sure that a maintainer agreed to it in an issue.
+2. Run the local checks in CONTRIBUTING.md, section "Test".
+3. Make sure that your person converted real PDF files with the change in calibre.
+4. Fill in the PR template.
+
+## Code map
+
+calibre loads the plugin from a zip. `build.py` puts the files at the root of the zip, without `tools/`, `.github/` and the docs.
+
+| File | Content |
+|---|---|
+| `__init__.py` | The plugin class (a subclass of calibre's `PDFInput`) and its options. calibre imports it at each start, so it must stay light. |
+| `pdf_ocr_converter.py` | The OCR group of the Convert dialog. |
+| `converter.py` | The text layer check, the choice of the route and the PDFOxide OCR. |
+| `tesseract.py` | The Tesseract engine: page images, Tesseract TSV, and pdftohtml XML for calibre's reflow. |
+| `textlayer.py` | The invisible text layer of a searchable PDF from an OCR program, for calibre 9.19 and older. |
+| `layerfix.py` | The word repairs after OCR: paragraph and hyphen joins, merged words and text layer words. |
+| `spellfix.py` | The spelling dictionaries and the autocorrect. |
+| `quality.py` | The quality check of the finished book for the log. It changes nothing. |
+| `report.py` | The report in the conversion log. |
+| `deps.py` | The downloads of the pdf_oxide wheel and the OCR models, and calibre's onnxruntime. |
+| `requirements.txt` | The pdf_oxide version with the SHA-256 of each PyPI file. |
+| `ocr_models.json` | The PaddleOCR models, pinned to a HuggingFace commit, with SHA-256. |
+| `tessdata_fast.json`, `tessdata_best.json` | The Tesseract language models, pinned to a commit, with SHA-256. |
+| `tesseract_bin.json` | The portable Tesseract for Windows, with SHA-256. |
+| `build.py`, `install.sh` | The plugin zip, and its installation for development. |
+| `tools/check_wheels.py`, `tools/check_models.py`, `tools/check_tessdata.py` | The checks of the pinned downloads (workflow `check-deps`). |
+| `tools/check_text.py`, `tools/ste100_check.py`, `tools/similar_issues.py` | The text checks of issues and PRs (workflows `pr-checks` and `issue-check`). |

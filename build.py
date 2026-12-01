@@ -20,7 +20,7 @@ import zipfile
 ROOT = os.path.dirname(os.path.abspath(__file__))
 PLUGIN_DIR = ''  # The plugin folder inside the repository; '' is the root.
 EXCLUDE_PREFIXES = ('tools/', '.github/', 'dist/', 'docs/')
-EXCLUDE_FILES = {'.gitignore', 'build.py', 'install.sh'}
+EXCLUDE_FILES = {'.gitignore', 'build.py', 'install.sh', 'AGENTS.md', 'CLAUDE.md', 'CONTRIBUTING.md'}
 EXCLUDE_SUFFIXES = ('.xcf',)
 REQUIRED = ('__init__.py', 'plugin-import-name-pdf_ocr.txt', 'requirements.txt', 'ocr_models.json', 'tessdata_fast.json',
             'tessdata_best.json', 'tesseract_bin.json')

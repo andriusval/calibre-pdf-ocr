@@ -1,0 +1,96 @@
+name: pr-checks
+
+# The checks of each pull request that CONTRIBUTING.md describes: code, files and text.
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-checks-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  code:
+    # An edit of the description does not change the code.
+    if: github.event.action != 'edited'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Python syntax
+        run: python -m compileall -q .
+      - name: Ruff errors
+        run: |
+          pip install ruff==0.17.6
+          ruff check --select E9,F --target-version py310 --output-format github .
+      - name: Plugin zip
+        run: |
+          python build.py
+          unzip -Z1 dist/*.zip
+
+  files:
+    if: github.event.action != 'edited'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: No book files, scans or large files
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          fail=0
+          while IFS= read -r -d '' f; do
+            case "${f,,}" in
+              *.pdf|*.djv|*.djvu|*.epub|*.mobi|*.azw|*.azw3|*.cbz|*.cbr|*.tif|*.tiff|*.zip|*.7z|*.rar)
+                echo "::error file=$f::Book, scan and archive files are not accepted, see CONTRIBUTING.md."
+                fail=1 ;;
+            esac
+            if [ -f "$f" ] && [ "$(stat -c%s "$f")" -gt 512000 ]; then
+              echo "::error file=$f::The file is larger than 500 KB."
+              fail=1
+            fi
+          done < <(git diff -z --name-only --diff-filter=AMR "$BASE" HEAD)
+          exit $fail
+
+  text:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      # The checks come from the base branch, so that a pull request cannot change its own checks.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: .ci-base
+      - name: Pull request description
+        env:
+          BODY: ${{ github.event.pull_request.body }}
+        run: |
+          printf '%s\n' "$BODY" > "$RUNNER_TEMP/body.md"
+          python3 .ci-base/tools/check_text.py "pull request" "$RUNNER_TEMP/body.md"
+      - name: Commit messages
+        if: github.event.action != 'edited'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          fail=0
+          for c in $(git rev-list --no-merges "$BASE..$HEAD_SHA"); do
+            git log -1 --format=%B "$c" > "$RUNNER_TEMP/msg.txt"
+            echo "::group::$(git log -1 --format='%h %s' "$c")"
+            python3 .ci-base/tools/check_text.py "commit message" "$RUNNER_TEMP/msg.txt" || fail=1
+            echo "::endgroup::"
+          done
+          exit $fail
+      - name: Writing rules on the added lines
+        if: github.event.action != 'edited'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: python3 .ci-base/tools/ste100_check.py --diff "$BASE"

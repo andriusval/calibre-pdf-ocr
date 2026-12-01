@@ -471,7 +471,6 @@ def _remove_broken(folder, nick):
 
 def _download_dictionary(locale, log):
     # calibre's own Download dictionaries uses this catalog, function and nickname, so the result is an ordinary calibre dictionary.
-    import shutil
     import tempfile
     import time
     from calibre.spell.dictionary import catalog_online_dictionaries, custom_dictionaries, get_dictionary

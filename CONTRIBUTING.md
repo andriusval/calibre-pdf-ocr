@@ -1,0 +1,152 @@
+# Contribute to PDF OCR Converter
+
+This file is for people and for AI agents. Read all of it before you open an issue, a pull request (PR) or a comment. We can close an issue or a PR that does not follow these rules without a review.
+
+The short version:
+
+1. Never send us a PDF or a scan of a book that is not yours to share.
+2. Use the issue forms and the PR template, and attach the conversion log.
+3. Search the open and the closed issues before you open a new issue.
+4. Write in English, and follow the writing rules below.
+5. Make one topic for each issue and for each PR.
+6. A person is the author of each issue and each PR, also when an AI tool wrote the text.
+
+## PDF files and scans
+
+Most books are under copyright. A PDF of a book that you bought, or a scan that you made of it, is not yours to share. We cannot accept these files, and we delete them.
+
+- Do not attach a book file or a page image to an issue, a PR or a comment. This rule includes PDF, DjVu, EPUB and archive files.
+- Do not send these files by email or as a download link.
+- Do not add them to the repository, also not as test files. The CI rejects a PR that adds them.
+
+Usually, the conversion log has all the data that we need. It has the versions, the options, the pdfinfo data of the PDF, the OCR route and a quality check. See "Report a Problem" in the README.
+
+When we need a sample, use one of these:
+
+- A small PDF that you made yourself, for example a scan of a page with your own text.
+- A public domain book from a public source, such as the Internet Archive, Project Gutenberg or a national library. Give the link and the page numbers. Do not attach the file.
+
+Before you attach a log, remove private data from it. The log has the file name of the PDF, but not its folder. If the file name has private data, rename the PDF and convert it again.
+
+## Writing rules
+
+Issues, PRs, comments, commit messages, code comments and docs use English. They follow the ASD-STE100 Simplified Technical English writing rules. Short and clear text is easy to read for all users, also for users with a different first language, and for translation tools.
+
+- Write 20 words or fewer in an instruction, and 25 words or fewer in other sentences.
+- Write 6 sentences or fewer in a paragraph.
+- Write one instruction or one topic in each sentence.
+- Use the active voice in instructions. Start an instruction with a verb, for example "Open the Convert dialog".
+- Use simple tenses, for example "The conversion stopped". Do not use the perfect or the progressive tenses.
+- Do not use an -ing word as a verb, a noun or a modifier, except in a technical name.
+- Keep the articles and the word "that": "Make sure that the log is complete".
+- Use 3 nouns or fewer in a noun cluster.
+- Use one name for one thing, every time.
+- Do not use slang, idioms or metaphors.
+
+We do not use the approved-word dictionary of the standard. Thus we say that a text follows the ASD-STE100 writing rules, not that it is "compliant".
+
+The script `tools/ste100_check.py` checks the mechanical rules. Run it on your text before you post it:
+
+```
+python3 tools/check_text.py issue my-issue.md        # an issue or a comment
+python3 tools/check_text.py "pull request" pr.md     # a PR description
+python3 tools/ste100_check.py --diff origin/main     # the lines that your branch adds
+```
+
+The checker can be wrong. If a finding is not correct, tell us in the PR, and we decide.
+
+## Report a problem
+
+1. Use the newest plugin version and, if possible, the newest calibre.
+2. Search the open and the closed issues for the same problem. This step is mandatory. Use words from the error message and the log.
+3. If you find the same problem, add your data to that issue. Do not open a new issue.
+4. If you find a similar issue that is not the same problem, give its link in the "Similar issues" field.
+5. Open the "Bug report" form. Blank issues are not available.
+6. Write one problem in each issue.
+7. Attach the full conversion log (Jobs > Show job details in calibre).
+
+A good bug report has these items:
+
+- the plugin, calibre and operating system versions (the log has them);
+- the OCR engine and the options that you changed;
+- the steps, the result that you expected and the result that you got;
+- the type of the PDF: a scan without text, a searchable PDF from an OCR program, or a PDF with text;
+- the program that made the PDF, if you know it.
+
+Send security problems through a private security advisory of this repository, not as an issue. Questions about calibre itself go to the calibre forum on MobileRead.
+
+## Change the code
+
+Open an issue before you start work on a new feature, a new dependency or a large change. Wait for an answer from a maintainer, so that you do not do work that we cannot accept.
+
+### Set up
+
+- Install calibre 7.18 or newer. We test with the newest calibre release.
+- Make a fork, and make a branch from `main` for each topic.
+- Make the plugin zip with `python3 build.py`. Close calibre and install it with `./install.sh`, or use Preferences > Plugins > Load plugin from file.
+
+### Code rules
+
+- Keep `__init__.py` light. calibre imports it at each start, so import heavy modules (pdf_oxide, onnxruntime, Qt widgets) only inside the functions that use them.
+- Pin each new download to a version and its SHA-256, as `requirements.txt`, `ocr_models.json` and `tessdata_*.json` do. Then run the scripts in `tools/` that check these files.
+- Do not add a Python dependency without an issue first. calibre has its own Python, and users cannot install packages into it.
+- Write comments as one line with `#`. A comment has one sentence of 25 words or fewer, and it gives a reason. It does not repeat what the code does.
+- Do not add docstrings and block comments.
+- Do not change the version in `__init__.py`. The maintainers change it for a release.
+
+### Test
+
+Test each change with real conversions in calibre, and with PDF files that you can use legally. Test the routes that your change touches:
+
+- a PDF with a text layer, which goes to calibre's own conversion;
+- a scanned PDF without a text layer, with Tesseract and with PDFOxide if your change touches it;
+- a searchable PDF from an OCR program, with and without Force OCR, if your change touches it.
+
+Before you push, run the same checks as the CI:
+
+```
+python3 -m compileall -q .
+pip install ruff==0.17.6 && ruff check --select E9,F --target-version py310 .
+python3 build.py
+python3 tools/ste100_check.py --diff origin/main
+```
+
+### Commits
+
+- Write the subject line in the imperative mood, with 72 characters or fewer: "Keep the illustrations of a searchable PDF".
+- In the body, tell why the change is necessary. The diff shows the changes.
+- Follow the writing rules above.
+- Do not add AI attribution lines, such as a `Co-Authored-By` line for an AI tool or a "Generated with" footer. The person who sends the PR is the author.
+
+### Pull requests
+
+- Use the PR template, and fill in each part.
+- Tell how you tested the change: the operating system, the calibre version, the OCR engine and the type of each PDF. Do not attach the PDF files.
+- Keep the PR small. One PR has one topic.
+- Answer the review comments yourself.
+
+## AI agents and AI tools
+
+You can use AI tools for code and text. These rules apply to the person and to the agent:
+
+- An agent reads this file and `AGENTS.md` before it changes code, opens an issue, opens a PR or writes a comment.
+- An agent does not open an issue, a PR or a comment without the approval of its person.
+- The person reads, runs and tests the change before the PR. The person answers the review comments.
+- Do not post text that nobody read. Do not post long summaries, or lists of claims that nobody checked.
+- Give only the results of tests that ran. Do not guess the result of a test.
+- An agent never attaches or uploads a book or a PDF from the library or the disk of its person.
+
+## What the CI checks
+
+| Workflow | Check |
+|---|---|
+| `pr-checks` | Python syntax, ruff errors, the plugin zip |
+| `pr-checks` | No PDF, scan, book or large file in the PR |
+| `pr-checks` | The writing rules on the PR description, the commit messages and the added lines |
+| `pr-checks` | No AI attribution lines in the commit messages |
+| `check-deps` | The pinned wheels and OCR models |
+| `issue-check` | A comment on each new issue with the findings of the writing rules, the uploaded files and a list of similar issues |
+
+## License
+
+The plugin uses the GPL-3.0 license, as calibre does. When you send a contribution, you agree that it uses the same license.

@@ -1,0 +1,25 @@
+# -ing words that are real nouns or technical names in this project.
+# One per line. Only a word whose last hyphen-segment ends in "ing" is ever
+# looked up here, so an entry without that ending can never match.
+# The checker also skips a capitalised -ing word that is not sentence-initial.
+banding
+letterboxing
+pillarboxing
+masking
+targeting
+competing
+caching
+loading
+parsing
+rendering
+filtering
+escaping
+tagging
+wrapping
+deskewing
+despeckling
+dewarping
+thresholding
+relinking
+spacing
+operating

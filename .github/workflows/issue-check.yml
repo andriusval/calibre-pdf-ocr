@@ -1,0 +1,46 @@
+name: issue-check
+
+# A comment on each issue with the text check of CONTRIBUTING.md and a list of similar issues.
+on:
+  issues:
+    types: [opened, edited]
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: issue-check-${{ github.event.issue.number }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    if: github.event.issue.user.type != 'Bot'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Text check and similar issues
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TITLE: ${{ github.event.issue.title }}
+          BODY: ${{ github.event.issue.body }}
+          NUMBER: ${{ github.event.issue.number }}
+        run: |
+          printf '%s\n\n%s\n' "$TITLE" "$BODY" > "$RUNNER_TEMP/issue.md"
+          python3 tools/check_text.py issue "$RUNNER_TEMP/issue.md" --report "$RUNNER_TEMP/report.md" || true
+          gh issue list -R "$GITHUB_REPOSITORY" --state all --limit 1000 --json number,title,body,state > "$RUNNER_TEMP/issues.json"
+          python3 tools/similar_issues.py "$RUNNER_TEMP/issues.json" "$RUNNER_TEMP/issue.md" --number "$NUMBER" > "$RUNNER_TEMP/similar.md"
+          cat "$RUNNER_TEMP/similar.md" >> "$RUNNER_TEMP/report.md"
+      - name: Comment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ github.event.issue.number }}
+        run: |
+          id=$(gh api "repos/$GITHUB_REPOSITORY/issues/$NUMBER/comments" --paginate \
+            --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- text-check -->"))) | .id' | head -1)
+          if [ -n "$id" ]; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -F body=@"$RUNNER_TEMP/report.md" > /dev/null
+          elif ! grep -q "found no problems" "$RUNNER_TEMP/report.md" || [ -s "$RUNNER_TEMP/similar.md" ]; then
+            # A clean issue without similar issues gets no comment, so that the thread stays short.
+            gh issue comment "$NUMBER" -R "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/report.md"
+          fi

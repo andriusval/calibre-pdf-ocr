@@ -1,0 +1,48 @@
+name: Feature request
+description: A new feature or a change of the plugin behavior.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Read [CONTRIBUTING.md](https://github.com/andriusval/calibre-pdf-ocr/blob/main/CONTRIBUTING.md) before you open an issue. AI agents read it too.
+        **Do not attach a PDF, a scan or a book file.** Most books are under copyright, and we delete such files. Attach the conversion log.
+        Write in English, with short sentences.
+  - type: checkboxes
+    id: rules
+    attributes:
+      label: Before you open the issue
+      options:
+        - label: I read CONTRIBUTING.md.
+          required: true
+        - label: I searched the open and the closed issues, and no issue has the same topic.
+          required: true
+        - label: I did not attach a PDF, a scan or a book file.
+          required: true
+  - type: textarea
+    id: similar
+    attributes:
+      label: Similar issues
+      description: The links of similar issues that you found, or the words that you searched for.
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: The problem that the feature solves. Tell what you do now.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+      description: The change that you propose.
+    validations:
+      required: true
+  - type: checkboxes
+    id: work
+    attributes:
+      label: Contribution
+      options:
+        - label: I can make a pull request after a maintainer agrees to the proposal.

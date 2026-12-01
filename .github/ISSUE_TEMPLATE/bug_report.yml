@@ -1,0 +1,105 @@
+name: Bug report
+description: The plugin gives a wrong result, an error or a crash.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Read [CONTRIBUTING.md](https://github.com/andriusval/calibre-pdf-ocr/blob/main/CONTRIBUTING.md) before you open an issue. AI agents read it too.
+        **Do not attach a PDF, a scan or a book file.** Most books are under copyright, and we delete such files. Attach the conversion log.
+        Write in English, with short sentences.
+  - type: checkboxes
+    id: rules
+    attributes:
+      label: Before you open the issue
+      options:
+        - label: I read CONTRIBUTING.md.
+          required: true
+        - label: I searched the open and the closed issues, and no issue has the same topic.
+          required: true
+        - label: I did not attach a PDF, a scan or a book file.
+          required: true
+  - type: textarea
+    id: similar
+    attributes:
+      label: Similar issues
+      description: The links of similar issues that you found, or the words that you searched for.
+    validations:
+      required: true
+  - type: input
+    id: plugin
+    attributes:
+      label: Plugin version
+      placeholder: "1.19.0"
+    validations:
+      required: true
+  - type: input
+    id: calibre
+    attributes:
+      label: calibre version and operating system
+      placeholder: "calibre 9.20, Windows 11"
+    validations:
+      required: true
+  - type: dropdown
+    id: engine
+    attributes:
+      label: OCR engine
+      options:
+        - tesseract
+        - tesseract_best
+        - pdf_oxide
+        - No OCR (PDF with text)
+    validations:
+      required: true
+  - type: dropdown
+    id: pdf-type
+    attributes:
+      label: Type of the PDF
+      options:
+        - A scan without text
+        - A searchable PDF from an OCR program
+        - A PDF with text, not a scan
+        - I do not know
+    validations:
+      required: true
+  - type: dropdown
+    id: sample
+    attributes:
+      label: Can we get the same PDF legally?
+      description: Do not attach the PDF. Give the link of a public domain source in the steps.
+      options:
+        - "No, it is a book under copyright"
+        - "Yes, a public domain book from a public source (link in the steps)"
+        - "Yes, a PDF that I made myself with my own text"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps
+      description: The steps that show the problem, and the options that you changed.
+      placeholder: |
+        1. Convert the PDF to EPUB with the default options.
+        2. Open the EPUB in the calibre viewer.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected result
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual result
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Conversion log
+      description: The full log from Jobs > Show job details. Remove private data first.
+      render: text
+    validations:
+      required: true
