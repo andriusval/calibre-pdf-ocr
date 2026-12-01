@@ -4,6 +4,7 @@ __pycache__/
 *.bak*
 .env
 logs/
+e2e-work/
 
 # Plugin zips (build.py)
 dist/

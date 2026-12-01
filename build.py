@@ -3,7 +3,7 @@
 
 - The version comes from __init__.py (version = (x, y, z)).
 - One zip serves all systems: the plugin downloads the pdf_oxide wheel from PyPI at the first OCR (requirements.txt).
-- The zip has only the files from `git ls-files`, without the development tools and docs (tools/,
+- The zip has only the files from `git ls-files`, without the development tools and docs (tools/, tests/,
   .github/, docs/, build.py, install.sh, .gitignore, *.xcf). The files are at the root of the zip, as calibre needs.
 - It stops if there are changes that are not committed (the zip always matches a commit),
   unless --allow-dirty is given.
@@ -19,7 +19,7 @@ import zipfile
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 PLUGIN_DIR = ''  # The plugin folder inside the repository; '' is the root.
-EXCLUDE_PREFIXES = ('tools/', '.github/', 'dist/', 'docs/')
+EXCLUDE_PREFIXES = ('tools/', 'tests/', '.github/', 'dist/', 'docs/')
 EXCLUDE_FILES = {'.gitignore', 'build.py', 'install.sh', 'AGENTS.md', 'CLAUDE.md', 'CONTRIBUTING.md'}
 EXCLUDE_SUFFIXES = ('.xcf',)
 REQUIRED = ('__init__.py', 'plugin-import-name-pdf_ocr.txt', 'requirements.txt', 'ocr_models.json', 'tessdata_fast.json',

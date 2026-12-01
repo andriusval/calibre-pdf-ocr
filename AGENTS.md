@@ -31,7 +31,7 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) completely before you change code, open 
 
 ## Code map
 
-calibre loads the plugin from a zip. `build.py` puts the files at the root of the zip, without `tools/`, `.github/` and the docs.
+calibre loads the plugin from a zip. `build.py` puts the files at the root of the zip, without `tools/`, `tests/`, `.github/` and the docs.
 
 | File | Content |
 |---|---|
@@ -51,4 +51,5 @@ calibre loads the plugin from a zip. `build.py` puts the files at the root of th
 | `tesseract_bin.json` | The portable Tesseract for Windows, with SHA-256. |
 | `build.py`, `install.sh` | The plugin zip, and its installation for development. |
 | `tools/check_wheels.py`, `tools/check_models.py`, `tools/check_tessdata.py` | The checks of the pinned downloads (workflow `check-deps`). |
+| `tests/make_pdfs.py`, `tests/run_e2e.py`, `tests/e2e_limits.json` | The e2e test (workflow `e2e`): PDF files from the texts in `tests/corpus/`, conversions and limits. |
 | `tools/check_text.py`, `tools/ste100_check.py`, `tools/similar_issues.py` | The text checks of issues and PRs (workflows `pr-checks` and `issue-check`). |

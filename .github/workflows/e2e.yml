@@ -1,0 +1,60 @@
+name: e2e
+
+# Converts PDF files made from public domain texts with calibre and the plugin, and compares the books with the texts.
+on:
+  pull_request:
+    paths: ["*.py", "*.json", "requirements.txt", "tests/**", ".github/workflows/e2e.yml"]
+  push:
+    branches: [main]
+    paths: ["*.py", "*.json", "requirements.txt", "tests/**", ".github/workflows/e2e.yml"]
+  # A weekly run finds a change of the newest calibre that breaks the plugin.
+  schedule:
+    - cron: "23 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash -el {0}
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v7
+      - name: Fonts and the libraries of calibre
+        run: sudo apt-get update -q && sudo apt-get install -y -q fonts-liberation libegl1 libopengl0 libxcb-cursor0 libxkbcommon0
+      # Ubuntu has Tesseract 5.3, which loses lines; conda-forge has 5.5, which we recommend to users.
+      - uses: mamba-org/setup-micromamba@v2
+        with:
+          environment-name: e2e
+          create-args: tesseract=5.5 python=3.12 pillow pyphen rapidfuzz
+          cache-environment: true
+      - name: calibre
+        run: |
+          wget -nv -O- https://download.calibre-ebook.com/linux-installer.sh | sh /dev/stdin install_dir="$HOME/calibre-bin" isolated=y
+          "$HOME/calibre-bin/calibre/ebook-convert" --version
+          tesseract --version | head -1
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/pdf-ocr-e2e
+          key: e2e-tessdata-${{ hashFiles('tessdata_fast.json') }}
+      - name: PDF files from the texts
+        run: python tests/make_pdfs.py "$RUNNER_TEMP/pdfs"
+      - name: Plugin zip
+        run: python build.py
+      - name: Conversions and comparison
+        run: |
+          python tests/run_e2e.py "$RUNNER_TEMP/pdfs" --calibre "$HOME/calibre-bin/calibre" \
+            --plugin dist/calibre-pdf-ocr-*.zip --work "$RUNNER_TEMP/e2e-work" --report "$GITHUB_STEP_SUMMARY"
+      - name: Books and logs
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-work
+          path: ${{ runner.temp }}/e2e-work/*.[hl]*
+          retention-days: 7

@@ -102,6 +102,17 @@ Test each change with real conversions in calibre, and with PDF files that you c
 - a scanned PDF without a text layer, with Tesseract and with PDFOxide if your change touches it;
 - a searchable PDF from an OCR program, with and without Force OCR, if your change touches it.
 
+The `e2e` workflow does an automatic test of these routes. `tests/make_pdfs.py` makes book pages from the public domain texts in `tests/corpus/`, with small scan defects. Then `tests/run_e2e.py` converts the PDF files with calibre and compares the books with the texts. It measures the character and word error rates, the paragraphs, the verse lines, the split words and the page headers. `tests/e2e_limits.json` has the limits. To run the test on your computer:
+
+```
+pip install pillow pyphen rapidfuzz
+python3 tests/make_pdfs.py /tmp/pdfs
+python3 build.py --allow-dirty
+python3 tests/run_e2e.py /tmp/pdfs --plugin dist/calibre-pdf-ocr-<version>.zip --calibre <folder of ebook-convert>
+```
+
+The test uses its own calibre settings folder, so your calibre settings do not change. It needs Tesseract 5.5 in PATH.
+
 Before you push, run the same checks as the CI:
 
 ```
@@ -144,6 +155,7 @@ You can use AI tools for code and text. These rules apply to the person and to t
 | `pr-checks` | No PDF, scan, book or large file in the PR |
 | `pr-checks` | The writing rules on the PR description, the commit messages and the added lines |
 | `pr-checks` | No AI attribution lines in the commit messages |
+| `e2e` | Conversions of PDF files made from public domain texts, compared with the texts |
 | `check-deps` | The pinned wheels and OCR models |
 | `issue-check` | A comment on each new issue with the findings of the writing rules, the uploaded files and a list of similar issues |
 
