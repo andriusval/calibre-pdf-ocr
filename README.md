@@ -1,5 +1,12 @@
 # PDF OCR Converter for calibre
 
+[![MobileRead](https://img.shields.io/badge/MobileRead-Plugin%20Thread-blue)](https://www.mobileread.com/forums/showthread.php?t=376633)
+[![Release](https://img.shields.io/github/v/release/andriusval/calibre-pdf-ocr)](https://github.com/andriusval/calibre-pdf-ocr/releases/latest)
+[![License](https://img.shields.io/badge/License-GPL%20v3-yellow)](LICENSE)
+[![calibre](https://img.shields.io/badge/calibre-7.20_and_above-green)](https://calibre-ebook.com/)
+[![PDFOxide](https://img.shields.io/badge/PDFOxide-calibre_9.0_and_above-green)](#installation)
+[![e2e](https://github.com/andriusval/calibre-pdf-ocr/actions/workflows/e2e.yml/badge.svg)](https://github.com/andriusval/calibre-pdf-ocr/actions/workflows/e2e.yml)
+
 calibre's own PDF Input with OCR for scanned PDFs. A PDF with a text layer goes through calibre's normal PDF conversion, so the result is the same as without the plugin. A scanned PDF without a text layer goes to OCR, and calibre's own reflow then makes the paragraphs from the OCR lines. The OCR runs during the conversion, for example from PDF to EPUB. The PDF in the library does not change.
 
 ## Features
