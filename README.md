@@ -75,7 +75,7 @@ The plugin keeps its saved defaults under its own name (`pdf_ocr_input`). Thus d
 | Paragraphs | calibre makes them from the line positions | Each page is one paragraph |
 | Speed | About 0.6 s per page and CPU thread with `tessdata_fast` (1.5 s with `tessdata_best`), in a test with Tesseract 5.5.5 | About 2 s per page |
 | Force OCR for a PDF with a text layer | Works | Not yet (pdf_oxide #3335) |
-| Images in the book | No | No |
+| Images in the book | Pictures that Tesseract finds on the page, unless `--no-images` is set | No |
 
 If the plugin does not find Tesseract, the option help, the Convert dialog and the conversion log show how to install it on your system. On Windows, the plugin downloads its own Tesseract when the computer has no Tesseract 5.5 or newer (see below). On macOS and Linux, it downloads no program.
 
@@ -106,7 +106,7 @@ This Tesseract test used the `tessdata_best` models, before the change to `tessd
      A broader vote between Tesseract, the text layer and PDFOxide gave no better result and changed names, so the plugin does not use it.
   - Results: we used 65 test pages with EPUB text. With the text layer repairs, the character error rate of Tesseract went from 4.7 to 4.6 %. The word error rate went from 9.5 to 9.4 %. In a 364-page book with Tesseract, the plugin joined 60 paragraphs. Thus 65 paragraphs ended inside a sentence instead of 125. Most of the other 65 are single lines of letters and reports, which the 120-character limit keeps. Also, the plugin split 18 merged words, and the text layer repaired 15 words.
   - calibre 9.20 and newer also join more split words and pages themselves. The plugin uses the same rule as calibre's dehyphenator, so the two do not undo each other.
-- **Images.** The book from the Tesseract engine has only the text. Illustrations of the scanned pages are not in it, also with images on.
+- **Images.** The Tesseract engine cuts the pictures that Tesseract finds on a page and puts them into the book, near their place in the text. Tesseract marks a picture as a block without words. A smaller block, such as a rule or an ornament, stays out of the book. With `--no-images`, the book has only the text. The log line "Tesseract pictures" gives the number of pictures.
 - **Autocorrect** is off by default: in our test, it did not reduce the errors of Tesseract. Without it, the plugin still joins split words and repairs merged words with an installed dictionary (see "Word repairs after OCR"). But it changes no letters and downloads no dictionary. With `--pdf-ocr-autocorrect`, the dictionary also corrects OCR words, and the plugin downloads a missing dictionary.
 - If Tesseract fails, PDFOxide reads the pages. With calibre older than 9.0, the conversion stops with an error. For a PDF with a text layer, calibre converts the text layer.
 
@@ -291,7 +291,7 @@ The report does not have the title, the author or the full path of the PDF.
 
 ## Known Issues
 
-- **The Tesseract book has only the text** — the illustrations of the scanned pages are not in it.
+- **Pictures that Tesseract does not find** — Tesseract can read a picture as text or join it with a text block. Then the picture is not in the book. The PDFOxide book has no pictures.
 - **PDFOxide and marks on letters** — the PP-OCRv5 `latin` model often loses marks (ą→a, ė→è, ų→y). Autocorrect repairs a part of them.
 - **PDFOxide and paragraphs** — PDFOxide makes one block of lines from each page. The Tesseract engine gives paragraphs.
 - **PDFOxide and Force OCR** — PDFOxide cannot yet do Force OCR on a PDF with a text layer; such a PDF goes to calibre's conversion.

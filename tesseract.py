@@ -41,6 +41,14 @@ RECOMMENDED_VERSION = (5, 5)
 TESSERACT_LOCK_WAIT = 300
 WINDOWS_DIRS = (r'C:\Program Files\Tesseract-OCR', r'C:\Program Files (x86)\Tesseract-OCR')
 MAC_DIRS = ('/opt/homebrew/bin', '/usr/local/bin')
+# Tesseract marks a picture as a block without words; a smaller block is a rule, a speck or an ornament, in inches.
+PICTURE_MIN_SIDE = 0.4
+PICTURE_MIN_AREA = 1.0
+# A block with more letters than this is text that Tesseract did not read, not a picture with a few misread marks.
+PICTURE_MAX_LETTERS = 20
+PICTURE_JPEG_QUALITY = 85
+# A picture that starts this part of the text width from a margin is at that margin, as books indent pictures a little.
+PICTURE_MARGIN = 0.1
 # A line at least this part of the widest line on the page is a full line, which gives the line pitch.
 FULL_LINE = 0.6
 # A gap of about two line pitches between text lines is a dropped line; a larger gap is a section break.
@@ -305,7 +313,25 @@ def parse_tsv(raw):
     return width, height, out
 
 
-def _tesseract_tsv(tess, tessdata, lang, image, psm, tmp):
+def parse_pictures(raw, dpi=DPI):
+    # Returns the boxes (left, top, width, height) in pixels of the blocks without words, which Tesseract finds for pictures, from top to bottom.
+    blocks, worded = {}, set()
+    for row in raw.decode('utf-8', 'replace').splitlines()[1:]:
+        cols = row.split('\t')
+        if len(cols) < 12:
+            continue
+        key = tuple(cols[1:3])
+        if cols[0] == '2':
+            blocks[key] = tuple(int(c) for c in cols[6:10])
+        elif cols[0] == '5' and cols[11].strip():
+            worded.add(key)
+    side, area = PICTURE_MIN_SIDE * dpi, PICTURE_MIN_AREA * dpi * dpi
+    boxes = [box for key, box in blocks.items() if key not in worded and min(box[2], box[3]) >= side and box[2] * box[3] >= area]
+    # calibre puts each picture before the first text below its top, and it expects the pictures of a page in that order.
+    return sorted(boxes, key=lambda box: (box[1], box[0]))
+
+
+def _tesseract_tsv(tess, tessdata, lang, image, psm, tmp, picture_dpi=None):
     cmd = [tess, image, 'stdout', '-l', lang, '--psm', str(psm)]
     if tessdata:
         cmd[3:3] = ['--tessdata-dir', tessdata]
@@ -313,16 +339,55 @@ def _tesseract_tsv(tess, tessdata, lang, image, psm, tmp):
     env = dict(os.environ, OMP_THREAD_LIMIT='1')
     # The tsv config file is not in a downloaded tessdata folder, so the TSV output is set with variables.
     cmd += ['-c', 'tessedit_create_tsv=1', '-c', 'tessedit_create_txt=0']
-    return parse_tsv(_run(cmd, timeout=PAGE_TIMEOUT, env=env, cwd=tmp))
+    raw = _run(cmd, timeout=PAGE_TIMEOUT, env=env, cwd=tmp)
+    return parse_tsv(raw) + ((parse_pictures(raw, picture_dpi),) if picture_dpi else ())
 
 
-def _render(pdftoppm, page, tmp, base, box=None, dpi=DPI):
+def _render(pdftoppm, page, tmp, base, box=None, dpi=DPI, jpeg=False):
     # Relative names avoid problems with non-ASCII paths on Windows, and PGM has no slow compression as PNG has.
-    cmd = [pdftoppm, '-q', '-r', str(dpi), '-gray', '-singlefile', '-f', str(page), '-l', str(page)]
+    cmd = [pdftoppm, '-q', '-r', str(dpi), '-singlefile', '-f', str(page), '-l', str(page)]
+    # OCR needs only gray, but a picture of the book keeps its colours.
+    cmd += ['-jpeg', '-jpegopt', f'quality={PICTURE_JPEG_QUALITY}'] if jpeg else ['-gray']
     if box:
         cmd += ['-x', str(box[0]), '-y', str(box[1]), '-W', str(box[2]), '-H', str(box[3])]
     _run(cmd + ['src.pdf', base], timeout=PAGE_TIMEOUT, cwd=tmp)
-    return base + '.pgm'
+    return base + ('.jpg' if jpeg else '.pgm')
+
+
+def _word_line(text):
+    # Real text has mostly letters and a long word, and marks that Tesseract reads from a picture have neither.
+    chars = re.sub(r'\s', '', text)
+    letters = len(re.findall(r'[^\W\d_]', chars))
+    return bool(chars) and letters >= 0.7 * len(chars) and re.search(r'[^\W\d_]{4,}', text) is not None
+
+
+def _cut_pictures(pdftoppm, page, tmp, dpi, boxes, lines):
+    # Returns the lines without the marks read from a picture, the pictures as (left, top, width, height, JPEG data), and the number of removed lines.
+    def inside(line, box):
+        cx, cy = line[0] + line[2] / 2, line[1] + line[3] / 2
+        return box[0] <= cx <= box[0] + box[2] and box[1] <= cy <= box[1] + box[3]
+    pictures, removed = [], 0
+    for n, box in enumerate(boxes):
+        within = [line for line in lines if inside(line, box)]
+        # Text in the box means that Tesseract did not read a text block, so the box stays text.
+        if sum(len(re.findall(r'\w', line[4])) for line in within) > PICTURE_MAX_LETTERS:
+            continue
+        name = None
+        try:
+            name = _render(pdftoppm, page, tmp, f'p{page}i{n}', box, dpi, jpeg=True)
+            with open(os.path.join(tmp, name), 'rb') as f:
+                pictures.append((*box, f.read()))
+        except Exception:
+            # The text of the page is more important than one picture.
+            continue
+        finally:
+            if name and os.path.exists(os.path.join(tmp, name)):
+                os.remove(os.path.join(tmp, name))
+        # A heading in an ornament frame is in the box too, so only the lines without real words go.
+        kept = [line for line in lines if not inside(line, box) or _word_line(line[4])]
+        removed += len(lines) - len(kept)
+        lines = kept
+    return lines, pictures, removed
 
 
 def page_dpi(size):
@@ -360,15 +425,20 @@ def _missing_line_bands(lines):
 
 
 def _ocr_page(job):
-    pdftoppm, tess, tessdata, lang, page, tmp, dpi = job
+    pdftoppm, tess, tessdata, lang, page, tmp, dpi, with_pictures = job
     base = f'p{page}'
     image = _render(pdftoppm, page, tmp, base, dpi=dpi)
     try:
-        width, height, lines = _tesseract_tsv(tess, tessdata, lang, image, 3, tmp)
+        width, height, lines, boxes = _tesseract_tsv(tess, tessdata, lang, image, 3, tmp, picture_dpi=dpi)
     finally:
         os.remove(os.path.join(tmp, image))
+    pictures, removed = [], 0
+    if with_pictures and boxes:
+        lines, pictures, removed = _cut_pictures(pdftoppm, page, tmp, dpi, boxes, lines)
     found = []
     bands, line_height = _missing_line_bands(lines)
+    # The gap of a cut picture is like a dropped line, but a second read of it gives only marks.
+    bands = [b for b in bands if not any(p[1] < b[1] + b[3] and b[1] < p[1] + p[3] for p in pictures)]
     for n, box in enumerate(bands):
         image = None
         try:
@@ -391,7 +461,8 @@ def _ocr_page(job):
         f = DPI / dpi
         width, height = round(width * f), round(height * f)
         lines = [(round(x * f), round(y * f), round(w * f), round(h * f), t) for x, y, w, h, t in lines]
-    return page, (width, height, lines), len(found)
+        pictures = [(round(x * f), round(y * f), round(w * f), round(h * f), data) for x, y, w, h, data in pictures]
+    return page, (width, height, lines), len(found), pictures, removed
 
 
 def _median(values, default=0):
@@ -518,14 +589,16 @@ def _vertical_limits(pages, pitch):
     return _median(tops) - 2 * pitch, _median(bottoms) + 2 * pitch
 
 
-def _fit_vertically(lines, limits):
+def _fit_vertically(lines, limits, boxes=()):
+    # The boxes of the pictures move with the text, but only the text sets the scale, so that the line spacing stays.
     top, bottom = min(line[1] for line in lines), max(line[1] + line[3] for line in lines)
     low, high = max(top, limits[0]), min(bottom, limits[1])
     if (top, bottom) == (low, high) or high <= low:
-        return lines
+        return lines, list(boxes)
     scale = (high - low) / (bottom - top)
     # Heights get the same scale, so that the lines of a squeezed page do not overlap.
-    return [(x, low + round((y - top) * scale), w, max(1, round(h * scale)), t) for x, y, w, h, t in lines]
+    return ([(x, low + round((y - top) * scale), w, max(1, round(h * scale)), t) for x, y, w, h, t in lines],
+            [(x, low + round((y - top) * scale), w, h, name) for x, y, w, h, name in boxes])
 
 
 def _smooth_sizes(lines, sizes, body):
@@ -538,14 +611,52 @@ def _smooth_sizes(lines, sizes, body):
     return out
 
 
-def to_xml(pages):
-    # pages: list of (page number, (width, height, lines)); the result is pdftohtml XML for calibre's reflow.
+def _around_pictures(lines, boxes, left, right, snap):
+    # Text beside a picture at a margin moves by the picture width, so that the reflow joins it and keeps its indents.
+    tol = max(snap, PICTURE_MARGIN * (right - left))
+    out, moved = list(lines), []
+    for box in boxes:
+        bx, by, bw, bh, _ = box
+        moved.append(box)
+        beside = [i for i, line in enumerate(out) if by < line[1] + line[3] and line[1] < by + bh]
+        if bx <= left + tol:
+            near = [i for i in beside if out[i][0] >= bx + bw - tol]
+            if not near:
+                continue
+            # The median start is the column edge, because a stray mark or an indent moves the start of one line.
+            edge = _median(out[i][0] for i in near)
+            for i in near:
+                x, y, w, h, t = out[i]
+                # A line near the column edge starts at the margin, as calibre allows only a small difference in the left.
+                nx = left if abs(x - edge) <= 2 * snap else x - edge + left
+                # A line that ends at the right margin still ends there, and a short last line stays short.
+                out[i] = (nx, y, w + x - nx if x + w >= right - tol else w, h, t)
+            # calibre starts a paragraph at the top of a picture, so the picture goes after the text beside it.
+            moved[-1] = (bx, max(out[i][1] + out[i][3] for i in beside) + 1, bw, bh, box[4])
+        elif bx + bw >= right - tol:
+            near = [i for i in beside if out[i][0] + out[i][2] <= bx + tol]
+            if not near:
+                continue
+            edge = _median(out[i][0] + out[i][2] for i in near)
+            for i in near:
+                x, y, w, h, t = out[i]
+                out[i] = (x, y, right - x if abs(x + w - edge) <= 2 * snap else w + right - edge, h, t)
+            moved[-1] = (bx, max(out[i][1] + out[i][3] for i in beside) + 1, bw, bh, box[4])
+    # The order of the pictures by top can change, and calibre expects them from top to bottom.
+    return out, sorted(moved, key=lambda b: (b[1], b[0]))
+
+
+def to_xml(pages, pictures=None):
+    # pages: list of (page number, (width, height, lines)); pictures: {page number: [(left, top, width, height, name)]}.
+    pictures = pictures or {}
     size_of, median, body = _size_classes(pages)
     tol = max(8, round(median * 0.3))
     prepared, widths = [], []
     for number, (width, height, lines) in pages:
         lines = _snap_edges(lines, median) if lines else []
         left, right = _page_edges(lines) if lines else (0, width)
+        if pictures.get(number):
+            lines, pictures[number] = _around_pictures(lines, pictures[number], left, right, tol)
         if len(lines) >= MIN_PAGE_LINES:
             widths.append(right - left)
         prepared.append((number, width, height, lines, left, right))
@@ -567,8 +678,10 @@ def to_xml(pages):
             left = book_left.get(number % 2, book_left.get(1 - number % 2, left))
         # The size comes from the height before the vertical fit, which can make a line box smaller.
         heights = [line[3] for line in lines]
+        boxes = list(pictures.get(number, ()))
         if lines and limits:
-            lines = _fit_vertically(lines, limits)
+            # calibre places a picture by its top among the text tops, so the pictures move with the text.
+            lines, boxes = _fit_vertically(lines, limits, boxes)
         placed = []
         for x, y, w, h, t in lines:
             line_right = x + w
@@ -577,6 +690,9 @@ def to_xml(pages):
                 line_right = left + text_width
             x = max(0, margin + (x - left if short else offset(x - left)))
             placed.append((x, y, max(1, margin + line_right - left - x), h, t))
+        # A picture moves with the left margin of its page, as the text does.
+        images = [(max(0, margin + x - left), y, w, h, name) for x, y, w, h, name in boxes]
+        # A wide picture does not change the page width, because all pages must have the same margins.
         page_width = max([2 * margin + text_width] + [x + w + margin for x, _, w, _, _ in placed])
         out.append(f'<page number="{number}" position="absolute" top="0" left="0" '
                    f'height="{round(height * PX_TO_XML)}" width="{round(page_width * PX_TO_XML)}">')
@@ -591,6 +707,8 @@ def to_xml(pages):
                          f'width="{max(1, round(w * PX_TO_XML))}" height="{size}" '
                          f'font="{fonts[size]}">{escape(text)}</text>')
         out.extend(specs + texts)
+        out.extend(f'<image top="{round(y * PX_TO_XML)}" left="{round(x * PX_TO_XML)}" width="{max(1, round(w * PX_TO_XML))}" '
+                   f'height="{max(1, round(h * PX_TO_XML))}" src="{escape(name)}"/>' for x, y, w, h, name in images)
         out.append('</page>')
     out.append('</pdf2xml>')
     return '\n'.join(out).encode('utf-8')
@@ -662,9 +780,10 @@ def text_layer_lines(tmp):
     return pages
 
 
-def fill_from_text_layer(pages, layer):
+def fill_from_text_layer(pages, layer, pictures=None):
     # A text layer line where OCR found no line is text that Tesseract did not read, such as underlined words.
     out, added = [], 0
+    pictures = pictures or {}
     for number, (width, height, lines) in pages:
         layer_width, layer_height, layer_lines = layer.get(number, (0, 0, []))
         # On a page with no OCR text, such as a photo, the text layer can only be old OCR of the picture.
@@ -677,6 +796,10 @@ def fill_from_text_layer(pages, layer):
         found = []
         for x, y, w, h, text in layer_lines:
             x0, y0, x1, y1 = x * sx, y * sy, (x + w) * sx, (y + h) * sy
+            cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+            # The text layer of a picture is old OCR of its labels, and the picture itself is in the book.
+            if any(px <= cx <= px + pw and py <= cy <= py + ph for px, py, pw, ph, _ in pictures.get(number, ())):
+                continue
             # A line of small letters has a low OCR box, so the overlap uses the lower box.
             over = [t for lx, ly, lw, lh, t in lines
                     if min(y1, ly + lh) - max(y0, ly) > LAYER_OVERLAP * min(y1 - y0, lh) and min(x1, lx + lw) > max(x0, lx)]
@@ -703,7 +826,9 @@ def fill_from_text_layer(pages, layer):
     return out, added
 
 
-def ocr_xml(plugin_path, tess, pdf_path, lang_code, log, workers=None, use_layer=False, variant='fast'):
+def ocr_xml(plugin_path, tess, pdf_path, lang_code, log, workers=None, use_layer=False, variant='fast', picture_dir=None):
+    # Returns the pdftohtml XML; the pictures that it names go to picture_dir, and with no folder the book gets no pictures.
+    pictures = picture_dir is not None
     from calibre.ebooks.metadata.pdf import get_tools
     lang = tess_lang(lang_code)
     tessdata = tessdata_dir(plugin_path, tess, lang, log, variant)
@@ -725,16 +850,23 @@ def ocr_xml(plugin_path, tess, pdf_path, lang_code, log, workers=None, use_layer
         if low:
             log.warn(f"PDF OCR: {len(low)} pages are very large, so they render at less than {DPI} DPI: "
                      + ', '.join(map(str, low[:10])) + ('…' if len(low) > 10 else ''))
-        jobs = [(get_tools()[1], tess, tessdata, lang, n, tmp, dpis[n]) for n in range(1, count + 1)]
-        pages, failed, recovered = [], [], 0
+        jobs = [(get_tools()[1], tess, tessdata, lang, n, tmp, dpis[n], pictures) for n in range(1, count + 1)]
+        pages, failed, recovered, placed, removed = [], [], 0, {}, 0
         started = time.monotonic()
         with ThreadPoolExecutor(workers) as ex:
             futures = [ex.submit(_ocr_page, job) for job in jobs]
             for n, fut in enumerate(futures, 1):
                 try:
-                    number, page, found = fut.result()
+                    number, page, found, cut, marks = fut.result()
                     pages.append((number, page))
                     recovered += found
+                    removed += marks
+                    # Each picture goes to disk at once, so that a book with many pictures does not keep them all in memory.
+                    for i, (x, y, w, h, data) in enumerate(cut, 1):
+                        name = f'ocr-picture-{number}-{i}.jpg'
+                        with open(os.path.join(picture_dir, name), 'wb') as f:
+                            f.write(data)
+                        placed.setdefault(number, []).append((x, y, w, h, name))
                 except Exception as e:
                     # One bad page must not discard the OCR text of all other pages.
                     log.error(f'PDF OCR: Tesseract failed on page {n}: {e}')
@@ -745,14 +877,17 @@ def ocr_xml(plugin_path, tess, pdf_path, lang_code, log, workers=None, use_layer
     report.note('Tesseract pages', f"{count} pages with {workers} parallel runs, {seconds:.1f} s "
                 f"({seconds / max(1, count):.1f} s per page), failed: {', '.join(map(str, failed)) or 'none'}")
     report.note('Tesseract lost lines', f'{recovered} read again from the gaps they left')
-    pages, added = fill_from_text_layer(pages, layer)
+    if pictures:
+        report.note('Tesseract pictures', f'{sum(map(len, placed.values()))} cut from {len(placed)} pages, '
+                    f'{removed} lines of marks in them removed')
+    pages, added = fill_from_text_layer(pages, layer, placed)
     if any(lines for _, _, lines in layer.values()):
         report.note('text layer lines', f'{added} added where Tesseract found no line')
     if failed and len(failed) == count:
         raise ValueError(f'PDF OCR: Tesseract failed on all {count} pages, see the log for the errors.')
     if failed:
         log.warn(f"PDF OCR: Tesseract failed on {len(failed)} of {count} pages: {', '.join(map(str, failed))}")
-    return to_xml(pages)
+    return to_xml(pages, placed)
 
 
 def convert(plugin, stream, options, file_ext, log, accelerators, tess, lang_code, use_layer=False):
@@ -760,12 +895,20 @@ def convert(plugin, stream, options, file_ext, log, accelerators, tess, lang_cod
     from calibre.ebooks.conversion.plugins.pdf_input import PDFInput
     from calibre.ebooks.pdf import pdftohtml as pdftohtml_module
     variant = 'best' if getattr(options, 'pdf_ocr_engine', '') == 'tesseract_best' else 'fast'
-    xml = ocr_xml(plugin.plugin_path, tess, stream.name, lang_code, log, use_layer=use_layer, variant=variant)
+    picture_dir = tempfile.mkdtemp(prefix='pdf_ocr_pictures_')
+    try:
+        xml = ocr_xml(plugin.plugin_path, tess, stream.name, lang_code, log, use_layer=use_layer, variant=variant,
+                      picture_dir=None if options.no_images else picture_dir)
+    except BaseException:
+        shutil.rmtree(picture_dir, ignore_errors=True)
+        raise
     original, engine = pdftohtml_module.pdftohtml, options.pdf_engine
 
     def ocr_pdftohtml(output_dir, pdf_path, no_images, as_xml=False):
         with open(os.path.join(output_dir, 'index.xml'), 'wb') as f:
             f.write(xml)
+        for name in os.listdir(picture_dir):
+            shutil.move(os.path.join(picture_dir, name), os.path.join(output_dir, name))
 
     pdftohtml_module.pdftohtml = ocr_pdftohtml
     options.pdf_engine = 'calibre'
@@ -774,3 +917,4 @@ def convert(plugin, stream, options, file_ext, log, accelerators, tess, lang_cod
     finally:
         pdftohtml_module.pdftohtml = original
         options.pdf_engine = engine
+        shutil.rmtree(picture_dir, ignore_errors=True)
