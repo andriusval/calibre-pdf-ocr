@@ -63,7 +63,7 @@ ENGINE_TIPS = {
     'pdf_oxide': ('PDFOxide: PaddleOCR models, also for scripts such as Cyrillic, Greek, Arabic, Chinese and Thai. '
                   'The plugin downloads it and uses the ONNX Runtime of calibre. Weak points: more '
                   'errors for Latin-script languages, it often loses marks (ą to a), each page becomes one '
-                  'paragraph, and Force OCR does not work yet for a PDF with a text layer.'),
+                  'paragraph, and Force OCR does not work yet for a PDF with a text layer. It needs calibre 9.0 or newer.'),
 }
 
 
@@ -131,8 +131,8 @@ class PDFOCRPlugin(PDFInput):
                    'own conversion; OCR uses Tesseract or PDFOxide.')
     file_types  = {'pdf'}
     supported_platforms = ['windows', 'osx', 'linux']
-    # calibre 7.18 is the first version with ONNX Runtime, which the PDFOxide engine needs; only 9.19 is tested yet.
-    minimum_calibre_version = (7, 18, 0)
+    # calibre 7.20 is the first version with the pdf_engine option; PDFOxide checks for calibre 9.0 itself.
+    minimum_calibre_version = (7, 20, 0)
     commit_name = 'pdf_ocr_input'
 
     options = PDFInput.options | {
@@ -227,8 +227,10 @@ class PDFOCRPlugin(PDFInput):
                                            lang, use_layer=has_layer)
             except Exception as e:
                 # PDFOxide would give the text layer twice, so a PDF with a text layer goes to calibre's conversion.
+                from calibre_plugins.pdf_ocr.deps import pdf_oxide_supported
                 log.error(f'PDF OCR: Tesseract failed ({e}), so ' +
-                          ('calibre converts the text layer.' if has_layer else 'PDFOxide reads the pages.'))
+                          ('calibre converts the text layer.' if has_layer else
+                           'PDFOxide reads the pages.' if pdf_oxide_supported() else 'the conversion stops.'))
                 # calibre adds every file of the folder to the book, so the files of the failed run must go.
                 for name in set(os.listdir(os.getcwd())) - before:
                     path = os.path.join(os.getcwd(), name)
@@ -245,7 +247,8 @@ class PDFOCRPlugin(PDFInput):
                 # The joins of words split at a line end change no letters, so they run also without autocorrect.
                 textlayer.repair_html(index, lang, True, True, log, download=spell)
                 from calibre_plugins.pdf_ocr import layerfix
-                layerfix.repair_html(index, stream.name, lang, log)
+                # With autocorrect, the first conversion must download the dictionary before these repairs, not after them.
+                layerfix.repair_html(index, stream.name, lang, log, download=spell)
                 if spell:
                     from calibre_plugins.pdf_ocr.spellfix import correct_html
                     correct_html(index, lang, log)
@@ -273,10 +276,15 @@ class PDFOCRPlugin(PDFInput):
         with ocrstyle.patched(log, handled) as styled, \
                 textlayer.searchable_pdf(stream.name, getattr(options, 'pdf_ocr_keep_illustrations', False), log, handled) as (searchable, remove_scans):
             result = PDFInput.convert(self, stream, options, file_ext, log, accelerators)
-        if styled is None:
-            report.note('italics and lines of the invisible text', 'from calibre')
-        else:
+        if styled is not None and styled.pages:
             report.note('italics and lines of the invisible text', f'from the plugin: {styled.pages} pages, {styled.styled_pages} with italics data')
+        elif handled and textlayer.hidden_pages:
+            report.note('italics and lines of the invisible text', 'from calibre')
+        elif searchable:
+            # The workaround of the plugin gives -hidden to pdftohtml, which keeps the italics and the lines itself.
+            report.note('italics and lines of the invisible text', 'from pdftohtml -hidden')
+        else:
+            report.note('italics and lines of the invisible text', 'none, no invisible text')
         report.note('route', f"calibre text layer, engine {getattr(options, 'pdf_engine', 'calibre')}"
                     + (', searchable PDF' if searchable else ''))
         if remove_scans:

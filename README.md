@@ -24,11 +24,11 @@ CALIBRE_PLUGINS="/path/to/Calibre Settings/plugins" ./install.sh   # for develop
 
 Or via GUI: **Preferences > Plugins > Load plugin from file**.
 
-The plugin needs calibre 7.18 or newer, the first version with ONNX Runtime for the PDFOxide engine. We tested it with calibre 9.19 on Windows and Linux.
+The plugin needs calibre 7.20 or newer, the first version with the option for the PDF engine. The PDFOxide engine needs calibre 9.0 or newer, because calibre 8.x crashes after a PDFOxide conversion. With an older calibre, the Convert dialog shows PDFOxide in gray, and Tesseract reads the pages. We tested the plugin with calibre 9.19 on Windows, and with calibre 7.20, 8.8, 9.0, 9.15, 9.16, 9.19 and 9.20 on Linux.
 
-We recommend calibre 9.20 or newer. Its PDF reflow joins the lines of a paragraph better, also in a PDF with a text layer, which goes to calibre's conversion. With calibre 9.19 and older, the plugin repairs only some of these paragraphs.
+We recommend calibre 9.20 or newer. Its PDF reflow joins the lines of a paragraph better, also in a PDF with a text layer, which goes to calibre's conversion. With calibre 9.19 and older, the plugin repairs only some of these paragraphs. With calibre 9.0 and older, the e2e test also found more split paragraphs and page headers that stay in the book.
 
-The first OCR downloads the pdf_oxide wheel (about 11 MB) from PyPI and the OCR models (~5-8 MB per language) from HuggingFace. PDFs with a text layer need no download.
+The first OCR downloads the files of the engine. Tesseract needs the `tessdata_fast` model of the language (1-4 MB) from GitHub. On Windows without Tesseract 5.5 or newer, the plugin also downloads a portable Tesseract (about 39 MB). PDFOxide needs the pdf_oxide wheel (about 11 MB) from PyPI and the OCR models (5-8 MB per language) from HuggingFace. PDFs with a text layer need no download.
 
 ## Conversion Options
 
@@ -36,7 +36,7 @@ The plugin has all options of calibre's PDF Input, with the same names and defau
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| `--pdf-ocr-engine` | `tesseract` | `tesseract`: Tesseract with the `tessdata_fast` models, best accuracy for Latin-script languages. `tesseract_best`: Tesseract with the `tessdata_best` models, about 2.4 times slower in our test. `pdf_oxide`: better accuracy for non-Latin scripts, with PaddleOCR models. If Tesseract is not available, PDFOxide reads the pages (see "Tesseract engine"). |
+| `--pdf-ocr-engine` | `tesseract` | `tesseract`: Tesseract with the `tessdata_fast` models, best accuracy for Latin-script languages. `tesseract_best`: Tesseract with the `tessdata_best` models, about 2.4 times slower in our test. `pdf_oxide`: better accuracy for non-Latin scripts, with PaddleOCR models. If Tesseract is not available, PDFOxide reads the pages (see "Tesseract engine"). PDFOxide needs calibre 9.0 or newer. |
 | `--pdf-ocr-language` | `auto` | The OCR language as an ISO 639-1 code, for example `lt`, `de` or `ru`. `auto`: the language of the book. Tesseract uses the model of this language, PDFOxide the model of its script. The spelling correction uses the same language. |
 | `--pdf-ocr-force-ocr` | `false` | Read the page images also when the PDF has a text layer. With Tesseract, the text layer only fills a line that Tesseract did not read. With PDFOxide it is **not available yet** for a PDF with a text layer, see below. |
 | `--pdf-ocr-keep-illustrations` | `false` | For a searchable PDF without Force OCR: keep the illustrations. Slow, see "Searchable PDFs from OCR programs". |
@@ -84,7 +84,7 @@ This Tesseract test used the `tessdata_best` models, before the change to `tessd
 - **Type sizes.** A printed book has few type sizes. The plugin gives all lines of usual height the body size, small lines one small size, and headings at most three sizes. Each line between two lines of body text also gets the body size. Thus marks and descenders do not make false headings, and the book gets few styles.
 - **Lost lines.** Tesseract sometimes does not read one line of a text block. A gap of about two lines in the body text shows this. Then the plugin reads that band of the page again.
 - **Text layer lines.** This repair is for Force OCR on a PDF with a text layer. Sometimes the text layer has a line where Tesseract found no line, for example an underlined heading. Then this line goes into the OCR text, and the plugin removes the OCR marks inside it. Pages where Tesseract found no text get nothing from the text layer.
-- **Word repairs after OCR** (`layerfix.py`). After OCR with either engine, the plugin repairs words in the book with an installed spelling dictionary. It does not download a dictionary for this; only autocorrect does.
+- **Word repairs after OCR** (`layerfix.py`). After OCR with either engine, the plugin repairs words in the book with an installed spelling dictionary. Without autocorrect, it does not download a dictionary for these repairs. With autocorrect, it downloads the dictionary before these repairs, so that they can use it.
   - **Paragraphs split inside a sentence.** calibre's reflow can end a paragraph inside a sentence, often at a page break. The plugin joins two paragraphs if the second one starts with a lower-case letter, and the first one ends with a hyphen. It also joins them if the first one has 120 characters or more and ends with a letter or a comma. Short lines, such as verse lines and list items, stay as they are, and so does a paragraph that is a link target. A hyphen at the break goes only if the document or the dictionary knows the joined word, as calibre's dehyphenator decides. The same rule applies to a hyphen inside a word, such as "nume-ryje". But the hyphen stays if both parts are words, or if the book has the word with the hyphen at least as often.
   - **Merged words.** OCR can merge two words, such as "Arjis" for "Ar jis". The plugin splits an unknown word into two known words only if all of these conditions are true:
     - the book has the two words as a pair at least twice, and more often than the merged word;
@@ -101,7 +101,7 @@ This Tesseract test used the `tessdata_best` models, before the change to `tessd
   - calibre 9.20 and newer also join more split words and pages themselves. The plugin uses the same rule as calibre's dehyphenator, so the two do not undo each other.
 - **Images.** The book from the Tesseract engine has only the text. Illustrations of the scanned pages are not in it, also with images on.
 - **Autocorrect** is off by default: in our test, it did not reduce the errors of Tesseract. Without it, the plugin still joins split words and repairs merged words with an installed dictionary (see "Word repairs after OCR"). But it changes no letters and downloads no dictionary. With `--pdf-ocr-autocorrect`, the dictionary also corrects OCR words, and the plugin downloads a missing dictionary.
-- If Tesseract fails, PDFOxide reads the pages. For a PDF with a text layer, calibre converts the text layer.
+- If Tesseract fails, PDFOxide reads the pages. With calibre older than 9.0, the conversion stops with an error. For a PDF with a text layer, calibre converts the text layer.
 
 ### onnxruntime
 
@@ -251,7 +251,7 @@ Test each PR with real PDFs. Then bump the plugin version.
 If PyPI has no wheel for a platform, add a GitHub Actions job that builds it with
 `maturin build --release --features python,ocr`. Do not build wheels locally.
 
-We tested full conversions with calibre 9.19 on Windows and Linux x86_64. We did not test macOS yet.
+We tested full conversions with calibre 9.19 on Windows, and with calibre 7.20, 8.8, 9.0, 9.15, 9.16, 9.19 and 9.20 on Linux x86_64. We did not test macOS yet.
 
 ## Report a Problem
 

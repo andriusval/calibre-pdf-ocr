@@ -278,7 +278,7 @@ def write(index, text):
     os.replace(tmp, index)
 
 
-def repair_html(index, pdf_path, lang_code, log):
+def repair_html(index, pdf_path, lang_code, log, download=False):
     try:
         with open(index, encoding='utf-8') as f:
             html = f.read()
@@ -287,10 +287,10 @@ def repair_html(index, pdf_path, lang_code, log):
             log.info('PDF OCR: the script puts no spaces between words, so the plugin does not repair OCR words')
             return
         from calibre_plugins.pdf_ocr.spellfix import SpellFixer, find_dictionary
-        # Only autocorrect downloads a dictionary, so these repairs use an installed one or do nothing.
-        d = find_dictionary(lang_code, WORD_RE.findall(re.sub(r'<[^>]*>', ' ', html)), log, download=False)
+        # Only autocorrect downloads a dictionary, so without it these repairs use an installed one or do nothing.
+        d = find_dictionary(lang_code, WORD_RE.findall(re.sub(r'<[^>]*>', ' ', html)), log, download)
         if d is None:
-            log.info('PDF OCR: no installed spelling dictionary, so the plugin does not repair OCR words')
+            log.info('PDF OCR: no spelling dictionary' + ('' if download else ' installed') + ', so the plugin does not repair OCR words')
             return
         fixer = SpellFixer(d, log)
         known = {}

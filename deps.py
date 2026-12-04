@@ -28,6 +28,15 @@ LANG_TO_OCR = {
     'th': 'thai', 'el': 'greek',
 }
 
+# calibre 8.x has ONNX Runtime 1.22, and with it the process crashes at its end after a PDFOxide conversion.
+PDF_OXIDE_MIN_CALIBRE = (9, 0, 0)
+PDF_OXIDE_OLD_CALIBRE = 'PDFOxide needs calibre 9.0 or newer'
+
+
+def pdf_oxide_supported():
+    from calibre.constants import numeric_version
+    return numeric_version >= PDF_OXIDE_MIN_CALIBRE
+
 
 def ocr_model_for(lang_code):
     return LANG_TO_OCR.get((lang_code or '').lower(), 'latin')

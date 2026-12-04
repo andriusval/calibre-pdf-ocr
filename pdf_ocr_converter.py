@@ -99,6 +99,12 @@ class PluginWidget(CalibrePDFWidget):
             self.opt_pdf_ocr_engine.addItem(text, value)
             self.opt_pdf_ocr_engine.setItemData(self.opt_pdf_ocr_engine.count() - 1, ENGINE_TIPS[value],
                                                 Qt.ItemDataRole.ToolTipRole)
+        from calibre_plugins.pdf_ocr.deps import PDF_OXIDE_OLD_CALIBRE, pdf_oxide_supported
+        if not pdf_oxide_supported():
+            # A gray item with its reason is clearer than an engine that disappears from the list.
+            item = self.opt_pdf_ocr_engine.model().item(self.opt_pdf_ocr_engine.findData('pdf_oxide'))
+            item.setEnabled(False)
+            item.setToolTip(PDF_OXIDE_OLD_CALIBRE + '.')
         layout.addRow(QLabel('OCR engine:', box), self.opt_pdf_ocr_engine)
         self.engine_status = QLabel(box)
         self.engine_status.setWordWrap(True)
@@ -145,15 +151,19 @@ class PluginWidget(CalibrePDFWidget):
     def update_engine_status(self):
         # Each engine can be missing for a different reason, so the line names what the conversion will use or download.
         self.engine_status.setToolTip('')
-        if self.opt_pdf_ocr_engine.currentData() == 'pdf_oxide':
+        from calibre_plugins.pdf_ocr.deps import PDF_OXIDE_OLD_CALIBRE, pdf_oxide_supported
+        if self.opt_pdf_ocr_engine.currentData() == 'pdf_oxide' and pdf_oxide_supported():
             self.engine_status.setText(self._pdf_oxide_status())
             return
         from calibre_plugins.pdf_ocr.tesseract import RECOMMENDED_VERSION, find_tesseract
         path, version, _ = find_tesseract()
+        # A saved choice of PDFOxide can come from a newer calibre, so the line tells that Tesseract reads the pages.
+        old = (self.warning_html(f'{PDF_OXIDE_OLD_CALIBRE}, so OCR uses Tesseract.') + ' '
+               if self.opt_pdf_ocr_engine.currentData() == 'pdf_oxide' else '')
         self._set_tesseract_tips(missing=not path)
         own = self._own_tesseract() if not path or version[:2] < RECOMMENDED_VERSION else None
         if own:
-            self.engine_status.setText(own)
+            self.engine_status.setText(old + own)
         elif path:
             if version[:2] < RECOMMENDED_VERSION:
                 from calibre_plugins.pdf_ocr import tesseract_install_hint
@@ -163,11 +173,15 @@ class PluginWidget(CalibrePDFWidget):
                 self.engine_status.setToolTip(rich_tip(OLD_TESSERACT_TIP))
             else:
                 text = ready_text('Tesseract', version[2], 'installed')
-            self.engine_status.setText(text)
+            self.engine_status.setText(old + text)
         else:
             from calibre_plugins.pdf_ocr import tesseract_install_hint
-            self.engine_status.setText(escape('Tesseract is not available, so OCR uses PDFOxide. ') + self._pdf_oxide_status()
-                                       + ' ' + escape(tesseract_install_hint()))
+            if pdf_oxide_supported():
+                self.engine_status.setText(escape('Tesseract is not available, so OCR uses PDFOxide. ') + self._pdf_oxide_status()
+                                           + ' ' + escape(tesseract_install_hint()))
+            else:
+                self.engine_status.setText(self.warning_html(f'Tesseract is not available, and {PDF_OXIDE_OLD_CALIBRE}, so OCR cannot run.')
+                                           + ' ' + escape(tesseract_install_hint()))
 
     def _set_tesseract_tips(self, missing):
         # The install steps help only when Tesseract is missing; on Windows the plugin downloads it itself.
@@ -278,7 +292,8 @@ class PluginWidget(CalibrePDFWidget):
         # Each engine has its own languages, so the list changes with the engine and keeps the chosen language if it can.
         combo = self.opt_pdf_ocr_language
         current = getattr(self, '_saved_language', None) or combo.currentData() or 'auto'
-        tesseract = self.opt_pdf_ocr_engine.currentData() != 'pdf_oxide'
+        from calibre_plugins.pdf_ocr.deps import pdf_oxide_supported
+        tesseract = self.opt_pdf_ocr_engine.currentData() != 'pdf_oxide' or not pdf_oxide_supported()
         codes = sorted(LANG_TO_TESS if tesseract else set(LANG_TO_OCR) | {'en'}, key=language_name)
         lang = self._book_language()
         combo.blockSignals(True)

@@ -81,7 +81,7 @@ Open an issue before you start work on a new feature, a new dependency or a larg
 
 ### Set up
 
-- Install calibre 7.18 or newer. We test with the newest calibre release.
+- Install calibre 7.20 or newer, and calibre 9.0 or newer for the PDFOxide engine. We test with the newest calibre release.
 - Make a fork, and make a branch from `main` for each topic.
 - Make the plugin zip with `python3 build.py`. Close calibre and install it with `./install.sh`, or use Preferences > Plugins > Load plugin from file.
 

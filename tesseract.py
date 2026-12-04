@@ -586,8 +586,9 @@ def to_xml(pages):
             if size not in fonts:
                 fonts[size] = len(fonts)
                 specs.append(f'<fontspec id="{fonts[size]}" size="{size}" family="Times" color="#000000"/>')
+            # calibre 7.20 divides by the width of each text, so a narrow text must not round to zero.
             texts.append(f'<text top="{round(y * PX_TO_XML)}" left="{round(x * PX_TO_XML)}" '
-                         f'width="{round(w * PX_TO_XML)}" height="{size}" '
+                         f'width="{max(1, round(w * PX_TO_XML))}" height="{size}" '
                          f'font="{fonts[size]}">{escape(text)}</text>')
         out.extend(specs + texts)
         out.append('</page>')

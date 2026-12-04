@@ -28,6 +28,8 @@ def _tags(*groups):
 
 
 _has_fix = False
+# The report must not name a source of italics for a PDF in which calibre found no invisible text.
+hidden_pages = 0
 
 
 def calibre_has_fix(log=None):
@@ -50,12 +52,16 @@ def calibre_has_fix(log=None):
 
 
 def calibre_handles(pdf_path, engine, log):
+    global hidden_pages
+    hidden_pages = 0
     # Only the calibre engine of a newer calibre leaves out the page scans; the pdftohtml engine still extracts them.
     if engine != 'calibre' or not calibre_has_fix(log):
         return False
     from calibre.ebooks.pdf.pdftohtml import find_ocr_pages
+    ocr_pages = find_ocr_pages(pdf_path)
+    hidden_pages = len(ocr_pages.hidden_text) if ocr_pages is not None else 0
     # calibre gives no -hidden when podofo cannot read the PDF, so then the workaround of the plugin stays.
-    if find_ocr_pages(pdf_path) is None:
+    if ocr_pages is None:
         log.warn('PDF OCR: calibre could not read the PDF to find invisible text, so the plugin uses its own workaround')
         return False
     return True
