@@ -39,7 +39,7 @@ calibre loads the plugin from a zip. `build.py` puts the files at the root of th
 | `pdf_ocr_converter.py` | The OCR group of the Convert dialog. |
 | `converter.py` | The text layer check, the choice of the route and the PDFOxide OCR. |
 | `tesseract.py` | The Tesseract engine: page images, Tesseract TSV, and pdftohtml XML for calibre's reflow. |
-| `textlayer.py` | The invisible text layer of a searchable PDF from an OCR program, for calibre 9.19 and older. |
+| `textlayer.py` | The invisible text layer of a searchable PDF from an OCR program: workarounds for calibre 9.19 and older, and the OCR text check for autocorrect. |
 | `layerfix.py` | The word repairs after OCR: paragraph and hyphen joins, merged words and text layer words. |
 | `spellfix.py` | The spelling dictionaries and the autocorrect. |
 | `quality.py` | The quality check of the finished book for the log. It changes nothing. |

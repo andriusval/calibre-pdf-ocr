@@ -1,4 +1,4 @@
-# Workarounds for the invisible text layer of OCR programs, for calibre 9.19 and older; newer calibre handles it itself.
+# The invisible text layer of OCR programs: workarounds for calibre 9.19 and older, and the OCR text check for autocorrect.
 
 import contextlib
 import os
@@ -16,7 +16,7 @@ TEXT_RE = re.compile(rb'<text[^>]*>(.*?)</text>', re.S)
 # A searchable PDF has invisible text on most pages; visible page numbers or stamps are a small part of its text.
 SEARCHABLE_MIN_PAGES = 0.5
 SEARCHABLE_MAX_VISIBLE = 0.1
-# A scanned page with OCR text has one image that covers about the whole page, whatever program made the PDF.
+# Images of a scanned page with OCR text cover about the whole page, whatever program made the PDF.
 SCAN_MIN_AREA = 0.85
 SCAN_SAMPLE_PAGES = 10
 SCAN_MIN_LETTERS = 50
@@ -97,25 +97,33 @@ def is_searchable(pdf_path):
     return visible is not None and visible[2] < SEARCHABLE_MAX_VISIBLE * hidden[2]
 
 
-def page_content_stats(pdf_path):
+def page_content_stats(pdf_path, log=None):
     # calibre 9.20 and newer read the text and the image area of each page with podofo, which decodes no images.
     if not calibre_has_fix():
         return None
     try:
         from calibre.utils.podofo import get_page_content_stats
         return get_page_content_stats(pdf_path)
-    except Exception:
+    except Exception as e:
+        # Then pdftohtml does the slow check, and the log must give the reason.
+        if log is not None:
+            log.warn(f'PDF OCR: could not read the PDF with podofo, so the OCR text check uses pdftohtml: {e}')
         return None
 
 
-def is_ocr_text_layer(pdf_path):
+def is_ocr_text_layer(pdf_path, log=None):
     # True when images cover most sample pages with text: the text layer is then OCR text of scans.
-    stats = page_content_stats(pdf_path)
-    if stats is not None:
-        # pdftohtml decodes the images of the sample pages, which takes minutes for JPEG 2000 scans.
-        first = max(0, len(stats) // 2 - SCAN_SAMPLE_PAGES // 2 - 1)
-        sample = [s for s in stats[first:first + SCAN_SAMPLE_PAGES] if s is not None and s[0] + s[1] >= SCAN_MIN_LETTERS]
-        return bool(sample) and sum(1 for s in sample if s[2] >= SCAN_MIN_AREA) * 2 >= len(sample)
+    stats = page_content_stats(pdf_path, log)
+    first = max(0, len(stats) // 2 - SCAN_SAMPLE_PAGES // 2 - 1) if stats else 0
+    window = stats[first:first + SCAN_SAMPLE_PAGES] if stats else []
+    # A page that podofo cannot read leaves the decision to pdftohtml.
+    if stats is not None and None not in window:
+        sample = [s for s in window if s[0] + s[1] >= SCAN_MIN_LETTERS]
+        # podofo adds the areas of all images, so only invisible text shows a scan; several photos can also cover a page.
+        scans = sum(1 for s in sample if s[2] >= SCAN_MIN_AREA and s[1] > s[0])
+        unclear = any(s[2] >= SCAN_MIN_AREA and s[1] <= s[0] for s in sample)
+        if not unclear:
+            return bool(sample) and scans * 2 >= len(sample)
     import shutil
     from calibre.constants import isbsd
     from calibre.ebooks.pdf.pdftohtml import PDFTOHTML, popen

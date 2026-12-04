@@ -281,7 +281,7 @@ class PDFOCRPlugin(PDFInput):
         lang = ocr_lang(options, log)
         textlayer.repair_html(index, lang, searchable, spell, log, handled)
         # Only an OCR text layer has OCR errors; the text of a born-digital PDF stays as it is.
-        if spell and (searchable or textlayer.is_ocr_text_layer(stream.name)):
+        if spell and (searchable or textlayer.is_ocr_text_layer(stream.name, log)):
             from calibre_plugins.pdf_ocr.spellfix import correct_html
             correct_html(index, lang, log)
         elif spell:
