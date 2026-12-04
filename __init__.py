@@ -269,8 +269,14 @@ class PDFOCRPlugin(PDFInput):
         from calibre_plugins.pdf_ocr import textlayer
         handled = textlayer.calibre_handles(stream.name, getattr(options, 'pdf_engine', 'calibre'), log)
         report.note('calibre fix for searchable PDFs', f'{textlayer.calibre_has_fix()}, used: {handled}')
-        with textlayer.searchable_pdf(stream.name, getattr(options, 'pdf_ocr_keep_illustrations', False), log, handled) as (searchable, remove_scans):
+        from calibre_plugins.pdf_ocr import ocrstyle
+        with ocrstyle.patched(log, handled) as styled, \
+                textlayer.searchable_pdf(stream.name, getattr(options, 'pdf_ocr_keep_illustrations', False), log, handled) as (searchable, remove_scans):
             result = PDFInput.convert(self, stream, options, file_ext, log, accelerators)
+        if styled is None:
+            report.note('italics and lines of the invisible text', 'from calibre')
+        else:
+            report.note('italics and lines of the invisible text', f'from the plugin: {styled.pages} pages, {styled.styled_pages} with italics data')
         report.note('route', f"calibre text layer, engine {getattr(options, 'pdf_engine', 'calibre')}"
                     + (', searchable PDF' if searchable else ''))
         if remove_scans:
