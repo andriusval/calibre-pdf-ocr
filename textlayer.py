@@ -97,8 +97,25 @@ def is_searchable(pdf_path):
     return visible is not None and visible[2] < SEARCHABLE_MAX_VISIBLE * hidden[2]
 
 
+def page_content_stats(pdf_path):
+    # calibre 9.20 and newer read the text and the image area of each page with podofo, which decodes no images.
+    if not calibre_has_fix():
+        return None
+    try:
+        from calibre.utils.podofo import get_page_content_stats
+        return get_page_content_stats(pdf_path)
+    except Exception:
+        return None
+
+
 def is_ocr_text_layer(pdf_path):
-    # True when most sample pages with text are also covered by one image: the text layer is then OCR text of scans.
+    # True when images cover most sample pages with text: the text layer is then OCR text of scans.
+    stats = page_content_stats(pdf_path)
+    if stats is not None:
+        # pdftohtml decodes the images of the sample pages, which takes minutes for JPEG 2000 scans.
+        first = max(0, len(stats) // 2 - SCAN_SAMPLE_PAGES // 2 - 1)
+        sample = [s for s in stats[first:first + SCAN_SAMPLE_PAGES] if s is not None and s[0] + s[1] >= SCAN_MIN_LETTERS]
+        return bool(sample) and sum(1 for s in sample if s[2] >= SCAN_MIN_AREA) * 2 >= len(sample)
     import shutil
     from calibre.constants import isbsd
     from calibre.ebooks.pdf.pdftohtml import PDFTOHTML, popen
