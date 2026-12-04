@@ -47,6 +47,9 @@ PICTURE_MIN_AREA = 1.0
 # A block with more letters than this is text that Tesseract did not read, not a picture with a few misread marks.
 PICTURE_MAX_LETTERS = 20
 PICTURE_JPEG_QUALITY = 85
+# A block nearer than this to the page edge, in inches, or longer than this many times its width, is a scan border.
+PICTURE_EDGE = 0.1
+PICTURE_MAX_RATIO = 12
 # A picture that starts this part of the text width from a margin is at that margin, as books indent pictures a little.
 PICTURE_MARGIN = 0.1
 # A line at least this part of the widest line on the page is a full line, which gives the line pitch.
@@ -313,20 +316,48 @@ def parse_tsv(raw):
     return width, height, out
 
 
+def _merge_boxes(boxes):
+    # Tesseract can split one picture into blocks that overlap, so such blocks become one box around all of them.
+    boxes = list(boxes)
+    merged = True
+    while merged:
+        merged = False
+        for i in range(len(boxes)):
+            for j in range(i + 1, len(boxes)):
+                a, b = boxes[i], boxes[j]
+                if a[0] < b[0] + b[2] and b[0] < a[0] + a[2] and a[1] < b[1] + b[3] and b[1] < a[1] + a[3]:
+                    x0, y0 = min(a[0], b[0]), min(a[1], b[1])
+                    boxes[i] = (x0, y0, max(a[0] + a[2], b[0] + b[2]) - x0, max(a[1] + a[3], b[1] + b[3]) - y0)
+                    del boxes[j]
+                    merged = True
+                    break
+            if merged:
+                break
+    return boxes
+
+
 def parse_pictures(raw, dpi=DPI):
     # Returns the boxes (left, top, width, height) in pixels of the blocks without words, which Tesseract finds for pictures, from top to bottom.
-    blocks, worded = {}, set()
+    blocks, worded, page = {}, set(), (0, 0)
     for row in raw.decode('utf-8', 'replace').splitlines()[1:]:
         cols = row.split('\t')
         if len(cols) < 12:
             continue
         key = tuple(cols[1:3])
-        if cols[0] == '2':
+        if cols[0] == '1':
+            page = (int(cols[8]), int(cols[9]))
+        elif cols[0] == '2':
             blocks[key] = tuple(int(c) for c in cols[6:10])
         elif cols[0] == '5' and cols[11].strip():
             worded.add(key)
     side, area = PICTURE_MIN_SIDE * dpi, PICTURE_MIN_AREA * dpi * dpi
-    boxes = [box for key, box in blocks.items() if key not in worded and min(box[2], box[3]) >= side and box[2] * box[3] >= area]
+    edge = PICTURE_EDGE * dpi
+
+    def picture(box):
+        # A dark scan border or a gutter shadow touches the page edge or is a long thin strip, and it is not a picture.
+        at_edge = box[0] <= edge or box[1] <= edge or box[0] + box[2] >= page[0] - edge or box[1] + box[3] >= page[1] - edge
+        return min(box[2], box[3]) >= side and box[2] * box[3] >= area and not at_edge and max(box[2], box[3]) <= PICTURE_MAX_RATIO * min(box[2], box[3])
+    boxes = _merge_boxes([box for key, box in blocks.items() if key not in worded and picture(box)])
     # calibre puts each picture before the first text below its top, and it expects the pictures of a page in that order.
     return sorted(boxes, key=lambda box: (box[1], box[0]))
 
@@ -611,6 +642,14 @@ def _smooth_sizes(lines, sizes, body):
     return out
 
 
+def _below_text(box, lines, beside):
+    # calibre starts a paragraph at the top of a picture, so the picture starts after the text beside it.
+    bx, by, bw, bh, name = box
+    top = min(max(lines[i][1] + lines[i][3] for i in beside) + 1, by + bh - 1)
+    # The bottom stays, because calibre does not join a sentence over a page end when a picture is lower than the text.
+    return (bx, top, bw, by + bh - top, name)
+
+
 def _around_pictures(lines, boxes, left, right, snap):
     # Text beside a picture at a margin moves by the picture width, so that the reflow joins it and keeps its indents.
     tol = max(snap, PICTURE_MARGIN * (right - left))
@@ -630,9 +669,8 @@ def _around_pictures(lines, boxes, left, right, snap):
                 # A line near the column edge starts at the margin, as calibre allows only a small difference in the left.
                 nx = left if abs(x - edge) <= 2 * snap else x - edge + left
                 # A line that ends at the right margin still ends there, and a short last line stays short.
-                out[i] = (nx, y, w + x - nx if x + w >= right - tol else w, h, t)
-            # calibre starts a paragraph at the top of a picture, so the picture goes after the text beside it.
-            moved[-1] = (bx, max(out[i][1] + out[i][3] for i in beside) + 1, bw, bh, box[4])
+                out[i] = (nx, y, w + x - nx if x + w >= right - snap else w, h, t)
+            moved[-1] = _below_text(box, out, beside)
         elif bx + bw >= right - tol:
             near = [i for i in beside if out[i][0] + out[i][2] <= bx + tol]
             if not near:
@@ -641,7 +679,7 @@ def _around_pictures(lines, boxes, left, right, snap):
             for i in near:
                 x, y, w, h, t = out[i]
                 out[i] = (x, y, right - x if abs(x + w - edge) <= 2 * snap else w + right - edge, h, t)
-            moved[-1] = (bx, max(out[i][1] + out[i][3] for i in beside) + 1, bw, bh, box[4])
+            moved[-1] = _below_text(box, out, beside)
     # The order of the pictures by top can change, and calibre expects them from top to bottom.
     return out, sorted(moved, key=lambda b: (b[1], b[0]))
 
@@ -691,9 +729,11 @@ def to_xml(pages, pictures=None):
             x = max(0, margin + (x - left if short else offset(x - left)))
             placed.append((x, y, max(1, margin + line_right - left - x), h, t))
         # A picture moves with the left margin of its page, as the text does.
-        images = [(max(0, margin + x - left), y, w, h, name) for x, y, w, h, name in boxes]
         # A wide picture does not change the page width, because all pages must have the same margins.
         page_width = max([2 * margin + text_width] + [x + w + margin for x, _, w, _, _ in placed])
+        images = [(min(max(0, margin + x - left), page_width - 1), y, w, h, name) for x, y, w, h, name in boxes]
+        # calibre finds a centred picture from its margins, so a picture must not go past the page width.
+        images = [(x, y, max(1, min(w, page_width - x)), h, name) for x, y, w, h, name in images]
         out.append(f'<page number="{number}" position="absolute" top="0" left="0" '
                    f'height="{round(height * PX_TO_XML)}" width="{round(page_width * PX_TO_XML)}">')
         sizes = _smooth_sizes(placed, [size_of(h) for h in heights], body)
@@ -855,22 +895,31 @@ def ocr_xml(plugin_path, tess, pdf_path, lang_code, log, workers=None, use_layer
         started = time.monotonic()
         with ThreadPoolExecutor(workers) as ex:
             futures = [ex.submit(_ocr_page, job) for job in jobs]
-            for n, fut in enumerate(futures, 1):
+            for n in range(1, len(futures) + 1):
                 try:
-                    number, page, found, cut, marks = fut.result()
-                    pages.append((number, page))
-                    recovered += found
-                    removed += marks
-                    # Each picture goes to disk at once, so that a book with many pictures does not keep them all in memory.
-                    for i, (x, y, w, h, data) in enumerate(cut, 1):
-                        name = f'ocr-picture-{number}-{i}.jpg'
-                        with open(os.path.join(picture_dir, name), 'wb') as f:
-                            f.write(data)
-                        placed.setdefault(number, []).append((x, y, w, h, name))
+                    number, page, found, cut, marks = futures[n - 1].result()
                 except Exception as e:
                     # One bad page must not discard the OCR text of all other pages.
                     log.error(f'PDF OCR: Tesseract failed on page {n}: {e}')
                     failed.append(n)
+                    continue
+                finally:
+                    # A finished future keeps its result, so the list lets it go and the pictures do not stay in memory.
+                    futures[n - 1] = None
+                pages.append((number, page))
+                recovered += found
+                removed += marks
+                for i, (x, y, w, h, data) in enumerate(cut, 1):
+                    name = f'ocr-picture-{number}-{i}.jpg'
+                    try:
+                        with open(os.path.join(picture_dir, name), 'wb') as f:
+                            f.write(data)
+                    except OSError as e:
+                        # The text of the page is in the book, and only this picture is not.
+                        log.warn(f'PDF OCR: could not save a picture of page {number}: {e}')
+                        continue
+                    placed.setdefault(number, []).append((x, y, w, h, name))
+                del cut
         seconds = time.monotonic() - started
         layer = text_layer_lines(tmp) if use_layer else {}
     from calibre_plugins.pdf_ocr import report
