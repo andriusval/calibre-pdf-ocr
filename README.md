@@ -9,6 +9,22 @@
 
 calibre's own PDF Input with OCR for scanned PDFs. A PDF with a text layer goes through calibre's normal PDF conversion, so the result is the same as without the plugin. A scanned PDF without a text layer goes to OCR, and calibre's own reflow then makes the paragraphs from the OCR lines. The OCR runs during the conversion, for example from PDF to EPUB. The PDF in the library does not change.
 
+## Goals
+
+The plugin makes books that people read on an e-reader. A good book from the plugin has these properties:
+
+- **Natural flow** — the text flows from page to page. A page break comes only before a real chapter heading, not in the table of contents.
+- **No empty pages** — the book has no empty page and no page with only a page number or a running head.
+- **Pictures between paragraphs** — an illustration sits in the text near its place on the page, between two paragraphs, never inside a paragraph.
+- **Table of contents from the headings** — calibre makes the table of contents of the EPUB from the chapter headings, so each real chapter has one entry.
+- **Bold and italics** — words that are bold or italic on the page stay bold or italic in the book.
+- **Tables** — a table in the book stays a table, with the same rows and columns, and the text in its cells is correct.
+- **Little clutter** — no running heads, page numbers, scan borders or marks from the page images in the text.
+- **Correct text** — few OCR errors, paragraphs that are whole, and no words that stay split at a line end.
+- **Fast conversion** — a book converts in minutes on a normal computer, without a GPU.
+
+We use these goals to judge each change. Formulas and the layout of scientific papers are less important for the plugin.
+
 ## Features
 
 - **calibre's PDF conversion for text PDFs** — the plugin class is a subclass of calibre's `PDFInput`, so it has the same options, conversion and later steps.

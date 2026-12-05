@@ -2,39 +2,47 @@
   "note": "Public domain texts in Lithuania (author died more than 70 years ago). The test renders its own page images from these texts, so no scans of a printed edition are used.",
   "texts": [
     {
-      "file": "bil-zvaigzde.txt",
+      "file": "bil-zvaigzde.md",
       "author": "Jonas Biliūnas",
       "died": 1907,
       "work": "Žvaigždė",
       "kind": "prose"
     },
     {
-      "file": "vai-dedes.txt",
+      "file": "vai-dedes.md",
       "author": "Juozas Tumas-Vaižgantas",
       "died": 1933,
       "work": "Dėdės ir dėdienės (start)",
       "kind": "prose"
     },
     {
-      "file": "zem-marti.txt",
+      "file": "zem-marti.md",
       "author": "Žemaitė",
       "died": 1921,
       "work": "Marti (start)",
       "kind": "prose"
     },
     {
-      "file": "mai-poezija.txt",
+      "file": "mai-poezija.md",
       "author": "Maironis",
       "died": 1932,
       "work": "Pavasaris; Uosis ir žmogus",
       "kind": "verse"
     },
     {
-      "file": "don-metai.txt",
+      "file": "don-metai.md",
       "author": "Kristijonas Donelaitis",
       "died": 1780,
       "work": "Metai: Pavasario linksmybės (start)",
       "kind": "verse"
+    },
+    {
+      "file": "knyga.md",
+      "author": "Jonas Biliūnas, Žemaitė, Juozas Tumas-Vaižgantas",
+      "died": 1933,
+      "work": "A short book from parts of Žvaigždė, Marti and Dėdės ir dėdienės, with our own tables, pictures and emphasis",
+      "kind": "book",
+      "header": "Lietuvių apsakymai"
     }
   ]
 }

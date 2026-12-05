@@ -1,15 +1,22 @@
 #!/usr/bin/env python3
-# Converts the PDF files of make_pdfs.py with calibre and the plugin, and compares the books with the source texts.
+# Converts the PDF files of make_pdfs.py to EPUB with calibre and the plugin, and compares the books with the Markdown source texts.
 import argparse
+import collections
 import glob
+import html
 import html.parser
 import json
 import os
+import posixpath
 import re
 import subprocess
 import sys
+import time
+import urllib.parse
+import xml.etree.ElementTree as ET
 import zipfile
 
+from rapidfuzz import fuzz
 from rapidfuzz.distance import Levenshtein
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -17,6 +24,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SENTENCE_END = re.compile(r'[.!?…:;”"»)\]–—]$')
 NUMBER = re.compile(r'\b\d{1,3}\b')
 HYPHEN_SPLIT = re.compile(r'\b[^\W\d_]{2,}- [^\W\d_]{2,}\b')
+TEXT_KEYS = ['cer', 'wer', 'split_paragraphs', 'lost_paragraphs', 'paragraphs', 'verse_lines', 'hyphen_splits', 'headers']
+BOOK_KEYS = ['headings_missing', 'headings_extra', 'toc_missing', 'toc_extra', 'extra_breaks', 'missing_breaks', 'empty_pages',
+             'pictures', 'pictures_in_paragraph', 'pictures_misplaced', 'tables', 'table_errors', 'cell_cer', 'styles_kept', 'styles_extra',
+             'sec_per_page']
 CASES = (
     ('scan', 'tesseract', []),
     ('searchable', 'tesseract', []),
@@ -24,42 +35,186 @@ CASES = (
 )
 
 
-class Blocks(html.parser.HTMLParser):
-    # Collects the text of each block element of the book; a line break stays a newline.
+class Book(html.parser.HTMLParser):
+    # Turns one XHTML file of the EPUB into blocks: headings, paragraphs with style runs, pictures, tables and page breaks.
     BLOCK = {'p', 'div', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'li', 'blockquote', 'pre'}
+    VOID = {'br', 'img', 'hr', 'meta', 'link', 'input', 'col', 'image'}
 
-    def __init__(self):
+    def __init__(self, css):
         super().__init__()
-        self.blocks, self.cur = [], []
+        self.css = css
+        self.blocks, self.runs, self.stack, self.kind = [], [], [], 'para'
+        self.table = self.row = self.cell = None
+        self.pic = None
+
+    def styles(self, tag, attrs):
+        a = dict(attrs)
+        found = set(STYLE_TAGS.get(tag, ''))
+        for cls in (a.get('class') or '').split():
+            found |= self.css.get(cls, set())
+        found |= css_flags(a.get('style') or '')
+        return found
+
+    def style_now(self):
+        return ''.join(sorted({s for _, st in self.stack for s in st} & {'b', 'i'}))
 
     def flush(self):
-        text = re.sub(r'[ \t ]+', ' ', ''.join(self.cur)).strip(' ')
+        text = re.sub(r'[ \t ]+', ' ', ''.join(t for t, _ in self.runs)).strip(' ')
         text = '\n'.join(x.strip() for x in text.split('\n') if x.strip())
         if text:
-            self.blocks.append(text)
-        self.cur = []
+            runs = [(re.sub(r'\s+', ' ', t), s) for t, s in self.runs if t.strip()]
+            self.blocks.append({'kind': self.kind, 'text': text, 'runs': runs})
+            if self.pic is not None:
+                self.pic['inside'] = self.pic['before']
+                self.pic = None
+        self.runs, self.kind = [], 'para'
 
     def handle_starttag(self, tag, attrs):
-        if tag in self.BLOCK:
+        st = self.styles(tag, attrs)
+        if tag not in self.VOID:
+            self.stack.append((tag, st))
+        if tag == 'table':
             self.flush()
+            self.table = []
+        elif tag == 'tr' and self.table is not None:
+            self.row = []
+        elif tag in ('td', 'th') and self.row is not None:
+            self.cell = []
+        elif tag in ('img', 'image') or (tag == 'svg' and self.table is None):
+            if tag == 'svg':
+                return
+            before = bool(''.join(t for t, _ in self.runs).strip())
+            self.blocks.append({'kind': 'pic', 'before': before, 'inside': False})
+            self.pic = self.blocks[-1]
+            if before:
+                # The text before the picture is a part of the same paragraph; the part after it comes in the next flush.
+                runs, kind = self.runs, self.kind
+                self.blocks.pop()
+                self.flush_runs(runs, kind)
+                self.blocks.append(self.pic)
+                self.runs = []
         elif tag == 'br':
-            self.cur.append('\n')
+            (self.cell if self.cell is not None else self.runs).append(('\n', '') if self.cell is None else ' ')
+        elif tag in self.BLOCK and self.cell is None:
+            if 'break_before' in st:
+                self.flush()
+                self.blocks.append({'kind': 'break'})
+            self.flush()
+            if tag[0] == 'h' and tag[1:].isdigit():
+                self.kind = 'head'
+
+    def flush_runs(self, runs, kind):
+        self.runs, self.kind = runs, kind
+        pic, self.pic = self.pic, None
+        self.flush()
+        self.pic = pic
 
     def handle_endtag(self, tag):
-        if tag in self.BLOCK:
+        st = set()
+        for i in range(len(self.stack) - 1, -1, -1):
+            if self.stack[i][0] == tag:
+                st = self.stack[i][1]
+                del self.stack[i:]
+                break
+        if tag in ('td', 'th') and self.cell is not None:
+            self.row.append(re.sub(r'\s+', ' ', ''.join(self.cell)).strip())
+            self.cell = None
+        elif tag == 'tr' and self.row is not None:
+            if self.row:
+                self.table.append(self.row)
+            self.row = None
+        elif tag == 'table' and self.table is not None:
+            self.blocks.append({'kind': 'table', 'rows': self.table, 'text': '\n'.join(' '.join(r) for r in self.table)})
+            self.table = None
+        elif tag in self.BLOCK and self.cell is None:
             self.flush()
+            if 'break_after' in st:
+                self.blocks.append({'kind': 'break'})
 
     def handle_data(self, data):
-        self.cur.append(data.replace('\n', ' '))
+        # The title, style and script elements are not book text.
+        if any(t in ('head', 'title', 'style', 'script') for t, _ in self.stack):
+            return
+        if self.cell is not None:
+            self.cell.append(data)
+        else:
+            self.runs.append((data.replace('\n', ' '), self.style_now()))
 
 
-def book_blocks(htmlz):
-    with zipfile.ZipFile(htmlz) as z:
-        name = next(n for n in z.namelist() if n.endswith('.html'))
-        p = Blocks()
-        p.feed(z.read(name).decode('utf-8'))
-        p.flush()
-    return p.blocks
+STYLE_TAGS = {'b': 'b', 'strong': 'b', 'i': 'i', 'em': 'i'}
+
+
+def css_flags(body):
+    # The CSS properties that the test checks: bold, italic and the page breaks before and after an element.
+    flags = set()
+    if re.search(r'font-weight\s*:\s*(bold|bolder|[6-9]00)', body):
+        flags.add('b')
+    if re.search(r'font-style\s*:\s*(italic|oblique)', body):
+        flags.add('i')
+    if re.search(r'(page-break-before|break-before)\s*:\s*(always|page|left|right)', body):
+        flags.add('break_before')
+    if re.search(r'(page-break-after|break-after)\s*:\s*(always|page|left|right)', body):
+        flags.add('break_after')
+    return flags
+
+
+def read_epub(path):
+    # Returns the blocks of the book in the reading order and the titles of the table of contents.
+    with zipfile.ZipFile(path) as z:
+        opf_name = re.search(r'full-path="([^"]+)"', z.read('META-INF/container.xml').decode('utf-8')).group(1)
+        base = posixpath.dirname(opf_name)
+        opf = ET.fromstring(z.read(opf_name))
+        ns = {'o': 'http://www.idpf.org/2007/opf'}
+        full = lambda href: posixpath.normpath(posixpath.join(base, urllib.parse.unquote(href)))
+        items = {i.get('id'): (full(i.get('href')), i.get('media-type')) for i in opf.iterfind('.//o:manifest/o:item', ns)}
+        # calibre makes a title page with the cover image, which is not a page of the book text.
+        skip = {full(r.get('href').split('#')[0]) for r in opf.iterfind('.//o:guide/o:reference', ns) if r.get('type') in ('cover', 'titlepage')}
+        css = {}
+        for name, mt in items.values():
+            if mt == 'text/css':
+                for sel, body in re.findall(r'([^{}]+)\{([^}]*)\}', z.read(name).decode('utf-8', 'replace')):
+                    for cls in re.findall(r'\.([\w-]+)\s*$', sel.strip()):
+                        css.setdefault(cls, set()).update(css_flags(body))
+        blocks, first = [], True
+        for ref in opf.iterfind('.//o:spine/o:itemref', ns):
+            name, _ = items.get(ref.get('idref'), (None, None))
+            if not name or name in skip or ref.get('linear') == 'no':
+                continue
+            p = Book(css)
+            p.feed(z.read(name).decode('utf-8', 'replace'))
+            p.flush()
+            if not first:
+                blocks.append({'kind': 'break'})
+            first = False
+            if not any(b['kind'] in ('head', 'para', 'pic', 'table') for b in p.blocks):
+                blocks.append({'kind': 'empty'})
+            blocks += p.blocks
+        toc = []
+        for name, mt in items.values():
+            if mt == 'application/x-dtbncx+xml':
+                toc = [t.strip() for t in re.findall(r'<text>(.*?)</text>', z.read(name).decode('utf-8'), re.S)][1:]
+    return blocks, [html.unescape(t) for t in toc]
+
+
+def to_markdown(blocks, toc):
+    out = []
+    for b in blocks:
+        k = b['kind']
+        if k == 'head':
+            out.append('# ' + b['text'])
+        elif k == 'para':
+            out.append(''.join({'b': '**%s**', 'i': '*%s*', 'bi': '***%s***'}.get(s, '%s') % t for t, s in b['runs']).strip())
+        elif k == 'pic':
+            out.append('![]()' + (' <!-- inside a paragraph -->' if b['inside'] else ''))
+        elif k == 'table':
+            rows = b['rows']
+            out.append('\n'.join(['| ' + ' | '.join(r) + ' |' for r in rows[:1]] + ['|' + '---|' * len(rows[0])] + ['| ' + ' | '.join(r) + ' |' for r in rows[1:]]))
+        elif k == 'break':
+            out.append('<!-- page break -->')
+        elif k == 'empty':
+            out.append('<!-- empty page -->')
+    out.append('<!-- table of contents: %s -->' % ' / '.join(toc))
+    return '\n\n'.join(out) + '\n'
 
 
 def words(text):
@@ -83,7 +238,7 @@ def metrics(expected, blocks, stem):
         'headers': sum(b.count(header) for b in blocks) + max(0, len(NUMBER.findall(got_text)) - len(NUMBER.findall(exp_text))),
         'hyphen_splits': len(HYPHEN_SPLIT.findall(got_text)) - len(HYPHEN_SPLIT.findall(exp_text)),
     }
-    if kind == 'prose':
+    if kind in ('prose', 'book'):
         paras = [b for b in expected['blocks'] if b['kind'] == 'para']
         m['paragraphs'] = '%d/%d' % (len(body), len(expected['blocks']))
         # A block that ends inside a sentence, followed by a block that starts with a lower-case letter, is a split paragraph.
@@ -107,6 +262,98 @@ def check(m, limits):
         if bound == 'max' and m[name] > limit or bound == 'min' and m[name] < limit:
             bad.append('%s %.1f (%s %s)' % (name, m[name], bound, limit))
     return bad
+
+
+def similar(a, b, limit=0.25):
+    return Levenshtein.normalized_distance(words(a).lower(), words(b).lower()) <= limit
+
+
+def contains(text, part):
+    # OCR errors and joined paragraphs make an exact search fail, so a part matches with 80 % similarity.
+    return bool(part) and fuzz.partial_ratio(words(part).lower(), words(text).lower()) >= 80
+
+
+def structure(expected, blocks, toc, stem):
+    # The reader checks: headings and table of contents, page breaks, empty pages, pictures, tables, bold and italics.
+    exp = expected['blocks']
+    ignore = {stem, expected['header']}
+    content = [b for b in blocks if b['kind'] != 'head' or b['text'].strip() not in ignore]
+    exp_heads = [b['lines'][0] for b in exp if b['kind'] == 'head']
+    got_heads = [b['text'] for b in content if b['kind'] == 'head']
+    toc = [t for t in toc if t.strip() not in ignore]
+    m = {
+        'headings_missing': sum(1 for h in exp_heads if not any(similar(h, g) for g in got_heads)),
+        'headings_extra': sum(1 for g in got_heads if not any(similar(h, g) for h in exp_heads)),
+        'toc_missing': sum(1 for h in exp_heads if not any(similar(h, t) for t in toc)),
+        'toc_extra': sum(1 for t in toc if not any(similar(h, t) for h in exp_heads)),
+        'empty_pages': sum(1 for b in content if b['kind'] == 'empty'),
+    }
+    real = [b for b in content if b['kind'] not in ('break', 'empty')]
+    # A page break is right only before a chapter heading of the source.
+    extra = 0
+    for i, b in enumerate(content):
+        if b['kind'] == 'break':
+            nxt = next((c for c in content[i + 1:] if c['kind'] not in ('break', 'empty')), None)
+            if nxt and not (nxt['kind'] == 'head' and any(similar(h, nxt['text']) for h in exp_heads)):
+                extra += 1
+    m['extra_breaks'] = extra
+    if expected['kind'] == 'book':
+        missing = 0
+        for h in exp_heads:
+            i = next((i for i, b in enumerate(content) if b['kind'] == 'head' and similar(h, b['text'])), None)
+            if i is None:
+                continue
+            prev = [c for c in content[:i] if c['kind'] != 'empty']
+            if prev and prev[-1]['kind'] != 'break':
+                missing += 1
+        m['missing_breaks'] = missing
+    exp_pics = [i for i, b in enumerate(exp) if b['kind'] == 'pic']
+    got_pics = [i for i, b in enumerate(real) if b['kind'] == 'pic']
+    m['pictures'] = '%d/%d' % (len(got_pics), len(exp_pics))
+    m['pictures_missing'] = max(0, len(exp_pics) - len(got_pics))
+    m['pictures_extra'] = max(0, len(got_pics) - len(exp_pics))
+    texts = lambda seq: [b for b in seq if b['kind'] in ('para', 'head')]
+    inside = 0
+    for i in got_pics:
+        before = texts(real[:i])[-1:]
+        after = texts(real[i + 1:])[:1]
+        cut = before and after and before[0]['kind'] == 'para' and after[0]['kind'] == 'para' and \
+            not SENTENCE_END.search(before[0]['text']) and after[0]['text'][:1].islower()
+        inside += bool(real[i]['inside'] or cut)
+    m['pictures_in_paragraph'] = inside
+    # A picture is in its place when the paragraph before or after it in the book is the one beside it in the source.
+    misplaced = 0
+    for e, g in zip(exp_pics, got_pics):
+        near = [p for p in (texts(exp[:e])[-1:] + texts(exp[e + 1:])[:1])]
+        got_near = texts(real[:g])[-1:] + texts(real[g + 1:])[:1]
+        ok = any(contains(gn['text'], ' '.join(' '.join(p['lines']).split()[:6])) or
+                 contains(gn['text'], ' '.join(' '.join(p['lines']).split()[-6:])) for p in near for gn in got_near)
+        misplaced += not ok
+    m['pictures_misplaced'] = misplaced
+    exp_tables = [b['rows'] for b in exp if b['kind'] == 'table']
+    got_tables = [b['rows'] for b in real if b['kind'] == 'table']
+    if exp_tables:
+        shape = cer = 0
+        for k, rows in enumerate(exp_tables):
+            got = got_tables[k] if k < len(got_tables) else None
+            if not got or len(got) != len(rows) or max(map(len, got)) != max(map(len, rows)):
+                shape += 1
+            exp_cells = words(' '.join(c for r in rows for c in r))
+            got_cells = words(' '.join(c for r in got for c in r)) if got else ''
+            cer += Levenshtein.normalized_distance(exp_cells, got_cells) * 100
+        m['tables'] = '%d/%d' % (len(got_tables), len(exp_tables))
+        m['table_errors'] = shape
+        m['cell_cer'] = cer / len(exp_tables)
+    exp_styled = [(t, s) for b in exp if b['kind'] == 'para' for t, s in b.get('styled', [])]
+    heads = [b['text'] for b in real if b['kind'] == 'head'] + exp_heads
+    got_runs = [(t, s) for b in real if b['kind'] == 'para' and not any(similar(b['text'], h) for h in heads) for t, s in b['runs'] if s]
+    if exp_styled:
+        kept = sum(1 for t, s in exp_styled if any(s in gs and contains(gt, t) for gt, gs in got_runs))
+        m['styles_kept'] = kept * 100 / len(exp_styled)
+    exp_words = collections.Counter(w.lower() for t, _ in exp_styled for w in words(t).split())
+    got_words = collections.Counter(w.lower() for t, _ in got_runs for w in words(t).split())
+    m['styles_extra'] = sum((got_words - exp_words).values())
+    return m
 
 
 def main():
@@ -138,17 +385,26 @@ def main():
         for variant, engine, extra in CASES:
             pdf = os.path.join(args.pdfs, '%s-%s.pdf' % (name, variant))
             case = '%s %s %s%s' % (name, variant, engine, ' force' if extra else '')
-            out = os.path.join(args.work, case.replace(' ', '_') + '.htmlz')
+            out = os.path.join(args.work, case.replace(' ', '_') + '.epub')
             cmd = [tool('ebook-convert'), pdf, out, '--pdf-ocr-engine', engine, '--pdf-ocr-language', 'lt'] + extra
+            started = time.monotonic()
             r = subprocess.run(cmd, env=env, capture_output=True, text=True)
-            with open(out[:-6] + '.log', 'w', encoding='utf-8') as f:
+            seconds = time.monotonic() - started
+            with open(out[:-5] + '.log', 'w', encoding='utf-8') as f:
                 f.write(r.stdout + r.stderr)
             if r.returncode:
-                failed.append('%s: ebook-convert failed, see %s.log' % (case, out[:-6]))
+                failed.append('%s: ebook-convert failed, see %s.log' % (case, out[:-5]))
                 continue
             route = re.search(r'route[^\n]*', r.stdout + r.stderr, re.I)
+            stem = os.path.basename(pdf)[:-4]
             try:
-                m = metrics(expected, book_blocks(out), os.path.basename(pdf)[:-4])
+                blocks, toc = read_epub(out)
+                with open(out[:-5] + '.md', 'w', encoding='utf-8') as f:
+                    f.write(to_markdown(blocks, toc))
+                text = [b['text'] for b in blocks if b['kind'] in ('head', 'para', 'table')]
+                m = metrics(expected, text, stem)
+                m.update(structure(expected, blocks, toc, stem))
+                m['sec_per_page'] = seconds / expected['pages']
             except Exception as e:
                 failed.append('%s: cannot read the book: %r' % (case, e))
                 continue
@@ -158,12 +414,14 @@ def main():
             bad = check(m, case_limits)
             failed += ['%s: %s' % (case, b) for b in bad]
             rows.append((case, m, route.group(0)[:60] if route else '?', 'FAIL' if bad else 'ok'))
-    keys = ['cer', 'wer', 'split_paragraphs', 'lost_paragraphs', 'paragraphs', 'verse_lines', 'hyphen_splits', 'headers']
-    lines = ['| Case | ' + ' | '.join(keys) + ' | Result |', '|---|' + '---|' * (len(keys) + 1)]
-    for case, m, route, res in rows:
-        cells = [('%.1f' % m[k]) if isinstance(m.get(k), float) else str(m.get(k, '')) for k in keys]
-        lines.append('| %s | %s | %s |' % (case, ' | '.join(cells), res))
-    report = '\n'.join(['## PDF OCR e2e test', ''] + lines + [''] + ['- ' + f for f in failed]) + '\n'
+    report = ['## PDF OCR e2e test', '']
+    for title, keys in (('Text', TEXT_KEYS), ('Book structure', BOOK_KEYS)):
+        report += ['### ' + title, '', '| Case | ' + ' | '.join(keys) + ' | Result |', '|---|' + '---|' * (len(keys) + 1)]
+        for case, m, route, res in rows:
+            cells = [('%.1f' % m[k]) if isinstance(m.get(k), float) else str(m.get(k, '')) for k in keys]
+            report.append('| %s | %s | %s |' % (case, ' | '.join(cells), res))
+        report.append('')
+    report = '\n'.join(report + ['- ' + f for f in failed]) + '\n'
     print(report)
     if args.report:
         with open(args.report, 'a', encoding='utf-8') as f:

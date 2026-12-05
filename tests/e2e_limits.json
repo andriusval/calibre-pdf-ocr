@@ -1,12 +1,14 @@
 {
-  "_note": "Limits from the run with calibre 9.19 and Tesseract 5.5.5 on 2026-12-01. Known problems: a paragraph that a page break splits inside a word stays split, and calibre joins long hexameter lines.",
+  "_note": "Limits from the run with calibre 9.20 and Tesseract 5.5.5 on 2026-12-05. The book limits are the values of that run, so that a change cannot make them worse; make them stricter after each fix. Known problems: a paragraph that a page break splits inside a word stays split, and calibre joins long hexameter lines.",
   "prose scan": {
     "cer_max": 1,
     "wer_max": 5,
     "split_paragraphs_max": 3,
     "lost_paragraphs_max": 6,
     "hyphen_splits_max": 2,
-    "headers_max": 0
+    "headers_max": 0,
+    "empty_pages_max": 0,
+    "extra_breaks_max": 0
   },
   "prose searchable": {
     "cer_max": 1.5,
@@ -14,7 +16,9 @@
     "split_paragraphs_max": 5,
     "lost_paragraphs_max": 6,
     "hyphen_splits_max": 60,
-    "headers_max": 0
+    "headers_max": 0,
+    "empty_pages_max": 0,
+    "extra_breaks_max": 0
   },
   "prose searchable force": {
     "cer_max": 1,
@@ -22,25 +26,33 @@
     "split_paragraphs_max": 3,
     "lost_paragraphs_max": 7,
     "hyphen_splits_max": 2,
-    "headers_max": 0
+    "headers_max": 0,
+    "empty_pages_max": 0,
+    "extra_breaks_max": 0
   },
   "verse scan": {
     "cer_max": 0.5,
     "wer_max": 3,
     "verse_lines_min": 50,
-    "headers_max": 2
+    "headers_max": 2,
+    "empty_pages_max": 0,
+    "extra_breaks_max": 0
   },
   "verse searchable": {
     "cer_max": 0.5,
     "wer_max": 2,
     "verse_lines_min": 90,
-    "headers_max": 2
+    "headers_max": 2,
+    "empty_pages_max": 0,
+    "extra_breaks_max": 2
   },
   "verse searchable force": {
     "cer_max": 0.5,
     "wer_max": 3,
     "verse_lines_min": 50,
-    "headers_max": 2
+    "headers_max": 2,
+    "empty_pages_max": 0,
+    "extra_breaks_max": 0
   },
   "don-metai scan": {
     "verse_lines_min": 0,
@@ -53,5 +65,77 @@
   "don-metai searchable force": {
     "verse_lines_min": 0,
     "_note": "Known problem: calibre joins the long hexameter lines into paragraphs."
+  },
+  "book scan": {
+    "cer_max": 6,
+    "wer_max": 10.5,
+    "split_paragraphs_max": 36,
+    "hyphen_splits_max": 16,
+    "extra_breaks_max": 0,
+    "pictures_missing_max": 0,
+    "pictures_extra_max": 0,
+    "pictures_in_paragraph_max": 1,
+    "pictures_misplaced_max": 0,
+    "headers_max": 2,
+    "headings_missing_max": 2,
+    "headings_extra_max": 1,
+    "toc_missing_max": 3,
+    "toc_extra_max": 1,
+    "missing_breaks_max": 0,
+    "empty_pages_max": 0,
+    "table_errors_max": 3,
+    "cell_cer_max": 100,
+    "styles_kept_min": 0,
+    "styles_extra_max": 0,
+    "lost_paragraphs_max": 0,
+    "_note": "Known problems: lines of the book stay single paragraphs, the headings are not headings, the tables, bold and italics are lost, and a picture splits a paragraph."
+  },
+  "book searchable": {
+    "cer_max": 3,
+    "wer_max": 7,
+    "split_paragraphs_max": 5,
+    "hyphen_splits_max": 2,
+    "extra_breaks_max": 1,
+    "pictures_missing_max": 2,
+    "pictures_extra_max": 0,
+    "pictures_in_paragraph_max": 0,
+    "pictures_misplaced_max": 1,
+    "headers_max": 2,
+    "headings_missing_max": 2,
+    "headings_extra_max": 1,
+    "toc_missing_max": 3,
+    "toc_extra_max": 1,
+    "missing_breaks_max": 0,
+    "empty_pages_max": 0,
+    "table_errors_max": 3,
+    "cell_cer_max": 100,
+    "styles_kept_min": 0,
+    "styles_extra_max": 0,
+    "lost_paragraphs_max": 0,
+    "_note": "calibre converts the text layer; the pictures stay in the page scans, which calibre does not keep."
+  },
+  "book searchable force": {
+    "cer_max": 3.5,
+    "wer_max": 9,
+    "split_paragraphs_max": 36,
+    "hyphen_splits_max": 16,
+    "extra_breaks_max": 0,
+    "pictures_missing_max": 0,
+    "pictures_extra_max": 0,
+    "pictures_in_paragraph_max": 1,
+    "pictures_misplaced_max": 0,
+    "headers_max": 2,
+    "headings_missing_max": 2,
+    "headings_extra_max": 1,
+    "toc_missing_max": 3,
+    "toc_extra_max": 1,
+    "missing_breaks_max": 0,
+    "empty_pages_max": 0,
+    "table_errors_max": 3,
+    "cell_cer_max": 100,
+    "styles_kept_min": 0,
+    "styles_extra_max": 0,
+    "lost_paragraphs_max": 0,
+    "_note": "Known problems: lines of the book stay single paragraphs, the headings are not headings, the tables, bold and italics are lost, and a picture splits a paragraph."
   }
 }

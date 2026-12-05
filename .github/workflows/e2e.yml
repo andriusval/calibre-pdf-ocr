@@ -51,10 +51,14 @@ jobs:
         run: |
           python tests/run_e2e.py "$RUNNER_TEMP/pdfs" --calibre "$HOME/calibre-bin/calibre" \
             --plugin dist/calibre-pdf-ocr-*.zip --work "$RUNNER_TEMP/e2e-work" --report "$GITHUB_STEP_SUMMARY"
-      - name: Books and logs
-        if: failure()
+      # The Markdown of each book shows the differences from the source text in tests/corpus.
+      - name: Books, Markdown and logs
+        if: always()
         uses: actions/upload-artifact@v7
         with:
           name: e2e-work
-          path: ${{ runner.temp }}/e2e-work/*.[hl]*
+          path: |
+            ${{ runner.temp }}/e2e-work/*.epub
+            ${{ runner.temp }}/e2e-work/*.md
+            ${{ runner.temp }}/e2e-work/*.log
           retention-days: 7
