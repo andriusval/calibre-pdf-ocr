@@ -15,6 +15,7 @@ calibre's own PDF Input with OCR for scanned PDFs. A PDF with a text layer goes 
 - **Two OCR engines** — Tesseract is the default, with the `tessdata_fast` or `tessdata_best` models. It gives the best accuracy for Latin-script languages. PDFOxide uses PaddleOCR models and calibre's ONNX Runtime, and it is better for non-Latin scripts.
 - **Little to install** — on Windows, the plugin downloads a portable Tesseract if the computer has no Tesseract 5.5 or newer. On macOS and Linux, you install Tesseract with the package manager. The plugin downloads the language models itself, so no language packages are necessary.
 - **Paragraphs, not lines** — the plugin puts the text of all pages at the same margin and indent, and gives the lines few type sizes. Thus calibre joins the lines of each paragraph.
+- **Pictures** — the Tesseract engine cuts the pictures from the page images and puts them into the book, near their place in the text.
 - **Force OCR** — for a PDF with a bad text layer. With Tesseract, the text layer only fills lines that Tesseract did not read and repairs some OCR words.
 - **Word repairs after OCR** — with an installed spelling dictionary: paragraphs split inside a sentence, words split at a line end, merged words. Only clear cases change.
 - **Optional autocorrect** — with the spelling dictionary of the OCR language, recommended for PDFOxide.
@@ -24,14 +25,20 @@ calibre's own PDF Input with OCR for scanned PDFs. A PDF with a text layer goes 
 
 ## Installation
 
+1. Download the zip of the [latest release](https://github.com/andriusval/calibre-pdf-ocr/releases/latest), or the zip in the first post of the [MobileRead thread](https://www.mobileread.com/forums/showthread.php?t=376633).
+2. In calibre, open **Preferences > Plugins > Load plugin from file** and select the zip.
+3. Restart calibre.
+
+When the plugin is in the calibre plugin index, **Preferences > Plugins > Get new plugins** also finds it.
+
+For development:
+
 ```
 python3 build.py          # -> dist/calibre-pdf-ocr-<version>.zip (all platforms)
 CALIBRE_PLUGINS="/path/to/Calibre Settings/plugins" ./install.sh   # for development; calibre must be closed
 ```
 
-Or via GUI: **Preferences > Plugins > Load plugin from file**.
-
-The plugin needs calibre 7.20 or newer, the first version with the option for the PDF engine. The PDFOxide engine needs calibre 9.0 or newer, because calibre 8.x crashes after a PDFOxide conversion. With an older calibre, the Convert dialog shows PDFOxide in gray, and Tesseract reads the pages. We tested the plugin with calibre 9.19 on Windows, and with calibre 7.20, 8.8, 9.0, 9.15, 9.16, 9.19 and 9.20 on Linux.
+The plugin needs calibre 7.20 or newer, the first version with the option for the PDF engine. The PDFOxide engine needs calibre 9.0 or newer, because calibre 8.x crashes after a PDFOxide conversion. With an older calibre, the Convert dialog shows PDFOxide in gray, and Tesseract reads the pages. We tested the plugin with calibre 9.19 and 9.20 on Windows, and with calibre 7.20, 8.8, 9.0, 9.15, 9.16, 9.19 and 9.20 on Linux.
 
 We recommend calibre 9.20 or newer. Its PDF reflow joins the lines of a paragraph better, also in a PDF with a text layer, which goes to calibre's conversion. With calibre 9.19 and older, the plugin repairs only some of these paragraphs. With calibre 9.0 and older, the e2e test also found more split paragraphs and page headers that stay in the book.
 
