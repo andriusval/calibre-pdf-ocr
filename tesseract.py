@@ -1,6 +1,7 @@
 # Tesseract OCR engine: calibre's pdftoppm renders each page, the Tesseract program reads it, and calibre's reflow gets its lines.
 
 import glob
+import io
 import json
 import os
 import re
@@ -52,6 +53,32 @@ PICTURE_EDGE = 0.1
 PICTURE_MAX_RATIO = 12
 # A picture that starts this part of the text width from a margin is at that margin, as books indent pictures a little.
 PICTURE_MARGIN = 0.1
+# Cells of 1/50 inch are fast, and they are small enough that a picture does not join the text near it.
+INK_CELL = 1 / 50
+# One dark pixel can be dust, so a cell must have this many dark pixels to have ink.
+INK_MIN_PIXELS = 2
+# A dark pixel is darker than the paper by this value, and never lighter than INK_MAX_GRAY.
+INK_CONTRAST = 60
+INK_MAX_GRAY = 140
+# Ink nearer than this to a read word, in inches, belongs to the text: punctuation, accents and underlines.
+INK_TEXT_MARGIN = 0.12
+# Marks that Tesseract reads from a picture have a low confidence, so a word needs this confidence to be text.
+INK_WORD_CONF = 40
+# A scan border is a dark strip along a page edge, at most this wide in inches, with ink in this part of its length.
+INK_BORDER_WIDTH = 0.6
+INK_BORDER_FILL = 0.7
+# Text remains and thin rules fill less of their box with ink cells than a picture does.
+INK_MIN_FILL = 0.15
+# A box of short lines with this mean confidence is a table with shaded cells, and it stays text.
+TABLE_MIN_CONF = 85
+# A text line in a picture box with this many words is body text around the picture, so the picture gets the paper colour there.
+PICTURE_TEXT_WORDS = 3
+# A picture box that is more than this part text is a text block that Tesseract read with low confidence.
+PICTURE_MAX_TEXT = 0.75
+# The errors of the picture search, which the page threads add and the conversion log shows.
+PICTURE_ERRORS = []
+# The paper colour covers the text line and this part of its height above and below it, so the gaps between lines go too.
+PICTURE_TEXT_PAD = 0.6
 # A line at least this part of the widest line on the page is a full line, which gives the line pitch.
 FULL_LINE = 0.6
 # A gap of about two line pitches between text lines is a dropped line; a larger gap is a section break.
@@ -362,6 +389,143 @@ def parse_pictures(raw, dpi=DPI):
     return sorted(boxes, key=lambda box: (box[1], box[0]))
 
 
+def parse_words(raw):
+    # Returns the words as (left, top, width, height, confidence, text, line key) in pixels.
+    out = []
+    for row in raw.decode('utf-8', 'replace').splitlines()[1:]:
+        cols = row.split('\t')
+        if len(cols) < 12 or cols[0] != '5' or not cols[11].strip():
+            continue
+        try:
+            conf = float(cols[10])
+        except ValueError:
+            continue
+        out.append((*(int(c) for c in cols[6:10]), conf, cols[11].strip(), tuple(cols[1:5])))
+    return out
+
+
+def _text_word(word):
+    # Text has letters or digits with a high confidence; marks read from a picture have neither.
+    text = word[5]
+    letters = len(re.findall(r'[^\W\d_]', text))
+    digits = len(re.findall(r'\d', text))
+    return word[4] >= INK_WORD_CONF and letters + digits >= 0.6 * len(text) and (letters >= 2 or digits >= 2)
+
+
+def _components(grid, w, h):
+    # Returns (left, top, right, bottom, cells) of each group of ink cells that touch in the grid, which has one byte for each cell.
+    seen = bytearray(len(grid))
+    out = []
+    for start in range(len(grid)):
+        if not grid[start] or seen[start]:
+            continue
+        seen[start] = 1
+        stack, cells = [start], 0
+        x0 = x1 = start % w
+        y0 = y1 = start // w
+        while stack:
+            i = stack.pop()
+            cells += 1
+            x, y = i % w, i // w
+            x0, x1, y0, y1 = min(x0, x), max(x1, x), min(y0, y), max(y1, y)
+            for ny in (y - 1, y, y + 1):
+                if 0 <= ny < h:
+                    for nx in (x - 1, x, x + 1):
+                        j = ny * w + nx
+                        if 0 <= nx < w and grid[j] and not seen[j]:
+                            seen[j] = 1
+                            stack.append(j)
+        out.append((x0, y0, x1 + 1, y1 + 1, cells))
+    return out
+
+
+def _clear_borders(grid, w, h, width):
+    # A scan border or a gutter shadow joins a picture to the page edge, so the dark strips at the edges go first.
+    def clear(cells):
+        for i in cells:
+            grid[i] = 0
+    for n, size, line in ((w, h, lambda c: range(c, w * h, w)), (h, w, lambda r: range(r * w, (r + 1) * w))):
+        for order in (range(0, min(width, n)), range(n - 1, max(-1, n - 1 - width), -1)):
+            last = None
+            for k, i in enumerate(order):
+                if sum(grid[j] for j in line(i)) > INK_BORDER_FILL * size:
+                    last = k
+                elif last is not None or k > 3:
+                    break
+            if last is not None:
+                for i in list(order)[:last + 2]:
+                    clear(line(i))
+
+
+def ink_pictures(image_path, words, dpi=DPI):
+    # Returns the picture boxes (left, top, width, height) in pixels from the ink of the page that is not text, or None without Pillow.
+    try:
+        from PIL import Image, ImageChops, ImageDraw, ImageFilter
+    except ImportError:
+        return None
+    with Image.open(image_path) as page:
+        page = page.convert('L')
+        f = max(1, round(dpi * INK_CELL))
+        w, h = page.width // f, page.height // f
+        if w < 3 or h < 3:
+            return []
+        hist = page.reduce(4).histogram()
+        total, acc, paper = sum(hist), 0, 255
+        for value, count in enumerate(hist):
+            acc += count
+            if acc >= 0.9 * total:
+                paper = value
+                break
+        limit = min(INK_MAX_GRAY, paper - INK_CONTRAST)
+        dark = page.crop((0, 0, w * f, h * f)).point([255 if v < limit else 0 for v in range(256)])
+    # reduce() gives the mean of each cell, so the mean shows the number of dark pixels in it.
+    least = 255 * INK_MIN_PIXELS // (f * f)
+    ink = dark.reduce(f).point([255 if v >= least else 0 for v in range(256)])
+    grid = bytearray(1 if v else 0 for v in ink.tobytes())
+    _clear_borders(grid, w, h, round(INK_BORDER_WIDTH * dpi / f))
+    edge = max(1, round(PICTURE_EDGE * dpi / f))
+    for y in range(h):
+        if y < edge or y >= h - edge:
+            grid[y * w:(y + 1) * w] = bytes(w)
+        else:
+            grid[y * w:y * w + edge] = bytes(edge)
+            grid[(y + 1) * w - edge:(y + 1) * w] = bytes(edge)
+    text = [word for word in words if _text_word(word)]
+    near = Image.new('L', (w, h), 0)
+    draw = ImageDraw.Draw(near)
+    for x, y, ww, hh, *_ in text:
+        draw.rectangle((x // f - 1, y // f - 1, (x + ww) // f + 1, (y + hh) // f + 1), fill=255)
+    margin = round(INK_TEXT_MARGIN * dpi / f)
+    if margin:
+        near = near.filter(ImageFilter.MaxFilter(2 * margin + 1))
+    core = ImageChops.subtract(Image.frombytes('L', (w, h), bytes(255 if v else 0 for v in grid)), near)
+    # A small dilation and erosion join the strokes of a line picture, but they do not join a picture to the text.
+    core = core.filter(ImageFilter.MaxFilter(3)).filter(ImageFilter.MinFilter(3))
+    side, area = PICTURE_MIN_SIDE * dpi, PICTURE_MIN_AREA * dpi * dpi
+    boxes = []
+    for x0, y0, x1, y1, cells in _components(bytearray(1 if v else 0 for v in core.tobytes()), w, h):
+        box = (x0 * f, y0 * f, (x1 - x0) * f, (y1 - y0) * f)
+        if min(box[2], box[3]) < side or box[2] * box[3] < area or max(box[2], box[3]) > PICTURE_MAX_RATIO * min(box[2], box[3]):
+            continue
+        if cells < INK_MIN_FILL * (x1 - x0) * (y1 - y0) or _table(box, text):
+            continue
+        boxes.append(box)
+    # Two parts of one picture that do not touch can have boxes that overlap, and the book must not show that area twice.
+    boxes = _merge_boxes(boxes)
+    # calibre puts each picture before the first text below its top, and it expects the pictures of a page in that order.
+    return sorted(boxes, key=lambda box: (box[1], box[0]))
+
+
+def _table(box, words):
+    # Shaded table cells are ink, but all their lines are short, and Tesseract reads their text words with a high confidence.
+    lines = {}
+    for word in words:
+        if box[0] <= word[0] + word[2] / 2 <= box[0] + box[2] and box[1] <= word[1] + word[3] / 2 <= box[1] + box[3]:
+            lines.setdefault(word[6], []).append(word[4])
+    confs = [c for line in lines.values() for c in line]
+    return len(lines) >= 2 and all(len(line) <= 3 for line in lines.values()) and sum(confs) / len(confs) >= TABLE_MIN_CONF
+
+
 def _tesseract_tsv(tess, tessdata, lang, image, psm, tmp, picture_dpi=None):
     cmd = [tess, image, 'stdout', '-l', lang, '--psm', str(psm)]
     if tessdata:
@@ -371,7 +535,16 @@ def _tesseract_tsv(tess, tessdata, lang, image, psm, tmp, picture_dpi=None):
     # The tsv config file is not in a downloaded tessdata folder, so the TSV output is set with variables.
     cmd += ['-c', 'tessedit_create_tsv=1', '-c', 'tessedit_create_txt=0']
     raw = _run(cmd, timeout=PAGE_TIMEOUT, env=env, cwd=tmp)
-    return parse_tsv(raw) + ((parse_pictures(raw, picture_dpi),) if picture_dpi else ())
+    if not picture_dpi:
+        return parse_tsv(raw)
+    # The page image shows the pictures better than the blocks of Tesseract, which cut a line picture into parts.
+    try:
+        boxes = ink_pictures(os.path.join(tmp, image), parse_words(raw), picture_dpi)
+    except Exception as e:
+        # The blocks of Tesseract still give pictures, and the conversion log tells the reason once.
+        PICTURE_ERRORS.append(f'{type(e).__name__}: {e}')
+        boxes = None
+    return parse_tsv(raw) + ((parse_pictures(raw, picture_dpi), False) if boxes is None else (boxes, True))
 
 
 def _render(pdftoppm, page, tmp, base, box=None, dpi=DPI, jpeg=False):
@@ -392,7 +565,52 @@ def _word_line(text):
     return bool(chars) and letters >= 0.7 * len(chars) and re.search(r'[^\W\d_]{4,}', text) is not None
 
 
-def _cut_pictures(pdftoppm, page, tmp, dpi, boxes, lines):
+def _overlap(a, b):
+    # Returns the part of box b that is in box a, as (left, top, width, height), or None.
+    x0, y0 = max(a[0], b[0]), max(a[1], b[1])
+    x1, y1 = min(a[0] + a[2], b[0] + b[2]), min(a[1] + a[3], b[1] + b[3])
+    return (x0, y0, x1 - x0, y1 - y0) if x1 > x0 and y1 > y0 else None
+
+
+def _text_cover(box, lines, snap):
+    # Returns the rectangles of the body text in a picture box; each line goes to the box edge when it is near that edge.
+    words = [line for line in lines if _word_line(line[4]) and _overlap(box, line[:4])]
+    body = [line for line in words if len(line[4].split()) >= PICTURE_TEXT_WORDS]
+    out = []
+    for x, y, w, h, _ in words:
+        # A short line, such as the last line of a paragraph, is body text when a body line near it has the same column.
+        if not any(b[0] < x + w and x < b[0] + b[2] and abs(b[1] - y) <= 3 * b[3] for b in body):
+            continue
+        x0 = box[0] if x <= box[0] + snap else x
+        x1 = box[0] + box[2] if x + w >= box[0] + box[2] - snap else x + w
+        pad = round(PICTURE_TEXT_PAD * h)
+        part = _overlap(box, (x0, y - pad, x1 - x0, h + 2 * pad))
+        if part:
+            out.append(part)
+    return out
+
+
+def _cover_text(data, box, rects):
+    # Body text around a picture is in the book as text, so the JPEG of the picture gets the paper colour there.
+    from PIL import Image, ImageDraw
+    with Image.open(io.BytesIO(data)) as im:
+        im = im.convert('RGB')
+        local = [(x - box[0], y - box[1], x - box[0] + w - 1, y - box[1] + h - 1) for x, y, w, h in rects]
+        # The paper is the most frequent colour behind the text; 16 steps a channel keep the count below 4096.
+        counts = {}
+        for r in local:
+            for n, colour in im.crop((r[0], r[1], r[2] + 1, r[3] + 1)).point(lambda v: v & 0xF0 | 8).getcolors(4096) or ():
+                counts[colour] = counts.get(colour, 0) + n
+        paper = max(counts, key=counts.get) if counts else (255, 255, 255)
+        draw = ImageDraw.Draw(im)
+        for r in local:
+            draw.rectangle(r, fill=paper)
+        out = io.BytesIO()
+        im.save(out, 'JPEG', quality=PICTURE_JPEG_QUALITY)
+        return out.getvalue()
+
+
+def _cut_pictures(pdftoppm, page, tmp, dpi, boxes, lines, ink=False):
     # Returns the lines without the marks read from a picture, the pictures as (left, top, width, height, JPEG data), and the number of removed lines.
     def inside(line, box):
         cx, cy = line[0] + line[2] / 2, line[1] + line[3] / 2
@@ -400,14 +618,23 @@ def _cut_pictures(pdftoppm, page, tmp, dpi, boxes, lines):
     pictures, removed = [], 0
     for n, box in enumerate(boxes):
         within = [line for line in lines if inside(line, box)]
+        cover = []
+        if ink:
+            # A box with mostly text lines in it is a text block, such as a heading that Tesseract read with a low confidence.
+            text = sum(part[2] * part[3] for line in lines if _word_line(line[4]) for part in [_overlap(box, line[:4])] if part)
+            # A picture box from the ink can hold the text that goes around the picture, as at the start of a chapter.
+            cover = _text_cover(box, lines, PICTURE_EDGE * dpi)
+            if max(text, sum(w * h for _, _, w, h in cover)) > PICTURE_MAX_TEXT * box[2] * box[3]:
+                continue
         # Text in the box means that Tesseract did not read a text block, so the box stays text.
-        if sum(len(re.findall(r'\w', line[4])) for line in within) > PICTURE_MAX_LETTERS:
+        elif sum(len(re.findall(r'\w', line[4])) for line in within) > PICTURE_MAX_LETTERS:
             continue
         name = None
         try:
             name = _render(pdftoppm, page, tmp, f'p{page}i{n}', box, dpi, jpeg=True)
             with open(os.path.join(tmp, name), 'rb') as f:
-                pictures.append((*box, f.read()))
+                data = f.read()
+            pictures.append((*box, _cover_text(data, box, cover) if cover else data))
         except Exception:
             # The text of the page is more important than one picture.
             continue
@@ -460,12 +687,14 @@ def _ocr_page(job):
     base = f'p{page}'
     image = _render(pdftoppm, page, tmp, base, dpi=dpi)
     try:
-        width, height, lines, boxes = _tesseract_tsv(tess, tessdata, lang, image, 3, tmp, picture_dpi=dpi)
+        # The picture search reads the whole page image, so it runs only when the book gets pictures.
+        width, height, lines, *found = _tesseract_tsv(tess, tessdata, lang, image, 3, tmp, picture_dpi=dpi if with_pictures else None)
+        boxes, ink = found or ([], False)
     finally:
         os.remove(os.path.join(tmp, image))
     pictures, removed = [], 0
     if with_pictures and boxes:
-        lines, pictures, removed = _cut_pictures(pdftoppm, page, tmp, dpi, boxes, lines)
+        lines, pictures, removed = _cut_pictures(pdftoppm, page, tmp, dpi, boxes, lines, ink)
     found = []
     bands, line_height = _missing_line_bands(lines)
     # The gap of a cut picture is like a dropped line, but a second read of it gives only marks.
@@ -891,6 +1120,7 @@ def ocr_xml(plugin_path, tess, pdf_path, lang_code, log, workers=None, use_layer
             log.warn(f"PDF OCR: {len(low)} pages are very large, so they render at less than {DPI} DPI: "
                      + ', '.join(map(str, low[:10])) + ('…' if len(low) > 10 else ''))
         jobs = [(get_tools()[1], tess, tessdata, lang, n, tmp, dpis[n], pictures) for n in range(1, count + 1)]
+        PICTURE_ERRORS.clear()
         pages, failed, recovered, placed, removed = [], [], 0, {}, 0
         started = time.monotonic()
         with ThreadPoolExecutor(workers) as ex:
@@ -921,6 +1151,9 @@ def ocr_xml(plugin_path, tess, pdf_path, lang_code, log, workers=None, use_layer
                     placed.setdefault(number, []).append((x, y, w, h, name))
                 del cut
         seconds = time.monotonic() - started
+        if PICTURE_ERRORS:
+            log.warn(f'PDF OCR: the picture search failed on {len(PICTURE_ERRORS)} pages, so they use the blocks of Tesseract: '
+                     f'{PICTURE_ERRORS[0]}')
         layer = text_layer_lines(tmp) if use_layer else {}
     from calibre_plugins.pdf_ocr import report
     report.note('Tesseract pages', f"{count} pages with {workers} parallel runs, {seconds:.1f} s "
