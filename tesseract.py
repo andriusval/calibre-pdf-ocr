@@ -852,8 +852,15 @@ def _vertical_limits(pages, pitch):
 def _fit_vertically(lines, limits, boxes=()):
     # The boxes of the pictures move with the text, but only the text sets the scale, so that the line spacing stays.
     top, bottom = min(line[1] for line in lines), max(line[1] + line[3] for line in lines)
+    if limits[0] <= top and bottom <= limits[1]:
+        return lines, list(boxes)
+    if bottom - top <= limits[1] - limits[0]:
+        # A page that fits moves as a whole, because calibre takes a smaller line spacing on one page as the normal paragraph spacing.
+        shift = limits[0] - top if top < limits[0] else limits[1] - bottom
+        return ([(x, y + shift, w, h, t) for x, y, w, h, t in lines],
+                [(x, y + shift, w, h, name) for x, y, w, h, name in boxes])
     low, high = max(top, limits[0]), min(bottom, limits[1])
-    if (top, bottom) == (low, high) or high <= low:
+    if high <= low:
         return lines, list(boxes)
     scale = (high - low) / (bottom - top)
     # Heights get the same scale, so that the lines of a squeezed page do not overlap.
@@ -913,6 +920,41 @@ def _around_pictures(lines, boxes, left, right, snap):
     return out, sorted(moved, key=lambda b: (b[1], b[0]))
 
 
+def _after_paragraph(image, lines, left, right, tol):
+    # A picture between a full line and a line at the margin is inside a paragraph, so the rest of the paragraph moves above it.
+    x, y, w, h, name = image
+    if any(ly < y + h and y < ly + lh for _, ly, _, lh, _ in lines):
+        return image
+    above = sorted((i for i, line in enumerate(lines) if line[1] + line[3] <= y), key=lambda i: lines[i][1])
+    below = sorted((i for i, line in enumerate(lines) if line[1] >= y + h), key=lambda i: lines[i][1])
+    if not above or not below:
+        return image
+    last = lines[above[-1]]
+    if last[0] + last[2] < right - tol or abs(lines[below[0]][0] - left) > tol:
+        return image
+    rest = [below[0]]
+    for i in below[1:]:
+        if lines[rest[-1]][0] + lines[rest[-1]][2] < right - tol or abs(lines[i][0] - left) > tol:
+            break
+        rest.append(i)
+    # calibre joins a paragraph across pages only if no picture is below the last line, so that picture stays.
+    if not any(line[1] > lines[rest[-1]][1] for line in lines):
+        return image
+    # The rest keeps the line pitch of the paragraph, because calibre takes a larger gap as the end of a paragraph.
+    pitch = last[1] - lines[above[-2]][1] if len(above) > 1 else 0
+    if not last[3] / 2 < pitch <= 2 * last[3]:
+        pitch = round(1.7 * last[3])
+    shift = lines[rest[0]][1] - (last[1] + pitch)
+    if shift <= 0:
+        return image
+    for i in rest:
+        lx, ly, lw, lh, t = lines[i]
+        lines[i] = (lx, ly - shift, lw, lh, t)
+    end = lines[rest[-1]]
+    # calibre puts a picture before the first text below its top, so a top below the last line of the paragraph is enough.
+    return (x, end[1] + end[3] + 1, w, h, name)
+
+
 def to_xml(pages, pictures=None):
     # pages: list of (page number, (width, height, lines)); pictures: {page number: [(left, top, width, height, name)]}.
     pictures = pictures or {}
@@ -963,6 +1005,7 @@ def to_xml(pages, pictures=None):
         images = [(min(max(0, margin + x - left), page_width - 1), y, w, h, name) for x, y, w, h, name in boxes]
         # calibre finds a centred picture from its margins, so a picture must not go past the page width.
         images = [(x, y, max(1, min(w, page_width - x)), h, name) for x, y, w, h, name in images]
+        images = sorted((_after_paragraph(i, placed, margin, margin + text_width, tol) for i in images), key=lambda i: (i[1], i[0]))
         out.append(f'<page number="{number}" position="absolute" top="0" left="0" '
                    f'height="{round(height * PX_TO_XML)}" width="{round(page_width * PX_TO_XML)}">')
         sizes = _smooth_sizes(placed, [size_of(h) for h in heights], body)

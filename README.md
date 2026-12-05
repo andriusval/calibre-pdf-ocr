@@ -19,7 +19,8 @@ The plugin makes books that people read on an e-reader. A good book from the plu
 - **Table of contents from the headings** — calibre makes the table of contents of the EPUB from the chapter headings, so each real chapter has one entry.
 - **Bold and italics** — words that are bold or italic on the page stay bold or italic in the book.
 - **Tables** — a table in the book stays a table, with the same rows and columns, and the text in its cells is correct.
-- **Little clutter** — no running heads, page numbers, scan borders or marks from the page images in the text.
+- **Little clutter** — no page numbers, running heads, page footers, scan borders or marks from the page images in the text.
+- **Footnotes stay** — the footnotes of the book stay in the book, near the text that they explain, and are not mixed into a paragraph.
 - **Correct text** — few OCR errors, paragraphs that are whole, and no words that stay split at a line end.
 - **Fast conversion** — a book converts in minutes on a normal computer, without a GPU.
 

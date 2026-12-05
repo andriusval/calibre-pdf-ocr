@@ -249,6 +249,8 @@ class PDFOCRPlugin(PDFInput):
                 from calibre_plugins.pdf_ocr import layerfix
                 # With autocorrect, the first conversion must download the dictionary before these repairs, not after them.
                 layerfix.repair_html(index, stream.name, lang, log, download=spell)
+                from calibre_plugins.pdf_ocr import structure
+                structure.repair_html(index, log)
                 if spell:
                     from calibre_plugins.pdf_ocr.spellfix import correct_html
                     correct_html(index, lang, log)
@@ -294,8 +296,13 @@ class PDFOCRPlugin(PDFInput):
         spell = spell_on(options, 'text layer')
         lang = ocr_lang(options, log)
         textlayer.repair_html(index, lang, searchable, spell, log, handled)
+        ocr_layer = searchable or textlayer.is_ocr_text_layer(stream.name, log)
+        if ocr_layer:
+            # The text layer of an OCR program has the same headings as an OCR book; a born-digital PDF stays as calibre makes it.
+            from calibre_plugins.pdf_ocr import structure
+            structure.repair_html(index, log)
         # Only an OCR text layer has OCR errors; the text of a born-digital PDF stays as it is.
-        if spell and (searchable or textlayer.is_ocr_text_layer(stream.name, log)):
+        if spell and ocr_layer:
             from calibre_plugins.pdf_ocr.spellfix import correct_html
             correct_html(index, lang, log)
         elif spell:
