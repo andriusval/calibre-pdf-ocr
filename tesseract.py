@@ -78,6 +78,9 @@ PICTURE_TEXT_WORDS = 3
 PICTURE_MAX_TEXT = 0.75
 # The errors of the picture search, which the page threads add and the conversion log shows.
 PICTURE_ERRORS = []
+TABLE_ERRORS = []
+# The tables of the last conversion by picture name: (rows, ruled).
+TABLES = {}
 # The paper colour covers the text line and this part of its height above and below it, so the gaps between lines go too.
 PICTURE_TEXT_PAD = 0.6
 # A line at least this part of the widest line on the page is a full line, which gives the line pitch.
@@ -103,6 +106,8 @@ MIN_PAGE_LINES = 5
 NOTE_HEIGHT = 0.85
 NOTE_MIN_CHARS = 8
 MARK_CHARS = 3
+# An invisible character that the HTML repair removes; it only keeps a picture in its place.
+MARK = '\u2063'
 NOTE_MARK = re.compile(r'^(\d{1,3}|[*†‡§])[ .)]*[^\W\d_]')
 VERSION_RE = re.compile(r'tesseract\s+v?((\d+)\.(\d+)\S*)', re.I)
 
@@ -532,7 +537,7 @@ def _table(box, words):
     return len(lines) >= 2 and all(len(line) <= 3 for line in lines.values()) and sum(confs) / len(confs) >= TABLE_MIN_CONF
 
 
-def _tesseract_tsv(tess, tessdata, lang, image, psm, tmp, picture_dpi=None):
+def _tsv(tess, tessdata, lang, image, psm, tmp):
     cmd = [tess, image, 'stdout', '-l', lang, '--psm', str(psm)]
     if tessdata:
         cmd[3:3] = ['--tessdata-dir', tessdata]
@@ -540,7 +545,11 @@ def _tesseract_tsv(tess, tessdata, lang, image, psm, tmp, picture_dpi=None):
     env = dict(os.environ, OMP_THREAD_LIMIT='1')
     # The tsv config file is not in a downloaded tessdata folder, so the TSV output is set with variables.
     cmd += ['-c', 'tessedit_create_tsv=1', '-c', 'tessedit_create_txt=0']
-    raw = _run(cmd, timeout=PAGE_TIMEOUT, env=env, cwd=tmp)
+    return _run(cmd, timeout=PAGE_TIMEOUT, env=env, cwd=tmp)
+
+
+def _tesseract_tsv(tess, tessdata, lang, image, psm, tmp, picture_dpi=None):
+    raw = _tsv(tess, tessdata, lang, image, psm, tmp)
     if not picture_dpi:
         return parse_tsv(raw)
     # The page image shows the pictures better than the blocks of Tesseract, which cut a line picture into parts.
@@ -550,7 +559,7 @@ def _tesseract_tsv(tess, tessdata, lang, image, psm, tmp, picture_dpi=None):
         # The blocks of Tesseract still give pictures, and the conversion log tells the reason once.
         PICTURE_ERRORS.append(f'{type(e).__name__}: {e}')
         boxes = None
-    return parse_tsv(raw) + ((parse_pictures(raw, picture_dpi), False) if boxes is None else (boxes, True))
+    return parse_tsv(raw) + ((parse_pictures(raw, picture_dpi), False) if boxes is None else (boxes, True)) + (parse_words(raw),)
 
 
 def _render(pdftoppm, page, tmp, base, box=None, dpi=DPI, jpeg=False):
@@ -688,23 +697,70 @@ def _missing_line_bands(lines):
     return bands, height
 
 
+def _find_tables(tess, tessdata, lang, image, tmp, words, dpi):
+    # The table search needs the page image, which the page job removes after the first read.
+    from calibre_plugins.pdf_ocr import tables as table_module
+    def read(clean):
+        name = image.rsplit('.', 1)[0] + 't.pgm'
+        try:
+            clean.save(os.path.join(tmp, name))
+            return parse_words(_tsv(tess, tessdata, lang, name, 6, tmp))
+        finally:
+            if os.path.exists(os.path.join(tmp, name)):
+                os.remove(os.path.join(tmp, name))
+    try:
+        from PIL import Image
+        with Image.open(os.path.join(tmp, image)) as page:
+            return table_module.find(page, words, dpi, read)
+    except Exception as e:
+        # The table text stays as lines of the page, and the conversion log tells the reason once.
+        TABLE_ERRORS.append(f'{type(e).__name__}: {e}')
+        return []
+
+
+def _cut_tables(pdftoppm, page, tmp, dpi, tables, lines):
+    # Returns the lines outside the tables, and the tables with the JPEG of their area, which calibre places as a picture.
+    out = []
+    for n, (x, y, w, h, rows, ruled) in enumerate(tables):
+        name = None
+        try:
+            name = _render(pdftoppm, page, tmp, f'p{page}t{n}', (x, y, w, h), dpi, jpeg=True)
+            with open(os.path.join(tmp, name), 'rb') as f:
+                out.append((x, y, w, h, f.read(), rows, ruled))
+        except Exception:
+            # Without its picture, the table stays as text lines.
+            continue
+        finally:
+            if name and os.path.exists(os.path.join(tmp, name)):
+                os.remove(os.path.join(tmp, name))
+        lines = [line for line in lines if not (x <= line[0] + line[2] / 2 <= x + w and y <= line[1] + line[3] / 2 <= y + h)]
+    return lines, out
+
+
 def _ocr_page(job):
+    from calibre_plugins.pdf_ocr import tables as table_module
     pdftoppm, tess, tessdata, lang, page, tmp, dpi, with_pictures = job
     base = f'p{page}'
     image = _render(pdftoppm, page, tmp, base, dpi=dpi)
     try:
         # The picture search reads the whole page image, so it runs only when the book gets pictures.
         width, height, lines, *found = _tesseract_tsv(tess, tessdata, lang, image, 3, tmp, picture_dpi=dpi if with_pictures else None)
-        boxes, ink = found or ([], False)
+        boxes, ink, words = found or ([], False, [])
+        # The tables come to calibre as pictures, so a book without pictures keeps the text of its tables.
+        tables = _find_tables(tess, tessdata, lang, image, tmp, words, dpi) if with_pictures else []
     finally:
         os.remove(os.path.join(tmp, image))
     pictures, removed = [], 0
+    if tables:
+        lines, tables = _cut_tables(pdftoppm, page, tmp, dpi, tables, lines)
+        # Only a table that has its picture takes the place of a picture box.
+        boxes = table_module.without_pictures(boxes, tables)
     if with_pictures and boxes:
         lines, pictures, removed = _cut_pictures(pdftoppm, page, tmp, dpi, boxes, lines, ink)
     found = []
     bands, line_height = _missing_line_bands(lines)
     # The gap of a cut picture is like a dropped line, but a second read of it gives only marks.
-    bands = [b for b in bands if not any(p[1] < b[1] + b[3] and b[1] < p[1] + p[3] for p in pictures)]
+    bands = [b for b in bands if not any(p[1] < b[1] + b[3] and b[1] < p[1] + p[3] for p in pictures + tables)]
     for n, box in enumerate(bands):
         image = None
         try:
@@ -728,7 +784,8 @@ def _ocr_page(job):
         width, height = round(width * f), round(height * f)
         lines = [(round(x * f), round(y * f), round(w * f), round(h * f), t) for x, y, w, h, t in lines]
         pictures = [(round(x * f), round(y * f), round(w * f), round(h * f), data) for x, y, w, h, data in pictures]
-    return page, (width, height, lines), len(found), pictures, removed
+        tables = [(round(x * f), round(y * f), round(w * f), round(h * f), *rest) for x, y, w, h, *rest in tables]
+    return page, (width, height, lines), len(found), pictures, removed, tables
 
 
 def _median(values, default=0):
@@ -1114,6 +1171,16 @@ def to_xml(pages, pictures=None):
             texts.append(f'<text top="{round(y * PX_TO_XML)}" left="{round(x * PX_TO_XML)}" '
                          f'width="{max(1, round(w * PX_TO_XML))}" height="{size}" '
                          f'font="{fonts[size]}">{escape(text)}</text>')
+        # calibre puts at most one picture before each text, so an empty mark between two pictures keeps the second picture in its place.
+        tops = [round(y * PX_TO_XML) for _, y, _, _, _ in placed]
+        for a, b in zip(images, images[1:]):
+            top_a, top_b = round(a[1] * PX_TO_XML), round(b[1] * PX_TO_XML)
+            if top_b > top_a and not any(top_a <= t < top_b for t in tops):
+                size = max(set(sizes), key=sizes.count) if sizes else 10
+                if size not in fonts:
+                    fonts[size] = len(fonts)
+                    specs.append(f'<fontspec id="{fonts[size]}" size="{size}" family="Times" color="#000000"/>')
+                texts.append(f'<text top="{top_b - 1}" left="{round(margin * PX_TO_XML)}" width="1" height="{size}" font="{fonts[size]}">{MARK}</text>')
         out.extend(specs + texts)
         out.extend(f'<image top="{round(y * PX_TO_XML)}" left="{round(x * PX_TO_XML)}" width="{max(1, round(w * PX_TO_XML))}" '
                    f'height="{max(1, round(h * PX_TO_XML))}" src="{escape(name)}"/>' for x, y, w, h, name in images)
@@ -1260,13 +1327,15 @@ def ocr_xml(plugin_path, tess, pdf_path, lang_code, log, workers=None, use_layer
                      + ', '.join(map(str, low[:10])) + ('…' if len(low) > 10 else ''))
         jobs = [(get_tools()[1], tess, tessdata, lang, n, tmp, dpis[n], pictures) for n in range(1, count + 1)]
         PICTURE_ERRORS.clear()
+        TABLE_ERRORS.clear()
+        TABLES.clear()
         pages, failed, recovered, placed, removed = [], [], 0, {}, 0
         started = time.monotonic()
         with ThreadPoolExecutor(workers) as ex:
             futures = [ex.submit(_ocr_page, job) for job in jobs]
             for n in range(1, len(futures) + 1):
                 try:
-                    number, page, found, cut, marks = futures[n - 1].result()
+                    number, page, found, cut, marks, tabs = futures[n - 1].result()
                 except Exception as e:
                     # One bad page must not discard the OCR text of all other pages.
                     log.error(f'PDF OCR: Tesseract failed on page {n}: {e}')
@@ -1288,8 +1357,23 @@ def ocr_xml(plugin_path, tess, pdf_path, lang_code, log, workers=None, use_layer
                         log.warn(f'PDF OCR: could not save a picture of page {number}: {e}')
                         continue
                     placed.setdefault(number, []).append((x, y, w, h, name))
-                del cut
+                for i, (x, y, w, h, data, rows, ruled) in enumerate(tabs, 1):
+                    name = f'ocr-table-{number}-{i}.jpg'
+                    try:
+                        with open(os.path.join(picture_dir, name), 'wb') as f:
+                            f.write(data)
+                    except OSError as e:
+                        log.warn(f'PDF OCR: could not save a table of page {number}: {e}')
+                        continue
+                    TABLES[name] = (rows, ruled)
+                    placed.setdefault(number, []).append((x, y, w, h, name))
+                if tabs and number in placed:
+                    # calibre puts each picture before the first text below its top, so the pictures of a page go from top to bottom.
+                    placed[number].sort(key=lambda p: (p[1], p[0]))
+                del cut, tabs
         seconds = time.monotonic() - started
+        if TABLE_ERRORS:
+            log.warn(f'PDF OCR: the table search failed on {len(TABLE_ERRORS)} pages, so their tables stay text: {TABLE_ERRORS[0]}')
         if PICTURE_ERRORS:
             log.warn(f'PDF OCR: the picture search failed on {len(PICTURE_ERRORS)} pages, so they use the blocks of Tesseract: '
                      f'{PICTURE_ERRORS[0]}')
@@ -1299,7 +1383,9 @@ def ocr_xml(plugin_path, tess, pdf_path, lang_code, log, workers=None, use_layer
                 f"({seconds / max(1, count):.1f} s per page), failed: {', '.join(map(str, failed)) or 'none'}")
     report.note('Tesseract lost lines', f'{recovered} read again from the gaps they left')
     if pictures:
-        report.note('Tesseract pictures', f'{sum(map(len, placed.values()))} cut from {len(placed)} pages, '
+        report.note('Tesseract tables', f'{len(TABLES)} found')
+        pages_with = sum(1 for items in placed.values() if any(name not in TABLES for *_, name in items))
+        report.note('Tesseract pictures', f'{sum(map(len, placed.values())) - len(TABLES)} cut from {pages_with} pages, '
                     f'{removed} lines of marks in them removed')
     pages, added = fill_from_text_layer(pages, layer, placed)
     if any(lines for _, _, lines in layer.values()):

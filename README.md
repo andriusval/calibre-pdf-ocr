@@ -33,6 +33,7 @@ We use these goals to judge each change. Formulas and the layout of scientific p
 - **Little to install** — on Windows, the plugin downloads a portable Tesseract if the computer has no Tesseract 5.5 or newer. On macOS and Linux, you install Tesseract with the package manager. The plugin downloads the language models itself, so no language packages are necessary.
 - **Paragraphs, not lines** — the plugin puts the text of all pages at the same margin and indent, and gives the lines few type sizes. Thus calibre joins the lines of each paragraph.
 - **Pictures** — the Tesseract engine cuts the pictures from the page images and puts them into the book, near their place in the text.
+- **Tables** — the Tesseract engine finds tables with lines, with shaded rows or with columns of short cells, and puts them into the book as HTML tables.
 - **Force OCR** — for a PDF with a bad text layer. With Tesseract, the text layer only fills lines that Tesseract did not read and repairs some OCR words.
 - **Word repairs after OCR** — with an installed spelling dictionary: paragraphs split inside a sentence, words split at a line end, merged words. Only clear cases change.
 - **Optional autocorrect** — with the spelling dictionary of the OCR language, recommended for PDFOxide.
@@ -130,7 +131,13 @@ This Tesseract test used the `tessdata_best` models, before the change to `tessd
      A broader vote between Tesseract, the text layer and PDFOxide gave no better result and changed names, so the plugin does not use it.
   - Results: we used 65 test pages with EPUB text. With the text layer repairs, the character error rate of Tesseract went from 4.7 to 4.6 %. The word error rate went from 9.5 to 9.4 %. In a 364-page book with Tesseract, the plugin joined 60 paragraphs. Thus 65 paragraphs ended inside a sentence instead of 125. Most of the other 65 are single lines of letters and reports, which the 120-character limit keeps. Also, the plugin split 18 merged words, and the text layer repaired 15 words.
   - calibre 9.20 and newer also join more split words and pages themselves. The plugin uses the same rule as calibre's dehyphenator, so the two do not undo each other.
-- **Images.** The Tesseract engine cuts the pictures from each page and puts them into the book, near their place in the text. The plugin removes the words that Tesseract reads with a high confidence from the page image. The ink that stays and makes a large area is a picture. Thus a picture of fine lines stays one picture, also when Tesseract reads parts of it as text. Body text that goes around a picture, as at the start of a chapter, stays in the text. The picture gets the paper colour there. A small area, a thin rule, a scan border and a table with shaded cells stay out of the book. Without the Pillow module in calibre, the plugin uses the blocks without words of Tesseract. With `--no-images`, the book has only the text. The log line "Tesseract pictures" gives the number of pictures.
+- **Images.** The Tesseract engine cuts the pictures from each page and puts them into the book, near their place in the text. The plugin removes the words that Tesseract reads with a high confidence from the page image. The ink that stays and makes a large area is a picture. Thus a picture of fine lines stays one picture, also when Tesseract reads parts of it as text. Body text that goes around a picture, as at the start of a chapter, stays in the text. The picture gets the paper colour there. A small area, a thin rule and a scan border stay out of the book. A table is not a picture, see "Tables". Without the Pillow module in calibre, the plugin uses the blocks without words of Tesseract. With `--no-images`, the book has only the text. The log line "Tesseract pictures" gives the number of pictures.
+- **Tables** (`tables.py`). calibre's reflow joins the cells of a table into lines, so the Tesseract engine finds the tables itself. It finds three kinds:
+  - a grid: three or more horizontal and vertical lines that cross, with a frame around all cells;
+  - shaded rows: two or more gray bands of one tone and the same width;
+  - columns without lines: three or more rows of short cells, with empty gaps between the columns and other text around them.
+
+  The plugin removes the lines and the gray fill from the table area, and Tesseract reads this clean image again. Each word goes into its cell. calibre places the table as a picture, and the plugin then puts an HTML table in its place. The book does not keep the picture. A table area with much ink, or with words of a low confidence, is a picture and stays a picture. The log line "Tesseract tables" gives the number of tables.
 - **Autocorrect** is off by default: in our test, it did not reduce the errors of Tesseract. Without it, the plugin still joins split words and repairs merged words with an installed dictionary (see "Word repairs after OCR"). But it changes no letters and downloads no dictionary. With `--pdf-ocr-autocorrect`, the dictionary also corrects OCR words, and the plugin downloads a missing dictionary.
 - If Tesseract fails, PDFOxide reads the pages. With calibre older than 9.0, the conversion stops with an error. For a PDF with a text layer, calibre converts the text layer.
 
@@ -315,7 +322,8 @@ The report does not have the title, the author or the full path of the PDF.
 
 ## Known Issues
 
-- **Pictures that the plugin does not find** — A chart with thin, light lines can have too little ink. Then it is not in the book. A table with shaded cells stays text. The PDFOxide book has no pictures.
+- **Pictures that the plugin does not find** — A chart with thin, light lines can have too little ink. Then it is not in the book. The PDFOxide book has no pictures.
+- **Tables that the plugin does not find** — a table with light text on dark cells stays a picture. A table without lines needs three rows. In a table without lines, a cell with two lines of text becomes two rows. A table without a frame, with lines only between the rows, stays text. A PDF with a text layer goes through calibre's conversion, which gives the table as text. The PDFOxide book has no tables.
 - **PDFOxide and marks on letters** — the PP-OCRv5 `latin` model often loses marks (ą→a, ė→è, ų→y). Autocorrect repairs a part of them.
 - **PDFOxide and paragraphs** — PDFOxide makes one block of lines from each page. The Tesseract engine gives paragraphs.
 - **PDFOxide and Force OCR** — PDFOxide cannot yet do Force OCR on a PDF with a text layer; such a PDF goes to calibre's conversion.

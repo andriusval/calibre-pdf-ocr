@@ -5,6 +5,7 @@ import html
 import re
 
 from calibre_plugins.pdf_ocr.layerfix import continues, open_end, write
+from calibre_plugins.pdf_ocr.tesseract import MARK
 
 # The first text of each page in calibre's HTML: its id names the page, and calibre centres a title or a running head.
 FIRST_RE = re.compile(r'<(p|h[1-6])( id="page_(\d+)"[^>]*)>(.*?)</\1>', re.S)
@@ -121,10 +122,21 @@ def move_blocks(text):
     return ''.join(out), moved
 
 
+def _unmark(text):
+    # The OCR route puts a mark between two pictures for calibre, and the mark must not stay in the book.
+    def gone(m):
+        page = re.search(r'\sid="page_\d+"', m.group(1))
+        return f'<span{page.group(0)}></span>' if page else ''
+    text = re.sub(r'<p\b([^>]*)>(?:\s|<(?!/?p\b)[^>]*>)*' + MARK + r'(?:\s|<(?!/?p\b)[^>]*>)*</p>', gone, text)
+    return text.replace(MARK, '')
+
+
 def repair_html(index, log, move=True):
     try:
         with open(index, encoding='utf-8') as f:
             text = f.read()
+        unmarked = _unmark(text)
+        changed, text = unmarked != text, unmarked
         found = _find(text)
         heads_at = _heads(found)
         heads = titles = 0
@@ -146,7 +158,7 @@ def repair_html(index, log, move=True):
         out.append(text[pos:])
         # Only a paragraph repair after this step joins the parts, so a route without it keeps the blocks in place.
         text, moved = move_blocks(''.join(out)) if move else (''.join(out), 0)
-        if heads or titles or moved:
+        if heads or titles or moved or changed:
             write(index, text)
         log.info(f'PDF OCR: {titles} chapter headings found, {heads} running heads removed, {moved} pictures or footnotes moved out of a paragraph')
         return titles, heads
