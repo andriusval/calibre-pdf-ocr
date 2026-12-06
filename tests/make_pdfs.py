@@ -20,6 +20,8 @@ DPI = 300
 PAGE = (1748, 2480)  # A5 at 300 DPI
 # The page of the book that the mixed PDF has upside down, as a scan can have.
 MIXED_TURNED = 3
+# The page of the mixed PDF with its body on its side, as a wide table has; the head and the page number stay upright.
+MIXED_SIDEWAYS = 8
 MARGIN_IN, MARGIN_OUT, MARGIN_TOP, MARGIN_BOTTOM = 230, 180, 260, 290
 PICTURE_H = 560
 NOTE_LINE_H, NOTE_GAP = 44, 50
@@ -340,6 +342,18 @@ def draw_notes(d, layout, notes, left):
         d.text((left, top + n * NOTE_LINE_H), line, font=f.small, fill=0)
 
 
+def sideways_body(img):
+    # The body turns, and the strips of the running head and the page number stay as they are.
+    top, bottom = MARGIN_TOP - 40, img.height - MARGIN_BOTTOM + 60
+    body = img.crop((0, top, img.width, bottom)).rotate(90, expand=True, fillcolor=255)
+    scale = min(img.width / body.width, (bottom - top) / body.height)
+    body = body.resize((round(body.width * scale), round(body.height * scale)), Image.LANCZOS)
+    out = img.copy()
+    out.paste(255, (0, top, img.width, bottom))
+    out.paste(body, ((img.width - body.width) // 2, top + (bottom - top - body.height) // 2))
+    return out
+
+
 def scribble_page(rng):
     # Lines of strokes without letters, as a page of handwriting, which OCR cannot read and the book keeps as a picture.
     img = Image.new('L', PAGE, 255)
@@ -481,7 +495,8 @@ def main():
                        check=True, capture_output=True)
         if entry['kind'] == 'book':
             # A turned page and a page of handwriting at the end, so that the page numbers stay the same.
-            mixed = [img.rotate(180, fillcolor=255) if i == MIXED_TURNED else img for i, img in enumerate(imgs, 1)]
+            turns = {MIXED_TURNED: lambda img: img.rotate(180, fillcolor=255), MIXED_SIDEWAYS: sideways_body}
+            mixed = [turns.get(i, lambda img: img)(img) for i, img in enumerate(imgs, 1)]
             mixed.append(scribble_page(rng))
             mixed[0].save(os.path.join(args.out, name + '-mixed.pdf'), save_all=True, append_images=mixed[1:], resolution=DPI)
             # An old library scan often has a text layer from an English OCR model, without the Lithuanian letters.

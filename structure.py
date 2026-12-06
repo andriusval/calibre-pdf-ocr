@@ -316,6 +316,26 @@ def add_captions(index, captions, log):
         return 0
 
 
+def set_language(opf, lang, log):
+    # The plugin writes a language only for a book without one, so the language in the OPF is the default of calibre.
+    try:
+        with open(opf, encoding='utf-8') as f:
+            text = f.read()
+        text = re.sub(r'\s*<dc:language>[^<]*</dc:language>', '', text)
+        # calibre would still treat the language as a guess while this mark stays.
+        text = re.sub(r'\s*<meta\b[^>]*name="calibre:fallback_language"[^>]*/>', '', text)
+        text, found = re.subn(r'(</(?:opf:)?metadata>)', lambda m: f'<dc:language>{lang}</dc:language>' + m.group(1), text, count=1)
+        if not found:
+            return False
+        write(opf, text)
+        log.info(f'PDF OCR: book language {lang} in the metadata')
+        return True
+    except Exception as e:
+        # The language only helps a reader, so an error keeps the book without it.
+        log.warn(f'PDF OCR: the book language was not written: {e}')
+        return False
+
+
 def add_page_map(opf, index, offset, last, log):
     # A page list lets a reader go to a printed page, so that a citation of page 214 still works after the reflow.
     if offset is None or last is None:

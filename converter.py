@@ -14,7 +14,8 @@ LAYER_SAMPLE_PAGES = 3
 LAYER_GAIN = 0.5
 
 
-def _get_book_lang(options, log):
+def book_language(options):
+    # Returns the language of the book metadata as calibre gives it, or None.
     lang = getattr(options, 'language', None)
     if not lang:
         opf_path = getattr(options, 'read_metadata_from_opf', None)
@@ -27,6 +28,11 @@ def _get_book_lang(options, log):
                     lang = opf.language
             except Exception:
                 pass
+    return lang or None
+
+
+def _get_book_lang(options, log):
+    lang = book_language(options)
     if lang:
         from calibre.utils.localization import lang_as_iso639_1
         # A region, as in pt-br, does not change the OCR model or the dictionary, so only the language part counts.

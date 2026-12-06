@@ -7,6 +7,7 @@ downloading OCR models — happens in convert() via deps.py.
 """
 
 import os
+import re
 import shutil
 
 from calibre.customize.conversion import OptionRecommendation
@@ -198,6 +199,9 @@ class PDFOCRPlugin(PDFInput):
                     result = self._convert(preview, options, file_ext, log, accelerators, report)
             else:
                 result = self._convert(stream, options, file_ext, log, accelerators, report)
+            if self.found_language and isinstance(result, str) and result.endswith('.opf'):
+                from calibre_plugins.pdf_ocr import structure
+                structure.set_language(result, self.found_language, log)
         except Exception as e:
             report.finish(log, e)
             raise
@@ -218,6 +222,7 @@ class PDFOCRPlugin(PDFInput):
     def _convert(self, stream, options, file_ext, log, accelerators, report):
         # calibre sets these only in PDFInput.convert, and the PDFOxide route skips it, so a reused plugin keeps old values.
         self.is_image_collection, self.pages_input = False, None
+        self.found_language = None
         pdf_engine = getattr(options, 'pdf_engine', 'calibre')
         if pdf_engine not in OCR_PDF_ENGINES:
             return self._pass_through(pdf_engine, stream, options, file_ext, log, accelerators, report)
@@ -229,6 +234,10 @@ class PDFOCRPlugin(PDFInput):
         use_ocr, has_layer, pages = ocr_decision(stream.name, options, log, can_force=engine == 'tesseract')
         fill = has_layer
         lang = ocr_lang(options, log)
+        from calibre_plugins.pdf_ocr.converter import book_language
+        if lang and re.fullmatch(r'[a-z]{2}', lang) and not book_language(options):
+            # calibre would write its interface language into a book without one, so the OCR language from the dialog goes there.
+            self.found_language = lang
         if lang is None and has_layer:
             # The repairs and the text layer check need a language, and the text layer shows it without OCR.
             from calibre_plugins.pdf_ocr import language
@@ -238,6 +247,7 @@ class PDFOCRPlugin(PDFInput):
             log.info(f"PDF OCR: the book has no language; the frequent words of the text layer give {lang or 'none'} ({share:.0%})")
             report.note('language found', f"{lang or 'none'} from the frequent words of the text layer")
             report.check(language.found_text(lang, ocr=False), key='language')
+            self.found_language = lang
         if has_layer and not use_ocr and engine is None:
             # A text layer with many errors, for example without diacritics, gives a worse book than OCR of the page images.
             from calibre_plugins.pdf_ocr.converter import layer_needs_ocr
@@ -261,7 +271,7 @@ class PDFOCRPlugin(PDFInput):
                 # The English model reads a book in another language badly, so a sample of pages selects the model.
                 try:
                     variant = 'best' if getattr(options, 'pdf_ocr_engine', '') == 'tesseract_best' else 'fast'
-                    lang = tesseract.detect_language(self.plugin_path, tess, stream.name, log, variant)
+                    lang = self.found_language = tesseract.detect_language(self.plugin_path, tess, stream.name, log, variant)
                 except Exception as e:
                     log.warn(f'PDF OCR: the language search failed ({e}), so Tesseract uses the English model')
                     from calibre_plugins.pdf_ocr import language
