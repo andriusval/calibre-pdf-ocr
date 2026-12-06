@@ -333,22 +333,9 @@ def repair_html(index, tables, log):
             names = [n for n in IMG_RE.findall(m.group(2)) if n in tables]
             if not names:
                 return m.group(0)
-            parts = re.split(IMG_RE, m.group(2))
-            if any('<' in part for part in parts[::2]):
-                # An inline tag around the picture cannot be split, so the tables go after the paragraph.
-                rest = IMG_RE.sub(lambda i: '' if i.group(1) in tables else i.group(0), m.group(2))
-                return (f'<p{m.group(1)}>{rest}</p>\n' if rest.strip() else '') + '\n'.join(table(n) for n in names)
-            out, attrs, tags = [], m.group(1), IMG_RE.findall(m.group(2))
-            whole = [t.group(0) for t in IMG_RE.finditer(m.group(2))]
-            for n, part in enumerate(parts):
-                if n % 2:
-                    name = tags[n // 2]
-                    out.append(table(name) if name in tables else whole[n // 2])
-                elif part.strip():
-                    # Only the first part keeps the id, because an id must be unique.
-                    out.append(f'<p{attrs}>{part}</p>')
-                    attrs = re.sub(r'\s+id="[^"]*"', '', attrs)
-            return '\n'.join(out)
+            # A table cannot stand inside a paragraph, so the tables go after the text of the paragraph, as the pictures that cut a paragraph.
+            rest = IMG_RE.sub(lambda i: ' ' if i.group(1) in tables else i.group(0), m.group(2))
+            return (f'<p{m.group(1)}>{rest}</p>\n' if rest.strip() else '') + '\n'.join(table(n) for n in names)
         text = re.sub(r'<p\b([^>]*)>(.*?)</p>', para, text, flags=re.S)
         # calibre can also give a picture outside a paragraph, and a table can stand in its place there.
         text = IMG_RE.sub(lambda m: table(m.group(1)) if m.group(1) in tables else m.group(0), text)
