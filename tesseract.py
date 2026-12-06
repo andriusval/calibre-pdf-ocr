@@ -1,5 +1,6 @@
 # Tesseract OCR engine: calibre's pdftoppm renders each page, the Tesseract program reads it, and calibre's reflow gets its lines.
 
+import collections
 import glob
 import io
 import json
@@ -98,6 +99,11 @@ INDENT_TARGET = 0.06
 MIN_CLUSTER_LINES = 3
 # A page with fewer lines, such as a title page, does not set the margins of the book.
 MIN_PAGE_LINES = 5
+# A footnote line is smaller than the body text, and a footnote starts with a number or a sign as its mark.
+NOTE_HEIGHT = 0.85
+NOTE_MIN_CHARS = 8
+MARK_CHARS = 3
+NOTE_MARK = re.compile(r'^(\d{1,3}|[*†‡§])[ .)]*[^\W\d_]')
 VERSION_RE = re.compile(r'tesseract\s+v?((\d+)\.(\d+)\S*)', re.I)
 
 _found = {}
@@ -955,13 +961,103 @@ def _after_paragraph(image, lines, left, right, tol):
     return (x, end[1] + end[3] + 1, w, h, name)
 
 
+def _mark_lines(lines, median):
+    # A raised footnote mark gives a line of OCR marks with few letters, which lies on a longer text line and inside its width.
+    def junk(a):
+        letters, chars = sum(c.isalpha() for c in a[4]), len(a[4].replace(' ', ''))
+        # The marks are single signs, so a number or a date of the text, which has two or more digits together, stays.
+        return (chars <= MARK_CHARS or not re.search(r'\d{2}', a[4])) and letters * 5 < chars * 3 and any(
+            b is not a and b[0] <= a[0] and a[0] + a[2] <= b[0] + b[2] and abs((b[1] + b[3] / 2) - (a[1] + a[3] / 2)) < 0.7 * median
+            for b in lines)
+    return [line for line in lines if not junk(line)]
+
+
+def _char_width(line):
+    return line[2] / max(1, len(line[4]))
+
+
+def _footers(pages):
+    # A footer is the last line of a page that is only a number, or whose words without the numbers end two or more pages.
+    def key(line):
+        return ' '.join(re.sub(r'\d+', ' ', line[4]).split()).casefold()
+    lasts = {number: max(lines, key=lambda line: line[1]) for number, (_, _, lines) in pages if lines}
+    counts = collections.Counter(key(line) for line in lasts.values())
+    return {number for number, line in lasts.items() if not key(line) or counts[key(line)] > 1}
+
+
+def _note_marks(lines, median, footer):
+    # Returns the marks of the footnotes: small lines at the page bottom, above the footer and below a gap, that start with a mark.
+    lines = sorted(lines, key=lambda line: line[1])
+    body = lines[:-1] if footer else lines
+    # The width of a letter shows the small type better than the line height, which an accent or a descender changes.
+    letter = _median([_char_width(line) for line in body if len(line[4]) >= NOTE_MIN_CHARS])
+
+    def small(line):
+        if len(line[4]) >= NOTE_MIN_CHARS:
+            return _char_width(line) <= NOTE_HEIGHT * letter
+        return line[3] <= NOTE_HEIGHT * median
+    i = len(body)
+    while i > 0 and small(body[i - 1]):
+        i -= 1
+    notes = body[i:]
+    while notes and not NOTE_MARK.match(notes[0][4]):
+        notes = notes[1:]
+    if not notes or len(notes) * 3 > len(lines) or len(body) == len(notes):
+        return []
+    above = body[len(body) - len(notes) - 1]
+    if notes[0][1] - (above[1] + above[3]) < median:
+        return []
+    return [NOTE_MARK.match(line[4]).group(1) for line in notes if NOTE_MARK.match(line[4])]
+
+
+def _strip_marks(lines, marks, opened):
+    # OCR reads a raised footnote mark as a sign, a digit or a quote after the word, but a closing quote stays.
+    signs = sorted(set(marks), key=len, reverse=True) + list('“”™*¹²³')
+    left, out = len(marks), []
+    sign_re = '|'.join(re.escape(s) for s in signs)
+
+    def fix(m):
+        nonlocal left
+        c = m.group(1)
+        if c in '“”' and (opened['„'] or opened['“']) or not left:
+            return c
+        left -= 1
+        return ''
+    for x, y, w, h, t in sorted(lines, key=lambda line: line[1]):
+        parts = re.split(rf'((?<=[^\W\d_])(?:{sign_re})(?=[\s.,;:!?]|$))', t)
+        for n, part in enumerate(parts):
+            if n % 2:
+                parts[n] = fix(re.match(r'(.+)', part))
+                if parts[n] in '“”' and parts[n]:
+                    # A quote after a word closes the last open quote.
+                    for o in ('„', '“'):
+                        if opened[o]:
+                            opened[o] -= 1
+                            break
+            else:
+                # An opening quote stands before a word: the Lithuanian „ and the English “.
+                opened['„'] += part.count('„')
+                        # A quote after a stop or a comma closes the Lithuanian quote, and OCR can read this quote as a straight quote.
+                opened['„'] = max(0, opened['„'] - len(re.findall(r'(?<=[.,;:!?…])“|(?<=\S)"', part)))
+                opened['“'] += len(re.findall(r'(?:^|\s)“', part))
+                opened['“'] = max(0, opened['“'] - len(re.findall(r'”', part)))
+        out.append((x, y, w, h, ''.join(parts)))
+    return out
+
+
 def to_xml(pages, pictures=None):
     # pages: list of (page number, (width, height, lines)); pictures: {page number: [(left, top, width, height, name)]}.
     pictures = pictures or {}
     size_of, median, body = _size_classes(pages)
     tol = max(8, round(median * 0.3))
     prepared, widths = [], []
+    # The open quotes go from page to page, because a quote can close on the next page.
+    footers, quotes = _footers(pages), {'„': 0, '“': 0}
     for number, (width, height, lines) in pages:
+        if lines:
+            # The footnotes stay in their place; the HTML repair moves them out of a paragraph that a page break cuts.
+            lines = _mark_lines(lines, median)
+            lines = _strip_marks(lines, _note_marks(lines, median, number in footers), quotes)
         lines = _snap_edges(lines, median) if lines else []
         left, right = _page_edges(lines) if lines else (0, width)
         if pictures.get(number):

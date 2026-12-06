@@ -4,7 +4,7 @@ import collections
 import html
 import re
 
-from calibre_plugins.pdf_ocr.layerfix import write
+from calibre_plugins.pdf_ocr.layerfix import continues, open_end, write
 
 # The first text of each page in calibre's HTML: its id names the page, and calibre centres a title or a running head.
 FIRST_RE = re.compile(r'<(p|h[1-6])( id="page_(\d+)"[^>]*)>(.*?)</\1>', re.S)
@@ -13,6 +13,10 @@ TITLE_RE = re.compile(r'^[^\W\d_]+(?:[ -][^\W\d_]+)*$')
 SIZE_RE = re.compile(r'font-size:([\d.]+)em')
 MAX_TITLE_WORDS = 8
 MIN_TITLE_LETTERS = 3
+# A footnote starts with its mark, a number or a sign, and is short.
+NOTE_RE = re.compile(r'^(\d{1,3}|[*†‡§])[ .)]*[^\W\d_]')
+MAX_NOTE_CHARS = 600
+BLOCK_RE = re.compile(r'<(p|h[1-6]|div|span)\b[^>]*>.*?</\1>', re.S)
 # A running head repeats within a few pages, also with short chapters; two poems with the same title are usually further apart.
 MAX_HEAD_GAP = 10
 # OCR line heights vary a little, so close font sizes count as one size.
@@ -65,7 +69,59 @@ def _heads(found):
     return heads
 
 
-def repair_html(index, log):
+def _movable(block):
+    # A picture, a footnote, a blank line or a page anchor can stand between the two parts of a cut paragraph.
+    if block.startswith(('<h', '<div')):
+        return False
+    text = _text(block)
+    if not text:
+        # An empty paragraph is a blank line of calibre.
+        return '<img' in block or block.startswith(('<span', '<p'))
+    # A footnote starts with a capital letter after its mark, but an item of a numbered list often does not.
+    mark = NOTE_RE.match(text)
+    return block.startswith('<p') and '<img' not in block and bool(mark) and text[mark.end() - 1].isupper() and len(text) <= MAX_NOTE_CHARS
+
+
+def move_blocks(text):
+    # Moves the pictures and footnotes after the end of the paragraph that they cut, so that the paragraph repair joins its parts.
+    blocks = list(BLOCK_RE.finditer(text))
+    moved, out, pos, i = 0, [], 0, 0
+    while i < len(blocks):
+        a = blocks[i]
+        j, note = i + 1, ''
+        while j < len(blocks) and text[blocks[j - 1].end():blocks[j].start()].strip() == '':
+            block = blocks[j].group(0)
+            if _movable(block):
+                note = _text(block) if _text(block) and '<img' not in block else ''
+            elif note and block.startswith('<p') and open_end(note) and continues(note, _text(block)):
+                # calibre can give each line of a long footnote as a paragraph.
+                note = _text(block)
+            else:
+                break
+            j += 1
+        b = blocks[j] if j < len(blocks) else None
+        if (j > i + 1 and b is not None and a.group(1) == 'p' and b.group(1) == 'p' and '<img' not in a.group(0)
+                and text[blocks[j - 1].end():b.start()].strip() == '' and open_end(_text(a.group(0)))
+                and continues(_text(a.group(0)), _text(b.group(0)))):
+            # calibre can make each line of a page a paragraph, so the pictures and footnotes go after all lines that go on.
+            k = j
+            while (k + 1 < len(blocks) and blocks[k + 1].group(1) == 'p' and text[blocks[k].end():blocks[k + 1].start()].strip() == ''
+                   and open_end(_text(blocks[k].group(0))) and continues(_text(blocks[k].group(0)), _text(blocks[k + 1].group(0)))):
+                k += 1
+            rest = text[b.start():blocks[k].end()]
+            # The paragraph repair does not join a paragraph with an id, so the page anchors go after the paragraph.
+            after = [f'<span {m}></span>' for m in re.findall(r'<p\b[^>]*?\s(id="page_\d+")', rest)]
+            rest = re.sub(r'(<p\b[^>]*?)\sid="page_\d+"', r'\1', rest)
+            out.append(text[pos:a.end()] + '\n' + rest + ''.join('\n' + m for m in after + [m.group(0) for m in blocks[i + 1:j]]))
+            pos, i = blocks[k].end(), k + 1
+            moved += 1
+            continue
+        i += 1
+    out.append(text[pos:])
+    return ''.join(out), moved
+
+
+def repair_html(index, log, move=True):
     try:
         with open(index, encoding='utf-8') as f:
             text = f.read()
@@ -88,9 +144,11 @@ def repair_html(index, log):
             else:
                 out.append(m.group(0))
         out.append(text[pos:])
-        if heads or titles:
-            write(index, ''.join(out))
-        log.info(f'PDF OCR: {titles} chapter headings found, {heads} running heads removed')
+        # Only a paragraph repair after this step joins the parts, so a route without it keeps the blocks in place.
+        text, moved = move_blocks(''.join(out)) if move else (''.join(out), 0)
+        if heads or titles or moved:
+            write(index, text)
+        log.info(f'PDF OCR: {titles} chapter headings found, {heads} running heads removed, {moved} pictures or footnotes moved out of a paragraph')
         return titles, heads
     except Exception as e:
         # The headings only make the book easier to read, so an error keeps the HTML of calibre.

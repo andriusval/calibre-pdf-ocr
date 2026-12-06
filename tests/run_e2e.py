@@ -27,7 +27,7 @@ HYPHEN_SPLIT = re.compile(r'\b[^\W\d_]{2,}- [^\W\d_]{2,}\b')
 TEXT_KEYS = ['cer', 'wer', 'split_paragraphs', 'lost_paragraphs', 'paragraphs', 'verse_lines', 'hyphen_splits', 'headers']
 BOOK_KEYS = ['headings_missing', 'headings_extra', 'toc_missing', 'toc_extra', 'extra_breaks', 'missing_breaks', 'empty_pages',
              'pictures', 'pictures_in_paragraph', 'pictures_misplaced', 'tables', 'table_errors', 'cell_cer', 'styles_kept', 'styles_extra',
-             'sec_per_page']
+             'footnotes', 'footnotes_missing', 'footnotes_mixed', 'footnotes_misplaced', 'sec_per_page']
 CASES = (
     ('scan', 'tesseract', []),
     ('searchable', 'tesseract', []),
@@ -204,6 +204,8 @@ def to_markdown(blocks, toc):
             out.append('# ' + b['text'])
         elif k == 'para':
             out.append(''.join({'b': '**%s**', 'i': '*%s*', 'bi': '***%s***'}.get(s, '%s') % t for t, s in b['runs']).strip())
+        elif k == 'note':
+            out.append('[^]: ' + b['text'])
         elif k == 'pic':
             out.append('![]()' + (' <!-- inside a paragraph -->' if b['inside'] else ''))
         elif k == 'table':
@@ -224,23 +226,39 @@ def words(text):
     return re.sub(r'\s+', ' ', text).strip()
 
 
+def note_text(text):
+    # A footnote starts with its mark, which OCR reads as a number or a sign.
+    return re.sub(r'^\W*\d*\W*', '', text)
+
+
+def mark_notes(expected, blocks):
+    # A paragraph of the book that is a footnote of the source is a footnote block, so that the text checks skip it.
+    notes = [b['lines'][0] for b in expected['blocks'] if b['kind'] == 'note']
+    for b in blocks:
+        if b['kind'] == 'para' and any(similar(n, note_text(b['text'])) for n in notes):
+            b['kind'] = 'note'
+    return blocks
+
+
 def metrics(expected, blocks, stem):
-    exp_text = words(' '.join(' '.join(b['lines']) for b in expected['blocks']))
-    header, kind = expected['header'], expected['kind']
+    # structure() checks the footnotes, because a reader can find them at the page end or at the chapter end.
+    exp_text = words(' '.join(' '.join(b['lines']) for b in expected['blocks'] if b['kind'] != 'note'))
+    header, footer, kind = expected['header'], expected.get('footer', ''), expected['kind']
     # calibre puts the file name as the title at the start of the book.
     blocks = [b for b in blocks if b.strip() != stem]
-    body = [b for b in blocks if b.strip() != header and not re.fullmatch(r'\d{1,3}', b.strip())]
+    clutter = [x for x in (header, footer) if x]
+    body = [b for b in blocks if b.strip() not in clutter and not re.fullmatch(r'\d{1,3}', b.strip())]
     got_text = words(' '.join(body))
     m = {
         'cer': Levenshtein.normalized_distance(exp_text, got_text) * 100,
         'wer': Levenshtein.normalized_distance(exp_text.split(), got_text.split()) * 100,
         # A page number that calibre joins into a paragraph is a number that the source text does not have.
-        'headers': sum(b.count(header) for b in blocks) + max(0, len(NUMBER.findall(got_text)) - len(NUMBER.findall(exp_text))),
+        'headers': sum(b.count(x) for b in blocks for x in clutter) + max(0, len(NUMBER.findall(got_text)) - len(NUMBER.findall(exp_text))),
         'hyphen_splits': len(HYPHEN_SPLIT.findall(got_text)) - len(HYPHEN_SPLIT.findall(exp_text)),
     }
     if kind in ('prose', 'book'):
         paras = [b for b in expected['blocks'] if b['kind'] == 'para']
-        m['paragraphs'] = '%d/%d' % (len(body), len(expected['blocks']))
+        m['paragraphs'] = '%d/%d' % (len(body), len([b for b in expected['blocks'] if b['kind'] != 'note']))
         # A block that ends inside a sentence, followed by a block that starts with a lower-case letter, is a split paragraph.
         m['split_paragraphs'] = sum(1 for a, b in zip(body, body[1:]) if not SENTENCE_END.search(a) and b[:1].islower())
         starts = {words(' '.join(words(b).split()[:4])) for b in body}
@@ -276,7 +294,7 @@ def contains(text, part):
 def structure(expected, blocks, toc, stem):
     # The reader checks: headings and table of contents, page breaks, empty pages, pictures, tables, bold and italics.
     exp = expected['blocks']
-    ignore = {stem, expected['header']}
+    ignore = {stem, expected['header'], expected.get('footer', '')}
     content = [b for b in blocks if b['kind'] != 'head' or b['text'].strip() not in ignore]
     exp_heads = [b['lines'][0] for b in exp if b['kind'] == 'head']
     got_heads = [b['text'] for b in content if b['kind'] == 'head']
@@ -353,7 +371,30 @@ def structure(expected, blocks, toc, stem):
     exp_words = collections.Counter(w.lower() for t, _ in exp_styled for w in words(t).split())
     got_words = collections.Counter(w.lower() for t, _ in got_runs for w in words(t).split())
     m['styles_extra'] = sum((got_words - exp_words).values())
+    m.update(footnotes(exp, real))
     return m
+
+
+def footnotes(exp, real):
+    # A footnote must stay as its own block after the paragraph of its mark and before the next chapter.
+    notes = [b for b in exp if b['kind'] == 'note']
+    if not notes:
+        return {}
+    alone = mixed = misplaced = 0
+    for note in notes:
+        text = note['lines'][0]
+        at = next((i for i, b in enumerate(real) if b['kind'] == 'note' and similar(text, note_text(b['text']))), None)
+        if at is None:
+            mixed += any(b['kind'] in ('para', 'head') and contains(b['text'], text) for b in real)
+            continue
+        alone += 1
+        ref = next((b for b in exp if b['kind'] == 'para' and note['mark'] in b.get('marks', [])), None)
+        start = ref and ' '.join(' '.join(ref['lines']).split()[:6])
+        para = next((i for i, b in enumerate(real) if ref and b['kind'] == 'para' and contains(b['text'], start)), None)
+        nxt = next((i for i, b in enumerate(real) if b['kind'] == 'head' and para is not None and i > para), len(real))
+        misplaced += para is None or not para < at < nxt
+    return {'footnotes': '%d/%d' % (alone, len(notes)), 'footnotes_missing': len(notes) - alone - mixed,
+            'footnotes_mixed': mixed, 'footnotes_misplaced': misplaced}
 
 
 def main():
@@ -399,6 +440,7 @@ def main():
             stem = os.path.basename(pdf)[:-4]
             try:
                 blocks, toc = read_epub(out)
+                blocks = mark_notes(expected, blocks)
                 with open(out[:-5] + '.md', 'w', encoding='utf-8') as f:
                     f.write(to_markdown(blocks, toc))
                 text = [b['text'] for b in blocks if b['kind'] in ('head', 'para', 'table')]

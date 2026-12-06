@@ -13,8 +13,11 @@ The texts are Markdown files, and each file is also the expected book:
 - `![](draw:<name>)` is a picture between two paragraphs. `make_pdfs.py` draws it: a name that starts with `gray` gives a grayscale picture, and other names give line art.
 - A table has the Markdown table form.
 - A comment changes the layout of the next block: `<!-- picture inside the next paragraph -->`, `<!-- table: grid -->`, `<!-- table: shaded -->` and `<!-- table: plain -->`.
+- `word[^1]` puts the footnote mark 1 after the word, and a line `[^1]: text` after the paragraph gives the footnote. `make_pdfs.py` draws the footnotes at the bottom of the page of the mark. The book must keep each footnote as a separate block after the paragraph of its mark.
 - `<!-- contents page -->` and `<!-- blank page -->` add a page that the book must not have as a separate page.
 
 `knyga.md` is a short book from parts of three texts. Each chapter starts on a new page. We added the tables, the pictures, and the bold and italic words.
+
+The `footer` field of a text in `corpus.json` gives the footer text, which `make_pdfs.py` draws with the page number at the bottom of each page. The book must not have the footers, the page numbers and the running heads.
 
 Add a text only if its author died more than 70 years ago. Also give the author, the year of death and the work in `corpus.json`.

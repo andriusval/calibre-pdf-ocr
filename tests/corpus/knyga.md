@@ -8,7 +8,9 @@ Parvažiavęs vasarai savo tėviškėn, išėjau vieną šventadienį su broliu 
 
 ![Piešinys](draw:lineart)
 
-Apėjusiu ežiomis rugių ir vasarojaus lauką, prisiartinova prie miško. Čionai, slėpdamiesi nuo saulės spindulių, palindova po pušimi ir atsigulėva pasilsėtų. Begulėdamas pamačiau iš antros pusės einant pamiške seną žmogų, lazdele pasiramsčiuojantį. Jo stovyla pasirodė man pažįstama.
+Apėjusiu ežiomis[^1] rugių ir vasarojaus lauką, prisiartinova prie miško. Čionai, slėpdamiesi nuo saulės spindulių, palindova po pušimi ir atsigulėva pasilsėtų. Begulėdamas pamačiau iš antros pusės einant pamiške seną žmogų, lazdele pasiramsčiuojantį. Jo stovyla pasirodė man pažįstama.
+
+[^1]: Ežia – žemės juosta tarp dviejų laukų.
 
 – Žiūrėk! Bene **Simanas** eina? – paklausiau brolio.
 
@@ -30,9 +32,13 @@ Pasirėmęs lazdele, sunkiai rangė dėdė Simanas *senus savo kaulus*, kol atsi
 
 – Užtai ko valkiojies po karčemas? – prikišo pati.
 
-– Kažin kaip nenorėtumei eiti, bet kai apstos mieste, tai nemitęs turi vestis **puskvortės**. Bepigu dar, kad to užtektų. Tas prie to, tas prie to, beveizint į kelis butelius įvarę, o kai pasigers – tikri velniai: įmanytų suplėšyti už tas bieso skolas... Atiduosiu gyvenimą, tesižino vaikas, tegul mokėsis, niekur nebesikišiu.
+– Kažin kaip nenorėtumei eiti, bet kai apstos mieste, tai nemitęs turi vestis **puskvortės**[^2]. Bepigu dar, kad to užtektų. Tas prie to, tas prie to, beveizint į kelis butelius įvarę, o kai pasigers – tikri velniai: įmanytų suplėšyti už tas bieso skolas... Atiduosiu gyvenimą, tesižino vaikas, tegul mokėsis, niekur nebesikišiu.
 
-– Kaipgis, kaipgis, to betrūko! Atiduok viską, paskui vaikas bevedžios mus už čiupros! Aš neduosiu, neužleisiu, kol tik gyva! – šaukė pati, kaskart didžiau įniršdama. – Nepaduosiu samčio, nenoriu ponios ant savo galvas, aš nemeilysiu kąsnio iš marčios rankų, to nebus, neprašau!
+[^2]: Puskvortė – pusė kvortos, senojo skysčių saiko.
+
+– Kaipgis, kaipgis, to betrūko! Atiduok viską, paskui vaikas bevedžios mus už čiupros[^3]! Aš neduosiu, neužleisiu, kol tik gyva! – šaukė pati, kaskart didžiau įniršdama. – Nepaduosiu samčio, nenoriu ponios ant savo galvas, aš nemeilysiu kąsnio iš marčios rankų, to nebus, neprašau!
+
+[^3]: Čiupra – plaukų kuokštas ant galvos. Taip kaime vadino ir susivėlusius, ilgai nekirptus vaiko ar piemens plaukus, kurie krito ant akių ir kaktos.
 
 # Dėdės ir dėdienės
 

@@ -246,11 +246,11 @@ class PDFOCRPlugin(PDFInput):
                 index = os.path.join(os.getcwd(), 'index.html')
                 # The joins of words split at a line end change no letters, so they run also without autocorrect.
                 textlayer.repair_html(index, lang, True, True, log, download=spell)
-                from calibre_plugins.pdf_ocr import layerfix
+                from calibre_plugins.pdf_ocr import layerfix, structure
+                # The running heads and the footnotes go out of a cut paragraph first, so that the paragraph repair can join its parts.
+                structure.repair_html(index, log)
                 # With autocorrect, the first conversion must download the dictionary before these repairs, not after them.
                 layerfix.repair_html(index, stream.name, lang, log, download=spell)
-                from calibre_plugins.pdf_ocr import structure
-                structure.repair_html(index, log)
                 if spell:
                     from calibre_plugins.pdf_ocr.spellfix import correct_html
                     correct_html(index, lang, log)
@@ -300,7 +300,7 @@ class PDFOCRPlugin(PDFInput):
         if ocr_layer:
             # The text layer of an OCR program has the same headings as an OCR book; a born-digital PDF stays as calibre makes it.
             from calibre_plugins.pdf_ocr import structure
-            structure.repair_html(index, log)
+            structure.repair_html(index, log, move=False)
         # Only an OCR text layer has OCR errors; the text of a born-digital PDF stays as it is.
         if spell and ocr_layer:
             from calibre_plugins.pdf_ocr.spellfix import correct_html

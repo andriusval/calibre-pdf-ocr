@@ -20,9 +20,11 @@ DPI = 300
 PAGE = (1748, 2480)  # A5 at 300 DPI
 MARGIN_IN, MARGIN_OUT, MARGIN_TOP, MARGIN_BOTTOM = 230, 180, 260, 290
 PICTURE_H = 560
+NOTE_LINE_H, NOTE_GAP = 44, 50
 FONT_DIRS = ('/usr/share/fonts', os.path.expanduser('~/.local/share/fonts'), os.environ.get('CONDA_PREFIX', '/nonexistent') + '/fonts')
 # The corpus uses a small part of Markdown: headings, paragraphs, **bold**, *italic*, pictures, tables and layout notes.
-STYLE = re.compile(r'(\*\*[^*]+\*\*|\*[^*]+\*)')
+STYLE = re.compile(r'(\*\*[^*]+\*\*|\*[^*]+\*|\[\^\w+\])')
+FOOTNOTE = re.compile(r'\[\^(\w+)\]:\s*(.+)$', re.S)
 PICTURE = re.compile(r'!\[[^\]]*\]\(draw:([\w-]+)\)$')
 NOTE = re.compile(r'<!--\s*(.*?)\s*-->$')
 
@@ -43,16 +45,19 @@ class Fonts:
         self.head = ImageFont.truetype(bold, 58)
         self.bold = ImageFont.truetype(bold, 44)
         self.italic = ImageFont.truetype(find_font('LiberationSerif-Italic.ttf'), 44)
+        self.mark = ImageFont.truetype(regular, 28)
 
     def style(self, style):
-        return {'b': self.bold, 'i': self.italic}.get(style, self.body)
+        return {'b': self.bold, 'i': self.italic, 'n': self.mark}.get(style, self.body)
 
 
 def runs_of(text):
-    # Splits a line into (text, style) runs; style is 'b', 'i' or ''.
+    # Splits a line into (text, style) runs; style is 'b', 'i', 'n' for a footnote mark, or ''.
     runs = []
     for part in STYLE.split(text):
-        if part.startswith('**') and part.endswith('**') and len(part) > 4:
+        if part.startswith('[^') and part.endswith(']'):
+            runs.append((part[2:-1], 'n'))
+        elif part.startswith('**') and part.endswith('**') and len(part) > 4:
             runs.append((part[2:-2], 'b'))
         elif part.startswith('*') and part.endswith('*') and len(part) > 2:
             runs.append((part[1:-1], 'i'))
@@ -62,7 +67,8 @@ def runs_of(text):
 
 
 def plain(text):
-    return ''.join(t for t, _ in runs_of(text))
+    # A footnote mark is not a word of the text that the book must have.
+    return ''.join(t for t, s in runs_of(text) if s != 'n')
 
 
 def words_of(text):
@@ -89,7 +95,10 @@ def read_text(path):
         if not chunk:
             continue
         m = NOTE.match(chunk)
-        if m and m.group(1) in ('blank page', 'contents page'):
+        if FOOTNOTE.match(chunk):
+            mark, text = FOOTNOTE.match(chunk).groups()
+            blocks.append({'kind': 'note', 'mark': mark, 'lines': [' '.join(text.split())]})
+        elif m and m.group(1) in ('blank page', 'contents page'):
             blocks.append({'kind': m.group(1), 'lines': []})
         elif m:
             note = m.group(1)
@@ -106,15 +115,19 @@ def read_text(path):
             blocks.append({'kind': 'table', 'lines': [' '.join(r) for r in rows], 'rows': rows, 'style': style})
         else:
             raw = chunk.split('\n')
-            styled = [[t, s] for line in raw for t, s in runs_of(line) if s]
-            blocks.append({'kind': 'para', 'lines': [plain(x) for x in raw], 'raw': raw, 'styled': styled})
+            styled = [[t, s] for line in raw for t, s in runs_of(line) if s in ('b', 'i')]
+            marks = [t for line in raw for t, s in runs_of(line) if s == 'n']
+            blocks.append({'kind': 'para', 'lines': [plain(x) for x in raw], 'raw': raw, 'styled': styled, 'marks': marks})
         note = ''
     return blocks
 
 
 class Layout:
-    def __init__(self, fonts, hyphenator, kind):
+    def __init__(self, fonts, hyphenator, kind, notes=None):
         self.f, self.hy, self.kind = fonts, hyphenator, kind
+        self.notes = notes or {}
+        self.page_notes = [[]]  # the footnotes at the bottom of each page: (mark, wrapped lines)
+        self.notes_h = 0
         self.width = PAGE[0] - MARGIN_IN - MARGIN_OUT
         self.line_h = 58
         self.pages = [[]]  # each item: (kind, x_offset, y, words or text, justify)
@@ -136,11 +149,29 @@ class Layout:
 
     def new_page(self):
         self.pages.append([])
+        self.page_notes.append([])
+        self.notes_h = 0
         self.y = MARGIN_TOP
 
-    def emit(self, item, height):
-        if self.y + height > PAGE[1] - MARGIN_BOTTOM:
+    def note_lines(self, mark, text):
+        # A footnote starts with its mark and has the small type, as in a printed book.
+        lines, cur = [], mark + ' '
+        for word in text.split():
+            if self.f.small.getlength(cur + word) > self.width and cur.strip():
+                lines.append(cur.rstrip())
+                cur = ''
+            cur += word + ' '
+        return lines + [cur.rstrip()]
+
+    def emit(self, item, height, marks=()):
+        notes = [(m, self.note_lines(m, self.notes[m])) for m in marks if m in self.notes]
+        # The footnotes go to the page of their mark, so the text of that page is shorter by their height.
+        extra = sum(NOTE_LINE_H * len(lines) for _, lines in notes) + (NOTE_GAP if notes and not self.page_notes[-1] else 0)
+        if self.y + height > PAGE[1] - MARGIN_BOTTOM - self.notes_h - extra:
             self.new_page()
+            extra = sum(NOTE_LINE_H * len(lines) for _, lines in notes) + (NOTE_GAP if notes else 0)
+        self.page_notes[-1] += notes
+        self.notes_h += extra
         self.pages[-1].append((item, self.y))
         self.y += height
 
@@ -235,7 +266,7 @@ class Layout:
                 self.emit(('pic', self.inside), PICTURE_H)
                 self.y += self.line_h // 2
                 self.inside = None
-            self.emit(('left', indent, words, justify), self.line_h)
+            self.emit(('left', indent, words, justify), self.line_h, [t for w in words for t, s in w if s == 'n'])
 
 
 def draw_picture(name, size):
@@ -298,7 +329,16 @@ def draw_contents(d, layout, left, y):
         d.text((left + f.body.getlength(title) + 20, ty), dots, font=f.body, fill=0)
 
 
-def draw_page(layout, items, number, header, rng):
+def draw_notes(d, layout, notes, left):
+    f = layout.f
+    lines = [line for _, ls in notes for line in ls]
+    top = PAGE[1] - MARGIN_BOTTOM - NOTE_LINE_H * len(lines)
+    d.line([(left, top - NOTE_GAP // 2), (left + layout.width // 3, top - NOTE_GAP // 2)], fill=0, width=2)
+    for n, line in enumerate(lines):
+        d.text((left, top + n * NOTE_LINE_H), line, font=f.small, fill=0)
+
+
+def draw_page(layout, items, number, header, rng, notes=(), footer=''):
     img = Image.new('L', PAGE, 255)
     d = ImageDraw.Draw(img)
     left = MARGIN_IN if number % 2 else MARGIN_OUT
@@ -309,8 +349,20 @@ def draw_page(layout, items, number, header, rng):
         hw = f.small.getlength(header)
         d.text((left + (layout.width - hw) / 2, MARGIN_TOP - 120), header, font=f.small, fill=0)
     if not kinds & {'contents', 'blank'}:
-        num = str(number)
-        d.text((left + (layout.width - f.small.getlength(num)) / 2, PAGE[1] - MARGIN_BOTTOM + 110), num, font=f.small, fill=0)
+        num, foot_y = str(number), PAGE[1] - MARGIN_BOTTOM + 110
+        if footer:
+            # A footer with the series name and the page number at the outer edge, as some printed series have.
+            fw, nw = f.small.getlength(footer), f.small.getlength(num)
+            if number % 2:
+                d.text((left + layout.width - nw, foot_y), num, font=f.small, fill=0)
+                d.text((left + layout.width - nw - 60 - fw, foot_y), footer, font=f.small, fill=0)
+            else:
+                d.text((left, foot_y), num, font=f.small, fill=0)
+                d.text((left + nw + 60, foot_y), footer, font=f.small, fill=0)
+        else:
+            d.text((left + (layout.width - f.small.getlength(num)) / 2, foot_y), num, font=f.small, fill=0)
+    if notes:
+        draw_notes(d, layout, notes, left)
     for item, y in items:
         if item[0] in ('center', 'chapter'):
             _, text, font = item
@@ -330,7 +382,8 @@ def draw_page(layout, items, number, header, rng):
                 gap = f.body.getlength(' ')
             for w in words:
                 for text, style in w:
-                    d.text((x, y), text, font=f.style(style), fill=0)
+                    # A footnote mark stands above the line.
+                    d.text((x, y - 10 if style == 'n' else y), text, font=f.style(style), fill=0)
                     x += f.style(style).getlength(text)
                 x += gap
     # A scan is a little rotated, blurred and noisy; all random values come from the seed, so each run is the same.
@@ -373,8 +426,9 @@ def main():
     for entry in corpus:
         name = entry['file'].rsplit('.', 1)[0]
         blocks = read_text(os.path.join(args.corpus, entry['file']))
-        layout = Layout(fonts, pyphen.Pyphen(lang='lt_LT') if entry['kind'] != 'verse' else None, entry['kind'])
-        header = entry.get('header', entry['author'])
+        notes = {b['mark']: b['lines'][0] for b in blocks if b['kind'] == 'note'}
+        layout = Layout(fonts, pyphen.Pyphen(lang='lt_LT') if entry['kind'] != 'verse' else None, entry['kind'], notes)
+        header, footer = entry.get('header', entry['author']), entry.get('footer', '')
         for b in blocks:
             kind = b['kind']
             if kind == 'head':
@@ -391,13 +445,14 @@ def main():
                 layout.contents()
         if not layout.pages[-1]:
             layout.pages.pop()
+            layout.page_notes.pop()
         rng = random.Random('%s-%d' % (name, args.seed))
         work = os.path.join(args.out, name)
         shutil.rmtree(work, ignore_errors=True)
         os.makedirs(work)
         pages = []
         for i, items in enumerate(layout.pages, 1):
-            img = draw_page(layout, items, i, header, rng)
+            img = draw_page(layout, items, i, header, rng, layout.page_notes[i - 1], footer)
             path = os.path.join(work, 'p%03d.png' % i)
             img.save(path, dpi=(DPI, DPI))
             pages.append(path)
@@ -409,8 +464,8 @@ def main():
                         '--tessdata-dir', tdir, '-l', 'lit', '-c', 'tessedit_create_pdf=1', '-c', 'tessedit_create_txt=0'],
                        check=True, capture_output=True)
         with open(os.path.join(args.out, name + '.json'), 'w', encoding='utf-8') as f:
-            json.dump({'kind': entry['kind'], 'header': header, 'pages': len(pages), 'chapters': [t for t, _ in layout.chapters],
-                       'blocks': [{k: v for k, v in b.items() if k != 'raw'} for b in blocks if b['kind'] in ('head', 'para', 'pic', 'table')]},
+            json.dump({'kind': entry['kind'], 'header': header, 'footer': footer, 'pages': len(pages), 'chapters': [t for t, _ in layout.chapters],
+                       'blocks': [{k: v for k, v in b.items() if k != 'raw'} for b in blocks if b['kind'] in ('head', 'para', 'pic', 'table', 'note')]},
                       f, ensure_ascii=False, indent=1)
         shutil.copyfile(os.path.join(args.corpus, entry['file']), os.path.join(args.out, name + '.md'))
         print('%s: %d pages' % (name, len(pages)))
