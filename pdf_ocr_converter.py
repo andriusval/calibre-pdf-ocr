@@ -86,6 +86,9 @@ class PluginWidget(CalibrePDFWidget):
         layout.addRow(self.calibre_note)
         # A hidden widget keeps the spacing of its form row, so the whole row is hidden.
         layout.setRowVisible(self.calibre_note, calibre_is_old())
+        # A preview is a short test before the real conversion, so it is the first check box.
+        self.opt_pdf_ocr_preview = QCheckBox('Preview: convert only 10 pages from the middle of the PDF', box)
+        layout.addRow(self.opt_pdf_ocr_preview)
         # Force OCR changes the whole conversion, so it is the last check box, next to the OCR engine and language.
         self.opt_pdf_ocr_keep_illustrations = QCheckBox(
             'Keep illustrations of searchable PDFs (slow, keep unchecked if only cover is in a book)', box)

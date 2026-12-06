@@ -5,9 +5,10 @@ import re
 PARA_RE = re.compile(r'<p\b[^>]*>(.*?)</p>', re.S | re.I)
 WORD_RE = re.compile(r'[^\W\d_]+', re.UNICODE)
 # Above these limits, the log suggests another setting; below them, the book is usually good.
-MAX_UNKNOWN = 0.05
 MAX_SPLIT_SHARE = 0.02
 MIN_LAYER_AGREEMENT = 0.75
+# An old text has 5-7 % unknown words with a good OCR, and a wrong model has more than 30 %.
+MAX_UNKNOWN = 0.10
 # A short book has few paragraphs, so a few splits are no reason for advice.
 MIN_SPLITS_FOR_ADVICE = 10
 EXAMPLES = 3
@@ -78,6 +79,8 @@ def check(index, lang_code, log, pdf_path=None, ocr=False, autocorrect=False):
     report.note('quality', '; '.join(notes))
     if advice:
         report.note('advice', '; '.join(advice))
+        for a in advice:
+            report.check(a[0].upper() + a[1:] + '.')
     log.info('PDF OCR: quality: ' + '; '.join(notes + advice))
 
 

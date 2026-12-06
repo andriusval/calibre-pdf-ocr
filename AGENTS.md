@@ -37,7 +37,8 @@ calibre loads the plugin from a zip. `build.py` puts the files at the root of th
 |---|---|
 | `__init__.py` | The plugin class (a subclass of calibre's `PDFInput`) and its options. calibre imports it at each start, so it must stay light. |
 | `pdf_ocr_converter.py` | The OCR group of the Convert dialog. |
-| `converter.py` | The text layer check, the choice of the route and the PDFOxide OCR. |
+| `converter.py` | The text layer check, the choice of the route, the preview copy and the PDFOxide OCR. |
+| `language.py` | The language of a book without one, from the frequent words of a text. |
 | `tesseract.py` | The Tesseract engine: page images, Tesseract TSV, pdftohtml XML for calibre's reflow, the running heads and the picture captions. |
 | `textlayer.py` | The invisible text layer of a searchable PDF from an OCR program: workarounds for calibre 9.19 and older, and the OCR text check for autocorrect. |
 | `ocrstyle.py` | The italics and the whole lines of the invisible OCR text for calibre 9.20, which gives this text without styles. |

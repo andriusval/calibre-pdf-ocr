@@ -19,6 +19,8 @@ class Report:
     def __init__(self):
         self.start = time.monotonic()
         self.items = {}
+        self.checks = {}
+        self.page_base = 0
 
     def note(self, key, value):
         self.items[key] = value
@@ -28,6 +30,22 @@ def note(key, value):
     # Components call this without a report too, for example in calibre-debug tests.
     if _current is not None:
         _current.note(key, value)
+
+
+def check(text, key=None):
+    # A later line with the same key replaces the earlier one, so the list gives only the final language.
+    if _current is not None:
+        _current.checks[key or text] = text
+
+
+def set_page_base(base):
+    # A preview has only some pages of the PDF, so the page numbers of the user's PDF need this offset.
+    if _current is not None:
+        _current.page_base = base
+
+
+def pdf_page(number):
+    return number + (_current.page_base if _current is not None else 0)
 
 
 def _pdf_info(pdf_path):
@@ -83,7 +101,7 @@ def _start(plugin, options, pdf_path, log):
     log.info(f'PDF OCR: {plugin.name} {version}, calibre {calibre_version}, {platform.platform()} '
              f'{platform.machine()}, Python {sys.version.split()[0]}')
     names = ('pdf_ocr_engine', 'pdf_ocr_language', 'pdf_ocr_force_ocr', 'pdf_ocr_keep_illustrations', 'pdf_ocr_autocorrect',
-             'pdf_engine', 'no_images', 'unwrap_factor', 'language')
+             'pdf_ocr_preview', 'pdf_engine', 'no_images', 'unwrap_factor', 'language')
     # The OCR model option and the book language have similar names, so the log names them apart.
     labels = {'pdf_ocr_language': 'ocr_language', 'language': 'book_language'}
     values = ', '.join(f'{labels.get(n, n.replace("pdf_ocr_", ""))}={getattr(options, n, None)!r}' for n in names)
@@ -115,6 +133,9 @@ def _finish(log, error):
         lines.append(f'  error: {type(error).__name__}: {private(error)}')
     lines.append(f'  plugin time: {seconds:.1f} s')
     log.info('PDF OCR: summary\n' + '\n'.join(lines))
+    # This list comes last in the log of the plugin, before the output steps of calibre.
+    if error is None:
+        log.info('PDF OCR: check in the book\n' + '\n'.join(f'  - {private(c)}' for c in list(report.checks.values()) or ['nothing that the plugin found']))
 
 
 def short_sha(value):

@@ -3,7 +3,10 @@
 import os
 import re
 import html as html_mod
+from contextlib import contextmanager
 
+# A preview converts this many pages from the middle of the PDF.
+PREVIEW_PAGES = 10
 # Above this share of unknown words, Tesseract reads sample pages, because an old language also has many unknown words.
 LAYER_MAX_UNKNOWN = 0.10
 LAYER_SAMPLE_PAGES = 3
@@ -217,13 +220,58 @@ def layer_needs_ocr(pdf_path, pages, lang_code, options, log, plugin_path):
         return None
     sample = unknown_share(_joined('\n'.join(texts[n] for n in numbers)), lang_code, log, d)
     share = lambda v: 'no lower-case words' if v is None else f'{v:.1%} unknown words'
-    text = f'{share(sample)} in the text layer, {share(ocr)} in the Tesseract text of pages {", ".join(map(str, numbers))}'
+    text = f'{share(sample)} in the text layer, {share(ocr)} in the Tesseract text of pages {", ".join(str(report.pdf_page(n)) for n in numbers)}'
     # An old language or dialect has many unknown words also in the OCR text, so only a clear gain changes the route.
     better = ocr is not None and sample is not None and ocr <= sample * LAYER_GAIN
     report.note('text layer check', text + (', so Tesseract reads the book' if better else ''))
-    log.info(f'PDF OCR: {text}, so ' + ('Tesseract reads the page images; the text layer fills the lines that Tesseract does not read'
+    if better:
+        report.check('The text layer of the PDF had many wrong words, so Tesseract read the page images. Force OCR is not needed.')
+    log.info(f'PDF OCR: {text}, so ' + ('Tesseract reads the page images'
                                         if better else 'calibre converts the text layer'))
     return (engine, tess) if better else None
+
+
+@contextmanager
+def preview_copy(pdf_path, log):
+    # The middle of the book has the body text, which shows the OCR language and the paragraphs better than the title pages.
+    import shutil
+    import tempfile
+    from calibre.utils.podofo import get_podofo
+    from calibre_plugins.pdf_ocr import report
+    # The copy is outside the output folder, because calibre adds each file of that folder to the book.
+    tdir = tempfile.mkdtemp(prefix='pdf_ocr_preview_')
+    try:
+        try:
+            path, first, last, count = _cut(pdf_path, tdir, get_podofo)
+        except Exception as e:
+            # pdftotext and pdftoppm read some PDFs that podofo cannot open, so the whole book is still a result.
+            log.warn(f'PDF OCR: the preview copy failed ({e}), so the plugin converts the whole PDF')
+            report.check('The preview copy failed, so this is the whole book.')
+            yield pdf_path
+            return
+        log.info(f'PDF OCR: preview of PDF pages {first}-{last} of {count}')
+        report.note('preview', f'PDF pages {first}-{last} of {count}')
+        report.set_page_base(first - 1)
+        report.check(f'This is a preview of PDF pages {first}-{last} only. Turn off Preview to convert the whole book.')
+        yield path
+    finally:
+        shutil.rmtree(tdir, ignore_errors=True)
+
+
+def _cut(pdf_path, tdir, get_podofo):
+    # Returns the path of a copy with only the preview pages, and the first, the last and the count of the pages.
+    doc = get_podofo().PDFDoc()
+    doc.open(pdf_path)
+    count = doc.page_count()
+    first = max(1, (count - PREVIEW_PAGES) // 2 + 1)
+    last = min(count, first + PREVIEW_PAGES - 1)
+    if last < count:
+        doc.delete_pages(last + 1, count - last)
+    if first > 1:
+        doc.delete_pages(1, first - 1)
+    path = os.path.join(tdir, 'preview.pdf')
+    doc.save(path)
+    return path, first, last, count
 
 
 def spell_on(options, engine):

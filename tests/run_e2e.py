@@ -34,6 +34,10 @@ CASES = (
     ('searchable', 'tesseract', ['--pdf-ocr-force-ocr']),
     # Without Force OCR, the plugin must find the bad text layer and read the page images.
     ('nodiac', 'tesseract', []),
+    # The upside-down page and the page of handwriting test the OSD turn and a page that stays a picture.
+    ('mixed', 'tesseract', []),
+    # Without a language, the plugin must find Lithuanian from a sample of pages.
+    ('scan', 'tesseract', ['nolang']),
 )
 
 
@@ -442,11 +446,13 @@ def main():
         for variant, engine, extra in CASES:
             pdf = os.path.join(args.pdfs, '%s-%s.pdf' % (name, variant))
             # make_pdfs.py writes a PDF with a layer without diacritics only for the book.
-            if variant == 'nodiac' and not os.path.exists(pdf):
+            if variant in ('nodiac', 'mixed') and not os.path.exists(pdf) or extra == ['nolang'] and expected['kind'] != 'book':
                 continue
-            case = '%s %s %s%s' % (name, variant, engine, ' force' if extra else '')
+            label = {'--pdf-ocr-force-ocr': ' force', 'nolang': ' nolang'}.get(extra[0], '') if extra else ''
+            case = '%s %s %s%s' % (name, variant, engine, label)
             out = os.path.join(args.work, case.replace(' ', '_') + '.epub')
-            cmd = [tool('ebook-convert'), pdf, out, '--pdf-ocr-engine', engine, '--pdf-ocr-language', 'lt'] + extra
+            lang = [] if extra == ['nolang'] else ['--pdf-ocr-language', 'lt']
+            cmd = [tool('ebook-convert'), pdf, out, '--pdf-ocr-engine', engine] + lang + [x for x in extra if x != 'nolang']
             started = time.monotonic()
             r = subprocess.run(cmd, env=env, capture_output=True, text=True)
             seconds = time.monotonic() - started
@@ -473,7 +479,7 @@ def main():
             except Exception as e:
                 failed.append('%s: cannot read the book: %r' % (case, e))
                 continue
-            suffix = '%s%s' % (variant, ' force' if extra else '')
+            suffix = variant + label
             # A limit for one text overrides the limit for its kind of text.
             case_limits = dict(limits.get('%s %s' % (expected['kind'], suffix), {}), **limits.get('%s %s' % (name, suffix), {}))
             bad = check(m, case_limits)

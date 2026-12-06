@@ -18,12 +18,15 @@ OCR_MODELS = ('latin', 'english', 'eslav', 'greek', 'arabic', 'chinese',
 
 # The options that this plugin adds to the options of calibre's PDF Input, in the order of the Convert dialog.
 OCR_OPTIONS = ('pdf_ocr_engine', 'pdf_ocr_language', 'pdf_ocr_force_ocr', 'pdf_ocr_keep_illustrations',
-               'pdf_ocr_autocorrect')
+               'pdf_ocr_autocorrect', 'pdf_ocr_preview')
 
 # The calibre PDF engines that extract text, so OCR can replace it; calibre after 9.19 adds "images", which does not.
 OCR_PDF_ENGINES = ('calibre', 'pdftohtml')
 
 # calibre shows the option help as the tool tip and in the help panel of the Convert dialog, so it is for users.
+PREVIEW_HELP = ('Convert only 10 pages from the middle of the PDF, to check the OCR settings, the language and the '
+                'paragraphs before a long conversion. Turn it off for the whole book.')
+
 FORCE_HELP = ('Read the page images with OCR also for a searchable PDF, which already has invisible text from an '
               'earlier OCR (for example from ABBYY FineReader or OCRmyPDF). Use it when that text has many errors. '
               'With Tesseract, the text of the PDF fills in the lines that OCR missed, for example an underlined '
@@ -158,6 +161,11 @@ class PDFOCRPlugin(PDFInput):
             help=FORCE_HELP
         ),
         OptionRecommendation(
+            name='pdf_ocr_preview',
+            recommended_value=False,
+            help=PREVIEW_HELP
+        ),
+        OptionRecommendation(
             name='pdf_ocr_keep_illustrations',
             recommended_value=False,
             help=KEEP_HELP
@@ -184,7 +192,12 @@ class PDFOCRPlugin(PDFInput):
         from calibre_plugins.pdf_ocr import report
         report.start(self, options, stream.name, log)
         try:
-            result = self._convert(stream, options, file_ext, log, accelerators, report)
+            if getattr(options, 'pdf_ocr_preview', False):
+                from calibre_plugins.pdf_ocr.converter import preview_copy
+                with preview_copy(stream.name, log) as path, open(path, 'rb') as preview:
+                    result = self._convert(preview, options, file_ext, log, accelerators, report)
+            else:
+                result = self._convert(stream, options, file_ext, log, accelerators, report)
         except Exception as e:
             report.finish(log, e)
             raise
@@ -214,29 +227,49 @@ class PDFOCRPlugin(PDFInput):
         if getattr(options, 'pdf_ocr_force_ocr', False):
             engine, tess = choose_engine(options, log, self.plugin_path)
         use_ocr, has_layer, pages = ocr_decision(stream.name, options, log, can_force=engine == 'tesseract')
+        fill = has_layer
+        lang = ocr_lang(options, log)
+        if lang is None and has_layer:
+            # The repairs and the text layer check need a language, and the text layer shows it without OCR.
+            from calibre_plugins.pdf_ocr import language
+            # Pages from the middle are enough for the guess, and a large book stays fast.
+            middle = pages[max(0, len(pages) // 2 - 10):len(pages) // 2 + 10]
+            lang, share = language.guess('\n'.join(middle))
+            log.info(f"PDF OCR: the book has no language; the frequent words of the text layer give {lang or 'none'} ({share:.0%})")
+            report.note('language found', f"{lang or 'none'} from the frequent words of the text layer")
+            report.check(language.found_text(lang, ocr=False), key='language')
         if has_layer and not use_ocr and engine is None:
             # A text layer with many errors, for example without diacritics, gives a worse book than OCR of the page images.
             from calibre_plugins.pdf_ocr.converter import layer_needs_ocr
             try:
-                found = layer_needs_ocr(stream.name, pages, ocr_lang(options, log), options, log, self.plugin_path)
+                found = layer_needs_ocr(stream.name, pages, lang, options, log, self.plugin_path)
             except Exception as e:
                 # The check only chooses the route, so an error in it keeps the conversion of the text layer.
                 log.warn(f'PDF OCR: the text layer check failed ({e}), so calibre converts the text layer')
                 found = None
             if found:
                 engine, tess = found
-                use_ocr = True
+                # A bad text layer gives wrong lines where Tesseract found none, such as the OCR marks of a picture.
+                use_ocr, fill = True, False
         if use_ocr and engine is None:
             engine, tess = choose_engine(options, log, self.plugin_path)
         if use_ocr and engine == 'tesseract':
             from calibre_plugins.pdf_ocr import tesseract
             log.info(f'PDF OCR: engine Tesseract ({tess})')
             before = set(os.listdir(os.getcwd()))
-            lang = ocr_lang(options, log)
+            if lang is None:
+                # The English model reads a book in another language badly, so a sample of pages selects the model.
+                try:
+                    variant = 'best' if getattr(options, 'pdf_ocr_engine', '') == 'tesseract_best' else 'fast'
+                    lang = tesseract.detect_language(self.plugin_path, tess, stream.name, log, variant)
+                except Exception as e:
+                    log.warn(f'PDF OCR: the language search failed ({e}), so Tesseract uses the English model')
+                    from calibre_plugins.pdf_ocr import language
+                    report.check(language.found_text(None, ocr=True), key='language')
             try:
                 # Only a PDF with a text layer can fill the lines that Tesseract did not read.
                 result = tesseract.convert(self, stream, options, file_ext, log, accelerators, tess,
-                                           lang, use_layer=has_layer)
+                                           lang, use_layer=fill)
             except Exception as e:
                 # PDFOxide would give the text layer twice, so a PDF with a text layer goes to calibre's conversion.
                 from calibre_plugins.pdf_ocr.deps import pdf_oxide_supported
@@ -269,13 +302,14 @@ class PDFOCRPlugin(PDFInput):
                 if spell:
                     from calibre_plugins.pdf_ocr.spellfix import correct_html
                     correct_html(index, lang, log)
-                structure.add_page_map(result, index, tesseract.PAGE_OFFSET['offset'], tesseract.PAGE_OFFSET['last'], log)
+                # A preview has only some pages, so a page list of the printed numbers would point most of them to its start.
+                if not getattr(options, 'pdf_ocr_preview', False):
+                    structure.add_page_map(result, index, tesseract.PAGE_OFFSET['offset'], tesseract.PAGE_OFFSET['last'], log)
                 from calibre_plugins.pdf_ocr import quality
                 quality.check(index, lang, log, stream.name, ocr=True,
                               autocorrect=bool(getattr(options, 'pdf_ocr_autocorrect', False)))
                 return result
         if use_ocr:
-            lang = ocr_lang(options, log)
             result = run_ocr(self, stream, options, log, lang)
             if result is not None:
                 report.note('route', 'PDFOxide OCR')
@@ -310,7 +344,6 @@ class PDFOCRPlugin(PDFInput):
         from calibre_plugins.pdf_ocr.converter import spell_on
         index = os.path.join(os.getcwd(), 'index.html')
         spell = spell_on(options, 'text layer')
-        lang = ocr_lang(options, log)
         textlayer.repair_html(index, lang, searchable, spell, log, handled)
         ocr_layer = searchable or textlayer.is_ocr_text_layer(stream.name, log)
         if ocr_layer:

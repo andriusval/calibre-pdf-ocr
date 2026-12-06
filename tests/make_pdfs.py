@@ -18,6 +18,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 DPI = 300
 PAGE = (1748, 2480)  # A5 at 300 DPI
+# The page of the book that the mixed PDF has upside down, as a scan can have.
+MIXED_TURNED = 3
 MARGIN_IN, MARGIN_OUT, MARGIN_TOP, MARGIN_BOTTOM = 230, 180, 260, 290
 PICTURE_H = 560
 NOTE_LINE_H, NOTE_GAP = 44, 50
@@ -338,6 +340,19 @@ def draw_notes(d, layout, notes, left):
         d.text((left, top + n * NOTE_LINE_H), line, font=f.small, fill=0)
 
 
+def scribble_page(rng):
+    # Lines of strokes without letters, as a page of handwriting, which OCR cannot read and the book keeps as a picture.
+    img = Image.new('L', PAGE, 255)
+    d = ImageDraw.Draw(img)
+    for row in range(22):
+        y, x = 260 + row * 90, 180
+        while x < PAGE[0] - 220:
+            pts = [(x + i * 6, y + rng.randint(-25, 25)) for i in range(rng.randint(5, 25))]
+            d.line(pts, fill=0, width=4)
+            x = pts[-1][0] + rng.randint(20, 60)
+    return img
+
+
 def draw_page(layout, items, number, header, rng, notes=(), footer=''):
     img = Image.new('L', PAGE, 255)
     d = ImageDraw.Draw(img)
@@ -465,6 +480,10 @@ def main():
                         '--tessdata-dir', tdir, '-l', 'lit', '-c', 'tessedit_create_pdf=1', '-c', 'tessedit_create_txt=0'],
                        check=True, capture_output=True)
         if entry['kind'] == 'book':
+            # A turned page and a page of handwriting at the end, so that the page numbers stay the same.
+            mixed = [img.rotate(180, fillcolor=255) if i == MIXED_TURNED else img for i, img in enumerate(imgs, 1)]
+            mixed.append(scribble_page(rng))
+            mixed[0].save(os.path.join(args.out, name + '-mixed.pdf'), save_all=True, append_images=mixed[1:], resolution=DPI)
             # An old library scan often has a text layer from an English OCR model, without the Lithuanian letters.
             subprocess.run(['tesseract', os.path.join(work, 'pages.txt'), os.path.join(args.out, name + '-nodiac'),
                             '--tessdata-dir', tdir, '-l', 'eng', '-c', 'tessedit_create_pdf=1', '-c', 'tessedit_create_txt=0'],

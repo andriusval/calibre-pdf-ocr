@@ -9,6 +9,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
@@ -88,6 +89,8 @@ TABLES = {}
 CAPTIONS = {}
 # The printed page number is the PDF page minus this offset, up to the last numbered PDF page; None when no clear offset.
 PAGE_OFFSET = {'offset': None, 'last': None}
+# The PDF pages that Tesseract turned upright or kept as pictures, by state, for the report of the pages to check.
+PAGE_STATES = {}
 # The paper colour covers the text line and this part of its height above and below it, so the gaps between lines go too.
 PICTURE_TEXT_PAD = 0.6
 # A caption is a short text at most this many line heights above or below its picture.
@@ -124,6 +127,19 @@ NOTE_MIN_CHARS = 8
 MARK_CHARS = 3
 # An invisible character that the HTML repair removes; it only keeps a picture in its place.
 MARK = '\u2063'
+# A page with text words but this low mean confidence is not text: a rotated page, a map or handwriting.
+UNREADABLE_CONF = 50
+UNREADABLE_MIN_WORDS = 10
+# Tesseract OSD gives a random rotation for a page with little text, so only a clear answer turns the page.
+OSD_MIN_CONF = 5
+# OSD script names of the scripts that have one model in LANG_TO_TESS; Latin and Cyrillic need the frequent words.
+SCRIPT_LANG = {'Greek': 'el', 'Arabic': 'ar', 'Hebrew': 'he', 'Han': 'zh', 'Japanese': 'ja', 'Hangul': 'ko',
+               'Thai': 'th', 'Devanagari': 'hi', 'Tamil': 'ta', 'Telugu': 'te'}
+# Below this share of frequent words of any Latin language, the sample is likely another script.
+SCRIPT_CHECK_SHARE = 0.05
+# The English model reads a Latin script with a mean confidence above 90, and another script below 60.
+SCRIPT_CHECK_CONF = 75
+LANG_SAMPLE_PLACES = (0.3, 0.4, 0.5, 0.6, 0.7)
 NOTE_MARK = re.compile(r'^(\d{1,3}|[*†‡§])[ .)]*[^\W\d_]')
 VERSION_RE = re.compile(r'tesseract\s+v?((\d+)\.(\d+)\S*)', re.I)
 
@@ -333,7 +349,7 @@ def tessdata_dir(plugin_path, tess, lang, log, variant='fast'):
         else:
             from calibre_plugins.pdf_ocr import report
             source = re.search(r'/(tessdata\w*)/([0-9a-f]{40})/', model.get('url', ''))
-            report.note('Tesseract model', f"{lang} from {source.group(1) + '@' + source.group(2)[:7] if source else '?'}, "
+            report.note('Tesseract OSD model' if lang == 'osd' else 'Tesseract model', f"{lang} from {source.group(1) + '@' + source.group(2)[:7] if source else '?'}, "
                         f"SHA-256 {report.short_sha(model.get('sha256'))}")
             return folder
     if lang in _system_langs(tess):
@@ -585,11 +601,11 @@ def _styled_tsv(raw, image_path):
         return parse_tsv(raw)
 
 
-def _tesseract_tsv(tess, tessdata, lang, image, psm, tmp, picture_dpi=None, styles=False):
+def _tesseract_tsv(tess, tessdata, lang, image, psm, tmp, picture_dpi=None, styles=False, with_words=False):
     raw = _tsv(tess, tessdata, lang, image, psm, tmp)
     lines = _styled_tsv(raw, os.path.join(tmp, image)) if styles else parse_tsv(raw)
     if not picture_dpi:
-        return lines
+        return lines + (parse_words(raw),) if with_words else lines
     # The page image shows the pictures better than the blocks of Tesseract, which cut a line picture into parts.
     try:
         boxes = ink_pictures(os.path.join(tmp, image), parse_words(raw), picture_dpi)
@@ -851,20 +867,92 @@ def _cut_tables(pdftoppm, page, tmp, dpi, tables, lines):
     return lines, out
 
 
+def _word_confidence(words, boxes=()):
+    # Returns the count and the mean confidence of the words outside the picture boxes, whose marks are not text.
+    def outside(word):
+        cx, cy = word[0] + word[2] / 2, word[1] + word[3] / 2
+        return not any(b[0] <= cx <= b[0] + b[2] and b[1] <= cy <= b[1] + b[3] for b in boxes)
+    text = [word for word in words if re.search(r'[^\W\d_]{2}', word[5]) and outside(word)]
+    return len(text), sum(word[4] for word in text) / len(text) if text else 0.0
+
+
+def _unreadable(words, boxes=()):
+    # A blank page or a picture with a few marks has few words, and the picture search handles it.
+    count, mean = _word_confidence(words, boxes)
+    return count >= UNREADABLE_MIN_WORDS and mean < UNREADABLE_CONF
+
+
+def _readable(words):
+    # A turned page counts only with enough clear words, because a read that lost the text also has few bad words.
+    count, mean = _word_confidence(words)
+    return count >= UNREADABLE_MIN_WORDS and mean >= UNREADABLE_CONF
+
+
+def _osd(tess, tessdata, image, tmp):
+    # A page with too little text gives no OSD answer, so the defaults mean no turn and no script.
+    cmd = [tess, image, 'stdout', '--psm', '0', '-l', 'osd']
+    if tessdata:
+        cmd[3:3] = ['--tessdata-dir', tessdata]
+    try:
+        out = _run(cmd, timeout=PAGE_TIMEOUT, env=dict(os.environ, OMP_THREAD_LIMIT='1'), cwd=tmp).decode('utf-8', 'replace')
+    except (OSError, RuntimeError):
+        return 0, 0.0, None, 0.0
+
+    def value(key, kind, default):
+        m = re.search(rf'^{key}:\s*(\S+)', out, re.M)
+        try:
+            return kind(m.group(1)) if m else default
+        except ValueError:
+            return default
+    return (value('Rotate', int, 0), value('Orientation confidence', float, 0.0),
+            value('Script', str, None), value('Script confidence', float, 0.0))
+
+
+def _turn(tmp, image, rotate):
+    # OSD gives the clockwise turn that makes the page upright, and Pillow turns counter-clockwise.
+    from PIL import Image
+    path = os.path.join(tmp, image)
+    with Image.open(path) as page:
+        turned = page.rotate(-rotate, expand=True, fillcolor=255)
+    turned.save(path)
+
+
 def _ocr_page(job):
     from calibre_plugins.pdf_ocr import tables as table_module
-    pdftoppm, tess, tessdata, lang, page, tmp, dpi, with_pictures = job
+    pdftoppm, tess, tessdata, lang, page, tmp, dpi, with_pictures, osd_dir = job
     base = f'p{page}'
     image = _render(pdftoppm, page, tmp, base, dpi=dpi)
+    state = ''
     try:
         # The picture search reads the whole page image, so it runs only when the book gets pictures.
-        width, height, lines, *found = _tesseract_tsv(tess, tessdata, lang, image, 3, tmp, picture_dpi=dpi if with_pictures else None, styles=True)
-        boxes, ink, words = found or ([], False, [])
+        width, height, lines, *found = _tesseract_tsv(tess, tessdata, lang, image, 3, tmp, picture_dpi=dpi if with_pictures else None,
+                                                      styles=True, with_words=True)
+        boxes, ink, words = found if len(found) == 3 else ([], False, found[0])
+        if _unreadable(words, boxes or ()):
+            folder = osd_dir()
+            rotate, conf, _, _ = _osd(tess, folder, image, tmp) if folder is not False else (0, 0.0, None, 0.0)
+            if rotate and conf >= OSD_MIN_CONF:
+                _turn(tmp, image, rotate)
+                again = _tesseract_tsv(tess, tessdata, lang, image, 3, tmp, styles=True, with_words=True)
+                # The pictures of a turned page would come from the page as it is in the PDF, so this page keeps only its text.
+                if _readable(again[3]):
+                    (width, height, lines, words), boxes, state = again, [], f'turned {rotate}'
+            if not state:
+                state = 'picture' if with_pictures else 'unreadable'
         # The tables come to calibre as pictures, so a book without pictures keeps the text of its tables.
-        tables = _find_tables(tess, tessdata, lang, image, tmp, words, dpi) if with_pictures else []
+        tables = _find_tables(tess, tessdata, lang, image, tmp, words, dpi) if with_pictures and not state else []
     finally:
         os.remove(os.path.join(tmp, image))
     pictures, removed = [], 0
+    if state == 'picture':
+        # The page is not text, so the book shows it as a picture instead of the marks that Tesseract read.
+        name = _render(pdftoppm, page, tmp, f'{base}full', dpi=dpi, jpeg=True)
+        try:
+            with open(os.path.join(tmp, name), 'rb') as f:
+                pictures = [(0, 0, width, height, f.read(), None, (0, 0, width, height))]
+        finally:
+            os.remove(os.path.join(tmp, name))
+        lines, boxes = [], []
     if tables:
         lines, tables = _cut_tables(pdftoppm, page, tmp, dpi, tables, lines)
         # Only a table that has its picture takes the place of a picture box.
@@ -872,7 +960,8 @@ def _ocr_page(job):
     if with_pictures and boxes:
         lines, pictures, removed = _cut_pictures(pdftoppm, page, tmp, dpi, boxes, lines, ink)
     found = []
-    bands, line_height = _missing_line_bands(lines)
+    # The gaps of a turned page are in the turned image, but a band read crops the page as it is in the PDF.
+    bands, line_height = _missing_line_bands(lines) if not state else ([], 0)
     # The gap of a cut picture is like a dropped line, but a second read of it gives only marks.
     bands = [b for b in bands if not any(p[1] < b[1] + b[3] and b[1] < p[1] + p[3] for p in [pic[6] for pic in pictures] + tables)]
     for n, box in enumerate(bands):
@@ -900,7 +989,7 @@ def _ocr_page(job):
         pictures = [(round(x * f), round(y * f), round(w * f), round(h * f), data, caption, tuple(round(v * f) for v in area))
                     for x, y, w, h, data, caption, area in pictures]
         tables = [(round(x * f), round(y * f), round(w * f), round(h * f), *rest) for x, y, w, h, *rest in tables]
-    return page, (width, height, lines), len(found), pictures, removed, tables
+    return page, (width, height, lines), len(found), pictures, removed, tables, state
 
 
 def _median(values, default=0):
@@ -1492,7 +1581,7 @@ def _work_copy(tmp, pdf_path, tessdata, lang):
     return 'tessdata'
 
 
-def sample_text(plugin_path, tess, pdf_path, lang_code, numbers, log, variant='fast'):
+def sample_text(plugin_path, tess, pdf_path, lang_code, numbers, log, variant='fast', with_conf=False):
     # Returns the OCR text of a few pages, so that the plugin can compare it with the text layer before a full OCR run.
     from calibre.ebooks.metadata.pdf import get_tools
     lang = tess_lang(lang_code)
@@ -1504,15 +1593,52 @@ def sample_text(plugin_path, tess, pdf_path, lang_code, numbers, log, variant='f
         def read(n):
             image = _render(get_tools()[1], n, tmp, f's{n}', dpi=page_dpi(sizes.get(n)))
             try:
-                lines = {}
+                lines, confs = {}, []
                 for word in parse_words(_tsv(tess, tessdata, lang, image, 3, tmp)):
                     lines.setdefault(word[6], []).append(word[5])
-                return '\n'.join(' '.join(line) for line in lines.values())
+                    confs.append(word[4])
+                return '\n'.join(' '.join(line) for line in lines.values()), confs
             finally:
                 os.remove(os.path.join(tmp, image))
 
         with ThreadPoolExecutor(min(len(numbers), MAX_WORKERS)) as ex:
-            return list(ex.map(read, numbers))
+            found = list(ex.map(read, numbers))
+    # With the confidences, each page gives its text and its mean confidence, so that a caller can leave out a page of marks.
+    return [(text, sum(confs) / len(confs) if confs else 0.0) for text, confs in found] if with_conf else [text for text, _ in found]
+
+
+def detect_language(plugin_path, tess, pdf_path, log, variant='fast'):
+    # Returns the language of a book without one from the OCR of a few pages, or None, which keeps the English model.
+    from calibre_plugins.pdf_ocr import language, report
+    with tempfile.TemporaryDirectory(prefix='pdf_ocr_lang_') as tmp:
+        shutil.copyfile(pdf_path, os.path.join(tmp, 'src.pdf'))
+        count = page_count(tmp)
+        # Pages across the middle of the book avoid the title pages, and one blank or turned page does not decide.
+        numbers = sorted({min(count, max(1, round(count * f))) for f in LANG_SAMPLE_PLACES})
+        # The English model reads the letters of most Latin languages without their marks, and the frequent words need no marks.
+        found = sample_text(plugin_path, tess, pdf_path, 'en', numbers, log, variant, with_conf=True)
+        # A turned page or a page of handwriting gives marks with a low confidence, which are not words of any language.
+        code, share = language.guess('\n'.join(text for text, c in found if c >= UNREADABLE_CONF))
+        conf = max((c for text, c in found if text.strip()), default=0.0)
+        script = None
+        # The English model reads another script as Latin marks with a low confidence, and some of them look like frequent words.
+        if code is None and (share < SCRIPT_CHECK_SHARE or conf < SCRIPT_CHECK_CONF):
+            from calibre.ebooks.metadata.pdf import get_tools
+            # The page with the most marks shows the script best, and a blank page gives OSD nothing.
+            fullest = max(range(len(found)), key=lambda i: len(found[i][0]))
+            image = _render(get_tools()[1], numbers[fullest], tmp, 'script')
+            folder = tessdata_dir(plugin_path, tess, 'osd', log, variant)
+            folder = _work_copy(tmp, pdf_path, folder, 'osd')
+            _, _, script, conf = _osd(tess, folder, image, tmp)
+            if script == 'Cyrillic':
+                code = language.guess('\n'.join(sample_text(plugin_path, tess, pdf_path, 'ru', numbers, log, variant)), language.CYRILLIC)[0] or 'ru'
+            else:
+                code = SCRIPT_LANG.get(script)
+    text = f"{code or 'none'} from {'the script ' + script if script else 'the frequent words'} of pages {', '.join(str(report.pdf_page(n)) for n in numbers)}"
+    log.info(f'PDF OCR: the book has no language, so the plugin found one: {text}')
+    report.note('language found', text)
+    report.check(language.found_text(code, ocr=True), key='language')
+    return code
 
 
 def ocr_xml(plugin_path, tess, pdf_path, lang_code, log, workers=None, use_layer=False, variant='fast', picture_dir=None):
@@ -1533,7 +1659,25 @@ def ocr_xml(plugin_path, tess, pdf_path, lang_code, log, workers=None, use_layer
         if low:
             log.warn(f"PDF OCR: {len(low)} pages are very large, so they render at less than {DPI} DPI: "
                      + ', '.join(map(str, low[:10])) + ('…' if len(low) > 10 else ''))
-        jobs = [(get_tools()[1], tess, tessdata, lang, n, tmp, dpis[n], pictures) for n in range(1, count + 1)]
+        osd_lock, osd = threading.Lock(), {}
+
+        def osd_dir():
+            # Only a page that Tesseract cannot read needs the osd model, so the first such page downloads it.
+            with osd_lock:
+                if 'dir' not in osd:
+                    try:
+                        folder = tessdata_dir(plugin_path, tess, 'osd', log, variant)
+                        if folder:
+                            os.makedirs(os.path.join(tmp, 'osd'))
+                            shutil.copyfile(os.path.join(folder, 'osd.traineddata'), os.path.join(tmp, 'osd', 'osd.traineddata'))
+                        osd['dir'] = folder and 'osd'
+                    except Exception as e:
+                        # Without the model, an unreadable page stays a picture, which is still better than its marks.
+                        log.warn(f'PDF OCR: no Tesseract osd model, so the plugin cannot turn the pages: {e}')
+                        osd['dir'] = False
+                return osd['dir']
+
+        jobs = [(get_tools()[1], tess, tessdata, lang, n, tmp, dpis[n], pictures, osd_dir) for n in range(1, count + 1)]
         PICTURE_ERRORS.clear()
         TABLE_ERRORS.clear()
         STYLE_ERRORS.clear()
@@ -1541,12 +1685,13 @@ def ocr_xml(plugin_path, tess, pdf_path, lang_code, log, workers=None, use_layer
         CAPTIONS.clear()
         PAGE_OFFSET.update(offset=None, last=None)
         pages, failed, recovered, placed, removed, captioned = [], [], 0, {}, 0, {}
+        states = {}
         started = time.monotonic()
         with ThreadPoolExecutor(workers) as ex:
             futures = [ex.submit(_ocr_page, job) for job in jobs]
             for n in range(1, len(futures) + 1):
                 try:
-                    number, page, found, cut, marks, tabs = futures[n - 1].result()
+                    number, page, found, cut, marks, tabs, state = futures[n - 1].result()
                 except Exception as e:
                     # One bad page must not discard the OCR text of all other pages.
                     log.error(f'PDF OCR: Tesseract failed on page {n}: {e}')
@@ -1556,6 +1701,8 @@ def ocr_xml(plugin_path, tess, pdf_path, lang_code, log, workers=None, use_layer
                     # A finished future keeps its result, so the list lets it go and the pictures do not stay in memory.
                     futures[n - 1] = None
                 pages.append((number, page))
+                if state:
+                    states.setdefault(state.split()[0], []).append(number)
                 recovered += found
                 removed += marks
                 for i, (x, y, w, h, data, caption, area) in enumerate(cut, 1):
@@ -1598,10 +1745,27 @@ def ocr_xml(plugin_path, tess, pdf_path, lang_code, log, workers=None, use_layer
             log.warn(f'PDF OCR: the picture search failed on {len(PICTURE_ERRORS)} pages, so they use the blocks of Tesseract: '
                      f'{PICTURE_ERRORS[0]}')
         layer = text_layer_lines(tmp) if use_layer else {}
+        # The text layer of a turned page has the coordinates of the page as it is in the PDF.
+        for number in states.get('turned', []):
+            layer.pop(number, None)
     from calibre_plugins.pdf_ocr import report
     report.note('Tesseract pages', f"{count} pages with {workers} parallel runs, {seconds:.1f} s "
                 f"({seconds / max(1, count):.1f} s per page), failed: {', '.join(map(str, failed)) or 'none'}")
     report.note('Tesseract lost lines', f'{recovered} read again from the gaps they left')
+    PAGE_STATES.clear()
+    PAGE_STATES.update(states)
+    checks = {'turned': ('was upside down or on its side; the plugin turned it, but its pictures are not in the book',
+                         'were upside down or on their side; the plugin turned them, but their pictures are not in the book'),
+              'picture': ('is not text, for example handwriting or a map, so the book shows it as a picture', 'are not text, for example handwriting or a map, so the book shows them as pictures'),
+              'unreadable': ('is not text, and the book has the marks that OCR read, because the conversion makes no pictures', 'are not text, and the book has the marks that OCR read, because the conversion makes no pictures')}
+    for state, text in (('turned', 'turned upright, without pictures'), ('picture', 'not text, so they stay as pictures'),
+                        ('unreadable', 'not text, but the book has no pictures, so they keep the OCR marks')):
+        if states.get(state):
+            numbers = ', '.join(str(report.pdf_page(n)) for n in sorted(states[state]))
+            log.info(f'PDF OCR: {len(states[state])} pages {text}: {numbers}')
+            report.note(f'Tesseract pages {state}', numbers)
+            many = len(states[state]) > 1
+            report.check(f"PDF page{'s' if many else ''} {numbers} {checks[state][many]}.")
     if pictures:
         report.note('Tesseract tables', f'{len(TABLES)} found')
         pages_with = sum(1 for items in placed.values() if any(name not in TABLES for *_, name in items))
@@ -1625,6 +1789,7 @@ def ocr_xml(plugin_path, tess, pdf_path, lang_code, log, workers=None, use_layer
         raise ValueError(f'PDF OCR: Tesseract failed on all {count} pages, see the log for the errors.')
     if failed:
         log.warn(f"PDF OCR: Tesseract failed on {len(failed)} of {count} pages: {', '.join(map(str, failed))}")
+        report.check(f"Tesseract failed on PDF pages {', '.join(str(report.pdf_page(n)) for n in failed)}, so their text is not in the book.")
     return to_xml(pages, placed)
 
 

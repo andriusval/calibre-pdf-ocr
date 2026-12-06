@@ -31,7 +31,8 @@ def plugin_languages():
         tree = ast.parse(f.read())
     for node in tree.body:
         if isinstance(node, ast.Assign) and getattr(node.targets[0], 'id', '') == 'LANG_TO_TESS':
-            return sorted(set(ast.literal_eval(node.value).values()))
+            # The osd model finds the script of a book without a language and the rotation of a page.
+            return sorted(set(ast.literal_eval(node.value).values()) | {'osd'})
     sys.exit('tesseract.py has no LANG_TO_TESS')
 
 
