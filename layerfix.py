@@ -178,7 +178,9 @@ MARKS = ''.join(c for c in map(chr, range(sys.maxunicode + 1)) if unicodedata.ca
 WORD = r'(?:[^\W\d_]|[' + re.escape(MARKS) + r'])+'
 # A paragraph that ends inside a sentence, and the next one that starts with a word, maybe with bold and italic tags between them.
 SEPARATOR = '([' + re.escape(HYPHENS + COMMAS) + '])?'
-PARA_SPLIT_RE = re.compile('(' + WORD + ')' + SEPARATOR + r'((?:</[bi]>)*)' + SEPARATOR + r'</p>\s*<p\b([^>]*)>(\s*)((?:<[bi]>)*)(' + WORD + ')',
+# The empty page anchors of the HTML repairs can stand between the two paragraphs.
+PARA_SPLIT_RE = re.compile('(' + WORD + ')' + SEPARATOR + r'((?:</(?:[bi]|span)>)*)' + SEPARATOR
+                           + r'</p>((?:\s*<span id="page_\d+"></span>)*)\s*<p\b([^>]*)>(\s*)((?:<(?:[bi]|span\b[^>]*)>)*)(' + WORD + ')',
                            re.UNICODE)
 # A stretch between two anchors this large gets difflib's quick heuristic, so that a book without anchors takes seconds.
 MAX_EXACT_STRETCH = 2000 * 2000
@@ -224,7 +226,7 @@ def script_traits(text):
     return cased, unspaced < 0.3 * len(letters)
 
 
-def join_splits(html, recognized):
+def join_splits(html, recognized, inner_hyphens=True):
     # calibre's reflow can end a paragraph inside a sentence, often at a page break, and keep the hyphen of a split word.
     counts = {'paragraphs': 0, 'hyphens': 0}
     plain = re.sub(r'<[^>]*>', ' ', html)
@@ -239,24 +241,33 @@ def join_splits(html, recognized):
         return words[(a + b).lower()] > 0 or recognized(a + b)
 
     def para(m):
-        a, sep, close, after, attrs, space, opened, b = m.groups()
+        a, sep, close, after, spans, attrs, space, opened, b = m.groups()
         # A styled word keeps a comma after it outside its tags, as in <i>word</i>, but a hyphen stays inside them.
         if (sep and after) or (after and after in HYPHENS):
             return m.group(0)
         mark = sep or after or ''
-        # A link target on the second paragraph would be lost.
-        if not continues(a + mark, b) or re.search(r'\b(id|name)\s*=', attrs):
+        # A join removes the link target of the second paragraph, so only a page anchor of calibre can move, into an empty span.
+        targets = re.findall(r'\b(id|name)\s*=\s*"([^"]*)"', attrs)
+        if not continues(a + mark, b) or (targets and not (len(targets) == 1 and re.fullmatch(r'page_\d+', targets[0][1]) and targets[0][0] == 'id')):
             return m.group(0)
+        anchors = re.findall(r'page_\d+', spans or '') + [t[1] for t in targets]
+        anchor = ''.join(f'<span id="{n}"></span>' for n in anchors)
         start = m.string.rfind('<p', 0, m.start())
         if not (mark and mark in HYPHENS) and len(re.sub(r'<[^>]*>', '', m.string[start:m.end(1)])) < MIN_JOIN_CHARS:
             return m.group(0)
         counts['paragraphs'] += 1
-        if not after and re.findall(r'</(\w)>', close) == re.findall(r'<(\w)>', opened)[::-1]:
+        same = not after and re.findall(r'</(\w+)>', close) == re.findall(r'<(\w+)[^>]*>', opened)[::-1]
+        if same and 'span' in close:
+            # calibre puts each line into a span, and a span of the same class goes on, so the joined word is one text.
+            last = re.findall(r'<span\b[^>]*>', m.string[start:m.start()])
+            same = opened.count('<span') == 1 and bool(last) and last[-1] in opened
+        if same:
             # The same style goes on in the next paragraph, so the joined text keeps one tag.
             close = opened = ''
+        # The anchor goes after the joined word, because the later repairs read each text between two tags as separate words.
         if mark and mark in HYPHENS:
-            return f'{a}{close}{opened}{b}' if joins(a, b) else f'{a}-{close}{opened}{b}'
-        return f'{a}{sep or ""}{close}{after or ""} {opened}{b}'
+            return f'{a}{close}{opened}{b}{anchor}' if joins(a, b) else f'{a}-{close}{opened}{b}{anchor}'
+        return f'{a}{sep or ""}{close}{after or ""} {anchor}{opened}{b}'
 
     def inner(m):
         a, b = m.groups()
@@ -273,6 +284,8 @@ def join_splits(html, recognized):
         if joined == body:
             break
         body = joined
+    if not inner_hyphens:
+        return ''.join(parts[:-1]) + body, counts
     # Only text between tags changes, so that no attribute value loses a hyphen.
     body = ''.join(p if p.startswith('<') else INNER_HYPHEN_RE.sub(inner, p) for p in re.split(r'(<[^>]*>)', body))
     return ''.join(parts[:-1]) + body, counts
@@ -284,6 +297,46 @@ def write(index, text):
     with open(tmp, 'w', encoding='utf-8') as f:
         f.write(text)
     os.replace(tmp, index)
+
+
+def _recognizer(fixer):
+    # A book asks for the same words many times, and each dictionary lookup is slow.
+    known = {}
+
+    def recognized(word):
+        if word not in known:
+            known[word] = fixer.recognized(word)
+        return known[word]
+    return recognized
+
+
+def _join_only(index, html, recognized, log):
+    # Without a dictionary, only the words of the book decide if a hyphen at a paragraph end goes, and a hyphen inside a line stays.
+    html, joins = join_splits(html, recognized or (lambda word: False), inner_hyphens=recognized is not None)
+    if any(joins.values()):
+        write(index, html)
+    from calibre_plugins.pdf_ocr import report
+    report.note('OCR word repairs', f"{joins['paragraphs']} paragraphs joined inside a sentence, {joins['hyphens']} hyphens removed")
+    log.info(f"PDF OCR: {joins['paragraphs']} paragraphs joined inside a sentence, {joins['hyphens']} hyphens removed")
+    return joins
+
+
+def join_paragraphs(index, lang_code, log, download=False):
+    # The text layer of an OCR program has the same page breaks inside sentences as an OCR book, so the same joins apply.
+    try:
+        with open(index, encoding='utf-8') as f:
+            html = f.read()
+        if not script_traits(body_text(html))[1]:
+            return False, None
+        from calibre_plugins.pdf_ocr.spellfix import SpellFixer, find_dictionary
+        # Autocorrect downloads the dictionary, so the joins get it first, as in the OCR route.
+        d = find_dictionary(lang_code, WORD_RE.findall(re.sub(r'<[^>]*>', ' ', html)), log, download)
+        _join_only(index, html, _recognizer(SpellFixer(d, log)) if d is not None else None, log)
+        return True, d
+    except Exception as e:
+        # The book keeps the paragraphs of calibre when the join fails.
+        log.warn(f'PDF OCR: the paragraph join failed, so the paragraphs stay as calibre gave them: {e}')
+        return False, None
 
 
 def repair_html(index, pdf_path, lang_code, log, download=False):
@@ -298,15 +351,10 @@ def repair_html(index, pdf_path, lang_code, log, download=False):
         # Only autocorrect downloads a dictionary, so without it these repairs use an installed one or do nothing.
         d = find_dictionary(lang_code, WORD_RE.findall(re.sub(r'<[^>]*>', ' ', html)), log, download)
         if d is None:
-            log.info('PDF OCR: no spelling dictionary' + ('' if download else ' installed') + ', so the plugin does not repair OCR words')
+            log.info('PDF OCR: no spelling dictionary' + ('' if download else ' installed') + ', so the plugin only joins split paragraphs')
+            _join_only(index, html, None, log)
             return
-        fixer = SpellFixer(d, log)
-        known = {}
-
-        def recognized(word):
-            if word not in known:
-                known[word] = fixer.recognized(word)
-            return known[word]
+        recognized = _recognizer(SpellFixer(d, log))
         html, joins = join_splits(html, recognized)
         parts, texts = body_parts(html)
         places = [(i, m) for i in texts for m in WORD_RE.finditer(parts[i])]

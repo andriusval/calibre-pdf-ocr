@@ -365,11 +365,15 @@ class PDFOCRPlugin(PDFInput):
         spell = spell_on(options, 'text layer')
         textlayer.repair_html(index, lang, searchable, spell, log, handled)
         ocr_layer = searchable or textlayer.is_ocr_text_layer(stream.name, log)
+        found = (False, None)
         if ocr_layer:
             # The text layer of an OCR program has the same headings as an OCR book; a born-digital PDF stays as calibre makes it.
             from calibre_plugins.pdf_ocr import structure
             # Only the cut pictures can split a paragraph, because calibre places them by their top among the lines.
             structure.repair_html(index, log, move=bool(pictures[0]))
+            # calibre ends a paragraph at a page break when the next page starts with an indent or after a picture.
+            from calibre_plugins.pdf_ocr import layerfix
+            found = layerfix.join_paragraphs(index, lang, log, download=spell)
         if captions:
             # The picture search removed the caption lines from the XML, so they come back also in a born-digital part of a book.
             from calibre_plugins.pdf_ocr import structure
@@ -377,7 +381,7 @@ class PDFOCRPlugin(PDFInput):
         # Only an OCR text layer has OCR errors; the text of a born-digital PDF stays as it is.
         if spell and ocr_layer:
             from calibre_plugins.pdf_ocr.spellfix import correct_html
-            correct_html(index, lang, log)
+            correct_html(index, lang, log, found)
         elif spell:
             log.info('PDF OCR: the text layer is not OCR text, so autocorrect does not change it')
         from calibre_plugins.pdf_ocr import quality

@@ -572,7 +572,7 @@ def find_dictionary(lang_code, sample_words, log, download=True):
     return best
 
 
-def correct_html(path, lang_code, log):
+def correct_html(path, lang_code, log, found=(False, None)):
     # Tesseract text is in calibre's HTML after the reflow, so only the text between the tags changes.
     with open(path, encoding='utf-8') as f:
         html = f.read()
@@ -585,7 +585,8 @@ def correct_html(path, lang_code, log):
     parts = re.split(r'(<[^>]*>|&[#\w]+;)', html)
     texts = [p for p in parts if not p.startswith(('<', '&'))]
     try:
-        d = find_dictionary(lang_code, [w for t in texts for w in WORD_RE.findall(t)], log)
+        # The paragraph joins sometimes found the dictionary already, and a second search is slow and logs again.
+        d = found[1] if found[0] else find_dictionary(lang_code, [w for t in texts for w in WORD_RE.findall(t)], log)
         if d is None:
             log.info("PDF OCR: no spelling dictionary, so the OCR text has no spelling correction")
             return
