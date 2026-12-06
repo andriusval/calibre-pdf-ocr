@@ -32,6 +32,8 @@ CASES = (
     ('scan', 'tesseract', []),
     ('searchable', 'tesseract', []),
     ('searchable', 'tesseract', ['--pdf-ocr-force-ocr']),
+    # Without Force OCR, the plugin must find the bad text layer and read the page images.
+    ('nodiac', 'tesseract', []),
 )
 
 
@@ -439,6 +441,9 @@ def main():
             expected = json.load(f)
         for variant, engine, extra in CASES:
             pdf = os.path.join(args.pdfs, '%s-%s.pdf' % (name, variant))
+            # make_pdfs.py writes a PDF with a layer without diacritics only for the book.
+            if variant == 'nodiac' and not os.path.exists(pdf):
+                continue
             case = '%s %s %s%s' % (name, variant, engine, ' force' if extra else '')
             out = os.path.join(args.work, case.replace(' ', '_') + '.epub')
             cmd = [tool('ebook-convert'), pdf, out, '--pdf-ocr-engine', engine, '--pdf-ocr-language', 'lt'] + extra

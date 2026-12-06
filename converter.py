@@ -4,6 +4,12 @@ import os
 import re
 import html as html_mod
 
+# Above this share of unknown words, Tesseract reads sample pages, because an old language also has many unknown words.
+LAYER_MAX_UNKNOWN = 0.10
+LAYER_SAMPLE_PAGES = 3
+# The OCR route is much slower, so the sample must have at most half of the unknown words of the text layer.
+LAYER_GAIN = 0.5
+
 
 def _get_book_lang(options, log):
     lang = getattr(options, 'language', None)
@@ -122,18 +128,18 @@ def _text_pages(pdf_path, log):
     return pages
 
 
-# Returns (use OCR, has a text layer); with no OCR, calibre's own PDF Input converts the PDF.
+# Returns (use OCR, has a text layer, page texts); with no OCR, calibre's own PDF Input converts the PDF.
 def ocr_decision(pdf_path, options, log, can_force=False):
     force = getattr(options, 'pdf_ocr_force_ocr', False)
     pages = _text_pages(pdf_path, log)
     if pages is None:
         # When pdftotext fails, the PDF is most likely a scan, and calibre alone would give an empty book.
         log.warn('PDF OCR: the text layer cannot be read, so the plugin reads the page images with OCR.')
-        return True, False
+        return True, False, []
     if not pages:
         if force:
             log.info("PDF OCR: Force OCR is on.")
-        return force, False
+        return force, False, []
     with_text = sum(1 for t in pages if len(''.join(t.split())) >= 50)
     log.info(f"PDF OCR: text layer on {with_text} of {len(pages)} pages")
     from calibre_plugins.pdf_ocr import report
@@ -143,16 +149,81 @@ def ocr_decision(pdf_path, options, log, can_force=False):
     if force and has_layer:
         if can_force:
             log.info("PDF OCR: Force OCR is on, so Tesseract reads the page images. The text layer fills the lines that Tesseract does not read and repairs some OCR words.")
-            return True, True
+            return True, True, pages
         from calibre_plugins.pdf_ocr.deps import pdf_oxide_supported
         if not pdf_oxide_supported():
             # choose_engine already gave the warning about the missing Tesseract.
             log.info('PDF OCR: Force OCR cannot run without Tesseract, so calibre converts the text layer.')
-            return False, True
+            return False, True, pages
         # pdf_oxide 0.3.78 returns the text layer, or the text layer and the OCR text together, so the book gets the text twice.
         log.warn("PDF OCR: Force OCR with PDFOxide is not available yet for a PDF with a text layer, so calibre "
                  "converts the text layer. Tesseract can do it, or PDFOxide after extract_text_ocr_only (issue #3335).")
-    return not has_layer, has_layer
+    return not has_layer, has_layer, pages
+
+
+def _joined(text):
+    # The parts of a word split at a line end are unknown words, so both texts join them before the count.
+    return re.sub(r'([^\W\d_])[-\xad]\s*\n\s*(?=[^\W\d_])', r'\1', text)
+
+
+def layer_needs_ocr(pdf_path, pages, lang_code, options, log, plugin_path):
+    # Returns (engine, path) when Tesseract reads clearly better than the text layer, for example a layer without diacritics.
+    from calibre_plugins.pdf_ocr import report
+    from calibre_plugins.pdf_ocr.quality import unknown_share
+    texts = {n: t for n, t in enumerate(pages, 1) if len(''.join(t.split())) >= 50}
+    from calibre_plugins.pdf_ocr.layerfix import script_traits
+    cased, spaced = script_traits(' '.join(texts.values()))
+    # In a script without spaces or capitals, a word pattern finds phrases or names, as in the quality check.
+    if not (cased and spaced):
+        return None
+    # Without a language, each text could select another dictionary, and Tesseract would read English.
+    if not lang_code:
+        report.note('text layer check', 'none, no book language')
+        return None
+    whole = _joined(' '.join(texts.values()))
+    # PDFOxide gives the text layer again for a PDF with a text layer, so only Tesseract can replace a bad layer.
+    oxide = (getattr(options, 'pdf_ocr_engine', 'tesseract') or 'tesseract') == 'pdf_oxide'
+    from calibre_plugins.pdf_ocr.quality import WORD_RE
+    from calibre_plugins.pdf_ocr.spellfix import find_dictionary
+    # Without a dictionary, a layer without diacritics looks good, so the check downloads it once, as autocorrect does.
+    d = find_dictionary(lang_code, WORD_RE.findall(whole), log, download=not oxide)
+    # All counts use one dictionary, so that their comparison is fair.
+    layer = unknown_share(whole, lang_code, log, d) if d is not None else None
+    if layer is None:
+        report.note('text layer check', 'none, no spelling dictionary')
+        return None
+    if layer <= LAYER_MAX_UNKNOWN:
+        report.note('text layer check', f'{layer:.1%} unknown words')
+        return None
+    if oxide:
+        log.info(f'PDF OCR: {layer:.1%} of the text layer words are unknown; Force OCR with Tesseract can give a better text')
+        report.note('text layer check', f'{layer:.1%} unknown words, engine PDFOxide')
+        return None
+    engine, tess = choose_engine(options, log, plugin_path)
+    if engine != 'tesseract':
+        report.note('text layer check', f'{layer:.1%} unknown words, no Tesseract')
+        return None
+    # Pages from the middle of the book avoid the title pages and the contents.
+    numbers = sorted(texts)
+    start = max(0, len(numbers) // 2 - LAYER_SAMPLE_PAGES // 2)
+    numbers = numbers[start:start + LAYER_SAMPLE_PAGES]
+    from calibre_plugins.pdf_ocr.tesseract import sample_text
+    variant = 'best' if getattr(options, 'pdf_ocr_engine', '') == 'tesseract_best' else 'fast'
+    try:
+        ocr = unknown_share(_joined('\n'.join(sample_text(plugin_path, tess, pdf_path, lang_code, numbers, log, variant))), lang_code, log, d)
+    except Exception as e:
+        # The text layer is still a book, so a failed sample keeps the usual route.
+        log.warn(f'PDF OCR: Tesseract could not read the sample pages ({e}), so calibre converts the text layer')
+        return None
+    sample = unknown_share(_joined('\n'.join(texts[n] for n in numbers)), lang_code, log, d)
+    share = lambda v: 'no lower-case words' if v is None else f'{v:.1%} unknown words'
+    text = f'{share(sample)} in the text layer, {share(ocr)} in the Tesseract text of pages {", ".join(map(str, numbers))}'
+    # An old language or dialect has many unknown words also in the OCR text, so only a clear gain changes the route.
+    better = ocr is not None and sample is not None and ocr <= sample * LAYER_GAIN
+    report.note('text layer check', text + (', so Tesseract reads the book' if better else ''))
+    log.info(f'PDF OCR: {text}, so ' + ('Tesseract reads the page images; the text layer fills the lines that Tesseract does not read'
+                                        if better else 'calibre converts the text layer'))
+    return (engine, tess) if better else None
 
 
 def spell_on(options, engine):

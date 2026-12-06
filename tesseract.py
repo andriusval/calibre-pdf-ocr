@@ -1481,6 +1481,40 @@ def fill_from_text_layer(pages, layer, pictures=None):
     return out, added
 
 
+def _work_copy(tmp, pdf_path, tessdata, lang):
+    # As calibre does, a copy with a short name avoids problems with non-ASCII paths on Windows.
+    shutil.copyfile(pdf_path, os.path.join(tmp, 'src.pdf'))
+    if not tessdata:
+        return None
+    # The model folder is in the calibre settings, which can have a non-ASCII path, so Tesseract gets a copy.
+    os.makedirs(os.path.join(tmp, 'tessdata'))
+    shutil.copyfile(os.path.join(tessdata, lang + '.traineddata'), os.path.join(tmp, 'tessdata', lang + '.traineddata'))
+    return 'tessdata'
+
+
+def sample_text(plugin_path, tess, pdf_path, lang_code, numbers, log, variant='fast'):
+    # Returns the OCR text of a few pages, so that the plugin can compare it with the text layer before a full OCR run.
+    from calibre.ebooks.metadata.pdf import get_tools
+    lang = tess_lang(lang_code)
+    tessdata = tessdata_dir(plugin_path, tess, lang, log, variant)
+    with tempfile.TemporaryDirectory(prefix='pdf_ocr_sample_') as tmp:
+        tessdata = _work_copy(tmp, pdf_path, tessdata, lang)
+        sizes = page_sizes(tmp, max(numbers))
+
+        def read(n):
+            image = _render(get_tools()[1], n, tmp, f's{n}', dpi=page_dpi(sizes.get(n)))
+            try:
+                lines = {}
+                for word in parse_words(_tsv(tess, tessdata, lang, image, 3, tmp)):
+                    lines.setdefault(word[6], []).append(word[5])
+                return '\n'.join(' '.join(line) for line in lines.values())
+            finally:
+                os.remove(os.path.join(tmp, image))
+
+        with ThreadPoolExecutor(min(len(numbers), MAX_WORKERS)) as ex:
+            return list(ex.map(read, numbers))
+
+
 def ocr_xml(plugin_path, tess, pdf_path, lang_code, log, workers=None, use_layer=False, variant='fast', picture_dir=None):
     # Returns the pdftohtml XML; the pictures that it names go to picture_dir, and with no folder the book gets no pictures.
     pictures = picture_dir is not None
@@ -1490,13 +1524,7 @@ def ocr_xml(plugin_path, tess, pdf_path, lang_code, log, workers=None, use_layer
     # calibre can run more than one conversion at a time, so one conversion uses at most MAX_WORKERS processors.
     workers = workers or max(1, min(MAX_WORKERS, (os.cpu_count() or 2) - 1))
     with tempfile.TemporaryDirectory(prefix='pdf_ocr_tess_') as tmp:
-        # As calibre does, a copy with a short name avoids problems with non-ASCII paths on Windows.
-        shutil.copyfile(pdf_path, os.path.join(tmp, 'src.pdf'))
-        if tessdata:
-            # The model folder is in the calibre settings, which can have a non-ASCII path, so Tesseract gets a copy.
-            os.makedirs(os.path.join(tmp, 'tessdata'))
-            shutil.copyfile(os.path.join(tessdata, lang + '.traineddata'), os.path.join(tmp, 'tessdata', lang + '.traineddata'))
-            tessdata = 'tessdata'
+        tessdata = _work_copy(tmp, pdf_path, tessdata, lang)
         count = page_count(tmp)
         log.info(f'PDF OCR: Tesseract ({lang}) reads {count} pages with {workers} parallel runs')
         sizes = page_sizes(tmp, count)

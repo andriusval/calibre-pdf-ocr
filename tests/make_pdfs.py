@@ -422,6 +422,7 @@ def main():
     with open(os.path.join(args.corpus, 'corpus.json'), encoding='utf-8') as f:
         corpus = json.load(f)['texts']
     tdir = tessdata('lit', args.tessdata_cache)
+    tessdata('eng', args.tessdata_cache)
     os.makedirs(args.out, exist_ok=True)
     for entry in corpus:
         name = entry['file'].rsplit('.', 1)[0]
@@ -463,6 +464,11 @@ def main():
         subprocess.run(['tesseract', os.path.join(work, 'pages.txt'), os.path.join(args.out, name + '-searchable'),
                         '--tessdata-dir', tdir, '-l', 'lit', '-c', 'tessedit_create_pdf=1', '-c', 'tessedit_create_txt=0'],
                        check=True, capture_output=True)
+        if entry['kind'] == 'book':
+            # An old library scan often has a text layer from an English OCR model, without the Lithuanian letters.
+            subprocess.run(['tesseract', os.path.join(work, 'pages.txt'), os.path.join(args.out, name + '-nodiac'),
+                            '--tessdata-dir', tdir, '-l', 'eng', '-c', 'tessedit_create_pdf=1', '-c', 'tessedit_create_txt=0'],
+                           check=True, capture_output=True)
         with open(os.path.join(args.out, name + '.json'), 'w', encoding='utf-8') as f:
             json.dump({'kind': entry['kind'], 'header': header, 'footer': footer, 'pages': len(pages), 'chapters': [t for t, _ in layout.chapters],
                        'blocks': [{k: v for k, v in b.items() if k != 'raw'} for b in blocks if b['kind'] in ('head', 'para', 'pic', 'table', 'note')]},

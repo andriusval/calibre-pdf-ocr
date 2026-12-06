@@ -7,7 +7,7 @@
 [![PDFOxide](https://img.shields.io/badge/PDFOxide-calibre_9.0_and_above-green)](#installation)
 [![e2e](https://github.com/andriusval/calibre-pdf-ocr/actions/workflows/e2e.yml/badge.svg)](https://github.com/andriusval/calibre-pdf-ocr/actions/workflows/e2e.yml)
 
-calibre's own PDF Input with OCR for scanned PDFs. A PDF with a text layer goes through calibre's normal PDF conversion, so the result is the same as without the plugin. A scanned PDF without a text layer goes to OCR, and calibre's own reflow then makes the paragraphs from the OCR lines. The OCR runs during the conversion, for example from PDF to EPUB. The PDF in the library does not change.
+calibre's own PDF Input with OCR for scanned PDFs. A PDF with a text layer goes through calibre's normal PDF conversion, so the result is the same as without the plugin. If the text layer is clearly worse than OCR, for example without the marks on the letters, Tesseract reads the page images instead. A scanned PDF without a text layer goes to OCR, and calibre's own reflow then makes the paragraphs from the OCR lines. The OCR runs during the conversion, for example from PDF to EPUB. The PDF in the library does not change.
 
 ## Goals
 
@@ -39,6 +39,7 @@ We use these goals to judge each change. Formulas and the layout of scientific p
 - **Running heads and captions** — the Tesseract engine removes the running heads also when each page has another head, and the caption of a picture stays text after the picture.
 - **Printed page numbers** — the Tesseract engine removes the page numbers from the text, but the book keeps a page list. Thus the reader can go to a printed page, and a citation of a page still works.
 - **Force OCR** — for a PDF with a bad text layer. With Tesseract, the text layer only fills lines that Tesseract did not read and repairs some OCR words.
+- **Text layer check** — the plugin finds a text layer with many errors itself and gives the book to Tesseract, also without Force OCR.
 - **Word repairs after OCR** — with an installed spelling dictionary: paragraphs split inside a sentence, words split at a line end, merged words. Only clear cases change.
 - **Optional autocorrect** — with the spelling dictionary of the OCR language, recommended for PDFOxide.
 - **Quality check in the log** — paragraphs that end inside a sentence, unknown words, and advice when a number is bad.
@@ -64,7 +65,7 @@ The plugin needs calibre 7.20 or newer, the first version with the option for th
 
 We recommend calibre 9.20 or newer. Its PDF reflow joins the lines of a paragraph better, also in a PDF with a text layer, which goes to calibre's conversion. With calibre 9.19 and older, the plugin repairs only some of these paragraphs. With calibre 9.0 and older, the e2e test also found more split paragraphs and page headers that stay in the book.
 
-The first OCR downloads the files of the engine. Tesseract needs the `tessdata_fast` model of the language (1-4 MB) from GitHub. On Windows without Tesseract 5.5 or newer, the plugin also downloads a portable Tesseract (about 39 MB). PDFOxide needs the pdf_oxide wheel (about 11 MB) from PyPI and the OCR models (5-8 MB per language) from HuggingFace. PDFs with a text layer need no download.
+The first OCR downloads the files of the engine. Tesseract needs the `tessdata_fast` model of the language (1-4 MB) from GitHub. On Windows without Tesseract 5.5 or newer, the plugin also downloads a portable Tesseract (about 39 MB). PDFOxide needs the pdf_oxide wheel (about 11 MB) from PyPI and the OCR models (5-8 MB per language) from HuggingFace. For a PDF with a text layer, the text layer check downloads only the spelling dictionary of the language, once. For a bad text layer, Tesseract and its model can also download.
 
 ## Conversion Options
 
@@ -86,6 +87,11 @@ The plugin keeps its saved defaults under its own name (`pdf_ocr_input`). Thus d
 
 1. **Plugin load** (`__init__.py`) — only the plugin class and options; no imports of pdf_oxide, Qt or onnxruntime
 2. **Check the text layer** (`converter.py`) — calibre's `pdftotext` reads the PDF. If at least half of the pages have 50 or more characters, the PDF has a text layer.
+   - Without Force OCR and with a Tesseract engine, the plugin counts the lower-case words of the text layer that the spelling dictionary does not know. If calibre has no dictionary for the language, the plugin downloads it once, as autocorrect does.
+   - Above 10 %, Tesseract reads three pages from the middle of the book. If the Tesseract text has at most half of the unknown words of the same pages in the text layer, Tesseract reads the book, as with Force OCR (step 7). Otherwise calibre converts the text layer. The sample takes a few seconds.
+   - An old language or a dialect also has many unknown words, but the Tesseract text has as many, so the text layer stays. With our test books, a layer without the marks on the letters had 36-55 % unknown words, and Tesseract had 5-9 %. An old text in Lithuanian had 18-21 % in both texts.
+   - With PDFOxide, the plugin cannot replace a text layer. It downloads no dictionary for the check, and the log only gives the advice to use Force OCR with Tesseract.
+   - Without a book language, there is no check, because Tesseract would read the pages with the English model.
 3. **Text layer** — `PDFInput.convert()` of calibre converts the PDF, and calibre continues as usual. pdf_oxide does not load.
 4. **No text layer, Tesseract** (`tesseract.py`) — see "Tesseract engine" below.
 5. **No text layer, PDFOxide** (`deps.py`) — the first OCR downloads the pdf_oxide wheel for this platform from PyPI (`requirements.txt`) and extracts it to `pdf_ocr_deps/<wheel-name>/`. A lock file lets only one process extract the wheel. Then `doc.extract_text_ocr()` reads each page. The log shows each page that OCR cannot read, and the book skips that page.
@@ -193,7 +199,7 @@ In the Convert dialog, the OCR group first has the check boxes Keep illustration
 
 OCR often loses or changes the marks on letters (pradejo for pradėjo, hektary for hektarų). After OCR, the plugin uses a hunspell dictionary of calibre to correct these words:
 
-- The book language selects the dictionary that calibre chose for the language. It can be a dictionary of calibre or a dictionary that you added with Edit book > Tools > Spelling > Download dictionaries. If calibre has no dictionary for the language and the correction is on, the plugin downloads one from the LibreOffice dictionaries. It uses the same function and nickname as that calibre dialog. calibre then shows it with its other dictionaries. With the correction off (the default), the plugin downloads nothing. A language can have more than one dictionary, for example Serbian in Cyrillic and in Latin script. Another dictionary wins only if it knows clearly more of the OCR words, by 10 % of the sample or more. Without a book language, the same rule applies to all dictionaries.
+- The book language selects the dictionary that calibre chose for the language. It can be a dictionary of calibre or a dictionary that you added with Edit book > Tools > Spelling > Download dictionaries. If calibre has no dictionary for the language and the correction is on, the plugin downloads one from the LibreOffice dictionaries. It uses the same function and nickname as that calibre dialog. calibre then shows it with its other dictionaries. With the correction off (the default), only the text layer check downloads the dictionary (see "How It Works"). A language can have more than one dictionary, for example Serbian in Cyrillic and in Latin script. Another dictionary wins only if it knows clearly more of the OCR words, by 10 % of the sample or more. Without a book language, the same rule applies to all dictionaries.
 - Only a word that the dictionary does not know can change. The plugin tries up to three letter changes. A letter can change to a letter with the same base letter, for example e to ė or ę, or l to ł. The alphabet comes from the `TRY` line of the `.aff` file. If the file has no `TRY` line, the letters of the word list give the alphabet. A few OCR confusions are also possible (y to ų, c to o, j to į).
 - A letter with a wrong mark changes to a letter with a correct mark of the language, for example é to ė in Lithuanian. The plugin does not remove a mark. Only when the language has no marked form of the letter, the mark goes (ô to o in Lithuanian).
 - A mark on the same side of the letter costs less than a mark on the other side. OCR finds the side (above or below) more reliably than the shape, so é gives ė before ę, and ü gives ū before ų. The Unicode class of the mark gives its side.
@@ -285,7 +291,7 @@ SHA-256 of each file of that version on PyPI. The PyPI wheels have the `ocr` fea
 On the first OCR, `deps.py` selects the wheel for the OS and the CPU
 architecture of the Calibre process. It downloads the wheel from
 `files.pythonhosted.org`, checks the SHA-256 and extracts the wheel. Thus the
-first OCR needs a network connection. PDFs with a text layer need no download.
+first OCR needs a network connection. PDFs with a text layer do not need PDFOxide.
 
 On the first OCR, `deps.py` reads the file list from the PyPI JSON API and accepts
 only a wheel with a hash from `requirements.txt`. After that, OCR needs no network.

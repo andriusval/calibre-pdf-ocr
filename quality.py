@@ -81,13 +81,13 @@ def check(index, lang_code, log, pdf_path=None, ocr=False, autocorrect=False):
     log.info('PDF OCR: quality: ' + '; '.join(notes + advice))
 
 
-def unknown_share(text, lang_code, log):
+def unknown_share(text, lang_code, log, dictionary=None):
     # A capital letter can start a name, which the dictionary does not know, so only lower-case words count.
     words = [w for w in WORD_RE.findall(text) if len(w) > 2 and w[0].islower()]
     if not words:
         return None
     from calibre_plugins.pdf_ocr.spellfix import SpellFixer, find_dictionary
-    d = find_dictionary(lang_code, words, log, download=False)
+    d = dictionary or find_dictionary(lang_code, words, log, download=False)
     if d is None:
         return None
     fixer, known = SpellFixer(d, log), {}

@@ -27,7 +27,7 @@ OCR_PDF_ENGINES = ('calibre', 'pdftohtml')
 FORCE_HELP = ('Read the page images with OCR also for a searchable PDF, which already has invisible text from an '
               'earlier OCR (for example from ABBYY FineReader or OCRmyPDF). Use it when that text has many errors. '
               'With Tesseract, the text of the PDF fills in the lines that OCR missed, for example an underlined '
-              'heading, and repairs some OCR words. With PDFOxide, this option has no effect yet: the PDF goes to '
+              'heading, and repairs some OCR words. Without this option, the plugin uses Tesseract itself when OCR of a few sample pages is clearly better than the text of the PDF. With PDFOxide, this option has no effect yet: the PDF goes to '
               'calibre\'s conversion, and the log shows a warning.')
 
 KEEP_HELP = ('For a searchable PDF, which has scanned pages with invisible OCR text (for example from ABBYY '
@@ -213,7 +213,19 @@ class PDFOCRPlugin(PDFInput):
         engine = tess = None
         if getattr(options, 'pdf_ocr_force_ocr', False):
             engine, tess = choose_engine(options, log, self.plugin_path)
-        use_ocr, has_layer = ocr_decision(stream.name, options, log, can_force=engine == 'tesseract')
+        use_ocr, has_layer, pages = ocr_decision(stream.name, options, log, can_force=engine == 'tesseract')
+        if has_layer and not use_ocr and engine is None:
+            # A text layer with many errors, for example without diacritics, gives a worse book than OCR of the page images.
+            from calibre_plugins.pdf_ocr.converter import layer_needs_ocr
+            try:
+                found = layer_needs_ocr(stream.name, pages, ocr_lang(options, log), options, log, self.plugin_path)
+            except Exception as e:
+                # The check only chooses the route, so an error in it keeps the conversion of the text layer.
+                log.warn(f'PDF OCR: the text layer check failed ({e}), so calibre converts the text layer')
+                found = None
+            if found:
+                engine, tess = found
+                use_ocr = True
         if use_ocr and engine is None:
             engine, tess = choose_engine(options, log, self.plugin_path)
         if use_ocr and engine == 'tesseract':
@@ -222,7 +234,7 @@ class PDFOCRPlugin(PDFInput):
             before = set(os.listdir(os.getcwd()))
             lang = ocr_lang(options, log)
             try:
-                # Only Force OCR on a PDF with a text layer can fill the lines that Tesseract did not read.
+                # Only a PDF with a text layer can fill the lines that Tesseract did not read.
                 result = tesseract.convert(self, stream, options, file_ext, log, accelerators, tess,
                                            lang, use_layer=has_layer)
             except Exception as e:
