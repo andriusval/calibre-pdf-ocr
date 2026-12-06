@@ -34,6 +34,9 @@ BLANK = r'<p\b[^>]*>(?:\s|&#160;|&nbsp;|\xa0)*</p>\s*'
 # A title inside a page stands between two blank lines of calibre, and calibre centres it or aligns it to the right.
 MIDDLE_RE = re.compile('(' + BLANK + r')<p( style="text-align:(?:center|right)")>(.*?)</p>(?=\s*' + BLANK + ')', re.S)
 
+PICTURE_RE = re.compile(r'src="(ocr-picture-\d+-\d+\.jpg)"')
+IMG_TAG_RE = re.compile(r'(<img\b[^>]*?src="(ocr-picture-\d+-\d+\.jpg)"[^>]*>)')
+
 
 def _text(inner):
     # An inline tag can be inside a word, such as a large first letter, so only a line break makes a space.
@@ -271,3 +274,34 @@ def repair_html(index, log, move=True):
         # The headings only make the book easier to read, so an error keeps the HTML of calibre.
         log.warn(f'PDF OCR: chapter heading repair failed: {e}')
         return 0, 0
+
+
+def add_captions(index, captions, log):
+    # A caption stays text for the search and for reading aloud, so it goes after the paragraph of its picture and into its alt text.
+    if not captions:
+        return 0
+    try:
+        with open(index, encoding='utf-8') as f:
+            text = f.read()
+        done = set()
+
+        def alt(m):
+            if m.group(2) not in captions:
+                return m.group(0)
+            return re.sub(r'\salt="[^"]*"', '', m.group(1)).replace('<img', f'<img alt="{html.escape(captions[m.group(2)], quote=True)}"', 1)
+
+        def para(m):
+            names = [n for n in PICTURE_RE.findall(m.group(0)) if n in captions]
+            if not names:
+                return m.group(0)
+            done.update(names)
+            # A div is not a paragraph, so the paragraph repair does not join the caption to the text after it.
+            return IMG_TAG_RE.sub(alt, m.group(0)) + ''.join(f'\n<div class="ocr-caption" style="text-align:center">{html.escape(captions[n])}</div>' for n in names)
+        text = re.sub(r'<p\b[^>]*>.*?</p>', para, text, flags=re.S)
+        write(index, text)
+        log.info(f'PDF OCR: {len(done)} picture captions kept as text')
+        return len(done)
+    except Exception as e:
+        # The captions only move text to a better place, so an error keeps the HTML as it is.
+        log.warn(f'PDF OCR: caption repair failed: {e}')
+        return 0

@@ -249,6 +249,7 @@ class PDFOCRPlugin(PDFInput):
                 from calibre_plugins.pdf_ocr import layerfix, structure
                 # The running heads and the footnotes go out of a cut paragraph first, so that the paragraph repair can join its parts.
                 structure.repair_html(index, log)
+                structure.add_captions(index, tesseract.CAPTIONS, log)
                 from calibre_plugins.pdf_ocr import tables
                 tables.repair_html(index, tesseract.TABLES, log)
                 # With autocorrect, the first conversion must download the dictionary before these repairs, not after them.

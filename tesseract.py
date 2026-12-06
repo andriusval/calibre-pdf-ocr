@@ -84,8 +84,19 @@ TABLE_ERRORS = []
 STYLE_ERRORS = []
 # The tables of the last conversion by picture name: (rows, ruled).
 TABLES = {}
+# The captions of the pictures by picture name; the HTML repair puts each caption after its picture.
+CAPTIONS = {}
 # The paper colour covers the text line and this part of its height above and below it, so the gaps between lines go too.
 PICTURE_TEXT_PAD = 0.6
+# A caption is a short text at most this many line heights above or below its picture.
+CAPTION_GAP = 1.5
+CAPTION_WORDS = 8
+CAPTION_WIDTH = 0.8
+# A running head is short, and a book has it on many pages.
+HEAD_MAX_WORDS = 10
+MIN_HEADS = 3
+# A running head without a readable page number has the same gap to the text as the heads with a page number.
+HEAD_GAP = 0.7
 # A line at least this part of the widest line on the page is a full line, which gives the line pitch.
 FULL_LINE = 0.6
 # A gap of about two line pitches between text lines is a dropped line; a larger gap is a section break.
@@ -358,6 +369,10 @@ def parse_tsv(raw, page=None):
         if page is not None:
             found = fontstyle.measure_line(page, [box for _, box in words], [fontstyle.needs(t) for t, _ in words])
             text = fontstyle.styled(text, [(t, m) for (t, _), m in zip(words, found)])
+        else:
+            text = fontstyle.Text(text)
+        # The word boxes show the caption and the marks of a picture inside a line of text.
+        text.boxes = [box for _, box in words]
         out.append((x0, y0, x1 - x0, y1 - y0, text))
     out.sort(key=lambda line: (line[1], line[0]))
     return width, height, out
@@ -646,12 +661,73 @@ def _cover_text(data, box, rects):
         return out.getvalue()
 
 
+def _word_boxes(line):
+    # Returns the boxes of the words of a line, or None when the line has no box for each word.
+    boxes = getattr(line[4], 'boxes', ())
+    return boxes if boxes and len(boxes) == len(line[4].split(' ')) else None
+
+
+def _keep_words(line, keep):
+    # Returns the line with only the words at the indexes in keep, and a box around them.
+    text = fontstyle.subset(line[4], keep)
+    x0, y0 = min(b[0] for b in text.boxes), min(b[1] for b in text.boxes)
+    x1, y1 = max(b[0] + b[2] for b in text.boxes), max(b[1] + b[3] for b in text.boxes)
+    return (x0, y0, x1 - x0, y1 - y0, text)
+
+
+def _caption(box, lines, height, left, width):
+    # Returns the lines without the caption of the picture, which calibre puts inside a paragraph, the caption text, and the box around both.
+    bx, by, bw, bh = box
+    found, out = [], []
+    for line in lines:
+        boxes = _word_boxes(line)
+        part = [i for i, (x, y, w, h) in enumerate(boxes or ()) if bx - height / 2 <= x and x + w <= bx + bw + height / 2
+                and (by + bh - height / 2 <= y + h / 2 <= by + bh + CAPTION_GAP * height or by - CAPTION_GAP * height <= y + h / 2 <= by + height / 2)]
+        if not part:
+            out.append(line)
+            continue
+        rest = [i for i in range(len(boxes)) if i not in part]
+        x0, x1 = min(boxes[i][0] for i in part), max(boxes[i][0] + boxes[i][2] for i in part)
+        y0, y1 = min(boxes[i][1] for i in part), max(boxes[i][1] + boxes[i][3] for i in part)
+        below = y0 + y1 > 2 * by + bh
+        # A caption has a column gap to the text beside it, and a whole line of a paragraph starts at the margin or the indent.
+        apart = all(boxes[i][0] >= x1 + 2 * height or boxes[i][0] + boxes[i][2] <= x0 - 2 * height for i in rest) if rest else x0 - left > INDENT_ZONE * width
+        # The last line of the text beside a picture has more text on its picture side, but a caption has only the picture there.
+        text_before = any(other is not line and _word_line(other[4]) and other[0] < x1 and x0 < other[0] + other[2]
+                          and (y0 - CAPTION_GAP * height < other[1] + other[3] <= y0 if below else y1 <= other[1] < y1 + CAPTION_GAP * height)
+                          for other in lines)
+        if (not apart or text_before or len(part) > CAPTION_WORDS or x1 - x0 > CAPTION_WIDTH * bw
+                or not _word_line(' '.join(line[4].split(' ')[i] for i in part)) or _median([boxes[i][3] for i in part]) > BODY_MAX * height):
+            out.append(line)
+            continue
+        found.append((y0, x0, ' '.join(str(line[4]).split(' ')[i] for i in part), x1, y1))
+        if rest:
+            out.append(_keep_words(line, rest))
+    x0, y0 = min([bx] + [f[1] for f in found]), min([by] + [f[0] for f in found])
+    x1, y1 = max([bx + bw] + [f[3] for f in found]), max([by + bh] + [f[4] for f in found])
+    return out, ' '.join(f[2] for f in sorted(found)), (x0, y0, x1 - x0, y1 - y0)
+
+
+def _without_marks(line, box):
+    # Tesseract can join the marks of a picture and the text beside it in one line, so the marks inside the picture go.
+    boxes = _word_boxes(line)
+    if not boxes:
+        return line
+    # A mark can stand a little outside the box, which is cut close to the ink.
+    inside = [i for i, (x, y, w, h) in enumerate(boxes) if box[0] - h / 2 <= x + w / 2 <= box[0] + box[2] + h / 2 and box[1] - h / 2 <= y + h / 2 <= box[1] + box[3] + h / 2]
+    if not inside or len(inside) == len(boxes) or _word_line(' '.join(line[4].split(' ')[i] for i in inside)):
+        return line
+    return _keep_words(line, [i for i in range(len(boxes)) if i not in inside])
+
+
 def _cut_pictures(pdftoppm, page, tmp, dpi, boxes, lines, ink=False):
-    # Returns the lines without the marks read from a picture, the pictures as (left, top, width, height, JPEG data), and the number of removed lines.
+    # Returns the lines without the marks of a picture, the pictures as (left, top, width, height, JPEG, caption, caption area), and the removed lines.
     def inside(line, box):
         cx, cy = line[0] + line[2] / 2, line[1] + line[3] / 2
         return box[0] <= cx <= box[0] + box[2] and box[1] <= cy <= box[1] + box[3]
     pictures, removed = [], 0
+    height = _median([line[3] for line in lines], 1)
+    left, right = _page_edges(lines) if lines else (0, 1)
     for n, box in enumerate(boxes):
         within = [line for line in lines if inside(line, box)]
         cover = []
@@ -665,12 +741,17 @@ def _cut_pictures(pdftoppm, page, tmp, dpi, boxes, lines, ink=False):
         # Text in the box means that Tesseract did not read a text block, so the box stays text.
         elif sum(len(re.findall(r'\w', line[4])) for line in within) > PICTURE_MAX_LETTERS:
             continue
+        # The marks go first, because a line of marks and text between a picture and its caption looks like text before the caption.
+        lines = [_without_marks(line, box) for line in lines]
+        lines, caption, area = _caption(box, lines, height, left, right - left)
+        if ink:
+            cover = _text_cover(box, lines, PICTURE_EDGE * dpi)
         name = None
         try:
             name = _render(pdftoppm, page, tmp, f'p{page}i{n}', box, dpi, jpeg=True)
             with open(os.path.join(tmp, name), 'rb') as f:
                 data = f.read()
-            pictures.append((*box, _cover_text(data, box, cover) if cover else data))
+            pictures.append((*box, _cover_text(data, box, cover) if cover else data, caption, area))
         except Exception:
             # The text of the page is more important than one picture.
             continue
@@ -678,7 +759,8 @@ def _cut_pictures(pdftoppm, page, tmp, dpi, boxes, lines, ink=False):
             if name and os.path.exists(os.path.join(tmp, name)):
                 os.remove(os.path.join(tmp, name))
         # A heading in an ornament frame is in the box too, so only the lines without real words go.
-        kept = [line for line in lines if not inside(line, box) or _word_line(line[4])]
+        near = (area[0] - height / 2, area[1] - height / 2, area[2] + height, area[3] + height)
+        kept = [line for line in lines if not inside(line, near) or _word_line(line[4])]
         removed += len(lines) - len(kept)
         lines = kept
     return lines, pictures, removed
@@ -781,7 +863,7 @@ def _ocr_page(job):
     found = []
     bands, line_height = _missing_line_bands(lines)
     # The gap of a cut picture is like a dropped line, but a second read of it gives only marks.
-    bands = [b for b in bands if not any(p[1] < b[1] + b[3] and b[1] < p[1] + p[3] for p in pictures + tables)]
+    bands = [b for b in bands if not any(p[1] < b[1] + b[3] and b[1] < p[1] + p[3] for p in [pic[6] for pic in pictures] + tables)]
     for n, box in enumerate(bands):
         image = None
         try:
@@ -804,7 +886,8 @@ def _ocr_page(job):
         f = DPI / dpi
         width, height = round(width * f), round(height * f)
         lines = [(round(x * f), round(y * f), round(w * f), round(h * f), t) for x, y, w, h, t in lines]
-        pictures = [(round(x * f), round(y * f), round(w * f), round(h * f), data) for x, y, w, h, data in pictures]
+        pictures = [(round(x * f), round(y * f), round(w * f), round(h * f), data, caption, tuple(round(v * f) for v in area))
+                    for x, y, w, h, data, caption, area in pictures]
         tables = [(round(x * f), round(y * f), round(w * f), round(h * f), *rest) for x, y, w, h, *rest in tables]
     return page, (width, height, lines), len(found), pictures, removed, tables
 
@@ -1061,6 +1144,56 @@ def _footers(pages):
     lasts = {number: max(lines, key=lambda line: line[1]) for number, (_, _, lines) in pages if lines}
     counts = collections.Counter(key(line) for line in lasts.values())
     return {number for number, line in lasts.items() if not key(line) or counts[key(line)] > 1}
+
+
+def _end_numbers(text):
+    # Returns the numbers at the start and at the end of a line, where a running head has its page number.
+    tokens = text.split()
+    return {int(d) for d in (re.sub(r'\W', '', t) for t in tokens[:1] + tokens[-1:]) if d.isdigit() and len(d) <= 4}
+
+
+def _running_heads(pages):
+    # Returns the pages without their running heads and page numbers, and the numbers of removed heads and page numbers.
+    tops, numbers = {}, {}
+    for number, (_, _, lines) in pages:
+        if len(lines) < MIN_PAGE_LINES:
+            continue
+        first = min(lines, key=lambda line: line[1])
+        row = sorted((line for line in lines if line[1] < first[1] + first[3] / 2), key=lambda line: line[0])
+        below = [line[1] for line in lines if line[1] >= first[1] + first[3] / 2 and _word_line(line[4])]
+        text = ' '.join(str(line[4]) for line in row)
+        if len(text.split()) <= HEAD_MAX_WORDS and below:
+            tops[number] = (row, text, min(below) - first[1])
+        last = max(lines, key=lambda line: line[1] + line[3])
+        if re.fullmatch(r'\W*\d{1,4}\W*', str(last[4])):
+            # A small number under the text, as the signature mark of the printer, is not text either.
+            small = last[3] < BODY_MIN * _median([line[3] for line in lines])
+            numbers[number] = (last, int(re.sub(r'\D', '', str(last[4]))), small)
+    # The printed page number differs from the page of the PDF by the same offset on all pages.
+    offsets = collections.Counter([number - v for number, (_, text, _) in tops.items() for v in _end_numbers(text)]
+                                  + [number - v for number, (_, v, _) in numbers.items()])
+    offset, count = offsets.most_common(1)[0] if offsets else (0, 0)
+    if count < MIN_HEADS:
+        offset = None
+    sure = {number for number, (_, text, _) in tops.items() if offset is not None and number - offset in _end_numbers(text)}
+    heads, gap = set(), 0
+    if offset is not None and len(sure) >= MIN_HEADS:
+        y = _median([tops[n][0][0][1] for n in sure])
+        height = _median([tops[n][0][0][3] for n in sure])
+        gap = _median([tops[n][2] for n in sure])
+        # OCR can misread the small page number, so a line at the same place and the same gap to the text is a head too.
+        heads = sure | {n for n, (row, _, below) in tops.items() if abs(row[0][1] - y) <= height and below >= HEAD_GAP * gap}
+    feet = {number for number, (_, v, small) in numbers.items() if number - v == offset or small}
+    out = []
+    for number, (width, page_height, lines) in pages:
+        if number in feet:
+            lines = [line for line in lines if line is not numbers[number][0]]
+        if number in heads:
+            row = tops[number][0]
+            # The marks just under the head, as a rule, go with it, but a short first line of text with many quotes stays.
+            lines = [line for line in lines if line not in row and not (line[1] < row[0][1] + HEAD_GAP * gap and not _word_line(line[4]))]
+        out.append((number, (width, page_height, lines)))
+    return out, len(heads), len(feet)
 
 
 def _note_marks(lines, median, footer):
@@ -1351,7 +1484,8 @@ def ocr_xml(plugin_path, tess, pdf_path, lang_code, log, workers=None, use_layer
         TABLE_ERRORS.clear()
         STYLE_ERRORS.clear()
         TABLES.clear()
-        pages, failed, recovered, placed, removed = [], [], 0, {}, 0
+        CAPTIONS.clear()
+        pages, failed, recovered, placed, removed, captioned = [], [], 0, {}, 0, {}
         started = time.monotonic()
         with ThreadPoolExecutor(workers) as ex:
             futures = [ex.submit(_ocr_page, job) for job in jobs]
@@ -1369,7 +1503,7 @@ def ocr_xml(plugin_path, tess, pdf_path, lang_code, log, workers=None, use_layer
                 pages.append((number, page))
                 recovered += found
                 removed += marks
-                for i, (x, y, w, h, data) in enumerate(cut, 1):
+                for i, (x, y, w, h, data, caption, area) in enumerate(cut, 1):
                     name = f'ocr-picture-{number}-{i}.jpg'
                     try:
                         with open(os.path.join(picture_dir, name), 'wb') as f:
@@ -1379,6 +1513,10 @@ def ocr_xml(plugin_path, tess, pdf_path, lang_code, log, workers=None, use_layer
                         log.warn(f'PDF OCR: could not save a picture of page {number}: {e}')
                         continue
                     placed.setdefault(number, []).append((x, y, w, h, name))
+                    if caption:
+                        CAPTIONS[name] = caption
+                        # The text layer must not give the caption a second time where it is no longer an OCR line.
+                        captioned.setdefault(number, []).append((*area, name))
                 for i, (x, y, w, h, data, rows, ruled) in enumerate(tabs, 1):
                     name = f'ocr-table-{number}-{i}.jpg'
                     try:
@@ -1409,7 +1547,10 @@ def ocr_xml(plugin_path, tess, pdf_path, lang_code, log, workers=None, use_layer
         pages_with = sum(1 for items in placed.values() if any(name not in TABLES for *_, name in items))
         report.note('Tesseract pictures', f'{sum(map(len, placed.values())) - len(TABLES)} cut from {pages_with} pages, '
                     f'{removed} lines of marks in them removed')
-    pages, added = fill_from_text_layer(pages, layer, placed)
+    pages, added = fill_from_text_layer(pages, layer, {n: placed.get(n, []) + captioned.get(n, []) for n in set(placed) | set(captioned)})
+    # The text layer can give the head again, so the heads go after the fill.
+    pages, heads, feet = _running_heads(pages)
+    report.note('Tesseract running heads', f'{heads} heads and {feet} page numbers removed')
     try:
         found = fontstyle.decide(pages, BODY_MIN, BODY_MAX)
         report.note('Tesseract styles', f"{found['b']} bold and {found['i']} italic words")

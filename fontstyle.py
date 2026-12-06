@@ -24,8 +24,9 @@ MIN_PAGE_WORDS = 40
 
 
 class Text(str):
-    # The text of a line that keeps the measures and the style of each word, which are in the order of its words.
+    # The text of a line that keeps the measures, the style and the box of each word, which are in the order of its words.
     words = ()
+    boxes = ()
 
 
 def styled(text, words):
@@ -42,6 +43,17 @@ def same(old, new):
     if isinstance(old, Text) and len(tokens) == len(old.words) and all(letters(t) == letters(w[0]) for t, w in zip(tokens, old.words)):
         return styled(new, old.words)
     return new
+
+
+def subset(text, keep):
+    # Returns the words of a line at the indexes in keep, with their measures, styles and boxes.
+    tokens = text.split(' ')
+    out = Text(' '.join(tokens[i] for i in keep))
+    if len(text.words) == len(tokens):
+        out.words = [text.words[i] for i in keep]
+    if len(text.boxes) == len(tokens):
+        out.boxes = [text.boxes[i] for i in keep]
+    return out
 
 
 def prepare(page):
