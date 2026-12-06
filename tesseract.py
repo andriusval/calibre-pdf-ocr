@@ -514,7 +514,18 @@ def _clear_borders(grid, w, h, width):
                     clear(line(i))
 
 
-def ink_pictures(image_path, words, dpi=DPI):
+def paper_level(page):
+    # Returns the gray level of the paper, because most of a page is paper, and the paper is lighter than 90 % of the pixels.
+    hist = page.reduce(4).histogram()
+    total, acc = sum(hist), 0
+    for value, count in enumerate(hist):
+        acc += count
+        if acc >= 0.9 * total:
+            return value
+    return 255
+
+
+def ink_pictures(image_path, words, dpi=DPI, contrast=INK_CONTRAST, max_gray=INK_MAX_GRAY):
     # Returns the picture boxes (left, top, width, height) in pixels from the ink of the page that is not text, or None without Pillow.
     try:
         from PIL import Image, ImageChops, ImageDraw, ImageFilter
@@ -526,14 +537,8 @@ def ink_pictures(image_path, words, dpi=DPI):
         w, h = page.width // f, page.height // f
         if w < 3 or h < 3:
             return []
-        hist = page.reduce(4).histogram()
-        total, acc, paper = sum(hist), 0, 255
-        for value, count in enumerate(hist):
-            acc += count
-            if acc >= 0.9 * total:
-                paper = value
-                break
-        limit = min(INK_MAX_GRAY, paper - INK_CONTRAST)
+        paper = paper_level(page)
+        limit = min(max_gray, paper - contrast)
         dark = page.crop((0, 0, w * f, h * f)).point([255 if v < limit else 0 for v in range(256)])
     # reduce() gives the mean of each cell, so the mean shows the number of dark pixels in it.
     least = 255 * INK_MIN_PIXELS // (f * f)

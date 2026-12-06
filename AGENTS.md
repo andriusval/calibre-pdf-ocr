@@ -41,6 +41,7 @@ calibre loads the plugin from a zip. `build.py` puts the files at the root of th
 | `language.py` | The language of a book without one, from the frequent words of a text. |
 | `tesseract.py` | The Tesseract engine: page images, Tesseract TSV, pdftohtml XML for calibre's reflow, the running heads and the picture captions. |
 | `textlayer.py` | The invisible text layer of a searchable PDF from an OCR program: workarounds for calibre 9.19 and older, and the OCR text check for autocorrect. |
+| `layerpictures.py` | The pictures of a searchable PDF: the picture search in the page images, and the pictures in the pdftohtml XML for calibre's reflow. |
 | `ocrstyle.py` | The italics and the whole lines of the invisible OCR text for calibre 9.20, which gives this text without styles. |
 | `structure.py` | The chapter headings and the running heads of an OCR book, because calibre finds them only for English words. It also finds the printed contents pages and moves the pictures and the footnotes out of a paragraph that a page break cuts. |
 | `tables.py` | The tables of a scanned page: the search in the page image, the cells, and the HTML tables in the book. |

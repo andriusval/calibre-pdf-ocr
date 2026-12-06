@@ -30,6 +30,8 @@ def _tags(*groups):
 _has_fix = False
 # The report must not name a source of italics for a PDF in which calibre found no invisible text.
 hidden_pages = 0
+# The numbers of these pages, from 1, because only their page scans hold pictures that calibre leaves out.
+hidden_page_numbers = frozenset()
 
 
 def calibre_has_fix(log=None):
@@ -52,14 +54,15 @@ def calibre_has_fix(log=None):
 
 
 def calibre_handles(pdf_path, engine, log):
-    global hidden_pages
-    hidden_pages = 0
+    global hidden_pages, hidden_page_numbers
+    hidden_pages, hidden_page_numbers = 0, frozenset()
     # Only the calibre engine of a newer calibre leaves out the page scans; the pdftohtml engine still extracts them.
     if engine != 'calibre' or not calibre_has_fix(log):
         return False
     from calibre.ebooks.pdf.pdftohtml import find_ocr_pages
     ocr_pages = find_ocr_pages(pdf_path)
-    hidden_pages = len(ocr_pages.hidden_text) if ocr_pages is not None else 0
+    hidden_page_numbers = ocr_pages.hidden_text if ocr_pages is not None else frozenset()
+    hidden_pages = len(hidden_page_numbers)
     # calibre gives no -hidden when podofo cannot read the PDF, so then the workaround of the plugin stays.
     if ocr_pages is None:
         log.warn('PDF OCR: calibre could not read the PDF to find invisible text, so the plugin uses its own workaround')
@@ -167,7 +170,7 @@ def is_ocr_text_layer(pdf_path, log=None):
 
 
 @contextlib.contextmanager
-def searchable_pdf(pdf_path, keep_illustrations, log, handled=False):
+def searchable_pdf(pdf_path, keep_illustrations, log, handled=False, searchable=None, pictures=False):
     # Yields (searchable, remove_scans): remove_scans is True when the page scans must go from the book.
     if handled:
         # calibre uses the invisible text itself and does not extract the page scans, so the option has no effect.
@@ -176,7 +179,8 @@ def searchable_pdf(pdf_path, keep_illustrations, log, handled=False):
                      'illustrations" has no effect')
         yield False, False
         return
-    searchable = is_searchable(pdf_path)
+    if searchable is None:
+        searchable = is_searchable(pdf_path)
     extra = []
     if searchable:
         # Without -hidden, pdftohtml leaves out invisible text; calibre's own fix adds it only with no visible text at all.
@@ -184,8 +188,12 @@ def searchable_pdf(pdf_path, keep_illustrations, log, handled=False):
         if not keep_illustrations:
             # Each page is one scanned image, and its extraction takes most of the conversion time.
             extra.append('-i')
-            log.warn('PDF OCR: a searchable PDF, so the book has no images: illustrations are part of the '
-                     'page scans. To keep them, turn on "Keep illustrations of searchable PDFs".')
+            if pictures:
+                log.info('PDF OCR: a searchable PDF, so pdftohtml skips the page scans, and the plugin cuts the '
+                         'pictures from the page images.')
+            else:
+                log.warn('PDF OCR: a searchable PDF, so the book has no images: illustrations are part of the '
+                         'page scans. To keep them, turn on "Keep illustrations of searchable PDFs".')
         log.info(f"PDF OCR: a searchable PDF, keep illustrations: {keep_illustrations}, pdftohtml gets {' '.join(extra) or 'nothing extra'}")
         from calibre_plugins.pdf_ocr import report
         report.note('searchable PDF workaround', f"keep illustrations {keep_illustrations}, pdftohtml gets {' '.join(extra) or 'nothing extra'}")

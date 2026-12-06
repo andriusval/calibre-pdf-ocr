@@ -79,7 +79,7 @@ The plugin has all options of calibre's PDF Input, with the same names and defau
 | `--pdf-ocr-engine` | `tesseract` | `tesseract`: Tesseract with the `tessdata_fast` models, best accuracy for Latin-script languages. `tesseract_best`: Tesseract with the `tessdata_best` models, about 2.4 times slower in our test. `pdf_oxide`: better accuracy for non-Latin scripts, with PaddleOCR models. If Tesseract is not available, PDFOxide reads the pages (see "Tesseract engine"). PDFOxide needs calibre 9.0 or newer. |
 | `--pdf-ocr-language` | `auto` | The OCR language as an ISO 639-1 code, for example `lt`, `de` or `ru`. `auto`: the language of the book. Tesseract uses the model of this language, PDFOxide the model of its script. The spelling correction uses the same language. |
 | `--pdf-ocr-force-ocr` | `false` | Read the page images also when the PDF has a text layer. With Tesseract, the text layer only fills a line that Tesseract did not read. With PDFOxide it is **not available yet** for a PDF with a text layer, see below. |
-| `--pdf-ocr-keep-illustrations` | `false` | For a searchable PDF without Force OCR: keep the illustrations. Slow, see "Searchable PDFs from OCR programs". |
+| `--pdf-ocr-keep-illustrations` | `false` | For a searchable PDF without Force OCR, calibre 9.19 or older: keep the images of the PDF in place of the picture search. Slow, see "Searchable PDFs from OCR programs". |
 | `--pdf-ocr-preview` | `false` | Convert only 10 pages from the middle of the PDF, to check the OCR settings, the language and the paragraphs quickly. Turn it off for the whole book. |
 | `--pdf-ocr-autocorrect` | `false` | Autocorrect the words with the spelling dictionary of the OCR language (see below). Recommended for PDFOxide. It works also for Tesseract and, without Force OCR, for the text layer of a searchable PDF. If calibre has no dictionary for the language, the plugin downloads it once. |
 
@@ -190,11 +190,13 @@ The plugin keeps its own repairs in two cases. With the pdftohtml engine, calibr
 
 calibre after 9.19 also has the PDF engine "images". It makes each page an image and extracts no text, as for a comic. The plugin does OCR and repairs only with the PDF engines "calibre" and "pdftohtml". With any other engine, calibre converts the PDF alone, and the plugin options have no effect. The Convert dialog then shows a note, and the OCR group is gray. If Force OCR or autocorrect is on, the log shows a warning.
 
+**Pictures of searchable PDFs.** calibre and the plugin skip the page scans of a searchable PDF, so the plugin cuts the pictures from the page images. It uses the same picture search as the Tesseract engine: ink that is not near text. Then it adds the pictures to the pdftohtml XML, and calibre's reflow places them between the paragraphs. On light paper, the light gray tones of a photo count as ink. A picture inside a paragraph moves below the end of the paragraph. Text beside a picture joins its paragraph, and a caption under a picture stays text after the picture, as in the OCR route. A page scan without text, such as a blank page, goes from the book. In our test, the search added 17 seconds to a book of 266 pages (21 s instead of 4 s). With `--no-images`, the plugin does no picture search.
+
 **Keep illustrations of searchable PDFs** (`--pdf-ocr-keep-illustrations`) tells what to do with the scanned images of a searchable PDF. It works only without Force OCR, with the calibre PDF engine of calibre 9.19 or older:
 
 | Setting | Result | 118-page test book |
 |---|---|---|
-| off (default) | The images are not extracted. The book has only the text, without illustrations, as they are part of the scans. The log shows a warning. | 6 s, 148 KB EPUB |
+| off (default) | The images are not extracted, and the plugin cuts the pictures from the page images (see above). | 6 s, 148 KB EPUB (before the picture search) |
 | on | The images are extracted, and the images that cover a full page are removed from the book. Smaller images stay. | 92 s, 3.5 MB EPUB |
 
 Without the plugin, calibre keeps each page scan in the book next to its text (93 s, 22 MB EPUB for the same book). The plugin does not offer this.

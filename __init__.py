@@ -35,11 +35,10 @@ FORCE_HELP = ('Read the page images with OCR also for a searchable PDF, which al
               'calibre\'s conversion, and the log shows a warning.')
 
 KEEP_HELP = ('For a searchable PDF, which has scanned pages with invisible OCR text (for example from ABBYY '
-             'FineReader or OCRmyPDF). By default, the plugin skips the page scans: about ten times faster, but the '
-             'book has no illustrations, as they are part of the scans. With this option, calibre extracts the '
-             'images, and the plugin removes the full-page scans, so smaller illustrations stay. A book whose only '
-             'image is the cover does not need this option: calibre makes the cover from the first page of the '
-             'PDF, or uses the cover of the book in the library. It works only without Force OCR, with the PDF '
+             'FineReader or OCRmyPDF). By default, the page scans are skipped, and the plugin cuts the pictures from '
+             'the page images, as with Tesseract. With this option, calibre extracts the images, and the plugin '
+             'removes the full-page scans, so only images that are separate in the PDF stay. It is slower, and it is '
+             'necessary only when the picture search misses a picture. It works only without Force OCR, with the PDF '
              'engine "calibre" of calibre 9.19 or older. Newer calibre versions skip the page scans themselves.')
 
 # The OCR engines, with the text that the Convert dialog shows for them.
@@ -334,10 +333,20 @@ class PDFOCRPlugin(PDFInput):
         from calibre_plugins.pdf_ocr import textlayer
         handled = textlayer.calibre_handles(stream.name, getattr(options, 'pdf_engine', 'calibre'), log)
         report.note('calibre fix for searchable PDFs', f'{textlayer.calibre_has_fix()}, used: {handled}')
-        from calibre_plugins.pdf_ocr import ocrstyle
-        with ocrstyle.patched(log, handled) as styled, \
-                textlayer.searchable_pdf(stream.name, getattr(options, 'pdf_ocr_keep_illustrations', False), log, handled) as (searchable, remove_scans):
+        from calibre_plugins.pdf_ocr import layerpictures, ocrstyle
+        keep = getattr(options, 'pdf_ocr_keep_illustrations', False)
+        # The page scans of an OCR text layer hold the pictures, but calibre leaves the scans out or the plugin removes them.
+        found = None if handled else textlayer.is_searchable(stream.name)
+        # Only the calibre engine reads an XML file, so the pictures cannot go into the output of the other engines.
+        xml = getattr(options, 'pdf_engine', 'calibre') == 'calibre'
+        cut = xml and not getattr(options, 'no_images', False) and (textlayer.hidden_pages > 0 if handled else not keep and found)
+        # calibre leaves out only the scans of the pages with invisible text, so the other pages keep their images.
+        only = textlayer.hidden_page_numbers if handled else None
+        with ocrstyle.patched(log, handled) as styled, layerpictures.patched(stream.name, log, cut, only) as (pictures, captions), \
+                textlayer.searchable_pdf(stream.name, keep, log, handled, found, cut) as (searchable, remove_scans):
             result = PDFInput.convert(self, stream, options, file_ext, log, accelerators)
+        if cut:
+            report.note('pictures of the text layer route', f'{pictures[0]} cut from the page images')
         if styled is not None and styled.pages:
             report.note('italics and lines of the invisible text', f'from the plugin: {styled.pages} pages, {styled.styled_pages} with italics data')
         elif handled and textlayer.hidden_pages:
@@ -359,7 +368,12 @@ class PDFOCRPlugin(PDFInput):
         if ocr_layer:
             # The text layer of an OCR program has the same headings as an OCR book; a born-digital PDF stays as calibre makes it.
             from calibre_plugins.pdf_ocr import structure
-            structure.repair_html(index, log, move=False)
+            # Only the cut pictures can split a paragraph, because calibre places them by their top among the lines.
+            structure.repair_html(index, log, move=bool(pictures[0]))
+        if captions:
+            # The picture search removed the caption lines from the XML, so they come back also in a born-digital part of a book.
+            from calibre_plugins.pdf_ocr import structure
+            structure.add_captions(index, captions, log)
         # Only an OCR text layer has OCR errors; the text of a born-digital PDF stays as it is.
         if spell and ocr_layer:
             from calibre_plugins.pdf_ocr.spellfix import correct_html

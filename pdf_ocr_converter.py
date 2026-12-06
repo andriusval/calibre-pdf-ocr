@@ -91,7 +91,7 @@ class PluginWidget(CalibrePDFWidget):
         layout.addRow(self.opt_pdf_ocr_preview)
         # Force OCR changes the whole conversion, so it is the last check box, next to the OCR engine and language.
         self.opt_pdf_ocr_keep_illustrations = QCheckBox(
-            'Keep illustrations of searchable PDFs (slow, keep unchecked if only cover is in a book)', box)
+            'Keep illustrations of searchable PDFs (slow; without it, the plugin cuts the pictures from the pages)', box)
         layout.addRow(self.opt_pdf_ocr_keep_illustrations)
         self.opt_pdf_ocr_autocorrect = QCheckBox('Autocorrect with spelling dictionary (will download if not present)', box)
         layout.addRow(self.opt_pdf_ocr_autocorrect)
