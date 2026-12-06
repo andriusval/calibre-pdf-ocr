@@ -717,7 +717,13 @@ def _without_marks(line, box):
     inside = [i for i, (x, y, w, h) in enumerate(boxes) if box[0] - h / 2 <= x + w / 2 <= box[0] + box[2] + h / 2 and box[1] - h / 2 <= y + h / 2 <= box[1] + box[3] + h / 2]
     if not inside or len(inside) == len(boxes) or _word_line(' '.join(line[4].split(' ')[i] for i in inside)):
         return line
-    return _keep_words(line, [i for i in range(len(boxes)) if i not in inside])
+    keep = [i for i in range(len(boxes)) if i not in inside]
+    # Picture marks are at one end of the line and apart from the text, but words inside the line are text across the box.
+    ends = inside == list(range(len(inside))) or inside == list(range(len(boxes) - len(inside), len(boxes)))
+    a, b = (boxes[inside[-1]], boxes[keep[0]]) if inside[0] == 0 else (boxes[keep[-1]], boxes[inside[0]])
+    if not ends or b[0] - (a[0] + a[2]) < _median([h for _, _, _, h in boxes]):
+        return line
+    return _keep_words(line, keep)
 
 
 def _cut_pictures(pdftoppm, page, tmp, dpi, boxes, lines, ink=False):
@@ -741,6 +747,7 @@ def _cut_pictures(pdftoppm, page, tmp, dpi, boxes, lines, ink=False):
         # Text in the box means that Tesseract did not read a text block, so the box stays text.
         elif sum(len(re.findall(r'\w', line[4])) for line in within) > PICTURE_MAX_LETTERS:
             continue
+        before = lines
         # The marks go first, because a line of marks and text between a picture and its caption looks like text before the caption.
         lines = [_without_marks(line, box) for line in lines]
         lines, caption, area = _caption(box, lines, height, left, right - left)
@@ -753,14 +760,16 @@ def _cut_pictures(pdftoppm, page, tmp, dpi, boxes, lines, ink=False):
                 data = f.read()
             pictures.append((*box, _cover_text(data, box, cover) if cover else data, caption, area))
         except Exception:
-            # The text of the page is more important than one picture.
+            # The text of the page is more important than one picture, so its caption and its marks stay as lines.
+            lines = before
             continue
         finally:
             if name and os.path.exists(os.path.join(tmp, name)):
                 os.remove(os.path.join(tmp, name))
         # A heading in an ornament frame is in the box too, so only the lines without real words go.
         near = (area[0] - height / 2, area[1] - height / 2, area[2] + height, area[3] + height)
-        kept = [line for line in lines if not inside(line, near) or _word_line(line[4])]
+        # Next to the picture, only a speck goes, because a short line such as a section break is text.
+        kept = [line for line in lines if _word_line(line[4]) or not (inside(line, box) or inside(line, near) and len(re.sub(r'\s', '', str(line[4]))) <= 2)]
         removed += len(lines) - len(kept)
         lines = kept
     return lines, pictures, removed
@@ -1149,7 +1158,14 @@ def _footers(pages):
 def _end_numbers(text):
     # Returns the numbers at the start and at the end of a line, where a running head has its page number.
     tokens = text.split()
-    return {int(d) for d in (re.sub(r'\W', '', t) for t in tokens[:1] + tokens[-1:]) if d.isdigit() and len(d) <= 4}
+    # A superscript digit is a digit for isdigit but not for int, so only plain digits count.
+    return {int(d) for d in (re.sub(r'\W', '', t) for t in tokens[:1] + tokens[-1:]) if re.fullmatch(r'[0-9]{1,4}', d)}
+
+
+def _capitals(text):
+    # Tells whether most letters of a line are capitals, as in many running heads.
+    letters = [c for c in text if c.isalpha()]
+    return bool(letters) and sum(c.isupper() for c in letters) * 2 > len(letters)
 
 
 def _running_heads(pages):
@@ -1181,8 +1197,10 @@ def _running_heads(pages):
         y = _median([tops[n][0][0][1] for n in sure])
         height = _median([tops[n][0][0][3] for n in sure])
         gap = _median([tops[n][2] for n in sure])
-        # OCR can misread the small page number, so a line at the same place and the same gap to the text is a head too.
-        heads = sure | {n for n, (row, _, below) in tops.items() if abs(row[0][1] - y) <= height and below >= HEAD_GAP * gap}
+        caps = _median([_capitals(tops[n][1]) for n in sure])
+        # OCR can misread the small page number, so a line at the same place, gap and case as the sure heads is a head too.
+        heads = sure | {n for n, (row, text, below) in tops.items()
+                        if abs(row[0][1] - y) <= height and abs(row[0][3] - height) <= HEAD_GAP * height and below >= HEAD_GAP * gap and _capitals(text) == caps}
     feet = {number for number, (_, v, small) in numbers.items() if number - v == offset or small}
     out = []
     for number, (width, page_height, lines) in pages:
@@ -1511,6 +1529,11 @@ def ocr_xml(plugin_path, tess, pdf_path, lang_code, log, workers=None, use_layer
                     except OSError as e:
                         # The text of the page is in the book, and only this picture is not.
                         log.warn(f'PDF OCR: could not save a picture of page {number}: {e}')
+                        if caption:
+                            # The caption is no longer an OCR line, so it goes back as a line under the picture.
+                            lh = _median([line[3] for line in page[2]], 1)
+                            page[2].append((area[0], area[1] + area[3] - lh, area[2], lh, caption))
+                            page[2].sort(key=lambda line: (line[1], line[0]))
                         continue
                     placed.setdefault(number, []).append((x, y, w, h, name))
                     if caption:

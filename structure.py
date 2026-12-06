@@ -277,7 +277,7 @@ def repair_html(index, log, move=True):
 
 
 def add_captions(index, captions, log):
-    # A caption stays text for the search and for reading aloud, so it goes after the paragraph of its picture and into its alt text.
+    # A caption stays text, so that the search and the read-aloud function find it; it goes after its picture and into its alt text.
     if not captions:
         return 0
     try:
@@ -298,6 +298,14 @@ def add_captions(index, captions, log):
             # A div is not a paragraph, so the paragraph repair does not join the caption to the text after it.
             return IMG_TAG_RE.sub(alt, m.group(0)) + ''.join(f'\n<div class="ocr-caption" style="text-align:center">{html.escape(captions[n])}</div>' for n in names)
         text = re.sub(r'<p\b[^>]*>.*?</p>', para, text, flags=re.S)
+
+        def alone(m):
+            if m.group(2) not in captions or m.group(2) in done:
+                return m.group(0)
+            done.add(m.group(2))
+            return alt(m) + f'\n<div class="ocr-caption" style="text-align:center">{html.escape(captions[m.group(2)])}</div>'
+        # calibre can also give a picture outside a paragraph, and its caption goes after it there.
+        text = IMG_TAG_RE.sub(alone, text)
         write(index, text)
         log.info(f'PDF OCR: {len(done)} picture captions kept as text')
         return len(done)
