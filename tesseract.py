@@ -86,6 +86,8 @@ STYLE_ERRORS = []
 TABLES = {}
 # The captions of the pictures by picture name; the HTML repair puts each caption after its picture.
 CAPTIONS = {}
+# The printed page number is the PDF page minus this offset, up to the last numbered PDF page; None when no clear offset.
+PAGE_OFFSET = {'offset': None, 'last': None}
 # The paper colour covers the text line and this part of its height above and below it, so the gaps between lines go too.
 PICTURE_TEXT_PAD = 0.6
 # A caption is a short text at most this many line heights above or below its picture.
@@ -1169,8 +1171,8 @@ def _capitals(text):
 
 
 def _running_heads(pages):
-    # Returns the pages without their running heads and page numbers, and the numbers of removed heads and page numbers.
-    tops, numbers = {}, {}
+    # Returns the pages without running heads and page numbers, the counts of removed heads and numbers, and the page offset with its last page.
+    tops, numbers, ends, footers = {}, {}, {}, _footers(pages)
     for number, (_, _, lines) in pages:
         if len(lines) < MIN_PAGE_LINES:
             continue
@@ -1185,9 +1187,13 @@ def _running_heads(pages):
             # A small number under the text, as the signature mark of the printer, is not text either.
             small = last[3] < BODY_MIN * _median([line[3] for line in lines])
             numbers[number] = (last, int(re.sub(r'\D', '', str(last[4]))), small)
+        elif number in footers and len(str(last[4]).split()) <= HEAD_MAX_WORDS:
+            # A footer that repeats, with the series name and the page number at one end, gives the offset too; a footnote does not repeat.
+            ends[number] = _end_numbers(str(last[4]))
     # The printed page number differs from the page of the PDF by the same offset on all pages.
     offsets = collections.Counter([number - v for number, (_, text, _) in tops.items() for v in _end_numbers(text)]
-                                  + [number - v for number, (_, v, _) in numbers.items()])
+                                  + [number - v for number, (_, v, _) in numbers.items()]
+                                  + [number - v for number, found in ends.items() for v in found])
     offset, count = offsets.most_common(1)[0] if offsets else (0, 0)
     if count < MIN_HEADS:
         offset = None
@@ -1211,7 +1217,9 @@ def _running_heads(pages):
             # The marks just under the head, as a rule, go with it, but a short first line of text with many quotes stays.
             lines = [line for line in lines if line not in row and not (line[1] < row[0][1] + HEAD_GAP * gap and not _word_line(line[4]))]
         out.append((number, (width, page_height, lines)))
-    return out, len(heads), len(feet)
+    # The page list stops at the last page with a printed number, because the back matter after it often has no numbers.
+    numbered = set() if offset is None else sure | {n for n in feet if numbers[n][1] == n - offset} | {n for n, found in ends.items() if n - offset in found}
+    return out, len(heads), len(feet), (offset, max(numbered, default=None))
 
 
 def _note_marks(lines, median, footer):
@@ -1503,6 +1511,7 @@ def ocr_xml(plugin_path, tess, pdf_path, lang_code, log, workers=None, use_layer
         STYLE_ERRORS.clear()
         TABLES.clear()
         CAPTIONS.clear()
+        PAGE_OFFSET.update(offset=None, last=None)
         pages, failed, recovered, placed, removed, captioned = [], [], 0, {}, 0, {}
         started = time.monotonic()
         with ThreadPoolExecutor(workers) as ex:
@@ -1572,7 +1581,7 @@ def ocr_xml(plugin_path, tess, pdf_path, lang_code, log, workers=None, use_layer
                     f'{removed} lines of marks in them removed')
     pages, added = fill_from_text_layer(pages, layer, {n: placed.get(n, []) + captioned.get(n, []) for n in set(placed) | set(captioned)})
     # The text layer can give the head again, so the heads go after the fill.
-    pages, heads, feet = _running_heads(pages)
+    pages, heads, feet, (PAGE_OFFSET['offset'], PAGE_OFFSET['last']) = _running_heads(pages)
     report.note('Tesseract running heads', f'{heads} heads and {feet} page numbers removed')
     try:
         found = fontstyle.decide(pages, BODY_MIN, BODY_MAX)

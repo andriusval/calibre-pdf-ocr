@@ -2,6 +2,7 @@
 
 import collections
 import html
+import os
 import re
 
 from calibre_plugins.pdf_ocr.layerfix import continues, open_end, write
@@ -312,4 +313,43 @@ def add_captions(index, captions, log):
     except Exception as e:
         # The captions only move text to a better place, so an error keeps the HTML as it is.
         log.warn(f'PDF OCR: caption repair failed: {e}')
+        return 0
+
+
+def add_page_map(opf, index, offset, last, log):
+    # A page list lets a reader go to a printed page, so that a citation of page 214 still works after the reflow.
+    if offset is None or last is None:
+        return 0
+    try:
+        with open(index, encoding='utf-8') as f:
+            anchors = sorted({int(n) for n in re.findall(r'\sid="page_(\d+)"', f.read())})
+        if not anchors:
+            return 0
+        name = os.path.basename(index)
+        out = []
+        # calibre labels the EPUB 3 page list with the place of each entry, so the list starts at 1 and has no gaps.
+        for printed in range(1, last - offset + 1):
+            # A page without an anchor continues the paragraph of an earlier page, or has no text; a page before the PDF goes to its start.
+            target = next((n for n in reversed(anchors) if n <= printed + offset), anchors[0])
+            out.append(f'<page name="{printed}" href="{name}#page_{target}"/>')
+        if not out:
+            return 0
+        folder = os.path.dirname(opf)
+        with open(os.path.join(folder, 'page-map.xml'), 'w', encoding='utf-8') as f:
+            f.write('<?xml version="1.0" encoding="UTF-8"?>\n<page-map xmlns="http://www.idpf.org/2007/opf">\n' + '\n'.join(out) + '\n</page-map>\n')
+        with open(opf, encoding='utf-8') as f:
+            text = f.read()
+        item = '<item id="pdf-ocr-page-map" href="page-map.xml" media-type="application/oebps-page-map+xml"/>'
+        text, found = re.subn(r'(</(?:opf:)?manifest>)', lambda m: item + m.group(1), text, count=1)
+        # The spine attribute names the page map, as calibre's own OPF writer does.
+        text, spine = re.subn(r'<((?:opf:)?spine)\b(?![^>]*page-map=)', r'<\1 page-map="pdf-ocr-page-map"', text, count=1)
+        if not found or not spine:
+            os.remove(os.path.join(folder, 'page-map.xml'))
+            return 0
+        write(opf, text)
+        log.info(f'PDF OCR: page list of printed pages 1-{len(out)}, offset {offset}')
+        return len(out)
+    except Exception as e:
+        # The page list only helps the navigation, so an error keeps the book without it.
+        log.warn(f'PDF OCR: page list failed: {e}')
         return 0

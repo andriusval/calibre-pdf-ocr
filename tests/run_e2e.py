@@ -27,7 +27,7 @@ HYPHEN_SPLIT = re.compile(r'\b[^\W\d_]{2,}- [^\W\d_]{2,}\b')
 TEXT_KEYS = ['cer', 'wer', 'split_paragraphs', 'lost_paragraphs', 'paragraphs', 'verse_lines', 'hyphen_splits', 'headers']
 BOOK_KEYS = ['headings_missing', 'headings_extra', 'toc_missing', 'toc_extra', 'extra_breaks', 'missing_breaks', 'empty_pages',
              'pictures', 'pictures_in_paragraph', 'pictures_misplaced', 'tables', 'table_errors', 'cell_cer', 'styles_kept', 'styles_extra',
-             'footnotes', 'footnotes_missing', 'footnotes_mixed', 'footnotes_misplaced', 'sec_per_page']
+             'footnotes', 'footnotes_missing', 'footnotes_mixed', 'footnotes_misplaced', 'page_list', 'page_list_errors', 'sec_per_page']
 CASES = (
     ('scan', 'tesseract', []),
     ('searchable', 'tesseract', []),
@@ -192,8 +192,18 @@ def read_epub(path):
         toc = []
         for name, mt in items.values():
             if mt == 'application/x-dtbncx+xml':
-                toc = [t.strip() for t in re.findall(r'<text>(.*?)</text>', z.read(name).decode('utf-8'), re.S)][1:]
+                # Only the navMap is the table of contents; the pageList after it has the printed page numbers.
+                ncx = z.read(name).decode('utf-8').split('<pageList', 1)[0]
+                toc = [t.strip() for t in re.findall(r'<text>(.*?)</text>', ncx, re.S)][1:]
     return blocks, [html.unescape(t) for t in toc]
+
+
+def page_list(path):
+    # Returns the printed page labels of the NCX pageList with the PDF page of their anchors.
+    with zipfile.ZipFile(path) as z:
+        ncx = next((z.read(n).decode('utf-8') for n in z.namelist() if n.endswith('.ncx')), '')
+    part = ncx[ncx.find('<pageList'):] if '<pageList' in ncx else ''
+    return [(int(label), int(page)) for label, page in re.findall(r'<text>(\d+)</text>.*?src="[^"]*#page_(\d+)"', part, re.S)]
 
 
 def to_markdown(blocks, toc):
@@ -451,6 +461,10 @@ def main():
                 m = metrics(expected, text, stem)
                 m.update(structure(expected, blocks, toc, stem))
                 m['sec_per_page'] = seconds / expected['pages']
+                pages = page_list(out)
+                m['page_list'] = len(pages)
+                # The corpus PDF starts at printed page 1, so an anchor after its printed page is wrong.
+                m['page_list_errors'] = sum(1 for label, page in pages if page > label)
             except Exception as e:
                 failed.append('%s: cannot read the book: %r' % (case, e))
                 continue

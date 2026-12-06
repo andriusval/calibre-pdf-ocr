@@ -335,7 +335,10 @@ def repair_html(index, tables, log):
                 return m.group(0)
             # A table cannot stand inside a paragraph, so the tables go after the text of the paragraph, as the pictures that cut a paragraph.
             rest = IMG_RE.sub(lambda i: ' ' if i.group(1) in tables else i.group(0), m.group(2))
-            return (f'<p{m.group(1)}>{rest}</p>\n' if rest.strip() else '') + '\n'.join(table(n) for n in names)
+            # Without text, the page anchor of the paragraph stays, because the page list and the table of contents point to it.
+            anchor = re.search(r'\sid="[^"]*"', m.group(1))
+            keep = f'<p{m.group(1)}>{rest}</p>\n' if rest.strip() else (f'<span{anchor.group(0)}></span>\n' if anchor else '')
+            return keep + '\n'.join(table(n) for n in names)
         text = re.sub(r'<p\b([^>]*)>(.*?)</p>', para, text, flags=re.S)
         # calibre can also give a picture outside a paragraph, and a table can stand in its place there.
         text = IMG_RE.sub(lambda m: table(m.group(1)) if m.group(1) in tables else m.group(0), text)

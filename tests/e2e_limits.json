@@ -115,7 +115,9 @@
     "lost_paragraphs_max": 0,
     "footnotes_missing_max": 0,
     "footnotes_mixed_max": 0,
-    "footnotes_misplaced_max": 0
+    "footnotes_misplaced_max": 0,
+    "page_list_min": 8,
+    "page_list_errors_max": 0
   },
   "book searchable": {
     "cer_max": 3,
@@ -168,6 +170,8 @@
     "lost_paragraphs_max": 1,
     "footnotes_missing_max": 0,
     "footnotes_mixed_max": 0,
-    "footnotes_misplaced_max": 0
+    "footnotes_misplaced_max": 0,
+    "page_list_min": 8,
+    "page_list_errors_max": 0
   }
 }

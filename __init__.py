@@ -257,6 +257,7 @@ class PDFOCRPlugin(PDFInput):
                 if spell:
                     from calibre_plugins.pdf_ocr.spellfix import correct_html
                     correct_html(index, lang, log)
+                structure.add_page_map(result, index, tesseract.PAGE_OFFSET['offset'], tesseract.PAGE_OFFSET['last'], log)
                 from calibre_plugins.pdf_ocr import quality
                 quality.check(index, lang, log, stream.name, ocr=True,
                               autocorrect=bool(getattr(options, 'pdf_ocr_autocorrect', False)))
