@@ -88,24 +88,22 @@ def _contents(blocks, titles):
 
 def _not_chapters(text, found):
     # Returns the pages that are a printed contents page, or a front page with too little text after the title for a chapter.
-    pages, out = _pages(text), set()
+    pages, size = _pages(text), len(text)
     titles = {title.casefold() for _, title, _ in found}
+    # The first block of a contents page is its title, as "Contents", which is not an entry.
+    out = {number for number, start in pages if _contents(_blocks(text[start:_page_end(pages, start, size)])[1:], titles)}
     kinds = []
-    for m, title, _ in found:
-        part = text[m.end():_page_end(pages, m.start(), len(text))]
-        blocks = _blocks(part)
-        few = sum(len(b.split()) for b in blocks) < MIN_CHAPTER_WORDS and '<img' not in part
-        kinds.append(('contents' if _contents(blocks, titles - {title.casefold()}) else 'few' if few else 'chapter', _style(m.group(4))))
-    first = next((i for i, (kind, _) in enumerate(kinds) if kind == 'chapter'), len(kinds))
+    for m, _, _ in found:
+        part = text[m.end():_page_end(pages, m.start(), size)]
+        chapter = sum(len(b.split()) for b in _blocks(part)) >= MIN_CHAPTER_WORDS or '<img' in part
+        kinds.append((chapter and int(m.group(3)) not in out, _style(m.group(4))))
+    first = next((i for i, (chapter, _) in enumerate(kinds) if chapter), len(kinds))
     # A part title or a short first poem has the look of later titles, but a half title or a copyright page does not.
     later = {look for _, look in kinds[first:]}
-    for i, ((m, _, _), (kind, look)) in enumerate(zip(found, kinds)):
+    for (m, _, _), (_, look) in zip(found[:first], kinds):
         # A plain look says nothing, because most text has it.
-        if kind == 'contents' or (kind == 'few' and i < first and (look not in later or not (look[0] or look[1] > 1))):
+        if look not in later or not (look[0] or look[1] > 1):
             out.add(int(m.group(3)))
-    for number, start in pages:
-        if number not in out and _contents(_blocks(text[start:_page_end(pages, start, len(text))])[1:], titles):
-            out.add(number)
     return out
 
 
