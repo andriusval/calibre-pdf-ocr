@@ -22,6 +22,17 @@ BLOCK_RE = re.compile(r'<(p|h[1-6]|div|span)\b[^>]*>.*?</\1>', re.S)
 MAX_HEAD_GAP = 10
 # OCR line heights vary a little, so close font sizes count as one size.
 SAME_SIZE = 0.05
+# A chapter has text after its title; a half title, a copyright page or a dedication has only a few words.
+MIN_CHAPTER_WORDS = 12
+# A contents page has many lines that end with a page number after a leader, or that give the titles of the chapters.
+MIN_ENTRIES = 3
+# OCR can read the digits 1 and 0 as I, l or O, but a page number keeps at least one digit.
+ENTRY_RE = re.compile(r'(\.{3,}|…).*\s(?=[IlO]*\d)[\dIlO]{1,4}$')
+PAGE_RE = re.compile(r'<[^>]*\sid="page_(\d+)"')
+HEAD_RE = re.compile(r'<(h[1-6])\b([^>]*)>(.*?)</\1>', re.S)
+BLANK = r'<p\b[^>]*>(?:\s|&#160;|&nbsp;|\xa0)*</p>\s*'
+# A title inside a page stands between two blank lines of calibre, and calibre centres it or aligns it to the right.
+MIDDLE_RE = re.compile('(' + BLANK + r')<p( style="text-align:(?:center|right)")>(.*?)</p>(?=\s*' + BLANK + ')', re.S)
 
 
 def _text(inner):
@@ -52,6 +63,96 @@ def _find(text):
         if re.search(r'text-align:(center|right)', m.group(2)):
             found.append((m, title, _size(m.group(4))))
     return found
+
+
+def _pages(text):
+    # Returns the start of each page in the HTML, from the page ids of calibre.
+    return [(int(m.group(1)), m.start()) for m in PAGE_RE.finditer(text)]
+
+
+def _page_end(pages, pos, size):
+    return next((start for _, start in pages if start > pos), size)
+
+
+def _blocks(part):
+    return [t for t in (_text(m.group(0)) for m in BLOCK_RE.finditer(part)) if t]
+
+
+def _contents(blocks, titles):
+    # A printed table of contents is not a chapter, because the book gets its own table of contents from the headings.
+    entries = [b for b in blocks if ENTRY_RE.search(b) or b.casefold() in titles]
+    # A short line above an entry, such as the chapter number, is neither an entry nor text.
+    text = [b for b in blocks if b not in entries and len(b.split()) > 3]
+    return len(entries) >= MIN_ENTRIES and len(entries) >= len(text)
+
+
+def _not_chapters(text, found):
+    # Returns the pages that are a printed contents page, or a front page with too little text after the title for a chapter.
+    pages, out = _pages(text), set()
+    titles = {title.casefold() for _, title, _ in found}
+    kinds = []
+    for m, title, _ in found:
+        part = text[m.end():_page_end(pages, m.start(), len(text))]
+        blocks = _blocks(part)
+        few = sum(len(b.split()) for b in blocks) < MIN_CHAPTER_WORDS and '<img' not in part
+        kinds.append(('contents' if _contents(blocks, titles - {title.casefold()}) else 'few' if few else 'chapter', _style(m.group(4))))
+    first = next((i for i, (kind, _) in enumerate(kinds) if kind == 'chapter'), len(kinds))
+    # A part title or a short first poem has the look of later titles, but a half title or a copyright page does not.
+    later = {look for _, look in kinds[first:]}
+    for i, ((m, _, _), (kind, look)) in enumerate(zip(found, kinds)):
+        # A plain look says nothing, because most text has it.
+        if kind == 'contents' or (kind == 'few' and i < first and (look not in later or not (look[0] or look[1] > 1))):
+            out.add(int(m.group(3)))
+    for number, start in pages:
+        if number not in out and _contents(_blocks(text[start:_page_end(pages, start, len(text))])[1:], titles):
+            out.add(number)
+    return out
+
+
+def _paragraph(m):
+    # A heading with chapter text after it, as a chapter that starts below the end of the contents, stays a heading.
+    after = _blocks(m.string[m.end():])
+    if sum(len(b.split()) for b in after) >= MIN_CHAPTER_WORDS and not any(ENTRY_RE.search(b) for b in after):
+        return m.group(0)
+    attrs = re.sub(r'\s*class="chapter"', '', m.group(2))
+    return f'<p{attrs}>{m.group(3)}</p>'
+
+
+def _demote(text, numbers):
+    # calibre makes a chapter of each heading, so the headings of a contents page become paragraphs.
+    pages, out, pos = _pages(text), [], 0
+    for number, start in pages:
+        if number not in numbers:
+            continue
+        end = _page_end(pages, start, len(text))
+        part = HEAD_RE.sub(_paragraph, text[start:end])
+        out.append(text[pos:start] + part)
+        pos = end
+    out.append(text[pos:])
+    return ''.join(out)
+
+
+def _style(inner):
+    # The look of a title: whether all of it is bold, and its font size.
+    bold = '<b>' in inner and not _text(re.sub(r'<b>.*?</b>', '', inner, flags=re.S))
+    return bold, round(_size(inner), 2)
+
+
+def _middle_titles(text, looks, skip):
+    # A title inside a page, as the next poem title, is a chapter only if it looks like the titles at the page tops.
+    count, pages = 0, _pages(text)
+
+    def title(m):
+        nonlocal count
+        inner, name = m.group(3), _text(m.group(3))
+        page = next((number for number, start in reversed(pages) if start < m.start()), None)
+        look = _style(inner)
+        if (page not in skip and look in looks and (look[0] or look[1] > 1) and TITLE_RE.match(name) and len(name.split()) <= MAX_TITLE_WORDS
+                and name[0].isupper() and not _continues(text[m.end():])):
+            count += 1
+            return f'{m.group(1)}<h2{m.group(2)} class="chapter">{inner}</h2>'
+        return m.group(0)
+    return MIDDLE_RE.sub(title, text), count
 
 
 def _heads(found):
@@ -139,8 +240,9 @@ def repair_html(index, log, move=True):
         changed, text = unmarked != text, unmarked
         found = _find(text)
         heads_at = _heads(found)
+        skip = _not_chapters(text, [f for f in found if f[0].start() not in heads_at])
         heads = titles = 0
-        out, pos = [], 0
+        out, pos, looks = [], 0, set()
         for m, title, size in found:
             out.append(text[pos:m.start()])
             pos = m.end()
@@ -148,7 +250,10 @@ def repair_html(index, log, move=True):
                 # The id stays, because the table of contents and the links of calibre can point to the page.
                 out.append(f'<span{m.group(2)}></span>')
                 heads += 1
+            elif int(m.group(3)) in skip:
+                out.append(m.group(0))
             elif not _continues(text[m.end():]) and (m.group(1) == 'p' or 'class=' not in m.group(2)):
+                looks.add(_style(m.group(4)))
                 attrs = m.group(2) if 'class=' in m.group(2) else m.group(2) + ' class="chapter"'
                 # calibre makes a page break and a table of contents entry for each heading of the class "chapter".
                 out.append(f'<h2{attrs}>{m.group(4)}</h2>')
@@ -156,9 +261,11 @@ def repair_html(index, log, move=True):
             else:
                 out.append(m.group(0))
         out.append(text[pos:])
+        text, middle = _middle_titles(_demote(''.join(out), skip), looks, skip)
+        titles += middle
         # Only a paragraph repair after this step joins the parts, so a route without it keeps the blocks in place.
-        text, moved = move_blocks(''.join(out)) if move else (''.join(out), 0)
-        if heads or titles or moved or changed:
+        text, moved = move_blocks(text) if move else (text, 0)
+        if heads or titles or moved or changed or skip:
             write(index, text)
         log.info(f'PDF OCR: {titles} chapter headings found, {heads} running heads removed, {moved} pictures or footnotes moved out of a paragraph')
         return titles, heads

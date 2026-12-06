@@ -15,6 +15,8 @@ from concurrent.futures import ThreadPoolExecutor
 from html import unescape
 from xml.sax.saxutils import escape
 
+from calibre_plugins.pdf_ocr import fontstyle
+
 # Book language (ISO 639-1) to the Tesseract language model.
 LANG_TO_TESS = {
     'lt': 'lit', 'lv': 'lav', 'et': 'est', 'pl': 'pol', 'cs': 'ces', 'sk': 'slk', 'sl': 'slv',
@@ -79,6 +81,7 @@ PICTURE_MAX_TEXT = 0.75
 # The errors of the picture search, which the page threads add and the conversion log shows.
 PICTURE_ERRORS = []
 TABLE_ERRORS = []
+STYLE_ERRORS = []
 # The tables of the last conversion by picture name: (rows, ruled).
 TABLES = {}
 # The paper colour covers the text line and this part of its height above and below it, so the gaps between lines go too.
@@ -328,7 +331,7 @@ def tessdata_dir(plugin_path, tess, lang, log, variant='fast'):
     raise LookupError(f'PDF OCR: no Tesseract model for {lang}: the download failed and Tesseract has no such model')
 
 
-def parse_tsv(raw):
+def parse_tsv(raw, page=None):
     # Returns (image width, image height, lines); each line is (left, top, width, height, text) in pixels.
     width = height = 0
     lines = {}
@@ -348,8 +351,14 @@ def parse_tsv(raw):
         line = lines.setdefault(key, [left, top, left + w, top + h, []])
         line[0], line[1] = min(line[0], left), min(line[1], top)
         line[2], line[3] = max(line[2], left + w), max(line[3], top + h)
-        line[4].append(text)
-    out = [(x0, y0, x1 - x0, y1 - y0, ' '.join(words)) for x0, y0, x1, y1, words in lines.values()]
+        line[4].append((text, (left, top, w, h)))
+    out = []
+    for x0, y0, x1, y1, words in lines.values():
+        text = ' '.join(t for t, _ in words)
+        if page is not None:
+            found = fontstyle.measure_line(page, [box for _, box in words], [fontstyle.needs(t) for t, _ in words])
+            text = fontstyle.styled(text, [(t, m) for (t, _), m in zip(words, found)])
+        out.append((x0, y0, x1 - x0, y1 - y0, text))
     out.sort(key=lambda line: (line[1], line[0]))
     return width, height, out
 
@@ -548,10 +557,22 @@ def _tsv(tess, tessdata, lang, image, psm, tmp):
     return _run(cmd, timeout=PAGE_TIMEOUT, env=env, cwd=tmp)
 
 
-def _tesseract_tsv(tess, tessdata, lang, image, psm, tmp, picture_dpi=None):
-    raw = _tsv(tess, tessdata, lang, image, psm, tmp)
-    if not picture_dpi:
+def _styled_tsv(raw, image_path):
+    # The styles only make the book better, so a failed measure keeps the plain text.
+    try:
+        from PIL import Image
+        with Image.open(image_path) as page:
+            return parse_tsv(raw, fontstyle.prepare(page))
+    except Exception as e:
+        STYLE_ERRORS.append(f'{type(e).__name__}: {e}')
         return parse_tsv(raw)
+
+
+def _tesseract_tsv(tess, tessdata, lang, image, psm, tmp, picture_dpi=None, styles=False):
+    raw = _tsv(tess, tessdata, lang, image, psm, tmp)
+    lines = _styled_tsv(raw, os.path.join(tmp, image)) if styles else parse_tsv(raw)
+    if not picture_dpi:
+        return lines
     # The page image shows the pictures better than the blocks of Tesseract, which cut a line picture into parts.
     try:
         boxes = ink_pictures(os.path.join(tmp, image), parse_words(raw), picture_dpi)
@@ -559,7 +580,7 @@ def _tesseract_tsv(tess, tessdata, lang, image, psm, tmp, picture_dpi=None):
         # The blocks of Tesseract still give pictures, and the conversion log tells the reason once.
         PICTURE_ERRORS.append(f'{type(e).__name__}: {e}')
         boxes = None
-    return parse_tsv(raw) + ((parse_pictures(raw, picture_dpi), False) if boxes is None else (boxes, True)) + (parse_words(raw),)
+    return lines + ((parse_pictures(raw, picture_dpi), False) if boxes is None else (boxes, True)) + (parse_words(raw),)
 
 
 def _render(pdftoppm, page, tmp, base, box=None, dpi=DPI, jpeg=False):
@@ -744,7 +765,7 @@ def _ocr_page(job):
     image = _render(pdftoppm, page, tmp, base, dpi=dpi)
     try:
         # The picture search reads the whole page image, so it runs only when the book gets pictures.
-        width, height, lines, *found = _tesseract_tsv(tess, tessdata, lang, image, 3, tmp, picture_dpi=dpi if with_pictures else None)
+        width, height, lines, *found = _tesseract_tsv(tess, tessdata, lang, image, 3, tmp, picture_dpi=dpi if with_pictures else None, styles=True)
         boxes, ink, words = found or ([], False, [])
         # The tables come to calibre as pictures, so a book without pictures keeps the text of its tables.
         tables = _find_tables(tess, tessdata, lang, image, tmp, words, dpi) if with_pictures else []
@@ -1098,7 +1119,7 @@ def _strip_marks(lines, marks, opened):
                 opened['„'] = max(0, opened['„'] - len(re.findall(r'(?<=[.,;:!?…])“|(?<=\S)"', part)))
                 opened['“'] += len(re.findall(r'(?:^|\s)“', part))
                 opened['“'] = max(0, opened['“'] - len(re.findall(r'”', part)))
-        out.append((x, y, w, h, ''.join(parts)))
+        out.append((x, y, w, h, fontstyle.same(t, ''.join(parts))))
     return out
 
 
@@ -1170,7 +1191,7 @@ def to_xml(pages, pictures=None):
             # calibre 7.20 divides by the width of each text, so a narrow text must not round to zero.
             texts.append(f'<text top="{round(y * PX_TO_XML)}" left="{round(x * PX_TO_XML)}" '
                          f'width="{max(1, round(w * PX_TO_XML))}" height="{size}" '
-                         f'font="{fonts[size]}">{escape(text)}</text>')
+                         f'font="{fonts[size]}">{fontstyle.markup(text)}</text>')
         # calibre puts at most one picture before each text, so an empty mark between two pictures keeps the second picture in its place.
         tops = [round(y * PX_TO_XML) for _, y, _, _, _ in placed]
         for a, b in zip(images, images[1:]):
@@ -1328,6 +1349,7 @@ def ocr_xml(plugin_path, tess, pdf_path, lang_code, log, workers=None, use_layer
         jobs = [(get_tools()[1], tess, tessdata, lang, n, tmp, dpis[n], pictures) for n in range(1, count + 1)]
         PICTURE_ERRORS.clear()
         TABLE_ERRORS.clear()
+        STYLE_ERRORS.clear()
         TABLES.clear()
         pages, failed, recovered, placed, removed = [], [], 0, {}, 0
         started = time.monotonic()
@@ -1388,6 +1410,14 @@ def ocr_xml(plugin_path, tess, pdf_path, lang_code, log, workers=None, use_layer
         report.note('Tesseract pictures', f'{sum(map(len, placed.values())) - len(TABLES)} cut from {pages_with} pages, '
                     f'{removed} lines of marks in them removed')
     pages, added = fill_from_text_layer(pages, layer, placed)
+    try:
+        found = fontstyle.decide(pages, BODY_MIN, BODY_MAX)
+        report.note('Tesseract styles', f"{found['b']} bold and {found['i']} italic words")
+    except Exception as e:
+        # The words keep their text without styles, which is the same book as before this step.
+        STYLE_ERRORS.append(f'{type(e).__name__}: {e}')
+    if STYLE_ERRORS:
+        log.warn(f'PDF OCR: the bold and italic search failed {len(STYLE_ERRORS)} times, so those words have no style: {STYLE_ERRORS[0]}')
     if any(lines for _, _, lines in layer.values()):
         report.note('text layer lines', f'{added} added where Tesseract found no line')
     if failed and len(failed) == count:

@@ -176,8 +176,9 @@ NO_SPACE_SCRIPTS = ('CJK', 'HIRAGANA', 'KATAKANA', 'HALFWIDTH KATAKANA', 'THAI',
 # Many scripts, such as Devanagari, end a word with a vowel sign, which Python's word pattern does not take as a letter.
 MARKS = ''.join(c for c in map(chr, range(sys.maxunicode + 1)) if unicodedata.category(c) in ('Mn', 'Mc'))
 WORD = r'(?:[^\W\d_]|[' + re.escape(MARKS) + r'])+'
-# A paragraph that ends inside a sentence, and the next paragraph that starts with a word.
-PARA_SPLIT_RE = re.compile('(' + WORD + ')([' + re.escape(HYPHENS + COMMAS) + r'])?</p>\s*<p\b([^>]*)>(\s*)(' + WORD + ')',
+# A paragraph that ends inside a sentence, and the next one that starts with a word, maybe with bold and italic tags between them.
+SEPARATOR = '([' + re.escape(HYPHENS + COMMAS) + '])?'
+PARA_SPLIT_RE = re.compile('(' + WORD + ')' + SEPARATOR + r'((?:</[bi]>)*)' + SEPARATOR + r'</p>\s*<p\b([^>]*)>(\s*)((?:<[bi]>)*)(' + WORD + ')',
                            re.UNICODE)
 # A stretch between two anchors this large gets difflib's quick heuristic, so that a book without anchors takes seconds.
 MAX_EXACT_STRETCH = 2000 * 2000
@@ -238,17 +239,24 @@ def join_splits(html, recognized):
         return words[(a + b).lower()] > 0 or recognized(a + b)
 
     def para(m):
-        a, sep, attrs, space, b = m.groups()
+        a, sep, close, after, attrs, space, opened, b = m.groups()
+        # A styled word keeps a comma after it outside its tags, as in <i>word</i>, but a hyphen stays inside them.
+        if (sep and after) or (after and after in HYPHENS):
+            return m.group(0)
+        mark = sep or after or ''
         # A link target on the second paragraph would be lost.
-        if not continues(a + (sep or ''), b) or re.search(r'\b(id|name)\s*=', attrs):
+        if not continues(a + mark, b) or re.search(r'\b(id|name)\s*=', attrs):
             return m.group(0)
         start = m.string.rfind('<p', 0, m.start())
-        if not (sep and sep in HYPHENS) and len(re.sub(r'<[^>]*>', '', m.string[start:m.end(1)])) < MIN_JOIN_CHARS:
+        if not (mark and mark in HYPHENS) and len(re.sub(r'<[^>]*>', '', m.string[start:m.end(1)])) < MIN_JOIN_CHARS:
             return m.group(0)
         counts['paragraphs'] += 1
-        if sep and sep in HYPHENS:
-            return a + b if joins(a, b) else f'{a}-{b}'
-        return f'{a}{sep or ""} {b}'
+        if not after and re.findall(r'</(\w)>', close) == re.findall(r'<(\w)>', opened)[::-1]:
+            # The same style goes on in the next paragraph, so the joined text keeps one tag.
+            close = opened = ''
+        if mark and mark in HYPHENS:
+            return f'{a}{close}{opened}{b}' if joins(a, b) else f'{a}-{close}{opened}{b}'
+        return f'{a}{sep or ""}{close}{after or ""} {opened}{b}'
 
     def inner(m):
         a, b = m.groups()

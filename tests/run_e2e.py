@@ -369,6 +369,10 @@ def structure(expected, blocks, toc, stem):
         kept = sum(1 for t, s in exp_styled if any(s in gs and contains(gt, t) for gt, gs in got_runs))
         m['styles_kept'] = kept * 100 / len(exp_styled)
     exp_words = collections.Counter(w.lower() for t, _ in exp_styled for w in words(t).split())
+    # A paragraph that the source does not have, as the title of a printed contents page, has no style errors.
+    source = {w.lower() for b in exp if b['kind'] == 'para' for w in words(' '.join(b['lines'])).split()}
+    in_source = [b for b in real if b['kind'] == 'para' and sum(w.lower() in source for w in words(b['text']).split()) * 2 > len(words(b['text']).split())]
+    got_runs = [(t, s) for t, s in got_runs if any(t in b['text'] for b in in_source)]
     got_words = collections.Counter(w.lower() for t, _ in got_runs for w in words(t).split())
     m['styles_extra'] = sum((got_words - exp_words).values())
     m.update(footnotes(exp, real))

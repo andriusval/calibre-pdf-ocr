@@ -34,6 +34,8 @@ We use these goals to judge each change. Formulas and the layout of scientific p
 - **Paragraphs, not lines** — the plugin puts the text of all pages at the same margin and indent, and gives the lines few type sizes. Thus calibre joins the lines of each paragraph.
 - **Pictures** — the Tesseract engine cuts the pictures from the page images and puts them into the book, near their place in the text.
 - **Tables** — the Tesseract engine finds tables with lines, with shaded rows or with columns of short cells, and puts them into the book as HTML tables.
+- **Bold and italics** — the Tesseract engine finds bold and italic words from the width and the slant of their strokes, and keeps them in the book.
+- **Chapter headings** — the plugin finds the chapter titles also for languages other than English, and a printed contents page does not become chapters.
 - **Force OCR** — for a PDF with a bad text layer. With Tesseract, the text layer only fills lines that Tesseract did not read and repairs some OCR words.
 - **Word repairs after OCR** — with an installed spelling dictionary: paragraphs split inside a sentence, words split at a line end, merged words. Only clear cases change.
 - **Optional autocorrect** — with the spelling dictionary of the OCR language, recommended for PDFOxide.
@@ -138,6 +140,12 @@ This Tesseract test used the `tessdata_best` models, before the change to `tessd
   - columns without lines: three or more rows of short cells, with empty gaps between the columns and other text around them.
 
   The plugin removes the lines and the gray fill from the table area, and Tesseract reads this clean image again. Each word goes into its cell. calibre places the table as a picture, and the plugin then puts an HTML table in its place. The book does not keep the picture. A table area with much ink, or with words of a low confidence, is a picture and stays a picture. The log line "Tesseract tables" gives the number of tables.
+- **Bold and italics** (`fontstyle.py`). Tesseract does not give the style of a word, so the plugin measures each word in the page image:
+  - Bold: the ink of a word divided by the number of its ink runs across and down gives the stroke width. A word is bold if its strokes are at least 1.3 times as wide as the usual strokes of the page.
+  - Italic: the plugin shears the word to the left and to the right. An italic word has sharp vertical strokes after the shear that sets its letters upright.
+
+  A word with one letter, or with a measure that is not clear, gets the style of the words on its two sides. A word in capitals is never italic, because the diagonal strokes of A, V and W lean. The plugin measures each line once, because many small image steps make the parallel page jobs slower. In our test, the OCR took about 5 % more time. The log line "Tesseract styles" gives the number of bold and italic words.
+- **Chapter headings** (`structure.py`). calibre finds chapter titles only for English words, so the plugin finds them itself. A title is a short text at the top of a page that calibre centres, or that it aligns to the right on a verse page. A text that repeats near the top of nearby pages is a running head, and the plugin removes it. A title in the middle of a page, such as the title of the next poem, is a chapter only if it stands between two blank lines and looks like the titles at the top of a page. These pages get no chapter: a printed contents page, and a page before the first chapter with fewer than 12 words after its title, such as a half title or a copyright page. A part title with the look of later titles stays a chapter. A contents page has three or more lines that end with a page number after dots, or that give the titles of the chapters. Its headings become paragraphs, so that the table of contents of the book points to the chapters and not to the contents page.
 - **Autocorrect** is off by default: in our test, it did not reduce the errors of Tesseract. Without it, the plugin still joins split words and repairs merged words with an installed dictionary (see "Word repairs after OCR"). But it changes no letters and downloads no dictionary. With `--pdf-ocr-autocorrect`, the dictionary also corrects OCR words, and the plugin downloads a missing dictionary.
 - If Tesseract fails, PDFOxide reads the pages. With calibre older than 9.0, the conversion stops with an error. For a PDF with a text layer, calibre converts the text layer.
 
@@ -227,6 +235,10 @@ calibre-pdf-ocr-<version>.zip
 ├── quality.py                  # Quality check of the finished book for the log; it changes nothing
 ├── layerfix.py                 # Word repairs after OCR: paragraph and hyphen joins, merged words, text layer repairs
 ├── tesseract.py                # Tesseract engine: page images, Tesseract TSV, pdftohtml XML for calibre's reflow
+├── tables.py                   # Tables of a scanned page: the search in the page image, the cells, and the HTML tables
+├── fontstyle.py                # Bold and italic words of a scanned page, from the width and the slant of their strokes
+├── structure.py                # Chapter headings, running heads, contents pages, pictures and footnotes out of a paragraph
+├── ocrstyle.py                 # Italics and whole lines of the invisible OCR text for calibre 9.20
 ├── textlayer.py                # Invisible text layer of searchable PDFs from OCR programs, for calibre 9.19 and older
 ├── spellfix.py                 # Spelling dictionaries and autocorrect
 ├── report.py                   # Report in the conversion log
@@ -324,6 +336,8 @@ The report does not have the title, the author or the full path of the PDF.
 
 - **Pictures that the plugin does not find** — A chart with thin, light lines can have too little ink. Then it is not in the book. The PDFOxide book has no pictures.
 - **Tables that the plugin does not find** — a table with light text on dark cells stays a picture. A table without lines needs three rows. In a table without lines, a cell with two lines of text becomes two rows. A table without a frame, with lines only between the rows, stays text. A PDF with a text layer goes through calibre's conversion, which gives the table as text. The PDFOxide book has no tables.
+- **Bold and italics that the plugin does not find** — a two-letter italic word, such as "me", is italic only next to another italic word. A word in capitals is never italic. A PDF with a text layer goes through calibre's conversion, which keeps the styles of the text layer only. The PDFOxide book has no bold and italics.
+- **Chapter titles that the plugin does not find** — a title that is a part of a picture, as in some old books, is not text. A title in the middle of a page needs blank lines around it and the look of the other titles.
 - **PDFOxide and marks on letters** — the PP-OCRv5 `latin` model often loses marks (ą→a, ė→è, ų→y). Autocorrect repairs a part of them.
 - **PDFOxide and paragraphs** — PDFOxide makes one block of lines from each page. The Tesseract engine gives paragraphs.
 - **PDFOxide and Force OCR** — PDFOxide cannot yet do Force OCR on a PDF with a text layer; such a PDF goes to calibre's conversion.
