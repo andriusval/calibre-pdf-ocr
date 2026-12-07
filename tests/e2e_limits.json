@@ -1,5 +1,5 @@
 {
-  "_note": "Limits from the run with calibre 9.20 and Tesseract 5.5.5 on 2026-12-06. The book limits are the values of that run, so that a change cannot make them worse; make them stricter after each fix. Known problems: a line that ends with a dash stays apart from the next line, and calibre joins long hexameter lines.",
+  "_note": "Limits from the run with calibre 9.20 and Tesseract 5.5.5 on 2026-12-06. The book limits are the values of that run, so that a change cannot make them worse; make them stricter after each fix. Known problems: a line that ends with a dash stays apart from the next line.",
   "prose scan": {
     "cer_max": 1,
     "wer_max": 5,
@@ -45,7 +45,7 @@
   "verse scan": {
     "cer_max": 0.5,
     "wer_max": 3,
-    "verse_lines_min": 50,
+    "verse_lines_min": 95,
     "headers_max": 0,
     "empty_pages_max": 0,
     "extra_breaks_max": 0,
@@ -57,7 +57,7 @@
   "verse searchable": {
     "cer_max": 0.5,
     "wer_max": 2,
-    "verse_lines_min": 90,
+    "verse_lines_min": 100,
     "headers_max": 0,
     "empty_pages_max": 0,
     "extra_breaks_max": 0,
@@ -70,7 +70,7 @@
   "verse searchable force": {
     "cer_max": 0.5,
     "wer_max": 3,
-    "verse_lines_min": 50,
+    "verse_lines_min": 95,
     "headers_max": 0,
     "empty_pages_max": 0,
     "extra_breaks_max": 0,
@@ -80,16 +80,13 @@
     "toc_extra_max": 0
   },
   "don-metai scan": {
-    "verse_lines_min": 0,
-    "_note": "Known problem: calibre joins the long hexameter lines into paragraphs."
+    "verse_lines_min": 95
   },
   "don-metai searchable": {
-    "verse_lines_min": 40,
-    "_note": "Known problem: calibre joins the long hexameter lines into paragraphs."
+    "verse_lines_min": 100
   },
   "don-metai searchable force": {
-    "verse_lines_min": 0,
-    "_note": "Known problem: calibre joins the long hexameter lines into paragraphs."
+    "verse_lines_min": 95
   },
   "book scan": {
     "cer_max": 2,

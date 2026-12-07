@@ -95,6 +95,8 @@ CAPTIONS = {}
 PAGE_OFFSET = {'offset': None, 'last': None}
 # Pairs (last words of a line, first words of the next line) where the paragraph goes on, also across a page break.
 JOINED_LINES = set()
+# Pairs (last words of a line, first words of the next line) of verse, where calibre must not join the lines.
+VERSE_LINES = []
 # The PDF pages that Tesseract turned upright or kept as pictures, by state, for the report of the pages to check.
 PAGE_STATES = {}
 # The paper colour covers the text line and this part of its height above and below it, so the gaps between lines go too.
@@ -1166,13 +1168,14 @@ def join_words(text, last):
     return tuple(words[-2:] if last else words[:2])
 
 
-def joined_lines(pages):
-    # pages: [(lines, left, right)] in reading order; a full line, then a line at the margin with a lower-case word, is one paragraph.
-    out, before = set(), None
+def layout_lines(pages):
+    # pages: [(lines, left, right)] in reading order; joined pairs make one paragraph, and the verse pairs stay in the reading order for the HTML repair.
+    joined, verse, before, last_verse = set(), [], None, None
     letters = re.compile(r'[^\W\d_]')
     # The letter height of the whole book, because the footnotes of one page make the median of that page too small.
     height = _median([line[3] for lines, _, _ in pages for line in lines if letters.search(str(line[4]))], 1)
     tol = max(3, 0.3 * height)
+    texts = []
     for lines, left, right in pages:
         body = [line for line in lines if letters.search(str(line[4]))]
         # A footnote, a page number and a running head have smaller letters than the text lines, or no letters.
@@ -1184,14 +1187,36 @@ def joined_lines(pages):
         notes = [i for n, i in enumerate(kept) if n >= len(kept) * 2 // 3 and body[i][3] < 0.9 * height and NOTE_MARK.match(str(body[i][4]).strip())]
         if notes:
             kept = [i for i in kept if i < notes[0]]
+        full = {i for i in kept if abs(body[i][0] + body[i][2] - right) <= tol and body[i][2] >= 0.8 * (right - left)}
+        texts.append((body, kept, full, left, right))
+    for body, kept, full, left, right in texts:
         if not kept:
             continue
-        full = [i for i in kept if abs(body[i][0] + body[i][2] - right) <= tol and body[i][2] >= 0.8 * (right - left)]
-        # Verse and a page of short lines have no right margin, so only a page of justified prose shows that a paragraph goes on.
+        lines = [str(body[i][4]).strip() for i in kept]
+        starts = [letters.search(line) for line in lines]
+        upper = sum(1 for m in starts if m and m.group(0).isupper())
+        dashes = sum(1 for line in lines if line[:1] in '-–—')
+        # A verse line starts with a capital letter also inside a sentence, but in prose a capital letter comes after the end of a sentence.
+        inside = sum(1 for a, m in zip(lines, starts[1:]) if m and m.group(0).isupper() and (a[-1:].isalpha() or a[-1:] in ',;'))
+        # A title page has its lines in the centre, but verse starts its lines at the left margin.
+        aligned = sum(1 for i in kept if body[i][0] - left <= 3 * tol)
+        # Most lines of verse start with a capital letter, and few start with a dash, as the lines of dialogue do.
+        if len(lines) >= 4 and upper * 10 >= 6 * len(lines) and dashes * 5 < len(lines) and inside * 10 >= 3 * (len(lines) - 1) and aligned * 10 >= 6 * len(lines):
+            before = None
+            for a, b, m in zip([last_verse] + lines[:-1], lines, starts):
+                if a is None:
+                    continue
+                pair = (join_words(a, True), join_words(b, False))
+                # A lower-case start goes on with the sentence, and a pair of two single words is too common in other text.
+                if len(pair[0]) + len(pair[1]) >= 3 and m and m.group(0).isupper():
+                    verse.append(pair)
+            last_verse = lines[-1]
+            continue
+        last_verse = None
         if len(kept) < 3 or len(full) * 2 < len(kept):
+            # A page of short lines has no right margin, so only a page of justified prose shows that a paragraph goes on.
             before = None
             continue
-        full, kept = set(full), set(kept)
         for i in range(min(kept), max(kept) + 1):
             if i not in kept:
                 # A small line between two text lines breaks the pair, because the two lines are not neighbours.
@@ -1200,10 +1225,10 @@ def joined_lines(pages):
             words = str(body[i][4]).strip()
             first = letters.search(words)
             if before is not None and abs(body[i][0] - left) <= tol and first and first.group(0).islower():
-                out.add((before, join_words(words, False)))
+                joined.add((before, join_words(words, False)))
             # A line that ends at the right margin is not the last line of its paragraph, unless it ends a sentence.
             before = join_words(words, True) if i in full and words and words[-1].isalpha() else None
-    return out
+    return joined, verse
 
 
 def _page_edges(lines):
@@ -1547,8 +1572,10 @@ def to_xml(pages, pictures=None, upright=None):
             widths.append(right - left)
         prepared.append((number, width, height, lines, left, right))
     # Each book gets its own pairs, also when one process converts more books.
+    joined, verse = layout_lines([(p[3], p[4], p[5]) for p in prepared])
     JOINED_LINES.clear()
-    JOINED_LINES.update(joined_lines([(p[3], p[4], p[5]) for p in prepared]))
+    JOINED_LINES.update(joined)
+    VERSE_LINES[:] = verse
     text_width = _median(widths) or max((p[5] - p[4] for p in prepared), default=0)
     offset = _indent_map([(p[4], p[5], p[3]) for p in prepared], text_width, tol)
     limits = _vertical_limits([(p[4], p[5], p[3]) for p in prepared], median * 1.3)
@@ -1849,6 +1876,7 @@ def ocr_xml(plugin_path, tess, pdf_path, lang_code, log, workers=None, use_layer
         TABLES.clear()
         CAPTIONS.clear()
         JOINED_LINES.clear()
+        VERSE_LINES.clear()
         PAGE_OFFSET.update(offset=None, last=None)
         pages, failed, recovered, placed, removed, captioned = [], [], 0, {}, 0, {}
         states, uprights = {}, {}

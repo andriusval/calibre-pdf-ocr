@@ -233,7 +233,7 @@ def _words(text, last):
     return tuple(words[-2:] if last else words[:2])
 
 
-def join_splits(html, recognized, inner_hyphens=True, joined=frozenset()):
+def join_splits(html, recognized, inner_hyphens=True, joined=frozenset(), verse=frozenset()):
     # calibre's reflow can end a paragraph inside a sentence, often at a page break, and keep the hyphen of a split word.
     counts = {'paragraphs': 0, 'hyphens': 0}
     plain = re.sub(r'<[^>]*>', ' ', html)
@@ -262,7 +262,11 @@ def join_splits(html, recognized, inner_hyphens=True, joined=frozenset()):
         start = m.string.rfind('<p', 0, m.start())
         # The page layout shows a paragraph that goes on, so a short first part, such as a line of dialogue, joins too.
         rest = m.string[m.start(9):m.start(9) + 200].split('</p>', 1)[0]
-        sure = joined and (_words(m.string[start:m.end(1)], True), _words(rest, False)) in joined
+        pair = (_words(m.string[start:m.end(1)], True), _words(rest, False))
+        # Verse lines stay apart, also when a line ends inside a sentence.
+        if pair in verse:
+            return m.group(0)
+        sure = pair in joined
         # A quote can open a new paragraph, so only the page layout joins a paragraph that starts with one.
         if quote and not sure:
             return m.group(0)
@@ -304,6 +308,80 @@ def join_splits(html, recognized, inner_hyphens=True, joined=frozenset()):
     return ''.join(parts[:-1]) + body, counts
 
 
+# Each verse pair can match only near the last match, so that the same words elsewhere in the book get no line break.
+VERSE_WINDOW = 20
+
+
+def _text_words(piece, offset):
+    # Returns (word, start, end) with the places in the HTML source; an entity counts as its character, as in the text of the book.
+    from html import unescape
+    chars, places = [], []
+    for m in re.finditer(r'&[#\w]+;|[^&]+|&', piece):
+        value = m.group(0)
+        if len(value) > 1 and value[0] == '&':
+            char = unescape(value)
+            chars.append(char if len(char) == 1 else ' ')
+            places.append((offset + m.start(), offset + m.end()))
+        else:
+            chars.extend(value)
+            places.extend((offset + m.start() + n, offset + m.start() + n + 1) for n in range(len(value)))
+    text = ''.join(chars)
+    return [(w.group(0).lower(), places[w.start()][0], places[w.end() - 1][1]) for w in re.finditer(r'[^\W\d_]+', text)]
+
+
+def split_verse(index, verse, log):
+    # calibre makes one paragraph of long lines of verse, so a line break goes back between two lines of a verse page.
+    if not verse:
+        return 0
+    from html import unescape
+    try:
+        with open(index, encoding='utf-8') as f:
+            html = f.read()
+        parts = re.split(r'(<body\b[^>]*>)', html, maxsplit=1)
+        body = parts[-1]
+        # None marks the end of a block, because a line break cannot go there.
+        tokens = []
+        for m in re.finditer(r'<[^>]*>|[^<]+', body):
+            piece = m.group(0)
+            if piece.startswith('<'):
+                if re.match(r'</?(p|div|h\d|li|td|th|table|br)\b', piece):
+                    tokens.append(None)
+                continue
+            tokens += _text_words(piece, m.start())
+        places, at = [], 0
+        for i in range(len(tokens) - 1):
+            if at >= len(verse):
+                break
+            if tokens[i] is None or tokens[i + 1] is None:
+                continue
+            ends = [(tokens[i][0],)] + ([(tokens[i - 1][0], tokens[i][0])] if i and tokens[i - 1] else [])
+            starts = [(tokens[i + 1][0],)] + ([(tokens[i + 1][0], tokens[i + 2][0])] if i + 2 < len(tokens) and tokens[i + 2] else [])
+            found = next((k for k in range(at, min(len(verse), at + VERSE_WINDOW)) if verse[k][0] in ends and verse[k][1] in starts), None)
+            if found is None:
+                continue
+            at = found + 1
+            gap, inside, place = body[tokens[i][2]:tokens[i + 1][1]], False, 0
+            for n, c in enumerate(gap):
+                inside = True if c == '<' else False if c == '>' else inside
+                # The break goes before the first space outside a tag, so that the marks after the word stay on its line.
+                entity = re.match(r'&[#\w]+;', gap[n:]) if c == '&' else None
+                if not inside and (c.isspace() or (entity and unescape(entity.group(0)).isspace())):
+                    place = n
+                    break
+            places.append(tokens[i][2] + place)
+        for start in reversed(places):
+            # The space stays, so that the text of the book keeps the two words apart.
+            body = body[:start] + '<br/>' + body[start:]
+        if places:
+            write(index, ''.join(parts[:-1]) + body)
+        log.info(f'PDF OCR: {len(places)} line breaks put back between verse lines')
+        return len(places)
+    except Exception as e:
+        # The verse stays as calibre gave it when the repair fails.
+        log.warn(f'PDF OCR: the verse line repair failed: {e}')
+        return 0
+
+
 def write(index, text):
     # A write to a temporary file keeps the old book if the disk is full.
     tmp = index + '.tmp'
@@ -323,9 +401,9 @@ def _recognizer(fixer):
     return recognized
 
 
-def _join_only(index, html, recognized, log, joined=frozenset()):
+def _join_only(index, html, recognized, log, joined=frozenset(), verse=frozenset()):
     # Without a dictionary, only the words of the book decide if a hyphen at a paragraph end goes, and a hyphen inside a line stays.
-    html, joins = join_splits(html, recognized or (lambda word: False), inner_hyphens=recognized is not None, joined=joined)
+    html, joins = join_splits(html, recognized or (lambda word: False), inner_hyphens=recognized is not None, joined=joined, verse=verse)
     if any(joins.values()):
         write(index, html)
     from calibre_plugins.pdf_ocr import report
@@ -334,7 +412,7 @@ def _join_only(index, html, recognized, log, joined=frozenset()):
     return joins
 
 
-def join_paragraphs(index, lang_code, log, download=False, joined=frozenset()):
+def join_paragraphs(index, lang_code, log, download=False, joined=frozenset(), verse=frozenset()):
     # The text layer of an OCR program has the same page breaks inside sentences as an OCR book, so the same joins apply.
     try:
         with open(index, encoding='utf-8') as f:
@@ -344,7 +422,7 @@ def join_paragraphs(index, lang_code, log, download=False, joined=frozenset()):
         from calibre_plugins.pdf_ocr.spellfix import SpellFixer, find_dictionary
         # Autocorrect downloads the dictionary, so the joins get it first, as in the OCR route.
         d = find_dictionary(lang_code, WORD_RE.findall(re.sub(r'<[^>]*>', ' ', html)), log, download)
-        _join_only(index, html, _recognizer(SpellFixer(d, log)) if d is not None else None, log, joined)
+        _join_only(index, html, _recognizer(SpellFixer(d, log)) if d is not None else None, log, joined, verse)
         return True, d
     except Exception as e:
         # The book keeps the paragraphs of calibre when the join fails.
@@ -352,7 +430,7 @@ def join_paragraphs(index, lang_code, log, download=False, joined=frozenset()):
         return False, None
 
 
-def repair_html(index, pdf_path, lang_code, log, download=False, joined=frozenset()):
+def repair_html(index, pdf_path, lang_code, log, download=False, joined=frozenset(), verse=frozenset()):
     try:
         with open(index, encoding='utf-8') as f:
             html = f.read()
@@ -365,10 +443,10 @@ def repair_html(index, pdf_path, lang_code, log, download=False, joined=frozense
         d = find_dictionary(lang_code, WORD_RE.findall(re.sub(r'<[^>]*>', ' ', html)), log, download)
         if d is None:
             log.info('PDF OCR: no spelling dictionary' + ('' if download else ' installed') + ', so the plugin only joins split paragraphs')
-            _join_only(index, html, None, log, joined)
+            _join_only(index, html, None, log, joined, verse)
             return
         recognized = _recognizer(SpellFixer(d, log))
-        html, joins = join_splits(html, recognized, joined=joined)
+        html, joins = join_splits(html, recognized, joined=joined, verse=verse)
         parts, texts = body_parts(html)
         places = [(i, m) for i in texts for m in WORD_RE.finditer(parts[i])]
         ocr = [m.group(0) for _, m in places]

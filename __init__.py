@@ -304,10 +304,13 @@ class PDFOCRPlugin(PDFInput):
                 # The running heads and the footnotes go out of a cut paragraph first, so that the paragraph repair can join its parts.
                 structure.repair_html(index, log)
                 structure.add_captions(index, tesseract.CAPTIONS, log)
+                # The word repairs change the words of the page layout, so the verse lines get their breaks first.
+                layerfix.split_verse(index, list(tesseract.VERSE_LINES), log)
                 from calibre_plugins.pdf_ocr import tables
                 tables.repair_html(index, tesseract.TABLES, log)
                 # With autocorrect, the first conversion must download the dictionary before these repairs, not after them.
-                layerfix.repair_html(index, stream.name, lang, log, download=spell, joined=frozenset(tesseract.JOINED_LINES))
+                layerfix.repair_html(index, stream.name, lang, log, download=spell, joined=frozenset(tesseract.JOINED_LINES),
+                                     verse=frozenset(tesseract.VERSE_LINES))
                 if spell:
                     from calibre_plugins.pdf_ocr.spellfix import correct_html
                     correct_html(index, lang, log)
@@ -342,7 +345,7 @@ class PDFOCRPlugin(PDFInput):
         cut = xml and not getattr(options, 'no_images', False) and (textlayer.hidden_pages > 0 if handled else not keep and found)
         # calibre leaves out only the scans of the pages with invisible text, so the other pages keep their images.
         only = textlayer.hidden_page_numbers if handled else None
-        with ocrstyle.patched(log, handled) as styled, layerpictures.patched(stream.name, log, cut, only, bool(found) or handled and textlayer.hidden_pages > 0) as (pictures, captions, joined), \
+        with ocrstyle.patched(log, handled) as styled, layerpictures.patched(stream.name, log, cut, only, bool(found) or handled and textlayer.hidden_pages > 0) as (pictures, captions, joined, verse), \
                 textlayer.searchable_pdf(stream.name, keep, log, handled, found, cut) as (searchable, remove_scans):
             result = PDFInput.convert(self, stream, options, file_ext, log, accelerators)
         if cut:
@@ -373,7 +376,8 @@ class PDFOCRPlugin(PDFInput):
             structure.repair_html(index, log, move=bool(pictures[0]))
             # calibre ends a paragraph at a page break when the next page starts with an indent or after a picture.
             from calibre_plugins.pdf_ocr import layerfix
-            found = layerfix.join_paragraphs(index, lang, log, download=spell, joined=frozenset(joined))
+            layerfix.split_verse(index, verse, log)
+            found = layerfix.join_paragraphs(index, lang, log, download=spell, joined=frozenset(joined), verse=frozenset(verse))
         if captions:
             # The picture search removed the caption lines from the XML, so they come back also in a born-digital part of a book.
             from calibre_plugins.pdf_ocr import structure

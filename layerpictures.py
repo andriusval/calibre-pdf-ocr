@@ -229,14 +229,14 @@ def add_pictures(output_dir, pdf_path, log, captions, only=None):
     return added
 
 
-def joined_lines(output_dir):
-    # Returns the line ends whose paragraph goes on, from the page layout in index.xml, because the HTML of calibre has no layout.
+def layout_lines(output_dir):
+    # Returns the joined and the verse line pairs from the page layout in index.xml, because the HTML of calibre has no layout.
     from lxml import etree
 
     from calibre_plugins.pdf_ocr import tesseract as t
     index = os.path.join(output_dir, 'index.xml')
     if not os.path.exists(index):
-        return set()
+        return set(), []
     with open(index, 'rb') as f:
         root = etree.fromstring(f.read())
     pages = []
@@ -244,7 +244,7 @@ def joined_lines(output_dir):
         lines = _merge_fragments([line for line in _texts(page) if line[4].strip()])
         if lines:
             pages.append((lines, *t._page_edges(lines)))
-    return t.joined_lines(pages)
+    return t.layout_lines(pages)
 
 
 def _merge_fragments(texts):
@@ -268,8 +268,8 @@ def _merge_fragments(texts):
 
 @contextlib.contextmanager
 def patched(pdf_path, log, on, only=None, layout=True):
-    # Yields the number of the added pictures in a list, their captions and the joined lines; calibre's pdftohtml() writes index.xml first.
-    count, captions, joined = [0], {}, set()
+    # Yields the number of the added pictures in a list, their captions, and the joined and verse line pairs, after calibre writes index.xml.
+    count, captions, joined, verse = [0], {}, set(), []
     from calibre.ebooks.pdf import pdftohtml as module
     original = module.pdftohtml
 
@@ -287,13 +287,15 @@ def patched(pdf_path, log, on, only=None, layout=True):
             return
         try:
             # The pictures move the text beside them to the margin, so the layout check comes after them.
-            joined.update(joined_lines(output_dir))
+            pairs = layout_lines(output_dir)
+            joined.update(pairs[0])
+            verse.extend(pairs[1])
         except Exception as e:
             # Without the layout, the paragraph joins use only the text.
             log.warn(f'PDF OCR: could not read the page layout for the paragraph joins: {e}')
 
     module.pdftohtml = pdftohtml
     try:
-        yield count, captions, joined
+        yield count, captions, joined, verse
     finally:
         module.pdftohtml = original
