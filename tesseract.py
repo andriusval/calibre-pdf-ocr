@@ -116,6 +116,8 @@ FULL_LINE = 0.6
 GAP_MIN, GAP_MAX = 1.7, 2.6
 # Specks in an empty gap give boxes with one letter or none; a short reply such as "No." has two.
 MIN_LOST_LINE_LETTERS = 2
+# The cut edge of a line gives marks with a low confidence, but Tesseract reads a dropped line clearly.
+LOST_LINE_MIN_CONF = 60
 # A text layer line is in the OCR text when an OCR line covers this part of its height.
 LAYER_OVERLAP = 0.4
 # Line heights from this part of the median to BODY_MAX of it are body text; descenders and marks change the box height.
@@ -880,6 +882,13 @@ def _cut_tables(pdftoppm, page, tmp, dpi, tables, lines, rotate=0, cache=None):
     return lines, out
 
 
+def _line_confidence(line, words):
+    # Returns the mean confidence of the words whose centres are in the box of the line.
+    x, y, w, h = line
+    confs = [c for wx, wy, ww, wh, c, _, _ in words if x <= wx + ww / 2 <= x + w and y <= wy + wh / 2 <= y + h]
+    return sum(confs) / len(confs) if confs else 0.0
+
+
 def _word_confidence(words, boxes=()):
     # Returns the count and the mean confidence of the words outside the picture boxes, whose marks are not text.
     def outside(word):
@@ -1076,7 +1085,7 @@ def _ocr_page(job):
         try:
             image = _render(pdftoppm, page, tmp, f'{base}b{n}', box, dpi)
             # Mode 6 reads the band as one block, so it also reads a line that mode 3 did not read.
-            _, _, band = _tesseract_tsv(tess, tessdata, lang, image, 6, tmp)
+            _, _, band, words = _tesseract_tsv(tess, tessdata, lang, image, 6, tmp, with_words=True)
         except Exception:
             # The text of the first read stays when the second read of a gap fails.
             continue
@@ -1085,7 +1094,8 @@ def _ocr_page(job):
                 os.remove(os.path.join(tmp, image))
         # A speck in an empty gap has few letters, and a box of another height is not a text line.
         found += [(x + box[0], y + box[1], w, h, t) for x, y, w, h, t in band
-                  if len(re.findall(r'\w', t)) >= MIN_LOST_LINE_LETTERS and BODY_MIN * line_height <= h <= BODY_MAX * line_height]
+                  if len(re.findall(r'\w', t)) >= MIN_LOST_LINE_LETTERS and BODY_MIN * line_height <= h <= BODY_MAX * line_height
+                  and _line_confidence((x, y, w, h), words) >= LOST_LINE_MIN_CONF]
     if found:
         lines = sorted(lines + found, key=lambda line: (line[1], line[0]))
     marks = []
@@ -1213,7 +1223,8 @@ def layout_lines(pages):
             last_verse = lines[-1]
             continue
         last_verse = None
-        justified = len(kept) >= 3 and len(full) * 2 >= len(kept)
+        # A dialogue page has many short lines, but in ragged text few lines end at the same right edge.
+        justified = len(kept) >= 3 and len(full) * 3 >= len(kept)
         # A page without a right margin shows a paragraph start by its indent, so a line at the left margin goes on with the paragraph.
         indents = [i for i in kept if body[i][0] - left > tol]
         # A paragraph starts with a capital letter, a dash or a quote, so an indented line in lower case is verse or an index entry.
@@ -1222,6 +1233,7 @@ def layout_lines(pages):
         if not justified and not indented:
             before = None
             continue
+        before_x = None
         for i in range(min(kept), max(kept) + 1):
             if i not in kept:
                 # A small line between two text lines breaks the pair, because the two lines are not neighbours.
@@ -1229,16 +1241,19 @@ def layout_lines(pages):
                 continue
             words = str(body[i][4]).strip()
             first = letters.search(words)
-            if before is not None and abs(body[i][0] - left) <= tol and first and first.group(0).islower():
+            # After a dialogue line with a deeper indent, the next line goes back to the indent of the narration.
+            back = before_x is not None and left - tol <= body[i][0] < before_x - tol
+            if before is not None and (abs(body[i][0] - left) <= tol or back) and first and first.group(0).islower():
                 joined.add((before, join_words(words, False)))
                 if hyphen:
                     soft.add((before, join_words(words, False)))
             # A soft hyphen at the line end splits a word, and calibre 9.20 removes it, so the two parts must become one word again.
             hyphen = words.endswith('\xad')
             words = words.rstrip('\xad')
-            # A line at the right margin goes on if it ends with a letter or with a dash after a space.
-            open_end = words and (words[-1].isalpha() or re.search(r'\s[-–—]$', words) or (not justified and words[-1] == ','))
-            before = join_words(words, True) if open_end and (i in full or not justified or hyphen) else None
+            # A line at the right margin goes on if it ends with a letter, a comma, or a dash after a space.
+            open_end = words and (words[-1].isalpha() or words[-1] == ',' or re.search(r'\s[-–—]$', words))
+            before = join_words(words, True) if open_end and (i in full or hyphen or indented) else None
+            before_x = body[i][0]
     return joined, verse, soft
 
 
@@ -1326,6 +1341,53 @@ def _fit_vertically(lines, limits, boxes=()):
             [(x, low + round((y - top) * scale), w, h, name) for x, y, w, h, name in boxes])
 
 
+def _foot_row(lines):
+    # A title page can end with a year, so only the short lowest row of a full page, below a gap, is a foot.
+    if len(lines) < MIN_PAGE_LINES:
+        return None
+    low = max(lines, key=lambda line: line[1])
+    # OCR can read a foot as more lines in one row, such as the series name and the page number.
+    row = [i for i, line in enumerate(lines) if abs(line[1] - low[1]) <= low[3] / 2]
+    if len(row) == len(lines):
+        return None
+    y, h = min(lines[i][1] for i in row), max(lines[i][3] for i in row)
+    text = ' '.join(str(lines[i][4]) for i in sorted(row, key=lambda i: lines[i][0]))
+    above = max(line[1] + line[3] for i, line in enumerate(lines) if i not in row)
+    # A page number can stand between dashes or brackets, which are tokens of their own.
+    numbers = {n for n in _end_numbers(' '.join(w for w in text.split() if any(c.isalnum() for c in w))) if n < 1000}
+    body = _median([line[3] for i, line in enumerate(lines) if i not in row])
+    # A footnote is a sentence, so it ends with a full stop, but a foot with a series name does not.
+    if above > y or y - above < body / 2 or not numbers or len(text.split()) > HEAD_MAX_WORDS or text.rstrip().endswith('.'):
+        return None
+    # A row of only numbers and marks below a full line gap is a page number, also when OCR misreads its digits.
+    words = ' '.join(re.sub(r'\W|\d', ' ', text).split()).casefold()
+    return row, y, h, numbers, not words and y - above >= body, words
+
+
+def _numbered_feet(pages):
+    # Page numbers go on from page to page with one offset, but footnote marks and other numbers do not.
+    found, bare = {}, set()
+    for number, (_, _, lines) in pages:
+        foot = _foot_row(lines) if lines else None
+        if foot:
+            found[number] = ({number - n for n in foot[3]}, foot[5])
+            if foot[4]:
+                bare.add(number)
+    out = set(bare)
+    for n, (offsets, words) in found.items():
+        if any(m in found and offsets & found[m][0] and words == found[m][1] for m in (n - 2, n - 1, n + 1, n + 2)):
+            out.add(n)
+    return out
+
+
+def _drop_page_number(lines, numbered, boxes=()):
+    foot = _foot_row(lines) if numbered else None
+    # A caption is just under its picture, and it stays.
+    if not foot or foot[5] and any(by + bh <= foot[1] < by + bh + 3 * foot[2] for _, by, _, bh, _ in boxes):
+        return lines
+    return [line for i, line in enumerate(lines) if i not in foot[0]]
+
+
 def _smooth_sizes(lines, sizes, body):
     # A line between two body lines of the same block is body text, whatever its height.
     out = list(sizes)
@@ -1390,18 +1452,19 @@ def _after_paragraph(image, lines, left, right, tol):
     last = lines[above[-1]]
     if last[0] + last[2] < right - tol or abs(lines[below[0]][0] - left) > tol:
         return image
+    # The rest keeps the line pitch of the paragraph, because calibre takes a larger gap as the end of a paragraph.
+    pitch = last[1] - lines[above[-2]][1] if len(above) > 1 else 0
+    if not last[3] / 2 < pitch <= 2 * last[3]:
+        pitch = round(1.7 * last[3])
     rest = [below[0]]
     for i in below[1:]:
-        if lines[rest[-1]][0] + lines[rest[-1]][2] < right - tol or abs(lines[i][0] - left) > tol:
+        # A larger gap ends the paragraph, as above a footnote.
+        if lines[rest[-1]][0] + lines[rest[-1]][2] < right - tol or abs(lines[i][0] - left) > tol or lines[i][1] - lines[rest[-1]][1] > 1.5 * pitch:
             break
         rest.append(i)
     # calibre joins a paragraph across pages only if no picture is below the last line, so that picture stays.
     if not any(line[1] > lines[rest[-1]][1] for line in lines):
         return image
-    # The rest keeps the line pitch of the paragraph, because calibre takes a larger gap as the end of a paragraph.
-    pitch = last[1] - lines[above[-2]][1] if len(above) > 1 else 0
-    if not last[3] / 2 < pitch <= 2 * last[3]:
-        pitch = round(1.7 * last[3])
     shift = lines[rest[0]][1] - (last[1] + pitch)
     if shift <= 0:
         return image
@@ -1569,13 +1632,17 @@ def to_xml(pages, pictures=None, upright=None):
     tol = max(8, round(median * 0.3))
     prepared, widths = [], []
     # The open quotes go from page to page, because a quote can close on the next page.
-    footers, quotes = _footers(pages), {'„': 0, '“': 0}
+    footers, quotes, marked = _footers(pages), {'„': 0, '“': 0}, []
     for number, (width, height, lines) in pages:
         if lines:
             # The footnotes stay in their place; the HTML repair moves them out of a paragraph that a page break cuts.
             lines = _mark_lines(lines, median)
             lines = _strip_marks(lines, _note_marks(lines, median, number in footers), quotes)
-        lines = _snap_edges(lines, median) if lines else []
+        marked.append((number, (width, height, lines)))
+    # calibre cuts all pages below the page number of one page, so the plugin removes a page number that the head search left.
+    feet = _numbered_feet(marked)
+    for number, (width, height, lines) in marked:
+        lines = _snap_edges(_drop_page_number(lines, number in feet, pictures.get(number, ())), median) if lines else []
         left, right = _page_edges(lines) if lines else (0, width)
         if pictures.get(number):
             lines, pictures[number] = _around_pictures(lines, pictures[number], left, right, tol)
