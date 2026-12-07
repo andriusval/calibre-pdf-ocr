@@ -1170,7 +1170,7 @@ def join_words(text, last):
 
 def layout_lines(pages):
     # pages: [(lines, left, right)] in reading order; joined pairs make one paragraph, and the verse pairs stay in the reading order for the HTML repair.
-    joined, verse, before, last_verse = set(), [], None, None
+    joined, verse, soft, before, last_verse, hyphen = set(), [], set(), None, None, False
     letters = re.compile(r'[^\W\d_]')
     # The letter height of the whole book, because the footnotes of one page make the median of that page too small.
     height = _median([line[3] for lines, _, _ in pages for line in lines if letters.search(str(line[4]))], 1)
@@ -1213,8 +1213,13 @@ def layout_lines(pages):
             last_verse = lines[-1]
             continue
         last_verse = None
-        if len(kept) < 3 or len(full) * 2 < len(kept):
-            # A page of short lines has no right margin, so only a page of justified prose shows that a paragraph goes on.
+        justified = len(kept) >= 3 and len(full) * 2 >= len(kept)
+        # A page without a right margin shows a paragraph start by its indent, so a line at the left margin goes on with the paragraph.
+        indents = [i for i in kept if body[i][0] - left > tol]
+        # A paragraph starts with a capital letter, a dash or a quote, so an indented line in lower case is verse or an index entry.
+        lower = any((first := letters.search(str(body[i][4]).strip())) and first.start() == 0 and first.group(0).islower() for i in indents)
+        indented = len(kept) >= 3 and bool(indents) and not lower and sum(1 for i in kept if abs(body[i][0] - left) <= tol) * 2 >= len(kept)
+        if not justified and not indented:
             before = None
             continue
         for i in range(min(kept), max(kept) + 1):
@@ -1226,9 +1231,15 @@ def layout_lines(pages):
             first = letters.search(words)
             if before is not None and abs(body[i][0] - left) <= tol and first and first.group(0).islower():
                 joined.add((before, join_words(words, False)))
-            # A line that ends at the right margin is not the last line of its paragraph, unless it ends a sentence.
-            before = join_words(words, True) if i in full and words and words[-1].isalpha() else None
-    return joined, verse
+                if hyphen:
+                    soft.add((before, join_words(words, False)))
+            # A soft hyphen at the line end splits a word, and calibre 9.20 removes it, so the two parts must become one word again.
+            hyphen = words.endswith('\xad')
+            words = words.rstrip('\xad')
+            # A line at the right margin goes on if it ends with a letter or with a dash after a space.
+            open_end = words and (words[-1].isalpha() or re.search(r'\s[-–—]$', words) or (not justified and words[-1] == ','))
+            before = join_words(words, True) if open_end and (i in full or not justified or hyphen) else None
+    return joined, verse, soft
 
 
 def _page_edges(lines):
@@ -1572,7 +1583,7 @@ def to_xml(pages, pictures=None, upright=None):
             widths.append(right - left)
         prepared.append((number, width, height, lines, left, right))
     # Each book gets its own pairs, also when one process converts more books.
-    joined, verse = layout_lines([(p[3], p[4], p[5]) for p in prepared])
+    joined, verse, _ = layout_lines([(p[3], p[4], p[5]) for p in prepared])
     JOINED_LINES.clear()
     JOINED_LINES.update(joined)
     VERSE_LINES[:] = verse

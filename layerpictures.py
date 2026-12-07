@@ -230,13 +230,13 @@ def add_pictures(output_dir, pdf_path, log, captions, only=None):
 
 
 def layout_lines(output_dir):
-    # Returns the joined and the verse line pairs from the page layout in index.xml, because the HTML of calibre has no layout.
+    # Returns the joined, verse and soft hyphen line pairs from the page layout in index.xml, because the HTML of calibre has no layout.
     from lxml import etree
 
     from calibre_plugins.pdf_ocr import tesseract as t
     index = os.path.join(output_dir, 'index.xml')
     if not os.path.exists(index):
-        return set(), []
+        return set(), [], set()
     with open(index, 'rb') as f:
         root = etree.fromstring(f.read())
     pages = []
@@ -268,8 +268,8 @@ def _merge_fragments(texts):
 
 @contextlib.contextmanager
 def patched(pdf_path, log, on, only=None, layout=True):
-    # Yields the number of the added pictures in a list, their captions, and the joined and verse line pairs, after calibre writes index.xml.
-    count, captions, joined, verse = [0], {}, set(), []
+    # Yields the number of the added pictures in a list, their captions, and the joined, verse and soft hyphen line pairs, after calibre writes index.xml.
+    count, captions, joined, verse, soft = [0], {}, set(), [], set()
     from calibre.ebooks.pdf import pdftohtml as module
     original = module.pdftohtml
 
@@ -290,12 +290,13 @@ def patched(pdf_path, log, on, only=None, layout=True):
             pairs = layout_lines(output_dir)
             joined.update(pairs[0])
             verse.extend(pairs[1])
+            soft.update(pairs[2])
         except Exception as e:
             # Without the layout, the paragraph joins use only the text.
             log.warn(f'PDF OCR: could not read the page layout for the paragraph joins: {e}')
 
     module.pdftohtml = pdftohtml
     try:
-        yield count, captions, joined, verse
+        yield count, captions, joined, verse, soft
     finally:
         module.pdftohtml = original

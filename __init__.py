@@ -345,7 +345,7 @@ class PDFOCRPlugin(PDFInput):
         cut = xml and not getattr(options, 'no_images', False) and (textlayer.hidden_pages > 0 if handled else not keep and found)
         # calibre leaves out only the scans of the pages with invisible text, so the other pages keep their images.
         only = textlayer.hidden_page_numbers if handled else None
-        with ocrstyle.patched(log, handled) as styled, layerpictures.patched(stream.name, log, cut, only, bool(found) or handled and textlayer.hidden_pages > 0) as (pictures, captions, joined, verse), \
+        with ocrstyle.patched(log, handled) as styled, layerpictures.patched(stream.name, log, cut, only, bool(found) or handled and textlayer.hidden_pages > 0) as (pictures, captions, joined, verse, soft), \
                 textlayer.searchable_pdf(stream.name, keep, log, handled, found, cut) as (searchable, remove_scans):
             result = PDFInput.convert(self, stream, options, file_ext, log, accelerators)
         if cut:
@@ -377,7 +377,8 @@ class PDFOCRPlugin(PDFInput):
             # calibre ends a paragraph at a page break when the next page starts with an indent or after a picture.
             from calibre_plugins.pdf_ocr import layerfix
             layerfix.split_verse(index, verse, log)
-            found = layerfix.join_paragraphs(index, lang, log, download=spell, joined=frozenset(joined), verse=frozenset(verse))
+            found = layerfix.join_paragraphs(index, lang, log, download=spell, joined=frozenset(joined), verse=frozenset(verse),
+                                                soft=frozenset(soft))
         if captions:
             # The picture search removed the caption lines from the XML, so they come back also in a born-digital part of a book.
             from calibre_plugins.pdf_ocr import structure
