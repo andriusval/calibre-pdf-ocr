@@ -1377,6 +1377,13 @@ def _numbered_feet(pages):
     for n, (offsets, words) in found.items():
         if any(m in found and offsets & found[m][0] and words == found[m][1] for m in (n - 2, n - 1, n + 1, n + 2)):
             out.add(n)
+    for n, (offsets, words) in found.items():
+        before, after = found.get(n - 1), found.get(n + 1)
+        if n in out or n - 1 not in out or n + 1 not in out or not before[0] & after[0]:
+            continue
+        # Between two page numbers, a foot with the same offset is a page number, also with a chapter title or misread digits.
+        if offsets & before[0] or not words and not before[1] and not after[1]:
+            out.add(n)
     return out
 
 
