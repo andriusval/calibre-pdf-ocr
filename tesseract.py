@@ -1361,7 +1361,7 @@ def _foot_row(lines):
         return None
     # A row of only numbers and marks below a full line gap is a page number, also when OCR misreads its digits.
     words = ' '.join(re.sub(r'\W|\d', ' ', text).split()).casefold()
-    return row, y, h, numbers, not words and y - above >= body, words
+    return row, y, h, numbers, not words and y - above >= body, words, text
 
 
 def _numbered_feet(pages):
@@ -1370,19 +1370,22 @@ def _numbered_feet(pages):
     for number, (_, _, lines) in pages:
         foot = _foot_row(lines) if lines else None
         if foot:
-            found[number] = ({number - n for n in foot[3]}, foot[5])
+            found[number] = ({number - n for n in foot[3]}, foot[5], foot[6])
             if foot[4]:
                 bare.add(number)
     out = set(bare)
-    for n, (offsets, words) in found.items():
+    for n, (offsets, words, _) in found.items():
         if any(m in found and offsets & found[m][0] and words == found[m][1] for m in (n - 2, n - 1, n + 1, n + 2)):
             out.add(n)
-    for n, (offsets, words) in found.items():
+    for n, (offsets, words, text) in found.items():
         before, after = found.get(n - 1), found.get(n + 1)
-        if n in out or n - 1 not in out or n + 1 not in out or not before[0] & after[0]:
+        shared = before[0] & after[0] if n - 1 in out and n + 1 in out else set()
+        if n in out or not shared:
             continue
-        # Between two page numbers, a foot with the same offset is a page number, also with a chapter title or misread digits.
-        if offsets & before[0] or not words and not before[1] and not after[1]:
+        # OCR can add or drop a digit, as in 327 for 32, but a row of other digits is text.
+        close = any(str(n - o) in str(n - x) or str(n - x) in str(n - o) for o in shared for x in offsets)
+        # Between two page numbers, a foot with their offset is a page number, also with a chapter title, but a dialogue line is text.
+        if offsets & shared and not re.search(r'^\W*[-–—]|,', text) or close and not words and not before[1] and not after[1]:
             out.add(n)
     return out
 

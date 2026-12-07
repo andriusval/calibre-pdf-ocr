@@ -185,6 +185,9 @@ PARA_SPLIT_RE = re.compile('(' + WORD + ')\xad?' + SEPARATOR + r'((?:</(?:[bi]|s
 # A dash after a space ends a line inside a sentence too, as before the words that name the speaker after a line of dialogue.
 DASH_SPLIT_RE = re.compile(r'(\s[-–—])((?:</(?:[bi]|span)>)*)</p>((?:\s*<span id="page_\d+"></span>)*)\s*<p\b([^>]*)>(\s*)((?:<(?:[bi]|span\b[^>]*)>)*)(' + WORD + ')',
                            re.UNICODE)
+# calibre joins a line that ends with a dash after a space, or the next line that starts with a dash, without a space.
+SPACED_DASH_RE = re.compile(r'(\s[-–—])((?:<[^>]*>)*)(?=' + WORD + ')', re.UNICODE)
+GLUED_DASH_RE = re.compile(r'([.!?…])((?:<[^>]*>)*)([-–—])(?=\s)')
 # A stretch between two anchors this large gets difflib's quick heuristic, so that a book without anchors takes seconds.
 MAX_EXACT_STRETCH = 2000 * 2000
 INNER_HYPHEN_RE = re.compile(r'(?<![\w-])([^\W\d_]+)-([^\W\d_]+)(?![\w-])', re.UNICODE)
@@ -234,6 +237,14 @@ def _words(text, last):
     from html import unescape
     words = re.findall(r'[^\W\d_]+', unescape(re.sub(r'<[^>]*>', ' ', text)).lower())
     return tuple(words[-2:] if last else words[:2])
+
+
+def _space_dashes(body):
+    # The repair skips the inside of tags, so that no attribute value gets a space.
+    def outside(sub):
+        return lambda m: m.group(0) if m.string.rfind('<', 0, m.start()) > m.string.rfind('>', 0, m.start()) else sub(m)
+    body = SPACED_DASH_RE.sub(outside(lambda m: f'{m.group(1)} {m.group(2)}'), body)
+    return GLUED_DASH_RE.sub(outside(lambda m: f'{m.group(1)}{m.group(2)} {m.group(3)}'), body)
 
 
 def join_splits(html, recognized, inner_hyphens=True, joined=frozenset(), verse=frozenset(), soft=frozenset()):
@@ -327,6 +338,7 @@ def join_splits(html, recognized, inner_hyphens=True, joined=frozenset(), verse=
         return f'{mark}{close} {anchor}{opened}{b}'
     if joined:
         body = DASH_SPLIT_RE.sub(dash, body)
+    body = _space_dashes(body)
     if not inner_hyphens:
         return ''.join(parts[:-1]) + body, counts
     # Only text between tags changes, so that no attribute value loses a hyphen.
