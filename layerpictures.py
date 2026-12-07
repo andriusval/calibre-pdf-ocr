@@ -229,27 +229,71 @@ def add_pictures(output_dir, pdf_path, log, captions, only=None):
     return added
 
 
+def joined_lines(output_dir):
+    # Returns the line ends whose paragraph goes on, from the page layout in index.xml, because the HTML of calibre has no layout.
+    from lxml import etree
+
+    from calibre_plugins.pdf_ocr import tesseract as t
+    index = os.path.join(output_dir, 'index.xml')
+    if not os.path.exists(index):
+        return set()
+    with open(index, 'rb') as f:
+        root = etree.fromstring(f.read())
+    pages = []
+    for page in root.iterchildren('page'):
+        lines = _merge_fragments([line for line in _texts(page) if line[4].strip()])
+        if lines:
+            pages.append((lines, *t._page_edges(lines)))
+    return t.joined_lines(pages)
+
+
+def _merge_fragments(texts):
+    # pdftohtml starts a new text at each change of font, such as an italic word, so the parts of one line become one line again.
+    from calibre_plugins.pdf_ocr import tesseract as t
+    tol = 0.3 * t._median([text[3] for text in texts], 10)
+    lines = []
+    for x, y, w, h, value in sorted(texts, key=lambda text: (text[1], text[0])):
+        line = lines[-1] if lines else None
+        if line and abs(y - line[0][1]) <= tol:
+            line.append((x, y, w, h, value))
+        else:
+            lines.append([(x, y, w, h, value)])
+    out = []
+    for parts in lines:
+        parts.sort(key=lambda part: part[0])
+        left, right = parts[0][0], max(part[0] + part[2] for part in parts)
+        out.append((left, parts[0][1], right - left, max(part[3] for part in parts), ' '.join(part[4].strip() for part in parts)))
+    return out
+
+
 @contextlib.contextmanager
-def patched(pdf_path, log, on, only=None):
-    # Yields the number of the added pictures in a list and their captions; calibre's pdftohtml() writes index.xml, and the pictures go into it after that.
-    count, captions = [0], {}
-    if not on:
-        yield count, captions
-        return
+def patched(pdf_path, log, on, only=None, layout=True):
+    # Yields the number of the added pictures in a list, their captions and the joined lines; calibre's pdftohtml() writes index.xml first.
+    count, captions, joined = [0], {}, set()
     from calibre.ebooks.pdf import pdftohtml as module
     original = module.pdftohtml
 
     def pdftohtml(output_dir, src, no_images, as_xml=False):
         original(output_dir, src, no_images, as_xml)
-        if as_xml and not no_images:
+        if not as_xml:
+            return
+        if on and not no_images:
             try:
                 count[0] += add_pictures(output_dir, pdf_path, log, captions, only)
             except Exception as e:
                 # The book keeps its text when the picture search fails.
                 log.warn(f'PDF OCR: the pictures of the searchable PDF were not added: {e}')
+        if not layout:
+            return
+        try:
+            # The pictures move the text beside them to the margin, so the layout check comes after them.
+            joined.update(joined_lines(output_dir))
+        except Exception as e:
+            # Without the layout, the paragraph joins use only the text.
+            log.warn(f'PDF OCR: could not read the page layout for the paragraph joins: {e}')
 
     module.pdftohtml = pdftohtml
     try:
-        yield count, captions
+        yield count, captions, joined
     finally:
         module.pdftohtml = original

@@ -1,9 +1,9 @@
 {
-  "_note": "Limits from the run with calibre 9.20 and Tesseract 5.5.5 on 2026-12-06. The book limits are the values of that run, so that a change cannot make them worse; make them stricter after each fix. Known problems: a short line at a page end, such as a line of dialogue, stays apart from the rest of its paragraph, and calibre joins long hexameter lines.",
+  "_note": "Limits from the run with calibre 9.20 and Tesseract 5.5.5 on 2026-12-06. The book limits are the values of that run, so that a change cannot make them worse; make them stricter after each fix. Known problems: a line that ends with a dash stays apart from the next line, and calibre joins long hexameter lines.",
   "prose scan": {
     "cer_max": 1,
     "wer_max": 5,
-    "split_paragraphs_max": 2,
+    "split_paragraphs_max": 1,
     "lost_paragraphs_max": 6,
     "hyphen_splits_max": 2,
     "headers_max": 0,
@@ -17,7 +17,7 @@
   "prose searchable": {
     "cer_max": 1.5,
     "wer_max": 9,
-    "split_paragraphs_max": 3,
+    "split_paragraphs_max": 1,
     "lost_paragraphs_max": 6,
     "hyphen_splits_max": 2,
     "headers_max": 0,
@@ -31,7 +31,7 @@
   "prose searchable force": {
     "cer_max": 1,
     "wer_max": 5,
-    "split_paragraphs_max": 2,
+    "split_paragraphs_max": 1,
     "lost_paragraphs_max": 7,
     "hyphen_splits_max": 2,
     "headers_max": 0,
@@ -94,7 +94,7 @@
   "book scan": {
     "cer_max": 2,
     "wer_max": 5,
-    "split_paragraphs_max": 3,
+    "split_paragraphs_max": 0,
     "hyphen_splits_max": 2,
     "extra_breaks_max": 0,
     "pictures_missing_max": 0,
@@ -122,7 +122,7 @@
   "book searchable": {
     "cer_max": 3,
     "wer_max": 9,
-    "split_paragraphs_max": 3,
+    "split_paragraphs_max": 1,
     "hyphen_splits_max": 2,
     "extra_breaks_max": 0,
     "pictures_missing_max": 0,
@@ -149,7 +149,7 @@
   "book searchable force": {
     "cer_max": 2,
     "wer_max": 5,
-    "split_paragraphs_max": 3,
+    "split_paragraphs_max": 0,
     "hyphen_splits_max": 2,
     "extra_breaks_max": 0,
     "pictures_missing_max": 0,
@@ -177,7 +177,7 @@
   "book nodiac": {
     "cer_max": 2,
     "wer_max": 5,
-    "split_paragraphs_max": 3,
+    "split_paragraphs_max": 0,
     "hyphen_splits_max": 2,
     "extra_breaks_max": 0,
     "pictures_missing_max": 0,
@@ -206,7 +206,7 @@
   "book scan nolang": {
     "cer_max": 2,
     "wer_max": 5,
-    "split_paragraphs_max": 3,
+    "split_paragraphs_max": 0,
     "hyphen_splits_max": 2,
     "extra_breaks_max": 0,
     "pictures_missing_max": 0,
@@ -235,7 +235,7 @@
   "book mixed": {
     "cer_max": 2,
     "wer_max": 5,
-    "split_paragraphs_max": 3,
+    "split_paragraphs_max": 0,
     "hyphen_splits_max": 2,
     "extra_breaks_max": 0,
     "pictures_missing_max": 0,

@@ -93,6 +93,8 @@ TABLES = {}
 CAPTIONS = {}
 # The printed page number is the PDF page minus this offset, up to the last numbered PDF page; None when no clear offset.
 PAGE_OFFSET = {'offset': None, 'last': None}
+# Pairs (last words of a line, first words of the next line) where the paragraph goes on, also across a page break.
+JOINED_LINES = set()
 # The PDF pages that Tesseract turned upright or kept as pictures, by state, for the report of the pages to check.
 PAGE_STATES = {}
 # The paper colour covers the text line and this part of its height above and below it, so the gaps between lines go too.
@@ -1158,6 +1160,52 @@ def _snap_edges(lines, median):
     return out
 
 
+def join_words(text, last):
+    # The words, not the marks, identify a page break in the HTML, because the HTML repairs add tags and change spaces.
+    words = re.findall(r'[^\W\d_]+', str(text).lower())
+    return tuple(words[-2:] if last else words[:2])
+
+
+def joined_lines(pages):
+    # pages: [(lines, left, right)] in reading order; a full line, then a line at the margin with a lower-case word, is one paragraph.
+    out, before = set(), None
+    letters = re.compile(r'[^\W\d_]')
+    # The letter height of the whole book, because the footnotes of one page make the median of that page too small.
+    height = _median([line[3] for lines, _, _ in pages for line in lines if letters.search(str(line[4]))], 1)
+    tol = max(3, 0.3 * height)
+    for lines, left, right in pages:
+        body = [line for line in lines if letters.search(str(line[4]))]
+        # A footnote, a page number and a running head have smaller letters than the text lines, or no letters.
+        kept = [i for i, line in enumerate(body) if line[3] >= 0.7 * height]
+        # A running head is a short line away from the left margin at the page top.
+        if len(kept) > 1 and abs(body[kept[0]][0] - left) > tol and body[kept[0]][2] < 0.6 * (right - left):
+            kept = kept[1:]
+        # The footnotes at the page end stand between the last text line and the next page.
+        notes = [i for n, i in enumerate(kept) if n >= len(kept) * 2 // 3 and body[i][3] < 0.9 * height and NOTE_MARK.match(str(body[i][4]).strip())]
+        if notes:
+            kept = [i for i in kept if i < notes[0]]
+        if not kept:
+            continue
+        full = [i for i in kept if abs(body[i][0] + body[i][2] - right) <= tol and body[i][2] >= 0.8 * (right - left)]
+        # Verse and a page of short lines have no right margin, so only a page of justified prose shows that a paragraph goes on.
+        if len(kept) < 3 or len(full) * 2 < len(kept):
+            before = None
+            continue
+        full, kept = set(full), set(kept)
+        for i in range(min(kept), max(kept) + 1):
+            if i not in kept:
+                # A small line between two text lines breaks the pair, because the two lines are not neighbours.
+                before = None
+                continue
+            words = str(body[i][4]).strip()
+            first = letters.search(words)
+            if before is not None and abs(body[i][0] - left) <= tol and first and first.group(0).islower():
+                out.add((before, join_words(words, False)))
+            # A line that ends at the right margin is not the last line of its paragraph, unless it ends a sentence.
+            before = join_words(words, True) if i in full and words and words[-1].isalpha() else None
+    return out
+
+
 def _page_edges(lines):
     # The margin is the leftmost edge of two or more lines, as the most common left on a dialogue page is the indent.
     lefts, rights = {}, {}
@@ -1498,6 +1546,9 @@ def to_xml(pages, pictures=None, upright=None):
         if len(lines) >= MIN_PAGE_LINES:
             widths.append(right - left)
         prepared.append((number, width, height, lines, left, right))
+    # Each book gets its own pairs, also when one process converts more books.
+    JOINED_LINES.clear()
+    JOINED_LINES.update(joined_lines([(p[3], p[4], p[5]) for p in prepared]))
     text_width = _median(widths) or max((p[5] - p[4] for p in prepared), default=0)
     offset = _indent_map([(p[4], p[5], p[3]) for p in prepared], text_width, tol)
     limits = _vertical_limits([(p[4], p[5], p[3]) for p in prepared], median * 1.3)
@@ -1797,6 +1848,7 @@ def ocr_xml(plugin_path, tess, pdf_path, lang_code, log, workers=None, use_layer
         STYLE_ERRORS.clear()
         TABLES.clear()
         CAPTIONS.clear()
+        JOINED_LINES.clear()
         PAGE_OFFSET.update(offset=None, last=None)
         pages, failed, recovered, placed, removed, captioned = [], [], 0, {}, 0, {}
         states, uprights = {}, {}
