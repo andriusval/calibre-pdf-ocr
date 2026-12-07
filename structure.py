@@ -316,6 +316,30 @@ def add_captions(index, captions, log):
         return 0
 
 
+def clean_titles(folder, source, log):
+    # pdftohtml puts the path of the PDF into the title of each HTML file, and the path can name the user or private folders.
+    from html import escape
+    name = escape(os.path.splitext(os.path.basename(source))[0])
+    changed = 0
+    for root, _, files in os.walk(folder):
+        for f in files:
+            if not f.lower().endswith(('.html', '.xhtml', '.htm')):
+                continue
+            path = os.path.join(root, f)
+            try:
+                with open(path, encoding='utf-8') as fh:
+                    text = fh.read()
+                text, n = re.subn(r'<title>[^<]*[/\\][^<]*</title>', f'<title>{name}</title>', text, count=1)
+                if n:
+                    write(path, text)
+                    changed += n
+            except Exception as e:
+                # A title only names the file for a reader, so an error keeps the file as calibre made it.
+                log.warn(f'PDF OCR: cannot remove the file path from {f}: {e}')
+    if changed:
+        log.info(f'PDF OCR: file path removed from the title of {changed} HTML files')
+
+
 def set_language(opf, lang, log):
     # The plugin writes a language only for a book without one, so the language in the OPF is the default of calibre.
     try:
