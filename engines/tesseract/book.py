@@ -413,7 +413,9 @@ def convert(plugin, stream, options, log, tess, lang_code, use_layer=False):
     picture_dir = tempfile.mkdtemp(prefix='pdf_ocr_pictures_')
     try:
         pictures = None if options.no_images else picture_dir
-        loaded = book_model.load(stream.name, tess_lang(lang_code), log, pictures)
+        # A preview reads a temporary copy of some pages, so it neither loads nor writes the model of the PDF.
+        preview = getattr(options, 'pdf_ocr_preview', False)
+        loaded = None if preview else book_model.load(stream.name, tess_lang(lang_code), log, pictures)
         model = loaded or ocr_model(plugin.plugin_path, tess, stream.name, lang_code, log, use_layer=use_layer, variant=variant,
                                     picture_dir=pictures)
         # The HTML step changes the line roles, but the saved model keeps the roles of the OCR, so that new rules can run on it.
@@ -426,7 +428,7 @@ def convert(plugin, stream, options, log, tess, lang_code, use_layer=False):
             log.exception('PDF OCR: the HTML book from the model failed, so the book has one paragraph for each OCR line')
             text = model_html.plain(model, title)
             model.blocks = []
-        if loaded is None:
+        if loaded is None and not preview:
             for page, page_roles in zip(model.pages, roles):
                 for ln, role in zip(page.lines, page_roles):
                     ln.role = role

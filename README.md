@@ -7,7 +7,7 @@
 [![PDFOxide](https://img.shields.io/badge/PDFOxide-calibre_9.0_and_above-green)](#installation)
 [![e2e](https://github.com/andriusval/calibre-pdf-ocr/actions/workflows/e2e.yml/badge.svg)](https://github.com/andriusval/calibre-pdf-ocr/actions/workflows/e2e.yml)
 
-calibre's own PDF Input with OCR for scanned PDFs. A PDF with a text layer goes through calibre's normal PDF conversion, so the result is the same as without the plugin. If the text layer is clearly worse than OCR, for example without the marks on the letters, Tesseract reads the page images instead. A scanned PDF without a text layer goes to OCR, and calibre's own reflow then makes the paragraphs from the OCR lines. The OCR runs during the conversion, for example from PDF to EPUB. The PDF in the library does not change.
+calibre's own PDF Input with OCR for scanned PDFs. A PDF with a text layer goes through calibre's normal PDF conversion, so the result is the same as without the plugin. If the text layer is clearly worse than OCR, for example without the marks on the letters, Tesseract reads the page images instead. A scanned PDF without a text layer goes to OCR. The plugin then makes the paragraphs, the headings and the table of contents from the OCR lines. The OCR runs during the conversion, for example from PDF to EPUB. The PDF in the library does not change.
 
 ## Goals
 
@@ -16,7 +16,7 @@ The plugin makes books that people read on an e-reader. A good book from the plu
 - **Natural flow** — the text flows from page to page. A page break comes only before a real chapter heading, not in the table of contents.
 - **No empty pages** — the book has no empty page and no page with only a page number or a running head.
 - **Pictures between paragraphs** — an illustration sits in the text near its place on the page, between two paragraphs, never inside a paragraph.
-- **Table of contents from the headings** — calibre makes the table of contents of the EPUB from the chapter headings, so each real chapter has one entry.
+- **Table of contents from the headings** — each real chapter has one entry, and its subheadings go below it.
 - **Bold and italics** — words that are bold or italic on the page stay bold or italic in the book.
 - **Tables** — a table in the book stays a table, with the same rows and columns, and the text in its cells is correct.
 - **Little clutter** — no page numbers, running heads, page footers, scan borders or marks from the page images in the text.
@@ -133,7 +133,7 @@ This Tesseract test used the `tessdata_best` models, before the change to `tessd
 - **Book from the model** (`engines/tesseract/model_html.py`). The plugin makes the HTML book from the book model, without calibre's reflow. A first step finds the blocks of the book, and a second step writes them as HTML. The limits are parts of the body text size of the book, so they fit any type size.
   - **Paragraphs.** An indent, a short last line or a gap of more than 1.6 line steps starts a new paragraph. At a page break, a paragraph goes on when its last line is full and has no sentence end. It also goes on when the next page starts in lower case. The gap of a picture does not start a paragraph.
   - **Split words.** A hyphen at a line end goes, unless the book has the word with its hyphen more often. The page anchor goes after the joined word.
-  - **Headings.** A short line with larger letters is a chapter heading. A short line in bold type is a heading too, but only with a gap above and below it. A printed table of contents names the headings of later pages, so its page keeps its lines and gets no headings.
+  - **Headings.** A short line with larger letters is a chapter heading (h2), and a page break comes before it. A short line in bold body type, with a gap above and below it, is a subheading (h3). A large title right below a chapter title is its subtitle (h3). If the book has more large titles than half its pages, only the largest of them stay chapters. The plugin writes a table of contents of two levels, with the subheadings below their chapter. If you set your own Level 1, 2 or 3 TOC options or "Force use of auto-generated Table of Contents", calibre makes the table of contents instead. A printed table of contents names the headings of later pages, so its page keeps its lines and gets no headings.
   - **Running heads and page numbers.** A line with the same letters at the top or the foot of near pages is a running head. It must have a large gap to the body text on some of these pages. A number alone at the top or the foot is a page number. Both go out of the book.
   - **Footnotes, pictures and tables.** Small lines at the foot of a page, below a gap, are footnotes. Footnotes and pictures wait for the end of a paragraph that they cut. A caption goes after its picture, and a table goes into the book as an HTML table.
   - **Verse.** On a verse page, most lines start at the left margin with a capital letter, also inside a sentence. Each line stays a line, and a gap starts a new stanza.

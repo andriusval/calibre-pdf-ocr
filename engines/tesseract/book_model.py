@@ -59,6 +59,10 @@ class Block:
     picture: object = None
     # 'center' for a line in the middle of the page.
     align: str = ''
+    # 1 for a chapter title and 2 for a subtitle or a subheading, for a section_header.
+    level: int = 0
+    # False for a chapter title right after another title, so that the book gets no file with only a title.
+    page_break: bool = True
 
 
 @dataclasses.dataclass

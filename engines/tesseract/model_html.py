@@ -47,6 +47,9 @@ NOISE_KINDS = 8
 HEAD_MAX_SIZE = 1.1
 # A running head in smaller type than the body can stand close to the body.
 HEAD_SMALL = 0.8
+# A book has fewer chapters than half its pages; more headings than that are subheadings, unless they are this much larger than most.
+HEAD_RATE = 0.5
+SUBHEAD_STEP = 1.25
 # A paragraph of this many characters is prose, not a list or verse, so a lower-case line after it goes on with it.
 LONG_PARAGRAPH = 120
 
@@ -304,9 +307,17 @@ class _Builder:
         self.blocks.extend(self.waiting)
         self.waiting = []
 
-    def heading(self, lines):
+    def heading(self, lines, level):
         self.close()
-        self.blocks.append(book_model.Block('section_header', self._take(), [self.index[id(ln.line)] + ['space', None] for ln in lines]))
+        block = book_model.Block('section_header', self._take(), [self.index[id(ln.line)] + ['space', None] for ln in lines], level=level)
+        # The size is only for the choice of the levels, so it is not a field of the saved block.
+        block.size = max(ln.size for ln in lines)
+        self.blocks.append(block)
+
+    def after_chapter(self, number):
+        # True when the last block is a chapter title on this page, so that nothing stands between it and the next title.
+        last = self.blocks[-1] if self.blocks and self.para is None and not self.waiting else None
+        return last is not None and last.kind == 'section_header' and last.level == 1 and last.lines[0][0] == number
 
     def picture(self, p, wait):
         block = book_model.Block('table' if p.kind == 'table' and p.rows else 'picture', picture=self.pictures[id(p)])
@@ -388,7 +399,13 @@ def write_html(book):
             out.append(_anchor(b.anchor))
         elif b.kind == 'section_header':
             text = ' '.join(_styled(lines[n][i].words, lines[n][i].text.strip()) for n, i, _, _ in b.lines)
-            out.append(f'<h2 class="chapter"{page_id}>{text}</h2>')
+            # Only a chapter starts a new file and a contents entry, so a subtitle is an h3 without the chapter class.
+            if b.level == 1 and b.page_break:
+                out.append(f'<h2 class="chapter"{page_id}>{text}</h2>')
+            else:
+                # calibre breaks the page before each h2, so a chapter title without a break is an h3 that the contents put on the first level.
+                title = ' class="ocr-title"' if b.level == 1 else ''
+                out.append(f'<h3{title}{page_id}>{text}</h3>')
         elif b.kind in ('picture', 'table'):
             raw = _picture(pictures[b.picture[0]][b.picture[1]])
             out.append(re.sub(r'^<(p|span)', lambda m: '<' + m.group(1) + page_id, raw, count=1))
@@ -498,6 +515,44 @@ def _contents_pages(pages, size):
     return found
 
 
+def _title(text):
+    # A title has three letters, or it is a chapter number, such as "4" or "IV".
+    return len(re.findall(r'[^\W\d_]', text)) >= 3 or re.fullmatch(r'\W*(\d{1,3}|[IVXLC]{1,6})\W*', text) is not None
+
+
+def _levels(blocks, pages):
+    # Chapters are rare, so headings on most pages, such as the dates of a diary, are subheadings below the largest titles.
+    chapters = [b for b in blocks if b.kind == 'section_header' and b.level == 1]
+    if len(chapters) <= HEAD_RATE * pages:
+        return 0
+    top = SUBHEAD_STEP * _median([b.size for b in chapters])
+    if not any(b.size >= top for b in chapters):
+        # Titles of one size on most pages, such as the poems of a collection, all stay chapters.
+        return 0
+    demoted = 0
+    for b in chapters:
+        if b.size < top:
+            b.level = 2
+            demoted += 1
+    return demoted
+
+
+def _runs(blocks):
+    # In titles without text between them, such as a part title and the first chapter, only the first title starts a file.
+    run = []
+    for b in blocks + [None]:
+        if b is not None and b.kind == 'page_anchor':
+            continue
+        if b is not None and b.kind == 'section_header':
+            run.append(b)
+            continue
+        if any(h.level == 1 for h in run):
+            run[0].level = 1
+            for h in run[1:]:
+                h.page_break = False
+        run = []
+
+
 def plain(book, title):
     # One paragraph per text line, for a book whose own HTML failed, so that the OCR text stays in the book.
     body = []
@@ -570,13 +625,24 @@ def classify(book, log):
         verses += verse
         pic = 0
         group = []
+        # 1 for a group of large title lines, 2 for a group of bold lines in the body type.
+        group_level = [1]
 
         def flush():
             nonlocal heads
-            if group:
-                w.heading(group)
+            if not group:
+                return
+            if not _title(' '.join(ln.text for ln in group)):
+                # A large mark of a picture, such as "*" or "Nd", is text, not a heading.
+                for ln in group:
+                    w.close()
+                    w.text(ln, 'text', rules.align(ln, left, right))
+                w.close()
+            else:
+                # A large title right after a chapter title on the same page, with no text between them, is its subtitle.
+                w.heading(group, 2 if group_level[0] == 2 or w.after_chapter(page.number) else 1)
                 heads += 1
-                group.clear()
+            group.clear()
 
         for ln in text_lines:
             skip = 0.0
@@ -591,12 +657,22 @@ def classify(book, log):
             wait = last is not None and rules.goes_on(last, ln, left, right, skip)
             for k in range(start, pic):
                 w.picture(pictures[k][1], wait=wait)
-            # The next line of a title has a small gap above it, so it joins the title by its size and place.
-            title_line = group and abs(group[-1].size - ln.size) <= 0.2 * ln.size and ln.top - group[-1].bottom < pitch and ln.size >= HEAD_SIZE * size
+            # The next line of a title has a small gap and a similar size, but a full body line after a title is text.
+            title_line = (group and abs(group[-1].size - ln.size) <= 0.2 * ln.size and ln.top - group[-1].bottom < pitch
+                          and ln.size >= HEAD_SIZE * size and ln.words <= HEAD_MAX_WORDS and not rules.full(ln, right))
+            if not title_line and ln.size < HEAD_SIZE * size and rules.heading(ln, left, right) and _title(ln.text):
+                # A bold line in the body type between gaps is a subheading, which goes into the contents below its chapter.
+                if not (group and group_level[0] == 2 and ln.top - group[-1].bottom < pitch):
+                    flush()
+                group_level[0] = 2
+                group.append(ln)
+                last = None
+                continue
             if title_line or rules.heading(ln, left, right):
                 # Lines of one title follow each other closely and have the same size.
-                if not (group and abs(group[-1].size - ln.size) <= 0.2 * ln.size and ln.top - group[-1].bottom < pitch):
+                if not (group and group_level[0] == 1 and abs(group[-1].size - ln.size) <= 0.2 * ln.size and ln.top - group[-1].bottom < pitch):
                     flush()
+                group_level[0] = 1
                 group.append(ln)
                 last = None
                 continue
@@ -645,5 +721,8 @@ def classify(book, log):
             last.edges = (left, right)
     w.close()
     w.page(None)
+    demoted = _levels(book.blocks, len([p for p in pages if p[1]]))
+    _runs(book.blocks)
+    log.info(f'PDF OCR: own HTML: {demoted} frequent small headings are subheadings')
     log.info(f'PDF OCR: own HTML: {heads} headings, {notes} footnote lines, {joins} paragraphs joined across a page break, '
              f'{glued} words joined at a line end, {verses} verse pages')

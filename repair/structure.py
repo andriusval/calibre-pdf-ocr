@@ -382,6 +382,57 @@ def set_language(opf, lang, log):
         return False
 
 
+def add_toc(opf, index, log):
+    # A table of contents of two levels: chapters (h2) start a file, and subheadings (h3) go below their chapter without a break.
+    try:
+        from calibre.ebooks.metadata.toc import TOC
+        with open(index, encoding='utf-8') as f:
+            text = f.read()
+        heads = list(re.finditer(r'<(h[23])\b([^>]*)>(.*?)</\1>', text, re.S))
+        if not heads:
+            return 0
+        name = os.path.basename(index)
+        toc, chapter, out, pos, count = TOC(base_path=os.path.dirname(opf)), None, [], 0, 0
+        for m in heads:
+            title = html.unescape(re.sub(r'<[^>]*>', '', m.group(3))).strip()
+            if not title:
+                continue
+            found = re.search(r'\sid="([^"]+)"', m.group(2))
+            anchor = found.group(1) if found else f'pdf_ocr_toc_{count}'
+            if not found:
+                # A heading without an id gets one, so that the contents can point to it.
+                out.append(text[pos:m.start()] + f'<{m.group(1)} id="{anchor}"{m.group(2)}>{m.group(3)}</{m.group(1)}>')
+                pos = m.end()
+            # A book without chapters has its subheadings on the first level of the contents.
+            top = m.group(1) == 'h2' or 'ocr-title' in m.group(2)
+            parent = chapter if not top and chapter is not None else toc
+            entry = parent.add_item(name, anchor, title)
+            chapter = entry if top else chapter
+            count += 1
+        if not count:
+            return 0
+        write(index, ''.join(out) + text[pos:])
+        folder = os.path.dirname(opf)
+        with open(os.path.join(folder, 'toc.ncx'), 'wb') as f:
+            toc.render(f, 'pdf-ocr')
+        with open(opf, encoding='utf-8') as f:
+            opf_text = f.read()
+        item = '<item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>'
+        opf_text, found = re.subn(r'(</(?:opf:)?manifest>)', lambda m: item + m.group(1), opf_text, count=1)
+        # The spine attribute names the contents, as calibre's own OPF writer does, so calibre does not make its own.
+        opf_text, spine = re.subn(r'<((?:opf:)?spine)\b(?![^>]*\stoc=)', r'<\1 toc="ncx"', opf_text, count=1)
+        if not found or not spine:
+            os.remove(os.path.join(folder, 'toc.ncx'))
+            return 0
+        write(opf, opf_text)
+        log.info(f'PDF OCR: contents with {count} entries in two levels')
+        return count
+    except Exception as e:
+        # Without the file, calibre makes the contents from the chapters, so an error keeps the book.
+        log.warn(f'PDF OCR: the contents of two levels failed: {e}')
+        return 0
+
+
 def add_page_map(opf, index, offset, last, log):
     # A page list lets a reader go to a printed page, so that a citation of page 214 still works after the reflow.
     if offset is None or last is None:
