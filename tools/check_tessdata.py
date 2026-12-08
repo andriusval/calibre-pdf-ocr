@@ -26,14 +26,14 @@ def get(url):
 
 
 def plugin_languages():
-    # tesseract.py imports calibre, so the language table comes from the source text.
-    with open(os.path.join(ROOT, 'tesseract.py'), encoding='utf-8') as f:
+    # binary.py imports calibre, so the language table comes from the source text.
+    with open(os.path.join(ROOT, 'engines', 'tesseract', 'binary.py'), encoding='utf-8') as f:
         tree = ast.parse(f.read())
     for node in tree.body:
         if isinstance(node, ast.Assign) and getattr(node.targets[0], 'id', '') == 'LANG_TO_TESS':
             # The osd model finds the script of a book without a language and the rotation of a page.
             return sorted(set(ast.literal_eval(node.value).values()) | {'osd'})
-    sys.exit('tesseract.py has no LANG_TO_TESS')
+    sys.exit('engines/tesseract/binary.py has no LANG_TO_TESS')
 
 
 def entry(variant, rev, lang):

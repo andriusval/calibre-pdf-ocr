@@ -1,5 +1,5 @@
-# The pdf_oxide wheels that the plugin downloads from PyPI on the first OCR (deps.py).
-# Dependabot updates the version and the hashes; deps.py accepts only a wheel with one of these hashes.
+# The pdf_oxide wheels that the plugin downloads from PyPI on the first OCR (downloads.py).
+# Dependabot updates the version and the hashes; downloads.py accepts only a wheel with one of these hashes.
 pdf-oxide==0.3.78 \
     --hash=sha256:0b7e03008ca441e9183ef8f3c5d895424aca8119d5a860a205e1d16649f4f6a8 \
     --hash=sha256:119c45cc16e1763440e438ab3e2d0a59ff406ed4c5bf6b78716bd2dfb2083b05 \

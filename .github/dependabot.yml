@@ -1,6 +1,6 @@
 version: 2
 updates:
-  # pdf_oxide in requirements.txt; deps.py downloads the wheel with a hash from this file.
+  # pdf_oxide in requirements.txt; downloads.py downloads the wheel with a hash from this file.
   - package-ecosystem: "pip"
     directory: "/"
     schedule:

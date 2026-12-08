@@ -41,7 +41,7 @@ calibre loads the plugin from a zip. `build.py` puts the files into the zip with
 | `downloads.py` | The downloads of the pdf_oxide wheel and the OCR models, the download locks, and calibre's onnxruntime. |
 | `language.py` | The language of a book without one, from the frequent words of a text. |
 | `engines/pdfoxide/ocr.py` | The OCR with PDFOxide: the OCR engine, the text of each page and the HTML book. |
-| `engines/tesseract/` | The Tesseract engine. `book.py` reads a whole PDF, `page_ocr.py` one page, `layout.py` makes the pdftohtml XML for calibre's reflow, `page_furniture.py` finds the running heads and page numbers, `ink_pictures.py` and `picture_cut.py` find the pictures and the captions, `binary.py` finds and downloads Tesseract and its models. |
+| `engines/tesseract/` | The Tesseract engine. `book.py` reads a whole PDF, `page_ocr.py` one page, `layout.py` makes the pdftohtml XML for calibre's reflow, `page_furniture.py` finds the running heads and page numbers, `ink_pictures.py` and `picture_cut.py` find the pictures and the captions, `binary.py` finds and downloads Tesseract and its models. `results.py` keeps the results of the last conversion for the HTML repairs, and `common.py` has the values and helpers of all parts. |
 | `page/tables.py` | The tables of a scanned page: the search in the page image, the cells, and the HTML tables in the book. |
 | `page/font_style.py` | The bold and italic words of a scanned page, from the width and the slant of their strokes. |
 | `searchable/hidden_text.py` | The invisible text layer of a searchable PDF from an OCR program: workarounds for calibre 9.19 and older, and the OCR text check for autocorrect. |
