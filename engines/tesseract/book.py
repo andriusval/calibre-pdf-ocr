@@ -9,6 +9,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from html import unescape
 from calibre_plugins.pdf_ocr.page import font_style
+from calibre_plugins.pdf_ocr.engines.tesseract import ocr_cache
 from calibre_plugins.pdf_ocr.engines.tesseract.binary import tess_lang, tessdata_dir
 from calibre_plugins.pdf_ocr.engines.tesseract.common import BODY_MAX, BODY_MIN, DPI, MAX_WORKERS, _median, _render, _run, page_dpi
 from calibre_plugins.pdf_ocr.engines.tesseract.layout import to_xml
@@ -258,6 +259,8 @@ def ocr_xml(plugin_path, tess, pdf_path, lang_code, log, workers=None, use_layer
                 return osd['dir']
 
         jobs = [(get_tools()[1], tess, tessdata, lang, n, tmp, dpis[n], pictures, osd_dir) for n in range(1, count + 1)]
+        ocr_cache.counts.update(hit=0, miss=0)
+        ocr_cache.off.clear()
         PICTURE_ERRORS.clear()
         TABLE_ERRORS.clear()
         STYLE_ERRORS.clear()
@@ -323,6 +326,13 @@ def ocr_xml(plugin_path, tess, pdf_path, lang_code, log, workers=None, use_layer
                     placed[number].sort(key=lambda p: (p[1], p[0]))
                 del cut, tabs
         seconds = time.monotonic() - started
+        if ocr_cache.counts['hit']:
+            log.info(f"PDF OCR: {ocr_cache.counts['hit']} of {sum(ocr_cache.counts.values())} Tesseract runs came from the OCR cache "
+                     f"({ocr_cache.folder()}); set {ocr_cache.ENV_SWITCH}=0 to read all pages again")
+        elif ocr_cache.off and ocr_cache.enabled():
+            log.info(f"PDF OCR: no OCR cache for this conversion: {ocr_cache.off['reason']}")
+        # The limit applies after the OCR, so that a large cache does not delay the first page.
+        ocr_cache.trim()
         if TABLE_ERRORS:
             log.warn(f'PDF OCR: the table search failed on {len(TABLE_ERRORS)} pages, so their tables stay text: {TABLE_ERRORS[0]}')
         if PICTURE_ERRORS:

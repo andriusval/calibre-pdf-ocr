@@ -3,6 +3,7 @@
 import os
 import re
 from calibre_plugins.pdf_ocr.page import font_style
+from calibre_plugins.pdf_ocr.engines.tesseract import ocr_cache
 from calibre_plugins.pdf_ocr.engines.tesseract.common import BODY_MAX, BODY_MIN, DPI, PAGE_TIMEOUT, _median, _render, _run
 from calibre_plugins.pdf_ocr.engines.tesseract.ink_pictures import ink_pictures, parse_pictures
 from calibre_plugins.pdf_ocr.engines.tesseract.picture_cut import _cut_pictures, _cut_tables
@@ -86,7 +87,12 @@ def _tsv(tess, tessdata, lang, image, psm, tmp):
     env = dict(os.environ, OMP_THREAD_LIMIT='1')
     # The tsv config file is not in a downloaded tessdata folder, so the TSV output is set with variables.
     cmd += ['-c', 'tessedit_create_tsv=1', '-c', 'tessedit_create_txt=0']
-    return _run(cmd, timeout=PAGE_TIMEOUT, env=env, cwd=tmp)
+    k = ocr_cache.key(tess, tessdata, lang, image, ['tsv', str(psm)] + cmd[cmd.index('-c'):], tmp)
+    out = ocr_cache.get(k)
+    if out is None:
+        out = _run(cmd, timeout=PAGE_TIMEOUT, env=env, cwd=tmp)
+        ocr_cache.put(k, out)
+    return out
 
 
 def _styled_tsv(raw, image_path):
@@ -195,10 +201,15 @@ def _osd(tess, tessdata, image, tmp):
     cmd = [tess, image, 'stdout', '--psm', '0', '-l', 'osd']
     if tessdata:
         cmd[3:3] = ['--tessdata-dir', tessdata]
-    try:
-        out = _run(cmd, timeout=PAGE_TIMEOUT, env=dict(os.environ, OMP_THREAD_LIMIT='1'), cwd=tmp).decode('utf-8', 'replace')
-    except (OSError, RuntimeError):
-        return 0, 0.0, None, 0.0
+    k = ocr_cache.key(tess, tessdata, 'osd', image, ['osd'], tmp)
+    out = ocr_cache.get(k)
+    if out is None:
+        try:
+            out = _run(cmd, timeout=PAGE_TIMEOUT, env=dict(os.environ, OMP_THREAD_LIMIT='1'), cwd=tmp)
+        except (OSError, RuntimeError):
+            return 0, 0.0, None, 0.0
+        ocr_cache.put(k, out)
+    out = out.decode('utf-8', 'replace')
 
     def value(key, kind, default):
         m = re.search(rf'^{key}:\s*(\S+)', out, re.M)
