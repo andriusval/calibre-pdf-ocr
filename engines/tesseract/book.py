@@ -222,7 +222,7 @@ def detect_language(plugin_path, tess, pdf_path, log, variant='fast'):
     return code
 
 
-def ocr_xml(plugin_path, tess, pdf_path, lang_code, log, workers=None, use_layer=False, variant='fast', picture_dir=None):
+def ocr_xml(plugin_path, tess, pdf_path, lang_code, log, workers=None, use_layer=False, variant='fast', picture_dir=None, with_model=False):
     # Returns the pdftohtml XML; the pictures that it names go to picture_dir, and with no folder the book gets no pictures.
     pictures = picture_dir is not None
     from calibre.ebooks.metadata.pdf import get_tools
@@ -385,11 +385,13 @@ def ocr_xml(plugin_path, tess, pdf_path, lang_code, log, workers=None, use_layer
     if failed:
         log.warn(f"PDF OCR: Tesseract failed on {len(failed)} of {count} pages: {', '.join(map(str, failed))}")
         report.check(f"Tesseract failed on PDF pages {', '.join(str(report.pdf_page(n)) for n in failed)}, so their text is not in the book.")
-    if os.environ.get(book_model.DUMP_ENV):
+    model = None
+    if with_model or os.environ.get(book_model.DUMP_ENV):
         # The styles are on the line objects, which both page lists share, so the model has them too.
         model = book_model.build(lang, all_pages, pages, dpis, states, placed, CAPTIONS, TABLES, PAGE_OFFSET['offset'])
         book_model.dump(model, pdf_path, log)
-    return to_xml(pages, placed, uprights)
+    xml = to_xml(pages, placed, uprights)
+    return (xml, model) if with_model else xml
 
 
 def convert(plugin, stream, options, file_ext, log, accelerators, tess, lang_code, use_layer=False):
@@ -397,14 +399,25 @@ def convert(plugin, stream, options, file_ext, log, accelerators, tess, lang_cod
     from calibre.ebooks.conversion.plugins.pdf_input import PDFInput
     from calibre.ebooks.pdf import pdftohtml as pdftohtml_module
     variant = 'best' if getattr(options, 'pdf_ocr_engine', '') == 'tesseract_best' else 'fast'
+    from calibre.ebooks.pdf import reflow as reflow_module
+    own = bool(getattr(options, 'pdf_ocr_own_html', False))
     picture_dir = tempfile.mkdtemp(prefix='pdf_ocr_pictures_')
     try:
         xml = ocr_xml(plugin.plugin_path, tess, stream.name, lang_code, log, use_layer=use_layer, variant=variant,
-                      picture_dir=None if options.no_images else picture_dir)
+                      picture_dir=None if options.no_images else picture_dir, with_model=own)
     except BaseException:
         shutil.rmtree(picture_dir, ignore_errors=True)
         raise
+    xml, model = xml if own else (xml, None)
     original, engine = pdftohtml_module.pdftohtml, options.pdf_engine
+    reflow = reflow_module.PDFDocument
+
+    def own_document(raw_xml, opts, doc_log, pdf_path):
+        # calibre writes the OPF, the manifest and the metadata around index.html as for its own reflow.
+        from calibre_plugins.pdf_ocr.engines.tesseract import model_html
+        title = os.path.splitext(os.path.basename(pdf_path))[0]
+        with open('index.html', 'wb') as f:
+            f.write(model_html.render(model, title, log).encode('utf-8'))
 
     def ocr_pdftohtml(output_dir, pdf_path, no_images, as_xml=False):
         with open(os.path.join(output_dir, 'index.xml'), 'wb') as f:
@@ -414,9 +427,13 @@ def convert(plugin, stream, options, file_ext, log, accelerators, tess, lang_cod
 
     pdftohtml_module.pdftohtml = ocr_pdftohtml
     options.pdf_engine = 'calibre'
+    if own:
+        log.info('PDF OCR: the plugin makes the HTML book from its own model of the pages (experimental)')
+        reflow_module.PDFDocument = own_document
     try:
         return PDFInput.convert(plugin, stream, options, file_ext, log, accelerators)
     finally:
         pdftohtml_module.pdftohtml = original
+        reflow_module.PDFDocument = reflow
         options.pdf_engine = engine
         shutil.rmtree(picture_dir, ignore_errors=True)

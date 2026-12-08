@@ -171,6 +171,12 @@ class PDFOCRPlugin(PDFInput):
             help=KEEP_HELP
         ),
         OptionRecommendation(
+            name='pdf_ocr_own_html',
+            recommended_value=False,
+            help='Experimental, for tests of the plugin: with Tesseract, the plugin makes the HTML book from its own '
+                 'model of the pages, not with the reflow of calibre. The Convert dialog does not show this option.'
+        ),
+        OptionRecommendation(
             name='pdf_ocr_autocorrect',
             recommended_value=False,
             help='Autocorrect the words with the spelling dictionary of the OCR language. A word that the '
