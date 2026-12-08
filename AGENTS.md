@@ -38,9 +38,9 @@ calibre loads the plugin from a zip. `build.py` puts the files into the zip with
 | `__init__.py` | The plugin class (a subclass of calibre's `PDFInput`) and its options. calibre imports it at each start, so it must stay light. |
 | `pdf_ocr_converter.py` | The OCR group of the Convert dialog. calibre finds the bulk convert widget by this module name, so it stays at the root. |
 | `route.py` | The text layer check, the choice of the route and the OCR engine, the OCR language and the preview copy. |
-| `downloads.py` | The downloads of the pdf_oxide wheel and the OCR models, the download locks, and calibre's onnxruntime. |
+| `downloads.py` | The download of a file with a pinned SHA-256, and the download locks. |
 | `language.py` | The language of a book without one, from the frequent words of a text. |
-| `engines/pdfoxide/ocr.py` | The OCR with PDFOxide: the OCR engine, the text of each page and the HTML book. |
+| `engines/pdfoxide/` | The PDFOxide engine, which gets only fixes. `__init__.py` is the only entry for the other modules. `deps.py` downloads the pdf_oxide wheel and the OCR models and loads calibre's onnxruntime, and `ocr.py` makes the HTML book. |
 | `engines/tesseract/` | The Tesseract engine. `book.py` reads a whole PDF, `page_ocr.py` one page, `layout.py` makes the pdftohtml XML for calibre's reflow, `page_furniture.py` finds the running heads and page numbers, `ink_pictures.py` and `picture_cut.py` find the pictures and the captions, `binary.py` finds and downloads Tesseract and its models. `results.py` keeps the results of the last conversion for the HTML repairs, and `common.py` has the values and helpers of all parts. |
 | `page/tables.py` | The tables of a scanned page: the search in the page image, the cells, and the HTML tables in the book. |
 | `page/font_style.py` | The bold and italic words of a scanned page, from the width and the slant of their strokes. |

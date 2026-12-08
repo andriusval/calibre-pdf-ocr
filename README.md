@@ -29,7 +29,7 @@ We use these goals to judge each change. Formulas and the layout of scientific p
 ## Features
 
 - **calibre's PDF conversion for text PDFs** — the plugin class is a subclass of calibre's `PDFInput`, so it has the same options, conversion and later steps.
-- **Two OCR engines** — Tesseract is the default, with the `tessdata_fast` or `tessdata_best` models. It gives the best accuracy for Latin-script languages. PDFOxide uses PaddleOCR models and calibre's ONNX Runtime, and it is better for non-Latin scripts.
+- **Two OCR engines** — Tesseract is the default, with the `tessdata_fast` or `tessdata_best` models. It gives the best accuracy for Latin-script languages. PDFOxide uses PaddleOCR models and calibre's ONNX Runtime, and it is better for non-Latin scripts. PDFOxide gets only fixes; the new features are for Tesseract.
 - **Little to install** — on Windows, the plugin downloads a portable Tesseract if the computer has no Tesseract 5.5 or newer. On macOS and Linux, you install Tesseract with the package manager. The plugin downloads the language models itself, so no language packages are necessary.
 - **Paragraphs, not lines** — the plugin puts the text of all pages at the same margin and indent, and gives the lines few type sizes. Thus calibre joins the lines of each paragraph.
 - **Pictures** — the Tesseract engine cuts the pictures from the page images and puts them into the book, near their place in the text.
@@ -98,7 +98,7 @@ The plugin keeps its saved defaults under its own name (`pdf_ocr_input`). Thus d
    - Without a book language, the frequent words of the text layer give the language (see "Book without a language"). Without a clear answer, there is no check, because Tesseract would read the pages with the English model.
 3. **Text layer** — `PDFInput.convert()` of calibre converts the PDF, and calibre continues as usual. pdf_oxide does not load.
 4. **No text layer, Tesseract** (`engines/tesseract/`) — see "Tesseract engine" below.
-5. **No text layer, PDFOxide** (`engines/pdfoxide/ocr.py`, `downloads.py`) — the first OCR downloads the pdf_oxide wheel for this platform from PyPI (`requirements.txt`) and extracts it to `pdf_ocr_deps/<wheel-name>/`. A lock file lets only one process extract the wheel. Then `doc.extract_text_ocr()` reads each page. The log shows each page that OCR cannot read, and the book skips that page.
+5. **No text layer, PDFOxide** (`engines/pdfoxide/`) — the first OCR downloads the pdf_oxide wheel for this platform from PyPI (`requirements.txt`) and extracts it to `pdf_ocr_deps/<wheel-name>/`. A lock file lets only one process extract the wheel. Then `doc.extract_text_ocr()` reads each page. The log shows each page that OCR cannot read, and the book skips that page.
 6. **OCR not available** — for a PDF without a text layer, the conversion stops with an error instead of an empty book.
 7. **Force OCR and a text layer** — Tesseract reads the page images. The text layer fills the lines that Tesseract did not read and repairs some OCR words (see "Word repairs after OCR"). pdf_oxide 0.3.78 cannot OCR a page that has a text layer. It returns the text layer. When the page image does not cover the full page, it adds the OCR text after the text layer. Then the book has the text twice. pdf_oxide needs `extract_text_ocr_only` for this ([pdf_oxide #3335](https://github.com/yfedoseev/pdf_oxide/issues/3335)). Until then, with PDFOxide, a PDF with a text layer goes to calibre's conversion also with Force OCR, and the log shows a warning.
 8. **Autocorrect** (`repair/spelling.py`) — off by default; `--pdf-ocr-autocorrect` turns it on for OCR text and for the OCR text layer of a searchable PDF, see below.
@@ -170,7 +170,7 @@ This Tesseract test used the `tessdata_best` models, before the change to `tessd
 
 pdf_oxide 0.3.78 uses the Rust `ort` crate (2.0.0-rc.13) with `load-dynamic`.
 Thus the wheel has no link-time dependency on onnxruntime. It loads the library
-that `ORT_DYLIB_PATH` names. `downloads.py` sets it to calibre's own onnxruntime
+that `ORT_DYLIB_PATH` names. `engines/pdfoxide/deps.py` sets it to calibre's own onnxruntime
 (1.30.0 in calibre 9.x, for its TTS and grammar checker). We tested this on
 calibre 9.19 portable (Windows): OCR runs on `Calibre\app\bin\onnxruntime.dll`.
 
@@ -251,12 +251,15 @@ calibre-pdf-ocr-<version>.zip
 ├── __init__.py                 # Plugin class + options (cheap to import)
 ├── pdf_ocr_converter.py        # GUI widget for the Convert dialog (PluginWidget); calibre finds it by this name
 ├── route.py                    # Text layer check, engine choice, OCR language, preview copy
-├── downloads.py                # Lazy: wheel install, Calibre onnxruntime preload, model downloads, download locks
+├── downloads.py                # Download of a pinned file, download locks
 ├── language.py                 # Language of a book without one, from the frequent words of a text
 ├── quality.py                  # Quality check of the finished book for the log; it changes nothing
 ├── report.py                   # Report in the conversion log
 ├── engines/
-│   ├── pdfoxide/ocr.py         # PDFOxide OCR: the OCR engine, the text of each page, the HTML book
+│   ├── pdfoxide/               # PDFOxide engine, fixes only
+│   │   ├── __init__.py         # The only entry from the other modules: engine choice, conversion, status
+│   │   ├── deps.py             # Lazy: wheel install, calibre onnxruntime preload, model downloads
+│   │   └── ocr.py              # The OCR engine, the text of each page, the HTML book
 │   └── tesseract/              # Tesseract engine
 │       ├── book.py             # Whole PDF: page images, parallel page jobs, text layer, XML for calibre
 │       ├── page_ocr.py         # One page: Tesseract TSV, turned or unreadable pages, lost lines
@@ -313,22 +316,23 @@ SHA-256 of each file of that version on PyPI. The PyPI wheels have the `ocr` fea
 | Linux x64, arm64 | `manylinux_2_28_x86_64`, `manylinux_2_28_aarch64` |
 | macOS Intel, Apple silicon | `macosx_10_12_x86_64`, `macosx_11_0_arm64` |
 
-On the first OCR, `downloads.py` selects the wheel for the OS and the CPU
+On the first OCR, `engines/pdfoxide/deps.py` selects the wheel for the OS and the CPU
 architecture of the Calibre process. It downloads the wheel from
 `files.pythonhosted.org`, checks the SHA-256 and extracts the wheel. Thus the
 first OCR needs a network connection. PDFs with a text layer do not need PDFOxide.
 
-On the first OCR, `downloads.py` reads the file list from the PyPI JSON API and accepts
+On the first OCR, `engines/pdfoxide/deps.py` reads the file list from the PyPI JSON API and accepts
 only a wheel with a hash from `requirements.txt`. After that, OCR needs no network.
 
 The OCR models are not Python packages, so `ocr_models.json` pins them. Each URL
-has a HuggingFace commit instead of `main`, and `downloads.py` accepts a file only with
+has a HuggingFace commit instead of `main`, and `engines/pdfoxide/deps.py` accepts a file only with
 its SHA-256. A model file that is already on disk with the correct SHA-256 needs
 no download. To change a model, update the commit and the SHA-256 in
 `ocr_models.json`, and run `python tools/check_models.py`.
 
-Dependabot checks PyPI each week and opens a PR with the new version and hashes.
-The `check-deps` workflow then makes sure that each calibre platform has a
+PDFOxide gets only fixes, so Dependabot opens a PR with a new version and hashes
+only for a security update. To update pdf_oxide for a fix, change the version and
+the hashes in `requirements.txt` yourself. The `check-deps` workflow then makes sure that each calibre platform has a
 pinned wheel and that the Linux wheel has OCR. It also checks each pinned OCR model.
 A monthly run shows a notice when the model repositories have new commits.
 

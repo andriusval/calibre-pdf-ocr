@@ -425,7 +425,10 @@ def main():
     ap.add_argument('--work', default='e2e-work')
     ap.add_argument('--limits', default=os.path.join(HERE, 'e2e_limits.json'))
     ap.add_argument('--report', help='append a Markdown report to this file')
+    ap.add_argument('--engine', choices=['tesseract', 'pdf_oxide'], default='tesseract',
+                    help='pdf_oxide: only the scan of each text, a smoke test of the engine that gets only fixes')
     args = ap.parse_args()
+    cases = CASES if args.engine == 'tesseract' else (('scan', 'pdf_oxide', []),)
     tool = lambda name: os.path.join(args.calibre, name) if args.calibre else name
     env = dict(os.environ, CALIBRE_CONFIG_DIRECTORY=os.path.abspath(os.path.join(args.work, 'config')))
     os.makedirs(args.work, exist_ok=True)
@@ -443,7 +446,7 @@ def main():
         name = os.path.basename(exp_path)[:-5]
         with open(exp_path, encoding='utf-8') as f:
             expected = json.load(f)
-        for variant, engine, extra in CASES:
+        for variant, engine, extra in cases:
             pdf = os.path.join(args.pdfs, '%s-%s.pdf' % (name, variant))
             # make_pdfs.py writes a PDF with a layer without diacritics only for the book.
             if variant in ('nodiac', 'mixed') and not os.path.exists(pdf) or extra == ['nolang'] and expected['kind'] != 'book':
@@ -479,7 +482,8 @@ def main():
             except Exception as e:
                 failed.append('%s: cannot read the book: %r' % (case, e))
                 continue
-            suffix = variant + label
+            # PDFOxide gives no layout, so its limits only show that the book has the text.
+            suffix = variant + label + (' oxide' if engine == 'pdf_oxide' else '')
             # A limit for one text overrides the limit for its kind of text.
             case_limits = dict(limits.get('%s %s' % (expected['kind'], suffix), {}), **limits.get('%s %s' % (name, suffix), {}))
             bad = check(m, case_limits)

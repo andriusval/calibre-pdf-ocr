@@ -257,5 +257,20 @@
     "page_list_min": 8,
     "page_list_errors_max": 0,
     "_note": "Page 3 is upside down, page 8 has its body on its side with an upright head and page number, and the last page is handwriting, which stays a picture. The CI Tesseract reads a dash of the turned page as \"-—\", so one paragraph does not match."
+  },
+  "prose scan oxide": {
+    "cer_max": 40,
+    "empty_pages_max": 0,
+    "_note": "PDFOxide gets only fixes, so this smoke test checks only that the book has the text. On 2026-12-08 the CER was 6-28."
+  },
+  "verse scan oxide": {
+    "cer_max": 40,
+    "empty_pages_max": 0,
+    "_note": "PDFOxide gets only fixes, so this smoke test checks only that the book has the text. On 2026-12-08 the CER was 6-28."
+  },
+  "book scan oxide": {
+    "cer_max": 40,
+    "empty_pages_max": 0,
+    "_note": "PDFOxide gets only fixes, so this smoke test checks only that the book has the text. On 2026-12-08 the CER was 6-28."
   }
 }

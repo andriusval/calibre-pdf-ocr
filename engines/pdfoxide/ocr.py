@@ -16,17 +16,17 @@ def _text_to_html(text):
 
 def _create_ocr_engine(pdf_oxide, plugin_path, log, lang_code=None):
     # Returns a PDFOxide OcrEngine, or None if this pdf_oxide build or the models cannot do OCR.
-    from calibre_plugins.pdf_ocr import downloads
+    from calibre_plugins.pdf_ocr.engines.pdfoxide import deps
 
-    if not downloads.has_ocr():
+    if not deps.has_ocr():
         log.warn("OCR not available in this pdf_oxide build.")
         return None
 
-    lang_folder = downloads.ocr_model_for(lang_code)
+    lang_folder = deps.ocr_model_for(lang_code)
     log.info(f"OCR language: {lang_code} → model: {lang_folder}")
 
     try:
-        det_path, rec_path, dict_path = downloads.ocr_model_paths(plugin_path, lang_folder, log)
+        det_path, rec_path, dict_path = deps.ocr_model_paths(plugin_path, lang_folder, log)
     except LookupError as e:
         # A missing model in ocr_models.json is a plugin error, not a network error.
         raise ValueError(str(e)) from e
@@ -37,7 +37,7 @@ def _create_ocr_engine(pdf_oxide, plugin_path, log, lang_code=None):
     try:
         # The note only reads the manifest, and an error in it must not stop the OCR.
         from calibre_plugins.pdf_ocr import report
-        manifest = downloads._ocr_manifest(plugin_path)
+        manifest = deps._ocr_manifest(plugin_path)
         report.note('PDFOxide models', f"{lang_folder}: det {report.short_sha(manifest['det'].get('sha256'))}, rec "
                     f"{report.short_sha(manifest['languages'][lang_folder]['rec'].get('sha256'))} (SHA-256)")
     except Exception:
@@ -96,13 +96,13 @@ def _page_count(doc):
 def run_ocr(plugin, stream, options, log, lang_code=None):
     from calibre.ebooks.metadata.opf2 import OPFCreator
     from calibre.ebooks.metadata.meta import get_metadata
-    from calibre_plugins.pdf_ocr import downloads
+    from calibre_plugins.pdf_ocr.engines.pdfoxide import deps
 
-    if not downloads.pdf_oxide_supported():
+    if not deps.supported():
         from calibre_plugins.pdf_ocr import tesseract_install_hint
         raise ValueError(f'PDF OCR: the PDF needs OCR, but OCR is not available: Tesseract is missing or failed, '
-                         f'and {downloads.PDF_OXIDE_OLD_CALIBRE}. ' + tesseract_install_hint())
-    pdf_oxide = downloads.load_pdf_oxide(plugin, log)
+                         f'and {deps.OLD_CALIBRE}. ' + tesseract_install_hint())
+    pdf_oxide = deps.load_pdf_oxide(plugin, log)
 
     pdf_path = stream.name
     log.info(f"Parsing PDF: {pdf_path}")

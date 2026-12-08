@@ -89,6 +89,7 @@ Open an issue before you start work on a new feature, a new dependency or a larg
 
 - Keep `__init__.py` light. calibre imports it at each start, so import heavy modules (pdf_oxide, onnxruntime, Qt widgets) only inside the functions that use them.
 - Pin each new download to a version and its SHA-256, as `requirements.txt`, `ocr_models.json` and `tessdata_*.json` do. Then run the scripts in `tools/` that check these files.
+- PDFOxide gets only fixes. A new feature is for Tesseract, and a change of the routes does not need a PDFOxide version of it. Keep the PDFOxide code in `engines/pdfoxide/`. The plugin modules outside this folder call only `engines/pdfoxide/__init__.py`.
 - Do not add a Python dependency without an issue first. calibre has its own Python, and users cannot install packages into it.
 - Write comments as one line with `#`. A comment has one sentence of 25 words or fewer, and it gives a reason. It does not repeat what the code does.
 - Do not add docstrings and block comments.
@@ -158,6 +159,7 @@ You can use AI tools for code and text. These rules apply to the person and to t
 | `pr-checks` | The writing rules on the PR description, the commit messages and the added lines |
 | `pr-checks` | No AI attribution lines in the commit messages |
 | `e2e` | Conversions of PDF files made from public domain texts, compared with the texts |
+| `e2e` (weekly) | A PDFOxide smoke test: the book has the text. A failure does not stop the work |
 | `check-deps` | The pinned wheels and OCR models |
 | `issue-check` | A comment on each new issue with the findings of the writing rules, the uploaded files and a list of similar issues |
 

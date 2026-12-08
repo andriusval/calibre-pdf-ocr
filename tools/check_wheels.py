@@ -24,8 +24,8 @@ TARGETS = [
 
 
 def load_deps():
-    # downloads.py imports calibre only inside functions, so plain Python can load it.
-    spec = importlib.util.spec_from_file_location('downloads', os.path.join(ROOT, 'downloads.py'))
+    # deps.py imports calibre and the plugin only inside functions, so plain Python can load it.
+    spec = importlib.util.spec_from_file_location('deps', os.path.join(ROOT, 'engines', 'pdfoxide', 'deps.py'))
     deps = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(deps)
     return deps

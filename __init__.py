@@ -3,7 +3,7 @@
 Loading this module must stay cheap: Calibre imports every plugin on each
 start (GUI, calibre-debug, ebook-convert, every worker process). Anything
 heavy — downloading the pdf_oxide wheel, loading pdf_oxide / onnxruntime,
-downloading OCR models — happens in convert() via downloads.py.
+downloading OCR models — happens in convert() via engines/pdfoxide/deps.py.
 """
 
 import os
@@ -226,7 +226,7 @@ class PDFOCRPlugin(PDFInput):
         pdf_engine = getattr(options, 'pdf_engine', 'calibre')
         if pdf_engine not in OCR_PDF_ENGINES:
             return self._pass_through(pdf_engine, stream, options, file_ext, log, accelerators, report)
-        from calibre_plugins.pdf_ocr.engines.pdfoxide.ocr import run_ocr
+        from calibre_plugins.pdf_ocr.engines import pdfoxide
         from calibre_plugins.pdf_ocr.route import choose_engine, ocr_decision, ocr_lang
         # The engine matters only for OCR, so a PDF with a text layer does not look for Tesseract unless Force OCR is on.
         engine = tess = None
@@ -283,10 +283,9 @@ class PDFOCRPlugin(PDFInput):
                                            lang, use_layer=fill)
             except Exception as e:
                 # PDFOxide would give the text layer twice, so a PDF with a text layer goes to calibre's conversion.
-                from calibre_plugins.pdf_ocr.downloads import pdf_oxide_supported
                 log.error(f'PDF OCR: Tesseract failed ({e}), so ' +
                           ('calibre converts the text layer.' if has_layer else
-                           'PDFOxide reads the pages.' if pdf_oxide_supported() else 'the conversion stops.'))
+                           'PDFOxide reads the pages.' if pdfoxide.supported() else 'the conversion stops.'))
                 # calibre adds every file of the folder to the book, so the files of the failed run must go.
                 for name in set(os.listdir(os.getcwd())) - before:
                     path = os.path.join(os.getcwd(), name)
@@ -324,16 +323,8 @@ class PDFOCRPlugin(PDFInput):
                               autocorrect=bool(getattr(options, 'pdf_ocr_autocorrect', False)))
                 return result
         if use_ocr:
-            result = run_ocr(self, stream, options, log, lang)
+            result = pdfoxide.convert(self, stream, options, log, lang)
             if result is not None:
-                report.note('route', 'PDFOxide OCR')
-                # The text layer can repair the words of any OCR engine, so PDFOxide text gets the same check.
-                from calibre_plugins.pdf_ocr.repair import word_repair
-                index = os.path.join(os.getcwd(), 'index.html')
-                word_repair.repair_html(index, stream.name, lang, log)
-                from calibre_plugins.pdf_ocr import quality
-                quality.check(index, lang, log, stream.name, ocr=True,
-                              autocorrect=bool(getattr(options, 'pdf_ocr_autocorrect', False)))
                 return result
         from calibre_plugins.pdf_ocr.searchable import hidden_text
         handled = hidden_text.calibre_handles(stream.name, getattr(options, 'pdf_engine', 'calibre'), log)

@@ -1,8 +1,10 @@
 version: 2
 updates:
-  # pdf_oxide in requirements.txt; downloads.py downloads the wheel with a hash from this file.
+  # pdf_oxide in requirements.txt; engines/pdfoxide/deps.py downloads the wheel with a hash from this file.
+  # PDFOxide gets only fixes, so only the security updates open a pull request.
   - package-ecosystem: "pip"
     directory: "/"
+    open-pull-requests-limit: 0
     schedule:
       interval: "weekly"
     commit-message:

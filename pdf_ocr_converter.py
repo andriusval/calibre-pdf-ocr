@@ -12,7 +12,7 @@ from qt.core import QCheckBox, QComboBox, QFormLayout, QGroupBox, QHBoxLayout, Q
 from calibre.gui2.convert.pdf_input import PluginWidget as CalibrePDFWidget
 
 from calibre_plugins.pdf_ocr import ENGINE_TIPS, KEEP_HELP, OCR_ENGINES, OCR_OPTIONS, OCR_PDF_ENGINES
-from calibre_plugins.pdf_ocr.downloads import LANG_TO_OCR, ocr_model_for
+from calibre_plugins.pdf_ocr.engines.pdfoxide import LANG_TO_OCR, ocr_model_for
 from calibre_plugins.pdf_ocr.engines.tesseract.binary import LANG_TO_TESS
 
 GROUP_TITLE = 'OCR (Optical Character Recognition)'
@@ -102,7 +102,7 @@ class PluginWidget(CalibrePDFWidget):
             self.opt_pdf_ocr_engine.addItem(text, value)
             self.opt_pdf_ocr_engine.setItemData(self.opt_pdf_ocr_engine.count() - 1, ENGINE_TIPS[value],
                                                 Qt.ItemDataRole.ToolTipRole)
-        from calibre_plugins.pdf_ocr.downloads import PDF_OXIDE_OLD_CALIBRE, pdf_oxide_supported
+        from calibre_plugins.pdf_ocr.engines.pdfoxide import OLD_CALIBRE as PDF_OXIDE_OLD_CALIBRE, supported as pdf_oxide_supported
         if not pdf_oxide_supported():
             # A gray item with its reason is clearer than an engine that disappears from the list.
             item = self.opt_pdf_ocr_engine.model().item(self.opt_pdf_ocr_engine.findData('pdf_oxide'))
@@ -154,7 +154,7 @@ class PluginWidget(CalibrePDFWidget):
     def update_engine_status(self):
         # Each engine can be missing for a different reason, so the line names what the conversion will use or download.
         self.engine_status.setToolTip('')
-        from calibre_plugins.pdf_ocr.downloads import PDF_OXIDE_OLD_CALIBRE, pdf_oxide_supported
+        from calibre_plugins.pdf_ocr.engines.pdfoxide import OLD_CALIBRE as PDF_OXIDE_OLD_CALIBRE, supported as pdf_oxide_supported
         if self.opt_pdf_ocr_engine.currentData() == 'pdf_oxide' and pdf_oxide_supported():
             self.engine_status.setText(self._pdf_oxide_status())
             return
@@ -200,7 +200,7 @@ class PluginWidget(CalibrePDFWidget):
 
     def _pdf_oxide_status(self):
         from calibre.customize.ui import find_plugin
-        from calibre_plugins.pdf_ocr.downloads import pdf_oxide_status
+        from calibre_plugins.pdf_ocr.engines.pdfoxide import pdf_oxide_status
         try:
             version, path = pdf_oxide_status(find_plugin('PDF OCR Converter').plugin_path)
         except Exception as e:
@@ -295,7 +295,7 @@ class PluginWidget(CalibrePDFWidget):
         # Each engine has its own languages, so the list changes with the engine and keeps the chosen language if it can.
         combo = self.opt_pdf_ocr_language
         current = getattr(self, '_saved_language', None) or combo.currentData() or 'auto'
-        from calibre_plugins.pdf_ocr.downloads import pdf_oxide_supported
+        from calibre_plugins.pdf_ocr.engines.pdfoxide import supported as pdf_oxide_supported
         tesseract = self.opt_pdf_ocr_engine.currentData() != 'pdf_oxide' or not pdf_oxide_supported()
         codes = sorted(LANG_TO_TESS if tesseract else set(LANG_TO_OCR) | {'en'}, key=language_name)
         lang = self._book_language()
