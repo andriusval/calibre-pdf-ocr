@@ -27,6 +27,11 @@ REPEAT_SPAN = 8
 FURNITURE_MAX_WORDS = 10
 FURNITURE_GAP = 1.4
 EDGE_LINES = 2
+EDGE_ROWS = 3
+# A running head stands within this many line steps of its usual place, so a chapter title lower on its first page stays text.
+HEAD_PLACE = 3
+# A printer's mark below a page number is short, such as a sheet number and the name of the author.
+MARK_WORDS = 4
 # A sentence ends with one of these marks, perhaps with a quote or a bracket after it.
 SENTENCE_END = re.compile(r'[.!?…:]["»”’)\]]*$')
 SPLIT_END = re.compile(r'([^\W\d_]+)-$')
@@ -98,7 +103,7 @@ def _edge_row(order, step, scale):
 
 def mark_furniture(book):
     # Running heads repeat at the top or the foot of near pages, and a page number stands alone there.
-    edges, seen, steps, heights = [], {}, [], []
+    edges, seen, places, steps, heights = [], {}, {}, [], []
     # The measures are in points, because a large page renders at a lower DPI than the others.
     scales = {page.number: 72 / (page.dpi or 300) for page in book.pages}
     for page in book.pages:
@@ -113,27 +118,58 @@ def mark_furniture(book):
         # A chapter title or a chapter number has larger type than a running head, so a title such as "1 skyrius" stays.
         return ln.box[3] * scale < HEAD_MAX_SIZE * height
 
+    def small_type(ln, scale):
+        return ln.box[3] * scale < HEAD_SMALL * height
+
+    def place_of(ln, place, page):
+        # A foot head is measured from the page bottom, because pages can have different heights.
+        return (ln.box[1] if place == 'top' else page.height - ln.box[1]) * scales[page.number]
+
     def candidate(ln, scale):
         return _letters(ln.text) and len(ln.text.split()) <= FURNITURE_MAX_WORDS and small(ln, scale)
 
     for page in book.pages:
+        scale = scales[page.number]
         shown = sorted((ln for ln in page.lines if ln.role != 'marks' and ln.text.strip()), key=lambda ln: ln.box[1])
         for place, ln in (('top', shown[:1]), ('foot', shown[-1:])):
             # A head that the page head search already removed counts too, so a head on few pages is found.
             for head in ln:
                 if head.role == 'running_head' and _letters(head.text):
                     seen.setdefault((_letters(head.text), place), []).append(page.number)
+                    places.setdefault((_letters(head.text), place), []).append(place_of(head, place, page))
         lines = sorted((ln for ln in shown if ln.role == 'text'), key=lambda ln: ln.box[1])
         if len(lines) < 2:
             continue
         for place, order in (('top', lines), ('foot', lines[::-1])):
-            row, gap = _edge_row(order, step, scales[page.number])
-            edges.append((place, row, gap > FURNITURE_GAP * step, scales[page.number]))
-            # A head has a large gap to the body or smaller type, so a short line of dialogue stays text.
-            for ln in row:
-                apart = gap > FURNITURE_GAP * step or ln.box[3] * scales[page.number] < HEAD_SMALL * height
-                if apart and candidate(ln, scales[page.number]):
+            rows, before, numbers_only = [], None, False
+            # A head can stand in a few rows, such as a name in three lines or a page number above a printer's mark.
+            while order and len(rows) < EDGE_ROWS:
+                row, gap = _edge_row(order, step, scale)
+                # A next row is a part of the head only in small type and near the row before, so a title stays text.
+                if before is not None and not all((small(ln, scale) if PAGE_NUMBER.fullmatch(ln.text.strip()) else small_type(ln, scale))
+                                                  and abs(ln.box[1] - before.box[1]) * scale < 1.5 * step
+                                                  and not NOTE_START.match(ln.text) for ln in row):
+                    break
+                if numbers_only and not all(PAGE_NUMBER.fullmatch(ln.text.strip()) for ln in row):
+                    break
+                # The whole band of the row goes, so a third line beside a head is not read as the next row.
+                band = order[0].box[1] * scale
+                order = [ln for ln in order if abs(ln.box[1] * scale - band) >= 0.5 * step]
+                apart = gap > FURNITURE_GAP * step
+                rows.append((row, apart))
+                # A head has a large gap or smaller type, and a next row needs a longer word, so dialogue and footnotes stay text.
+                heads_here = [ln for ln in row if (apart or small_type(ln, scale)) and candidate(ln, scale)
+                              and (before is None or len(_letters(ln.text)) >= 3)]
+                for ln in heads_here:
                     seen.setdefault((_letters(ln.text), place), []).append(page.number)
+                    places.setdefault((_letters(ln.text), place), []).append(place_of(ln, place, page))
+                # The next row is a part of the head only after a row of small head lines with letters, so the body text stays out.
+                if not row or not heads_here or len(heads_here) < len(row):
+                    break
+                # After a line with a number at its start, such as a footnote or a printer's mark, only a page number can follow.
+                numbers_only = any(NOTE_START.match(ln.text) for ln in row)
+                before = row[0]
+            edges.append((place, rows, page))
     heads = set()
     for key, numbers in seen.items():
         numbers = sorted(set(numbers))
@@ -141,18 +177,35 @@ def mark_furniture(book):
         if any(numbers[i + REPEAT_PAGES - 1] - numbers[i] <= REPEAT_SPAN for i in range(len(numbers) - REPEAT_PAGES + 1)):
             heads.add(key)
     marked = 0
-    for place, row, apart, scale in edges:
-        # OCR gives one head different heights on different pages, so a known head can be taller, but not as tall as a heading.
-        known = [ln for ln in row if (_letters(ln.text), place) in heads and ln.box[3] * scale < HEAD_SIZE * height]
-        for ln in row:
-            if ln in known:
-                ln.role = 'running_head'
-            # A number alone is a page number only away from the body text or beside a running head, so a year of the text stays.
-            elif PAGE_NUMBER.fullmatch(ln.text.strip()) and (apart or known) and small(ln, scale):
-                ln.role = 'page_number'
+    for place, rows, page in edges:
+        scale = scales[page.number]
+        pending = []
+        for row, apart in rows:
+            # OCR gives one head different heights on different pages, so a known head can be taller, but not as tall as a heading.
+            known = [ln for ln in row if (_letters(ln.text), place) in heads and ln.box[3] * scale < HEAD_SIZE * height
+                     and abs(place_of(ln, place, page) - _median(places[(_letters(ln.text), place)], 0)) <= HEAD_PLACE * step]
+            found = []
+            for ln in row:
+                if ln in known:
+                    ln.role = 'running_head'
+                # A number alone is a page number only away from the body text or beside a running head, so a year of the text stays.
+                elif PAGE_NUMBER.fullmatch(ln.text.strip()) and (apart or known) and small(ln, scale):
+                    ln.role = 'page_number'
+                else:
+                    continue
+                found.append(ln)
+            if found:
+                # A small line outside a head or a page number, such as a printer's mark, is not text either.
+                for ln in pending:
+                    ln.role = 'running_head'
+                marked += len(found) + len(pending)
+                pending = []
+            # A printer's mark repeats in the book, so a small line of text below a page number stays.
+            elif not pending and row is rows[0][0] and all(small_type(ln, scale) and len(ln.text.split()) <= MARK_WORDS
+                                                                  and len(set(seen.get((_letters(ln.text), place), ()))) >= 2 for ln in row):
+                pending += row
             else:
-                continue
-            marked += 1
+                break
     return marked
 
 
@@ -513,9 +566,9 @@ def _verse(lines, left, height):
     return upper * 10 >= 6 * n and dashes * 5 < n and inside * 10 >= 3 * (n - 1) and aligned * 10 >= 6 * n
 
 
-def _contents_pages(pages, size):
-    # A printed table of contents names the headings of later pages, which have large letters there.
-    titles = {}
+def _contents_pages(pages, size, head_pages):
+    # A printed table of contents names the headings of later pages, which have large letters or the same text as a running head.
+    titles = {key: list(numbers) for key, numbers in head_pages.items()}
     for page, lines, _ in pages:
         for ln in lines:
             if ln.size >= HEAD_SIZE * size and ln.words <= HEAD_MAX_WORDS and _letters(ln.text):
@@ -643,7 +696,13 @@ def classify(book, log):
     rules = _Rules(height, size, pitch, _vocabulary(every))
     log.info(f'PDF OCR: own HTML: body line height {height:.1f} pt, word height {size:.1f} pt, line pitch {pitch:.1f} pt, '
              f'{furniture} running heads and page numbers, {noise} noise lines')
-    contents = _contents_pages(pages, size)
+    head_pages = {}
+    for page in book.pages:
+        for ln in page.lines:
+            # Only a head above the text names a chapter, because a footnote can repeat at the foot of near pages.
+            if ln.role == 'running_head' and _letters(ln.text) and not NOTE_START.match(ln.text) and ln.box[1] < page.height / 2:
+                head_pages.setdefault(_letters(ln.text), []).append(page.number)
+    contents = _contents_pages(pages, size, head_pages)
     body = []
     for page, lines, _ in pages:
         if page.number not in contents:
@@ -708,7 +767,11 @@ def classify(book, log):
             # The next line of a title has a small gap and a similar size, but a full body line after a title is text.
             title_line = (group and abs(group[-1].size - ln.size) <= 0.2 * ln.size and ln.top - group[-1].bottom < pitch
                           and ln.size >= HEAD_SIZE * size and ln.words <= HEAD_MAX_WORDS and not rules.full(ln, right))
-            if not title_line and ln.size < HEAD_SIZE * size and rules.heading(ln, left, right) and _title(ln.text):
+            # A title in small capitals has the text of the running head of the next pages, but the end of a paragraph does not.
+            named = ln.words <= HEAD_MAX_WORDS and _title(ln.text) and not ln.text.rstrip().endswith('.') and (
+                last is None or bool(SENTENCE_END.search(last.text))) and any(
+                page.number < n <= page.number + REPEAT_SPAN for n in head_pages.get(_letters(ln.text), ()))
+            if not named and not title_line and ln.size < HEAD_SIZE * size and rules.heading(ln, left, right) and _title(ln.text):
                 # A bold line in the body type between gaps is a subheading, which goes into the contents below its chapter.
                 if not (group and group_level[0] == 2 and ln.top - group[-1].bottom < pitch):
                     flush()
@@ -716,7 +779,7 @@ def classify(book, log):
                 group.append(ln)
                 last = None
                 continue
-            if title_line or rules.heading(ln, left, right):
+            if title_line or named or rules.heading(ln, left, right):
                 # Lines of one title follow each other closely and have the same size.
                 if not (group and group_level[0] == 1 and abs(group[-1].size - ln.size) <= 0.2 * ln.size and ln.top - group[-1].bottom < pitch):
                     flush()
