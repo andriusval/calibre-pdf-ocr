@@ -48,17 +48,22 @@ def parse_tsv(raw, page=None):
         line = lines.setdefault(key, [left, top, left + w, top + h, []])
         line[0], line[1] = min(line[0], left), min(line[1], top)
         line[2], line[3] = max(line[2], left + w), max(line[3], top + h)
-        line[4].append((text, (left, top, w, h)))
+        try:
+            conf = float(cols[10])
+        except ValueError:
+            conf = -1.0
+        line[4].append((text, (left, top, w, h), conf))
     out = []
     for x0, y0, x1, y1, words in lines.values():
-        text = ' '.join(t for t, _ in words)
+        text = ' '.join(t for t, _, _ in words)
         if page is not None:
-            found = font_style.measure_line(page, [box for _, box in words], [font_style.needs(t) for t, _ in words])
-            text = font_style.styled(text, [(t, m) for (t, _), m in zip(words, found)])
+            found = font_style.measure_line(page, [box for _, box, _ in words], [font_style.needs(t) for t, _, _ in words])
+            text = font_style.styled(text, [(t, m) for (t, _, _), m in zip(words, found)])
         else:
             text = font_style.Text(text)
         # The word boxes show the caption and the marks of a picture inside a line of text.
-        text.boxes = [box for _, box in words]
+        text.boxes = [box for _, box, _ in words]
+        text.confs = [conf for _, _, conf in words]
         out.append((x0, y0, x1 - x0, y1 - y0, text))
     out.sort(key=lambda line: (line[1], line[0]))
     return width, height, out

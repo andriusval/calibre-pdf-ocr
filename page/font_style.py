@@ -27,6 +27,8 @@ class Text(str):
     # The text of a line that keeps the measures, the style and the box of each word, which are in the order of its words.
     words = ()
     boxes = ()
+    # The Tesseract confidence of each word, for the book model.
+    confs = ()
 
 
 def styled(text, words):
@@ -53,6 +55,8 @@ def subset(text, keep):
         out.words = [text.words[i] for i in keep]
     if len(text.boxes) == len(tokens):
         out.boxes = [text.boxes[i] for i in keep]
+    if len(text.confs) == len(tokens):
+        out.confs = [text.confs[i] for i in keep]
     return out
 
 

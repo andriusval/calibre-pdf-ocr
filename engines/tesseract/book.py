@@ -9,7 +9,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from html import unescape
 from calibre_plugins.pdf_ocr.page import font_style
-from calibre_plugins.pdf_ocr.engines.tesseract import ocr_cache
+from calibre_plugins.pdf_ocr.engines.tesseract import book_model, ocr_cache
 from calibre_plugins.pdf_ocr.engines.tesseract.binary import tess_lang, tessdata_dir
 from calibre_plugins.pdf_ocr.engines.tesseract.common import BODY_MAX, BODY_MIN, DPI, MAX_WORKERS, _median, _render, _run, page_dpi
 from calibre_plugins.pdf_ocr.engines.tesseract.layout import to_xml
@@ -367,6 +367,7 @@ def ocr_xml(plugin_path, tess, pdf_path, lang_code, log, workers=None, use_layer
                     f'{removed} lines of marks in them removed')
     pages, added = fill_from_text_layer(pages, layer, {n: placed.get(n, []) + captioned.get(n, []) for n in set(placed) | set(captioned)})
     # The text layer can give the head again, so the heads go after the fill.
+    all_pages = pages
     pages, heads, feet, (PAGE_OFFSET['offset'], PAGE_OFFSET['last']) = _running_heads(pages)
     report.note('Tesseract running heads', f'{heads} heads and {feet} page numbers removed')
     try:
@@ -384,6 +385,10 @@ def ocr_xml(plugin_path, tess, pdf_path, lang_code, log, workers=None, use_layer
     if failed:
         log.warn(f"PDF OCR: Tesseract failed on {len(failed)} of {count} pages: {', '.join(map(str, failed))}")
         report.check(f"Tesseract failed on PDF pages {', '.join(str(report.pdf_page(n)) for n in failed)}, so their text is not in the book.")
+    if os.environ.get(book_model.DUMP_ENV):
+        # The styles are on the line objects, which both page lists share, so the model has them too.
+        model = book_model.build(lang, all_pages, pages, dpis, states, placed, CAPTIONS, TABLES, PAGE_OFFSET['offset'])
+        book_model.dump(model, pdf_path, log)
     return to_xml(pages, placed, uprights)
 
 
