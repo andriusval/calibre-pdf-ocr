@@ -458,7 +458,7 @@ def join_paragraphs(index, lang_code, log, download=False, joined=frozenset(), v
         if not script_traits(body_text(html))[1]:
             return False, None
         from calibre_plugins.pdf_ocr.repair.spelling import SpellFixer, find_dictionary
-        # Autocorrect downloads the dictionary, so the joins get it first, as in the OCR route.
+        # The joins download the dictionary first, so that a hyphen at a page break can go on the first conversion.
         d = find_dictionary(lang_code, WORD_RE.findall(re.sub(r'<[^>]*>', ' ', html)), log, download)
         _join_only(index, html, _recognizer(SpellFixer(d, log)) if d is not None else None, log, joined, verse, soft)
         return True, d
@@ -477,7 +477,7 @@ def repair_html(index, pdf_path, lang_code, log, download=False, joined=frozense
             log.info('PDF OCR: the script puts no spaces between words, so the plugin does not repair OCR words')
             return
         from calibre_plugins.pdf_ocr.repair.spelling import SpellFixer, find_dictionary
-        # Only autocorrect downloads a dictionary, so without it these repairs use an installed one or do nothing.
+        # A download that failed leaves no dictionary, and then these repairs only join the paragraphs.
         d = find_dictionary(lang_code, WORD_RE.findall(re.sub(r'<[^>]*>', ' ', html)), log, download)
         if d is None:
             log.info('PDF OCR: no spelling dictionary' + ('' if download else ' installed') + ', so the plugin only joins split paragraphs')

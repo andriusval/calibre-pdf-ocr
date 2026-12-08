@@ -277,6 +277,10 @@ class PDFOCRPlugin(PDFInput):
                     log.warn(f'PDF OCR: the language search failed ({e}), so Tesseract uses the English model')
                     from calibre_plugins.pdf_ocr import language
                     report.check(language.found_text(None, ocr=True), key='language')
+            if lang:
+                # calibre's reflow joins words split at a line end with the dictionary, so the dictionary must be there before the reflow.
+                from calibre_plugins.pdf_ocr.repair.spelling import ensure_dictionary
+                ensure_dictionary(lang, log)
             try:
                 # Only a PDF with a text layer can fill the lines that Tesseract did not read.
                 result = book.convert(self, stream, options, file_ext, log, accelerators, tess,
@@ -300,7 +304,7 @@ class PDFOCRPlugin(PDFInput):
                 spell = spell_on(options, 'tesseract')
                 index = os.path.join(os.getcwd(), 'index.html')
                 # The joins of words split at a line end change no letters, so they run also without autocorrect.
-                hidden_text.repair_html(index, lang, True, True, log, download=spell)
+                hidden_text.repair_html(index, lang, True, True, log, download=True)
                 from calibre_plugins.pdf_ocr.repair import structure, word_repair
                 # The running heads and the footnotes go out of a cut paragraph first, so that the paragraph repair can join its parts.
                 structure.repair_html(index, log)
@@ -309,8 +313,8 @@ class PDFOCRPlugin(PDFInput):
                 word_repair.split_verse(index, list(results.VERSE_LINES), log)
                 from calibre_plugins.pdf_ocr.page import tables
                 tables.repair_html(index, results.TABLES, log)
-                # With autocorrect, the first conversion must download the dictionary before these repairs, not after them.
-                word_repair.repair_html(index, stream.name, lang, log, download=spell, joined=frozenset(results.JOINED_LINES),
+                # Without a dictionary, words split at a line end keep their hyphen, so these repairs download the dictionary too.
+                word_repair.repair_html(index, stream.name, lang, log, download=True, joined=frozenset(results.JOINED_LINES),
                                      verse=frozenset(results.VERSE_LINES))
                 if spell:
                     from calibre_plugins.pdf_ocr.repair.spelling import correct_html
@@ -359,7 +363,8 @@ class PDFOCRPlugin(PDFInput):
         from calibre_plugins.pdf_ocr.route import spell_on
         index = os.path.join(os.getcwd(), 'index.html')
         spell = spell_on(options, 'text layer')
-        hidden_text.repair_html(index, lang, searchable, spell, log, handled)
+        # A join of a word split with a hyphen changes no letters, so it uses the dictionary also without autocorrect.
+        hidden_text.repair_html(index, lang, searchable, True, log, handled)
         ocr_layer = searchable or hidden_text.is_ocr_text_layer(stream.name, log)
         found = (False, None)
         if ocr_layer:
@@ -370,7 +375,7 @@ class PDFOCRPlugin(PDFInput):
             # calibre ends a paragraph at a page break when the next page starts with an indent or after a picture.
             from calibre_plugins.pdf_ocr.repair import word_repair
             word_repair.split_verse(index, verse, log)
-            found = word_repair.join_paragraphs(index, lang, log, download=spell, joined=frozenset(joined), verse=frozenset(verse),
+            found = word_repair.join_paragraphs(index, lang, log, download=True, joined=frozenset(joined), verse=frozenset(verse),
                                                 soft=frozenset(soft))
         if captions:
             # The picture search removed the caption lines from the XML, so they come back also in a born-digital part of a book.
