@@ -5,9 +5,8 @@ import re
 import subprocess
 
 DPI = 300
-# pdftohtml XML, which calibre's reflow reads, gives positions in points multiplied by 1.5.
+# pdftohtml XML of the text layer route gives positions in points multiplied by 1.5.
 XML_ZOOM = 1.5
-PX_TO_XML = 72 / DPI * XML_ZOOM
 # A damaged PDF can make a tool hang, so a page tool stops after PAGE_TIMEOUT and a whole-book tool after TOOL_TIMEOUT.
 PAGE_TIMEOUT = 120
 TOOL_TIMEOUT = 600

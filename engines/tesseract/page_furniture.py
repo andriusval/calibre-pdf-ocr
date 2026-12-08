@@ -11,63 +11,6 @@ MIN_HEADS = 3
 HEAD_GAP = 0.7
 
 
-def _foot_row(lines):
-    # A title page can end with a year, so only the short lowest row of a full page, below a gap, is a foot.
-    if len(lines) < MIN_PAGE_LINES:
-        return None
-    low = max(lines, key=lambda line: line[1])
-    # OCR can read a foot as more lines in one row, such as the series name and the page number.
-    row = [i for i, line in enumerate(lines) if abs(line[1] - low[1]) <= low[3] / 2]
-    if len(row) == len(lines):
-        return None
-    y, h = min(lines[i][1] for i in row), max(lines[i][3] for i in row)
-    text = ' '.join(str(lines[i][4]) for i in sorted(row, key=lambda i: lines[i][0]))
-    above = max(line[1] + line[3] for i, line in enumerate(lines) if i not in row)
-    # A page number can stand between dashes or brackets, which are tokens of their own.
-    numbers = {n for n in _end_numbers(' '.join(w for w in text.split() if any(c.isalnum() for c in w))) if n < 1000}
-    body = _median([line[3] for i, line in enumerate(lines) if i not in row])
-    # A footnote is a sentence, so it ends with a full stop, but a foot with a series name does not.
-    if above > y or y - above < body / 2 or not numbers or len(text.split()) > HEAD_MAX_WORDS or text.rstrip().endswith('.'):
-        return None
-    # A row of only numbers and marks below a full line gap is a page number, also when OCR misreads its digits.
-    words = ' '.join(re.sub(r'\W|\d', ' ', text).split()).casefold()
-    return row, y, h, numbers, not words and y - above >= body, words, text
-
-
-def _numbered_feet(pages):
-    # Page numbers go on from page to page with one offset, but footnote marks and other numbers do not.
-    found, bare = {}, set()
-    for number, (_, _, lines) in pages:
-        foot = _foot_row(lines) if lines else None
-        if foot:
-            found[number] = ({number - n for n in foot[3]}, foot[5], foot[6])
-            if foot[4]:
-                bare.add(number)
-    out = set(bare)
-    for n, (offsets, words, _) in found.items():
-        if any(m in found and offsets & found[m][0] and words == found[m][1] for m in (n - 2, n - 1, n + 1, n + 2)):
-            out.add(n)
-    for n, (offsets, words, text) in found.items():
-        before, after = found.get(n - 1), found.get(n + 1)
-        shared = before[0] & after[0] if n - 1 in out and n + 1 in out else set()
-        if n in out or not shared:
-            continue
-        # OCR can add or drop a digit, as in 327 for 32, but a row of other digits is text.
-        close = any(str(n - o) in str(n - x) or str(n - x) in str(n - o) for o in shared for x in offsets)
-        # Between two page numbers, a foot with their offset is a page number, also with a chapter title, but a dialogue line is text.
-        if offsets & shared and not re.search(r'^\W*[-–—]|,', text) or close and not words and not before[1] and not after[1]:
-            out.add(n)
-    return out
-
-
-def _drop_page_number(lines, numbered, boxes=()):
-    foot = _foot_row(lines) if numbered else None
-    # A caption is just under its picture, and it stays.
-    if not foot or foot[5] and any(by + bh <= foot[1] < by + bh + 3 * foot[2] for _, by, _, bh, _ in boxes):
-        return lines
-    return [line for i, line in enumerate(lines) if i not in foot[0]]
-
-
 def _footers(pages):
     # A footer is the last line of a page that is only a number, or whose words without the numbers end two or more pages.
     def key(line):

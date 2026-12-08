@@ -11,6 +11,8 @@ import uuid
 MAX_BYTES = 300 * 1024 * 1024
 # Set PDF_OCR_CACHE=0 to measure the speed of the OCR itself, or to look for a cache fault.
 ENV_SWITCH = 'PDF_OCR_CACHE'
+# A test bench that converts many books again sets a larger limit in MB, so that the cache keeps all its pages.
+ENV_SIZE = 'PDF_OCR_CACHE_MB'
 
 _lock = threading.Lock()
 _memo = {}
@@ -144,10 +146,18 @@ def put(k, data):
             pass
 
 
-def trim(max_bytes=MAX_BYTES):
+def limit():
+    try:
+        return max(1, int(os.environ[ENV_SIZE])) * 1024 * 1024
+    except (KeyError, ValueError):
+        return MAX_BYTES
+
+
+def trim(max_bytes=None):
     # Removes the oldest entries when the cache is too large; a failure only leaves the cache larger.
     if not enabled():
         return
+    max_bytes = max_bytes or limit()
     entries = []
     try:
         root = folder()

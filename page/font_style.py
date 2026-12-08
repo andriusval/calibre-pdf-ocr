@@ -43,7 +43,9 @@ def same(old, new):
         return [c for c in word if c.isalpha()]
     tokens = new.split(' ')
     if isinstance(old, Text) and len(tokens) == len(old.words) and all(letters(t) == letters(w[0]) for t, w in zip(tokens, old.words)):
-        return styled(new, old.words)
+        out = styled(new, old.words)
+        out.boxes, out.confs = old.boxes, old.confs
+        return out
     return new
 
 

@@ -1,13 +1,16 @@
-# The book model of the Tesseract route: what the OCR found on each page, before the layout for calibre's reflow.
+# The book model of the Tesseract route: what the OCR found on each page, from which model_html makes the book.
 
 import dataclasses
 import json
 import os
 import re
+import shutil
 
 # With PDF_OCR_DUMP_MODEL set to a folder, each conversion writes its model there as JSON, so that you can examine the OCR result.
 DUMP_ENV = 'PDF_OCR_DUMP_MODEL'
-VERSION = 1
+# With PDF_OCR_LOAD_MODEL set to such a folder, a conversion takes the model and its pictures from there, without OCR.
+LOAD_ENV = 'PDF_OCR_LOAD_MODEL'
+VERSION = 2
 
 
 @dataclasses.dataclass
@@ -26,7 +29,7 @@ class Line:
     box: tuple
     text: str
     words: list
-    # 'text', 'running_head' or 'page_number'.
+    # 'text', 'running_head', 'page_number', or 'marks' for OCR marks of a raised footnote mark.
     role: str = 'text'
 
 
@@ -37,6 +40,9 @@ class Picture:
     # 'picture' or 'table'.
     kind: str = 'picture'
     caption: str = ''
+    # The cell texts of a table by row, and whether the table has rules.
+    rows: list = dataclasses.field(default_factory=list)
+    ruled: bool = False
 
 
 @dataclasses.dataclass
@@ -56,6 +62,10 @@ class Book:
     lang: str
     # The printed page number is the PDF page number minus this offset, or None when the book shows no page numbers.
     page_offset: object = None
+    # The last PDF page with a printed page number, or None.
+    page_last: object = None
+    # The size of the PDF file, so that a loaded model belongs to the same PDF.
+    pdf_bytes: int = 0
     pages: list = dataclasses.field(default_factory=list)
     version: int = VERSION
 
@@ -77,41 +87,93 @@ def _line(line, role='text'):
     return Line((x, y, w, h), str(text), _words(text), role)
 
 
-def build(lang, all_pages, kept_pages, dpis, states, placed, captions, tables, offset):
+def build(lang, all_pages, kept_pages, dpis, states, placed, captions, tables, offset, last=None, replace=None, junk=frozenset(),
+          pdf_bytes=0):
     # all_pages has the lines before the removal of running heads and page numbers, and kept_pages the lines after it.
     state_of = {n: state for state, numbers in states.items() for n in numbers}
     kept = {number: {id(line) for line in lines} for number, (_, _, lines) in kept_pages}
-    book = Book(lang, offset)
+    book = Book(lang, offset, last, pdf_bytes)
     for number, (width, height, lines) in all_pages:
         page = Page(number, width, height, dpis.get(number, 0), state_of.get(number, ''))
         for line in lines:
             role = 'text'
-            if id(line) not in kept.get(number, set()):
+            if id(line) in junk:
+                role = 'marks'
+            elif id(line) not in kept.get(number, set()):
                 role = 'page_number' if re.fullmatch(r'\W*\d{1,4}\W*', str(line[4])) else 'running_head'
-            page.lines.append(_line(line, role))
+            page.lines.append(_line((replace or {}).get(id(line), line), role))
         for x, y, w, h, name in placed.get(number, []):
+            rows, ruled = tables.get(name, ([], False))
             kind = 'table' if name in tables else 'picture'
-            page.pictures.append(Picture((x, y, w, h), name, kind, str(captions.get(name, ''))))
+            page.pictures.append(Picture((x, y, w, h), name, kind, str(captions.get(name, '')), [list(map(str, r)) for r in rows], bool(ruled)))
         book.pages.append(page)
     return book
+
+
+def from_dict(data):
+    # The JSON of dump() gives the model again, so that a change of model_html can run without the OCR.
+    pages = []
+    for p in data['pages']:
+        lines = [Line(tuple(ln['box']), ln['text'], [Word(w['text'], tuple(w['box']) if w['box'] else None, w['style'], w['conf'])
+                                                     for w in ln['words']], ln['role']) for ln in p['lines']]
+        pictures = [Picture(tuple(x['box']), x['name'], x['kind'], x['caption'], x.get('rows', []), x.get('ruled', False)) for x in p['pictures']]
+        pages.append(Page(p['number'], p['width'], p['height'], p['dpi'], p['state'], lines, pictures))
+    return Book(data['lang'], data['page_offset'], data.get('page_last'), data.get('pdf_bytes', 0), pages)
 
 
 def to_dict(book):
     return dataclasses.asdict(book)
 
 
-def dump(book, pdf_path, log):
+def _paths(folder, pdf_path):
+    stem = os.path.join(folder, os.path.splitext(os.path.basename(pdf_path))[0])
+    return stem + '.model.json', stem + '.pictures'
+
+
+def dump(book, pdf_path, log, picture_dir=None):
     folder = os.environ.get(DUMP_ENV)
     if not folder:
         return None
     try:
         os.makedirs(folder, exist_ok=True)
-        path = os.path.join(folder, os.path.splitext(os.path.basename(pdf_path))[0] + '.model.json')
+        path, pictures = _paths(folder, pdf_path)
         with open(path, 'w', encoding='utf-8') as f:
             json.dump(to_dict(book), f, ensure_ascii=False, indent=1)
+        if picture_dir:
+            # The pictures go with the model, because a conversion from the model cuts no pictures.
+            shutil.rmtree(pictures, ignore_errors=True)
+            shutil.copytree(picture_dir, pictures)
         log.info(f'PDF OCR: book model written to {path}')
         return path
     except Exception as e:
         # The model is only for a review, so a failure must not stop the conversion.
         log.warn(f'PDF OCR: could not write the book model: {e}')
         return None
+
+
+def load(pdf_path, lang, log, picture_dir=None):
+    # Returns the model of an earlier conversion, or None, so that the conversion runs the OCR.
+    folder = os.environ.get(LOAD_ENV)
+    if not folder:
+        return None
+    path, pictures = _paths(folder, pdf_path)
+    try:
+        with open(path, encoding='utf-8') as f:
+            data = json.load(f)
+        # The name of the PDF finds the model, so its size and the language make sure that it is the same book.
+        if data.get('version') != VERSION or data.get('pdf_bytes') not in (0, None, os.path.getsize(pdf_path)) or data.get('lang') != lang:
+            log.warn(f'PDF OCR: the book model in {path} is for another PDF, language or version, so the plugin runs the OCR')
+            return None
+        if picture_dir and os.path.isdir(pictures):
+            for name in os.listdir(pictures):
+                shutil.copy2(os.path.join(pictures, name), os.path.join(picture_dir, name))
+    except (OSError, ValueError) as e:
+        log.warn(f'PDF OCR: no book model to load ({e}), so the plugin runs the OCR')
+        return None
+    log.info(f'PDF OCR: book model loaded from {path}, without OCR')
+    book = from_dict(data)
+    files = set(os.listdir(pictures)) if picture_dir and os.path.isdir(pictures) else set()
+    for page in book.pages:
+        # A table is HTML and needs no file, but a picture stays only with its file, so the book names no missing file.
+        page.pictures = [p for p in page.pictures if p.kind == 'table' and p.rows or p.name in files]
+    return book

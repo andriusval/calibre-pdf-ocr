@@ -171,12 +171,6 @@ class PDFOCRPlugin(PDFInput):
             help=KEEP_HELP
         ),
         OptionRecommendation(
-            name='pdf_ocr_own_html',
-            recommended_value=False,
-            help='Experimental, for tests of the plugin: with Tesseract, the plugin makes the HTML book from its own '
-                 'model of the pages, not with the reflow of calibre. The Convert dialog does not show this option.'
-        ),
-        OptionRecommendation(
             name='pdf_ocr_autocorrect',
             recommended_value=False,
             help='Autocorrect the words with the spelling dictionary of the OCR language. A word that the '
@@ -271,7 +265,7 @@ class PDFOCRPlugin(PDFInput):
         if use_ocr and engine is None:
             engine, tess = choose_engine(options, log, self.plugin_path)
         if use_ocr and engine == 'tesseract':
-            from calibre_plugins.pdf_ocr.engines.tesseract import book, results
+            from calibre_plugins.pdf_ocr.engines.tesseract import book
             log.info(f'PDF OCR: engine Tesseract ({tess})')
             before = set(os.listdir(os.getcwd()))
             if lang is None:
@@ -283,14 +277,9 @@ class PDFOCRPlugin(PDFInput):
                     log.warn(f'PDF OCR: the language search failed ({e}), so Tesseract uses the English model')
                     from calibre_plugins.pdf_ocr import language
                     report.check(language.found_text(None, ocr=True), key='language')
-            if lang:
-                # calibre's reflow joins words split at a line end with the dictionary, so the dictionary must be there before the reflow.
-                from calibre_plugins.pdf_ocr.repair.spelling import ensure_dictionary
-                ensure_dictionary(lang, log)
             try:
                 # Only a PDF with a text layer can fill the lines that Tesseract did not read.
-                result = book.convert(self, stream, options, file_ext, log, accelerators, tess,
-                                           lang, use_layer=fill)
+                result, model = book.convert(self, stream, options, log, tess, lang, use_layer=fill)
             except Exception as e:
                 # PDFOxide would give the text layer twice, so a PDF with a text layer goes to calibre's conversion.
                 log.error(f'PDF OCR: Tesseract failed ({e}), so ' +
@@ -303,31 +292,21 @@ class PDFOCRPlugin(PDFInput):
                 report.note('Tesseract error', str(e))
                 use_ocr = not has_layer
             else:
-                report.note('route', 'Tesseract OCR, then calibre reflow')
-                # calibre 9.19 keeps a word split at a line end as "Neži- nau"; the repair joins it with the dictionary.
-                from calibre_plugins.pdf_ocr.searchable import hidden_text
+                report.note('route', 'Tesseract OCR, then the book model')
                 from calibre_plugins.pdf_ocr.route import spell_on
                 spell = spell_on(options, 'tesseract')
                 index = os.path.join(os.getcwd(), 'index.html')
-                # The joins of words split at a line end change no letters, so they run also without autocorrect.
-                hidden_text.repair_html(index, lang, True, True, log, download=True)
                 from calibre_plugins.pdf_ocr.repair import structure, word_repair
-                # The running heads and the footnotes go out of a cut paragraph first, so that the paragraph repair can join its parts.
-                structure.repair_html(index, log)
-                structure.add_captions(index, results.CAPTIONS, log)
-                # The word repairs change the words of the page layout, so the verse lines get their breaks first.
-                word_repair.split_verse(index, list(results.VERSE_LINES), log)
-                from calibre_plugins.pdf_ocr.page import tables
-                tables.repair_html(index, results.TABLES, log)
-                # Without a dictionary, words split at a line end keep their hyphen, so these repairs download the dictionary too.
-                word_repair.repair_html(index, stream.name, lang, log, download=True, joined=frozenset(results.JOINED_LINES),
-                                     verse=frozenset(results.VERSE_LINES))
+                # The model has no chapter words, so the heading repair finds the chapters that the type size does not show.
+                structure.repair_html(index, log, move=False, heads=False)
+                # This repair splits merged words and repairs words from the text layer with the dictionary, so it downloads it.
+                word_repair.repair_html(index, stream.name, lang, log, download=True, join_paragraphs=False)
                 if spell:
                     from calibre_plugins.pdf_ocr.repair.spelling import correct_html
                     correct_html(index, lang, log)
                 # A preview has only some pages, so a page list of the printed numbers would point most of them to its start.
                 if not getattr(options, 'pdf_ocr_preview', False):
-                    structure.add_page_map(result, index, results.PAGE_OFFSET['offset'], results.PAGE_OFFSET['last'], log)
+                    structure.add_page_map(result, index, model.page_offset, model.page_last, log)
                 from calibre_plugins.pdf_ocr import quality
                 quality.check(index, lang, log, stream.name, ocr=True,
                               autocorrect=bool(getattr(options, 'pdf_ocr_autocorrect', False)))

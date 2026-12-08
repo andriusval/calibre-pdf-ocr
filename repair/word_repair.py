@@ -468,7 +468,7 @@ def join_paragraphs(index, lang_code, log, download=False, joined=frozenset(), v
         return False, None
 
 
-def repair_html(index, pdf_path, lang_code, log, download=False, joined=frozenset(), verse=frozenset()):
+def repair_html(index, pdf_path, lang_code, log, download=False, joined=frozenset(), verse=frozenset(), join_paragraphs=True):
     try:
         with open(index, encoding='utf-8') as f:
             html = f.read()
@@ -481,10 +481,12 @@ def repair_html(index, pdf_path, lang_code, log, download=False, joined=frozense
         d = find_dictionary(lang_code, WORD_RE.findall(re.sub(r'<[^>]*>', ' ', html)), log, download)
         if d is None:
             log.info('PDF OCR: no spelling dictionary' + ('' if download else ' installed') + ', so the plugin only joins split paragraphs')
-            _join_only(index, html, None, log, joined, verse)
+            if join_paragraphs:
+                _join_only(index, html, None, log, joined, verse)
             return
         recognized = _recognizer(SpellFixer(d, log))
-        html, joins = join_splits(html, recognized, joined=joined, verse=verse)
+        # The book model already made the paragraphs and joined the split words, so its route skips these joins.
+        html, joins = join_splits(html, recognized, joined=joined, verse=verse) if join_paragraphs else (html, {'paragraphs': 0, 'hyphens': 0})
         parts, texts = body_parts(html)
         places = [(i, m) for i in texts for m in WORD_RE.finditer(parts[i])]
         ocr = [m.group(0) for _, m in places]
