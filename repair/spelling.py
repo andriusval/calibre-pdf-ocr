@@ -493,7 +493,7 @@ def _download_dictionary(locale, log):
         _failed_downloads.add(locale.langcode)
         return None
     lock = os.path.join(folder, '.pdf_ocr_download.lock')
-    from calibre_plugins.pdf_ocr.deps import release_lock, take_lock
+    from calibre_plugins.pdf_ocr.downloads import release_lock, take_lock
     fd = take_lock(lock, log, 'spelling dictionary')
     if fd is None:
         # The other conversion installs the dictionary while this one waits, so the plugin looks for it again.
@@ -576,7 +576,7 @@ def correct_html(path, lang_code, log, found=(False, None)):
     # Tesseract text is in calibre's HTML after the reflow, so only the text between the tags changes.
     with open(path, encoding='utf-8') as f:
         html = f.read()
-    from calibre_plugins.pdf_ocr.layerfix import body_text, script_traits
+    from calibre_plugins.pdf_ocr.repair.word_repair import body_text, script_traits
     # A script without spaces gives phrases, not words, to the dictionary.
     if not script_traits(body_text(html))[1]:
         log.info('PDF OCR: the script puts no spaces between words, so autocorrect does not run')
@@ -606,7 +606,7 @@ def correct_html(path, lang_code, log, found=(False, None)):
 
 # Without a suitable dictionary, the pages stay as OCR gave them.
 def correct_pages(pages, lang_code, log):
-    from calibre_plugins.pdf_ocr.layerfix import script_traits
+    from calibre_plugins.pdf_ocr.repair.word_repair import script_traits
     # A script without spaces gives phrases, not words, to the dictionary.
     if not script_traits(' '.join(pages))[1]:
         log.info('PDF OCR: the script puts no spaces between words, so autocorrect does not run')

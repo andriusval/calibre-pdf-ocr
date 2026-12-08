@@ -84,7 +84,7 @@ def page_styles(pdf_path, pages, log):
     from calibre.ebooks.pdf.pdftohtml import PDFTOHTML, page_ranges, popen
     from calibre.utils.cleantext import clean_ascii_chars
     from calibre.utils.xml_parse import safe_xml_fromstring
-    from calibre_plugins.pdf_ocr.tesseract import TOOL_TIMEOUT
+    from calibre_plugins.pdf_ocr.engines.tesseract.common import TOOL_TIMEOUT
     ans = {}
     try:
         for first, last in page_ranges(pages, MAX_PAGE_GAP):

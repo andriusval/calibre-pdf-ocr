@@ -342,7 +342,7 @@ def repair_html(index, tables, log):
         text = re.sub(r'<p\b([^>]*)>(.*?)</p>', para, text, flags=re.S)
         # calibre can also give a picture outside a paragraph, and a table can stand in its place there.
         text = IMG_RE.sub(lambda m: table(m.group(1)) if m.group(1) in tables else m.group(0), text)
-        from calibre_plugins.pdf_ocr.layerfix import write
+        from calibre_plugins.pdf_ocr.repair.word_repair import write
         write(index, text)
         folder = os.path.dirname(index)
         opf = os.path.join(folder, 'metadata.opf')

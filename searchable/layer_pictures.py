@@ -2,7 +2,6 @@
 import contextlib
 import io
 import os
-import re
 import shutil
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
@@ -42,7 +41,7 @@ def _words(texts, scale):
 
 def _lines(texts, scale):
     # Returns (left, top, width, height, text, index) of each text line in pixels, with a box for each word for the caption search.
-    from calibre_plugins.pdf_ocr.fontstyle import Text
+    from calibre_plugins.pdf_ocr.page.font_style import Text
     out = []
     for n, (left, top, width, height, value) in enumerate(texts):
         line = ' '.join(value.split())
@@ -60,45 +59,45 @@ def _lines(texts, scale):
 
 def _page_pictures(job):
     # Returns (page number, [(box in XML units, JPEG, caption)], [indexes of texts to remove], {text index: (left, width, text) in XML units}, blank).
-    from calibre_plugins.pdf_ocr import tesseract as t
+    from calibre_plugins.pdf_ocr.engines.tesseract import common, ink_pictures, picture_cut
     pdftoppm, tmp, texts, number, dpi = job
-    scale = dpi / (72 * t.XML_ZOOM)
+    scale = dpi / (72 * common.XML_ZOOM)
     # A lossless colour image, so that each picture gets only one JPEG compression.
-    t._run([pdftoppm, '-q', '-r', str(dpi), '-singlefile', '-f', str(number), '-l', str(number), 'src.pdf', f'l{number}'],
-           timeout=t.PAGE_TIMEOUT, cwd=tmp)
+    common._run([pdftoppm, '-q', '-r', str(dpi), '-singlefile', '-f', str(number), '-l', str(number), 'src.pdf', f'l{number}'],
+           timeout=common.PAGE_TIMEOUT, cwd=tmp)
     path = os.path.join(tmp, f'l{number}.ppm')
     try:
         from PIL import Image
         with Image.open(path) as image:
-            light = t.paper_level(image.convert('L')) >= LIGHT_PAPER
+            light = ink_pictures.paper_level(image.convert('L')) >= LIGHT_PAPER
         words = _words(texts, scale)
-        boxes = (t.ink_pictures(path, words, dpi, contrast=INK_CONTRAST, max_gray=250) if light else t.ink_pictures(path, words, dpi)) or []
+        boxes = (ink_pictures.ink_pictures(path, words, dpi, contrast=INK_CONTRAST, max_gray=250) if light else ink_pictures.ink_pictures(path, words, dpi)) or []
         if not boxes:
             # A light page without pictures is blank, and its scan has nothing for the book.
             return number, [], [], {}, light
         lines = _lines(texts, scale)
         found, gone, changed = [], [], {}
-        height = t._median([line[3] for line in lines], 1)
-        left, right = t._page_edges([line[:5] for line in lines]) if lines else (0, 1)
+        height = common._median([line[3] for line in lines], 1)
+        left, right = common._page_edges([line[:5] for line in lines]) if lines else (0, 1)
         with Image.open(path) as image:
             for box in boxes:
                 plain = [line[:5] for line in lines]
-                text = sum(part[2] * part[3] for line in plain if t._word_line(line[4]) for part in [t._overlap(box, line[:4])] if part)
+                text = sum(part[2] * part[3] for line in plain if common._word_line(line[4]) for part in [common._overlap(box, line[:4])] if part)
                 # A picture box from the ink can hold the text around the picture, which stays text and gets the paper colour.
-                cover = t._text_cover(box, plain, t.PICTURE_EDGE * dpi)
-                if max(text, sum(w * h for _, _, w, h in cover)) > t.PICTURE_MAX_TEXT * box[2] * box[3]:
+                cover = picture_cut._text_cover(box, plain, ink_pictures.PICTURE_EDGE * dpi)
+                if max(text, sum(w * h for _, _, w, h in cover)) > picture_cut.PICTURE_MAX_TEXT * box[2] * box[3]:
                     continue
                 data = io.BytesIO()
                 crop = image.crop((box[0], box[1], box[0] + box[2], box[1] + box[3])).convert('RGB')
                 if cover:
                     crop.save(data, 'PNG')
-                    data = t._cover_text(data.getvalue(), box, cover)
+                    data = picture_cut._cover_text(data.getvalue(), box, cover)
                 else:
-                    crop.save(data, 'JPEG', quality=t.PICTURE_JPEG_QUALITY)
+                    crop.save(data, 'JPEG', quality=common.PICTURE_JPEG_QUALITY)
                     data = data.getvalue()
                 # A caption stays text after its picture, as in the OCR route, so that the reflow does not join it to a paragraph.
                 plain = [line[:5] for line in lines]
-                kept, caption, _ = t._caption(box, plain, height, left, right - left)
+                kept, caption, _ = picture_cut._caption(box, plain, height, left, right - left)
                 if caption:
                     # _caption keeps the order of the lines and gives a new line for a line that loses some words.
                     known, j, out = {id(line) for line in plain}, 0, []
@@ -116,7 +115,7 @@ def _page_pictures(job):
                     lines = out
                 found.append((tuple(round(v / scale) for v in box), data, caption))
                 # The OCR program reads marks in a picture as text, but a line with real words stays.
-                gone += [line[5] for line in lines if not t._word_line(line[4])
+                gone += [line[5] for line in lines if not common._word_line(line[4])
                          and box[0] <= line[0] + line[2] / 2 <= box[0] + box[2] and box[1] <= line[1] + line[3] / 2 <= box[1] + box[3]]
         return number, found, gone, changed, False
     finally:
@@ -129,7 +128,7 @@ def add_pictures(output_dir, pdf_path, log, captions, only=None):
     from lxml import etree
 
     from calibre.ebooks.metadata.pdf import get_tools
-    from calibre_plugins.pdf_ocr import tesseract as t
+    from calibre_plugins.pdf_ocr.engines.tesseract import common, layout
     index = os.path.join(output_dir, 'index.xml')
     if not os.path.exists(index):
         return 0
@@ -159,10 +158,10 @@ def add_pictures(output_dir, pdf_path, log, captions, only=None):
         for page in pages:
             number = int(page.get('number'))
             elements[number] = list(page.iter('text'))
-            size = (float(page.get('width', 0)) / t.XML_ZOOM, float(page.get('height', 0)) / t.XML_ZOOM)
-            jobs.append((get_tools()[1], tmp, _texts(page), number, t.page_dpi(size if all(size) else None)))
+            size = (float(page.get('width', 0)) / common.XML_ZOOM, float(page.get('height', 0)) / common.XML_ZOOM)
+            jobs.append((get_tools()[1], tmp, _texts(page), number, common.page_dpi(size if all(size) else None)))
         by_number = {int(page.get('number')): page for page in pages}
-        workers = max(1, min(t.MAX_WORKERS, (os.cpu_count() or 2) - 1))
+        workers = max(1, min(common.MAX_WORKERS, (os.cpu_count() or 2) - 1))
         errors, results = [], []
         # lxml trees are not safe across threads, so the workers get copies of the text, and the XML changes after all of them end.
         with ThreadPoolExecutor(workers) as ex:
@@ -193,8 +192,8 @@ def add_pictures(output_dir, pdf_path, log, captions, only=None):
                 text.set('width', str(w))
             texts = [text for text in page.iter('text') if ''.join(text.itertext()).strip()]
             lines = [(float(e.get('left', 0)), float(e.get('top', 0)), float(e.get('width', 0)), float(e.get('height', 0)), ''.join(e.itertext())) for e in texts]
-            left, right = t._page_edges(lines) if lines else (0, 0)
-            tol = max(3, 0.3 * t._median([line[3] for line in lines], 10))
+            left, right = common._page_edges(lines) if lines else (0, 0)
+            tol = max(3, 0.3 * common._median([line[3] for line in lines], 10))
             boxes = []
             for i, ((x, y, w, h), data, caption) in enumerate(found, 1):
                 name = PICTURE_NAME.format(number, i)
@@ -205,9 +204,9 @@ def add_pictures(output_dir, pdf_path, log, captions, only=None):
                 boxes.append((x, y, w, h, name))
             if lines:
                 # Text beside a picture at a margin moves to the margin, so that the reflow joins it to its paragraph.
-                lines, boxes = t._around_pictures(lines, boxes, left, right, tol)
+                lines, boxes = layout._around_pictures(lines, boxes, left, right, tol)
                 # A picture inside a paragraph would cut it, so the rest of the paragraph moves above the picture, as in the OCR route.
-                boxes = [t._after_paragraph(box, lines, left, right, tol) for box in boxes]
+                boxes = [layout._after_paragraph(box, lines, left, right, tol) for box in boxes]
             # calibre expects the pictures of a page from top to bottom, and the paragraph repair can move a picture down.
             for x, y, w, h, name in sorted(boxes, key=lambda b: (b[1], b[0])):
                 image = etree.SubElement(page, 'image')
@@ -233,7 +232,7 @@ def layout_lines(output_dir):
     # Returns the joined, verse and soft hyphen line pairs from the page layout in index.xml, because the HTML of calibre has no layout.
     from lxml import etree
 
-    from calibre_plugins.pdf_ocr import tesseract as t
+    from calibre_plugins.pdf_ocr.engines.tesseract import common, layout
     index = os.path.join(output_dir, 'index.xml')
     if not os.path.exists(index):
         return set(), [], set()
@@ -243,14 +242,14 @@ def layout_lines(output_dir):
     for page in root.iterchildren('page'):
         lines = _merge_fragments([line for line in _texts(page) if line[4].strip()])
         if lines:
-            pages.append((lines, *t._page_edges(lines)))
-    return t.layout_lines(pages)
+            pages.append((lines, *common._page_edges(lines)))
+    return layout.layout_lines(pages)
 
 
 def _merge_fragments(texts):
     # pdftohtml starts a new text at each change of font, such as an italic word, so the parts of one line become one line again.
-    from calibre_plugins.pdf_ocr import tesseract as t
-    tol = 0.3 * t._median([text[3] for text in texts], 10)
+    from calibre_plugins.pdf_ocr.engines.tesseract import common
+    tol = 0.3 * common._median([text[3] for text in texts], 10)
     lines = []
     for x, y, w, h, value in sorted(texts, key=lambda text: (text[1], text[0])):
         line = lines[-1] if lines else None

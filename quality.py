@@ -31,7 +31,7 @@ def check(index, lang_code, log, pdf_path=None, ocr=False, autocorrect=False):
         if not paras:
             return
         notes = []
-        from calibre_plugins.pdf_ocr.layerfix import HYPHENS, continues, open_end, script_traits
+        from calibre_plugins.pdf_ocr.repair.word_repair import HYPHENS, continues, open_end, script_traits
         text = ' '.join(paras)
         cased, spaced = script_traits(text)
         # The plugin joins no paragraphs in a script without spaces, so a count of splits there would only alarm.
@@ -89,7 +89,7 @@ def unknown_share(text, lang_code, log, dictionary=None):
     words = [w for w in WORD_RE.findall(text) if len(w) > 2 and w[0].islower()]
     if not words:
         return None
-    from calibre_plugins.pdf_ocr.spellfix import SpellFixer, find_dictionary
+    from calibre_plugins.pdf_ocr.repair.spelling import SpellFixer, find_dictionary
     d = dictionary or find_dictionary(lang_code, words, log, download=False)
     if d is None:
         return None
@@ -101,10 +101,10 @@ def unknown_share(text, lang_code, log, dictionary=None):
 
 
 def layer_agreement(text, pdf_path):
-    from calibre_plugins.pdf_ocr.layerfix import MIN_LAYER_WORDS, fold, text_layer
+    from calibre_plugins.pdf_ocr.repair.word_repair import MIN_LAYER_WORDS, fold, text_layer
     layer = [fold(w) for w in WORD_RE.findall(text_layer(pdf_path))]
     if len(layer) < MIN_LAYER_WORDS:
         return None
     ocr = [fold(w) for w in WORD_RE.findall(text)]
-    from calibre_plugins.pdf_ocr.layerfix import opcodes
+    from calibre_plugins.pdf_ocr.repair.word_repair import opcodes
     return sum(i2 - i1 for op, i1, i2, _, _ in opcodes(layer, ocr) if op == 'equal') / len(layer)

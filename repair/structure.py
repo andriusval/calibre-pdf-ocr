@@ -5,8 +5,8 @@ import html
 import os
 import re
 
-from calibre_plugins.pdf_ocr.layerfix import continues, open_end, write
-from calibre_plugins.pdf_ocr.tesseract import MARK
+from calibre_plugins.pdf_ocr.repair.word_repair import continues, open_end, write
+from calibre_plugins.pdf_ocr.engines.tesseract.layout import MARK
 
 # The first text of each page in calibre's HTML: its id names the page, and calibre centres a title or a running head.
 FIRST_RE = re.compile(r'<(p|h[1-6])( id="page_(\d+)"[^>]*)>(.*?)</\1>', re.S)

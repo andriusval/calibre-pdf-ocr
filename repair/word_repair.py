@@ -101,7 +101,7 @@ def read_text_layer(pdf_path):
         shutil.copyfile(pdf_path, os.path.join(tdir, 'src.pdf'))
         p = popen([PDFTOTEXT, '-q', '-enc', 'UTF-8', 'src.pdf', 'layer.txt'], cwd=tdir,
                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
-        from calibre_plugins.pdf_ocr.tesseract import TOOL_TIMEOUT
+        from calibre_plugins.pdf_ocr.engines.tesseract.common import TOOL_TIMEOUT
         if wait(p, TOOL_TIMEOUT) != 0:
             return ''
         with open(os.path.join(tdir, 'layer.txt'), encoding='utf-8', errors='replace') as f:
@@ -457,7 +457,7 @@ def join_paragraphs(index, lang_code, log, download=False, joined=frozenset(), v
             html = f.read()
         if not script_traits(body_text(html))[1]:
             return False, None
-        from calibre_plugins.pdf_ocr.spellfix import SpellFixer, find_dictionary
+        from calibre_plugins.pdf_ocr.repair.spelling import SpellFixer, find_dictionary
         # Autocorrect downloads the dictionary, so the joins get it first, as in the OCR route.
         d = find_dictionary(lang_code, WORD_RE.findall(re.sub(r'<[^>]*>', ' ', html)), log, download)
         _join_only(index, html, _recognizer(SpellFixer(d, log)) if d is not None else None, log, joined, verse, soft)
@@ -476,7 +476,7 @@ def repair_html(index, pdf_path, lang_code, log, download=False, joined=frozense
         if not spaced:
             log.info('PDF OCR: the script puts no spaces between words, so the plugin does not repair OCR words')
             return
-        from calibre_plugins.pdf_ocr.spellfix import SpellFixer, find_dictionary
+        from calibre_plugins.pdf_ocr.repair.spelling import SpellFixer, find_dictionary
         # Only autocorrect downloads a dictionary, so without it these repairs use an installed one or do nothing.
         d = find_dictionary(lang_code, WORD_RE.findall(re.sub(r'<[^>]*>', ' ', html)), log, download)
         if d is None:

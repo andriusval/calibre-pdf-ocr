@@ -90,18 +90,18 @@ The plugin keeps its saved defaults under its own name (`pdf_ocr_input`). Thus d
 ### Conversion flow
 
 1. **Plugin load** (`__init__.py`) — only the plugin class and options; no imports of pdf_oxide, Qt or onnxruntime
-2. **Check the text layer** (`converter.py`) — calibre's `pdftotext` reads the PDF. If at least half of the pages have 50 or more characters, the PDF has a text layer.
+2. **Check the text layer** (`route.py`) — calibre's `pdftotext` reads the PDF. If at least half of the pages have 50 or more characters, the PDF has a text layer.
    - Without Force OCR and with a Tesseract engine, the plugin counts the lower-case words of the text layer that the spelling dictionary does not know. If calibre has no dictionary for the language, the plugin downloads it once, as autocorrect does.
    - Above 10 %, Tesseract reads three pages from the middle of the book. If the Tesseract text has at most half of the unknown words of the same pages in the text layer, Tesseract reads the book, as with Force OCR (step 7). But the bad text layer fills no lines, because it gave wrong lines, for example from a picture. Otherwise calibre converts the text layer. The sample takes a few seconds.
    - An old language or a dialect also has many unknown words, but the Tesseract text has as many, so the text layer stays. With our test books, a layer without the marks on the letters had 36-55 % unknown words, and Tesseract had 5-9 %. An old text in Lithuanian had 18-21 % in both texts.
    - With PDFOxide, the plugin cannot replace a text layer. It downloads no dictionary for the check, and the log only gives the advice to use Force OCR with Tesseract.
    - Without a book language, the frequent words of the text layer give the language (see "Book without a language"). Without a clear answer, there is no check, because Tesseract would read the pages with the English model.
 3. **Text layer** — `PDFInput.convert()` of calibre converts the PDF, and calibre continues as usual. pdf_oxide does not load.
-4. **No text layer, Tesseract** (`tesseract.py`) — see "Tesseract engine" below.
-5. **No text layer, PDFOxide** (`deps.py`) — the first OCR downloads the pdf_oxide wheel for this platform from PyPI (`requirements.txt`) and extracts it to `pdf_ocr_deps/<wheel-name>/`. A lock file lets only one process extract the wheel. Then `doc.extract_text_ocr()` reads each page. The log shows each page that OCR cannot read, and the book skips that page.
+4. **No text layer, Tesseract** (`engines/tesseract/`) — see "Tesseract engine" below.
+5. **No text layer, PDFOxide** (`engines/pdfoxide/ocr.py`, `downloads.py`) — the first OCR downloads the pdf_oxide wheel for this platform from PyPI (`requirements.txt`) and extracts it to `pdf_ocr_deps/<wheel-name>/`. A lock file lets only one process extract the wheel. Then `doc.extract_text_ocr()` reads each page. The log shows each page that OCR cannot read, and the book skips that page.
 6. **OCR not available** — for a PDF without a text layer, the conversion stops with an error instead of an empty book.
 7. **Force OCR and a text layer** — Tesseract reads the page images. The text layer fills the lines that Tesseract did not read and repairs some OCR words (see "Word repairs after OCR"). pdf_oxide 0.3.78 cannot OCR a page that has a text layer. It returns the text layer. When the page image does not cover the full page, it adds the OCR text after the text layer. Then the book has the text twice. pdf_oxide needs `extract_text_ocr_only` for this ([pdf_oxide #3335](https://github.com/yfedoseev/pdf_oxide/issues/3335)). Until then, with PDFOxide, a PDF with a text layer goes to calibre's conversion also with Force OCR, and the log shows a warning.
-8. **Autocorrect** (`spellfix.py`) — off by default; `--pdf-ocr-autocorrect` turns it on for OCR text and for the OCR text layer of a searchable PDF, see below.
+8. **Autocorrect** (`repair/spelling.py`) — off by default; `--pdf-ocr-autocorrect` turns it on for OCR text and for the OCR text layer of a searchable PDF, see below.
 9. **Output** -> HTML + OPF manifest -> calibre pipeline -> EPUB/MOBI/AZW3
 
 ### Tesseract engine
@@ -132,7 +132,7 @@ This Tesseract test used the `tessdata_best` models, before the change to `tessd
 - **Type sizes.** A printed book has few type sizes. The plugin gives all lines of usual height the body size, small lines one small size, and headings at most three sizes. Each line between two lines of body text also gets the body size. Thus marks and descenders do not make false headings, and the book gets few styles.
 - **Lost lines.** Tesseract sometimes does not read one line of a text block. A gap of about two lines in the body text shows this. Then the plugin reads that band of the page again. A line of the second read stays only with a mean word confidence of 60 or more. The cut edge of a line or a picture gives marks with a confidence of 14-52 in our test books.
 - **Text layer lines.** This repair is for Force OCR on a PDF with a text layer. Sometimes the text layer has a line where Tesseract found no line, for example an underlined heading. Then this line goes into the OCR text, and the plugin removes the OCR marks inside it. Pages where Tesseract found no text get nothing from the text layer.
-- **Word repairs after OCR** (`layerfix.py`). After OCR with either engine, the plugin repairs words in the book with an installed spelling dictionary. Without autocorrect, it does not download a dictionary for these repairs. With autocorrect, it downloads the dictionary before these repairs, so that they can use it.
+- **Word repairs after OCR** (`repair/word_repair.py`). After OCR with either engine, the plugin repairs words in the book with an installed spelling dictionary. Without autocorrect, it does not download a dictionary for these repairs. With autocorrect, it downloads the dictionary before these repairs, so that they can use it.
   - **Paragraphs split inside a sentence.** calibre's reflow can end a paragraph inside a sentence, often at a page break. The plugin joins two paragraphs if the second one starts with a lower-case letter, and the first one ends with a hyphen. It also joins them if the first one has 120 characters or more and ends with a letter or a comma. Short lines, such as verse lines and list items, stay as they are, and so does a paragraph that is a link target. A page anchor of calibre goes into an empty span, so it does not stop the join. The page layout also shows a paragraph that goes on: a line that ends at the right margin with a letter, then a line at the left margin that starts with a lower-case letter. Such a split joins also when the first part is short, such as a line of dialogue at a page end. On a page without a right margin, an indent shows a paragraph start, so a line at the left margin goes on with the paragraph. A full line that ends with a comma goes on too. On a dialogue page, the next line can go back to the indent of the narration instead of the margin. A paragraph that ends with a dash after a space joins only when the page layout shows that it goes on. calibre joins a line that ends with a dash after a space, or a line that starts with a dash, without a space, so the plugin puts the space back. A soft hyphen of the text layer at a paragraph end joins the two parts into one word, without a space. The joins also work without a dictionary, and in the OCR text layer of a searchable PDF. A hyphen at the break goes only if the document or the dictionary knows the joined word, as calibre's dehyphenator decides. The same rule applies to a hyphen inside a word, such as "nume-ryje". But the hyphen stays if both parts are words, or if the book has the word with the hyphen at least as often.
   - **Verse lines.** calibre joins long verse lines, such as hexameters, into paragraphs. The plugin finds verse pages from the page layout: most lines start at the left margin with a capital letter, also inside a sentence, and few lines start with a dash. Between two lines of such a page, the plugin puts a line break back into the paragraph, and the paragraph joins do not join these lines. A centred title page stays as it is, and a line that starts with a lower-case letter goes on with the line before it. The plugin looks for the verse lines in the order of the pages, so the same words in other parts of the book get no line break.
   - **Merged words.** OCR can merge two words, such as "Arjis" for "Ar jis". The plugin splits an unknown word into two known words only if all of these conditions are true:
@@ -149,20 +149,20 @@ This Tesseract test used the `tessdata_best` models, before the change to `tessd
   - Results: we used 65 test pages with EPUB text. With the text layer repairs, the character error rate of Tesseract went from 4.7 to 4.6 %. The word error rate went from 9.5 to 9.4 %. In a 364-page book with Tesseract, the plugin joined 60 paragraphs. Thus 65 paragraphs ended inside a sentence instead of 125. Most of the other 65 are single lines of letters and reports, which the 120-character limit keeps. Also, the plugin split 18 merged words, and the text layer repaired 15 words.
   - calibre 9.20 and newer also join more split words and pages themselves. The plugin uses the same rule as calibre's dehyphenator, so the two do not undo each other.
 - **Images.** The Tesseract engine cuts the pictures from each page and puts them into the book, near their place in the text. The plugin removes the words that Tesseract reads with a high confidence from the page image. The ink that stays and makes a large area is a picture. Thus a picture of fine lines stays one picture, also when Tesseract reads parts of it as text. Body text that goes around a picture, as at the start of a chapter, stays in the text. The picture gets the paper colour there. A small area, a thin rule and a scan border stay out of the book. A table is not a picture, see "Tables". Without the Pillow module in calibre, the plugin uses the blocks without words of Tesseract. With `--no-images`, the book has only the text. The log line "Tesseract pictures" gives the number of pictures.
-- **Tables** (`tables.py`). calibre's reflow joins the cells of a table into lines, so the Tesseract engine finds the tables itself. It finds three kinds:
+- **Tables** (`page/tables.py`). calibre's reflow joins the cells of a table into lines, so the Tesseract engine finds the tables itself. It finds three kinds:
   - a grid: three or more horizontal and vertical lines that cross, with a frame around all cells;
   - shaded rows: two or more gray bands of one tone and the same width;
   - columns without lines: three or more rows of short cells, with empty gaps between the columns and other text around them.
 
   The plugin removes the lines and the gray fill from the table area, and Tesseract reads this clean image again. Each word goes into its cell. calibre places the table as a picture, and the plugin then puts an HTML table in its place. The book does not keep the picture. A table area with much ink, or with words of a low confidence, is a picture and stays a picture. The log line "Tesseract tables" gives the number of tables.
-- **Bold and italics** (`fontstyle.py`). Tesseract does not give the style of a word, so the plugin measures each word in the page image:
+- **Bold and italics** (`page/font_style.py`). Tesseract does not give the style of a word, so the plugin measures each word in the page image:
   - Bold: the ink of a word divided by the number of its ink runs across and down gives the stroke width. A word is bold if its strokes are at least 1.3 times as wide as the usual strokes of the page.
   - Italic: the plugin shears the word to the left and to the right. An italic word has sharp vertical strokes after the shear that sets its letters upright.
 
   A word with one letter, or with a measure that is not clear, gets the style of the words on its two sides. A word in capitals is never italic, because the diagonal strokes of A, V and W lean. The plugin measures each line once, because many small image steps make the parallel page jobs slower. In our test, the OCR took about 5 % more time. The log line "Tesseract styles" gives the number of bold and italic words.
-- **Chapter headings** (`structure.py`). calibre finds chapter titles only for English words, so the plugin finds them itself. A title is a short text at the top of a page that calibre centres, or that it aligns to the right on a verse page. A text that repeats near the top of nearby pages is a running head, and the plugin removes it. A title in the middle of a page, such as the title of the next poem, is a chapter only if it stands between two blank lines and looks like the titles at the top of a page. These pages get no chapter: a printed contents page, and a page before the first chapter with fewer than 12 words after its title, such as a half title or a copyright page. A part title with the look of later titles stays a chapter. A contents page has three or more lines that end with a page number after dots, or that give the titles of the chapters. Its headings become paragraphs, so that the table of contents of the book points to the chapters and not to the contents page.
-- **Running heads and captions** (`tesseract.py`). A running head is the top line of a page with the page number at one end. On most pages, the printed number differs from the PDF page by the same offset, so the plugin finds that offset first. OCR can misread the small number, so a top line at the same place and with the same gap to the text is a head too. A page number or a small printer's mark under the text goes too. The lowest row of a full page also goes below a gap in three cases. Its number goes on from the foot of a page near it, or the row has no letters and a gap of a full line above it. A row between two page numbers goes too when its number fits their offset, also with a chapter title, or when OCR adds or drops a digit, as in 327 for 32. A row that ends with a full stop is a footnote, and it stays. calibre cuts the text of all pages below the page number of one page, so a book with pages of different sizes lost lines before. A caption is a short text just above or below a picture, inside its width and apart from the text beside it. Tesseract can join a caption and a line of the text beside the picture, so the plugin uses the box of each word. The caption goes after the picture as a centred line, and into the alt text of the picture. Thus the search and the read-aloud function of the reader find it.
-- **Page list** (`structure.py`). The offset of the printed page numbers also gives the page list of the book (the NCX `pageList` in EPUB 2, the `page-list` navigation in EPUB 3). A page without an anchor of calibre points to the last anchor before it. Such a page continues the paragraph of the page before it, or has no text. calibre labels each entry with its place in the list, so the list always starts at printed page 1. When the PDF starts at a later printed page, the missing pages point to the start of the book. The list stops at the last page with a printed number. Without a clear offset, the book has no page list.
+- **Chapter headings** (`repair/structure.py`). calibre finds chapter titles only for English words, so the plugin finds them itself. A title is a short text at the top of a page that calibre centres, or that it aligns to the right on a verse page. A text that repeats near the top of nearby pages is a running head, and the plugin removes it. A title in the middle of a page, such as the title of the next poem, is a chapter only if it stands between two blank lines and looks like the titles at the top of a page. These pages get no chapter: a printed contents page, and a page before the first chapter with fewer than 12 words after its title, such as a half title or a copyright page. A part title with the look of later titles stays a chapter. A contents page has three or more lines that end with a page number after dots, or that give the titles of the chapters. Its headings become paragraphs, so that the table of contents of the book points to the chapters and not to the contents page.
+- **Running heads and captions** (`engines/tesseract/page_furniture.py`, `picture_cut.py`). A running head is the top line of a page with the page number at one end. On most pages, the printed number differs from the PDF page by the same offset, so the plugin finds that offset first. OCR can misread the small number, so a top line at the same place and with the same gap to the text is a head too. A page number or a small printer's mark under the text goes too. The lowest row of a full page also goes below a gap in three cases. Its number goes on from the foot of a page near it, or the row has no letters and a gap of a full line above it. A row between two page numbers goes too when its number fits their offset, also with a chapter title, or when OCR adds or drops a digit, as in 327 for 32. A row that ends with a full stop is a footnote, and it stays. calibre cuts the text of all pages below the page number of one page, so a book with pages of different sizes lost lines before. A caption is a short text just above or below a picture, inside its width and apart from the text beside it. Tesseract can join a caption and a line of the text beside the picture, so the plugin uses the box of each word. The caption goes after the picture as a centred line, and into the alt text of the picture. Thus the search and the read-aloud function of the reader find it.
+- **Page list** (`repair/structure.py`). The offset of the printed page numbers also gives the page list of the book (the NCX `pageList` in EPUB 2, the `page-list` navigation in EPUB 3). A page without an anchor of calibre points to the last anchor before it. Such a page continues the paragraph of the page before it, or has no text. calibre labels each entry with its place in the list, so the list always starts at printed page 1. When the PDF starts at a later printed page, the missing pages point to the start of the book. The list stops at the last page with a printed number. Without a clear offset, the book has no page list.
 - **Autocorrect** is off by default: in our test, it did not reduce the errors of Tesseract. Without it, the plugin still joins split words and repairs merged words with an installed dictionary (see "Word repairs after OCR"). But it changes no letters and downloads no dictionary. With `--pdf-ocr-autocorrect`, the dictionary also corrects OCR words, and the plugin downloads a missing dictionary.
 - If Tesseract fails, PDFOxide reads the pages. With calibre older than 9.0, the conversion stops with an error. For a PDF with a text layer, calibre converts the text layer.
 
@@ -170,13 +170,13 @@ This Tesseract test used the `tessdata_best` models, before the change to `tessd
 
 pdf_oxide 0.3.78 uses the Rust `ort` crate (2.0.0-rc.13) with `load-dynamic`.
 Thus the wheel has no link-time dependency on onnxruntime. It loads the library
-that `ORT_DYLIB_PATH` names. `deps.py` sets it to calibre's own onnxruntime
+that `ORT_DYLIB_PATH` names. `downloads.py` sets it to calibre's own onnxruntime
 (1.30.0 in calibre 9.x, for its TTS and grammar checker). We tested this on
 calibre 9.19 portable (Windows): OCR runs on `Calibre\app\bin\onnxruntime.dll`.
 
 ### Searchable PDFs from OCR programs
 
-ABBYY FineReader, OCRmyPDF and other OCR programs make searchable PDFs: each page is one scanned image with invisible OCR text over it. The plugin (`textlayer.py`) finds such a PDF with two fast checks without images. With `-hidden`, most pages must have text; without it, fewer than half of them.
+ABBYY FineReader, OCRmyPDF and other OCR programs make searchable PDFs: each page is one scanned image with invisible OCR text over it. The plugin (`searchable/hidden_text.py`) finds such a PDF with two fast checks without images. With `-hidden`, most pages must have text; without it, fewer than half of them.
 
 calibre 9.19 and older versions convert a searchable PDF to an empty book. For these versions, the plugin gives `-hidden` to calibre's pdftohtml. It also joins the parts of words that calibre leaves split:
 
@@ -249,20 +249,35 @@ The plugin downloads a model from HuggingFace (~8 MB per language) when a conver
 ```
 calibre-pdf-ocr-<version>.zip
 ├── __init__.py                 # Plugin class + options (cheap to import)
-├── deps.py                     # Lazy: wheel install, Calibre onnxruntime preload, OCR model download
-├── converter.py                # Conversion logic: text detection, engine choice, PDFOxide OCR, HTML extraction
-├── quality.py                  # Quality check of the finished book for the log; it changes nothing
-├── layerfix.py                 # Word repairs after OCR: paragraph and hyphen joins, merged words, text layer repairs
-├── tesseract.py                # Tesseract engine: page images, Tesseract TSV, pdftohtml XML for calibre's reflow
+├── pdf_ocr_converter.py        # GUI widget for the Convert dialog (PluginWidget); calibre finds it by this name
+├── route.py                    # Text layer check, engine choice, OCR language, preview copy
+├── downloads.py                # Lazy: wheel install, Calibre onnxruntime preload, model downloads, download locks
 ├── language.py                 # Language of a book without one, from the frequent words of a text
-├── tables.py                   # Tables of a scanned page: the search in the page image, the cells, and the HTML tables
-├── fontstyle.py                # Bold and italic words of a scanned page, from the width and the slant of their strokes
-├── structure.py                # Chapter headings, running heads, contents pages, pictures and footnotes out of a paragraph
-├── ocrstyle.py                 # Italics and whole lines of the invisible OCR text for calibre 9.20
-├── textlayer.py                # Invisible text layer of searchable PDFs from OCR programs, for calibre 9.19 and older
-├── spellfix.py                 # Spelling dictionaries and autocorrect
+├── quality.py                  # Quality check of the finished book for the log; it changes nothing
 ├── report.py                   # Report in the conversion log
-├── pdf_ocr_converter.py        # GUI widget for the Convert dialog (PluginWidget)
+├── engines/
+│   ├── pdfoxide/ocr.py         # PDFOxide OCR: the OCR engine, the text of each page, the HTML book
+│   └── tesseract/              # Tesseract engine
+│       ├── book.py             # Whole PDF: page images, parallel page jobs, text layer, XML for calibre
+│       ├── page_ocr.py         # One page: Tesseract TSV, turned or unreadable pages, lost lines
+│       ├── layout.py           # pdftohtml XML for calibre's reflow: margins, indents, type sizes
+│       ├── page_furniture.py   # Running heads, page feet and printed page numbers
+│       ├── ink_pictures.py     # Picture search in a page image
+│       ├── picture_cut.py      # Pictures and tables cut from the page image, picture captions
+│       ├── binary.py           # Tesseract program and language models: search and downloads
+│       ├── results.py          # Results of the last conversion for the HTML repairs
+│       └── common.py           # Values and small helpers of all parts
+├── page/
+│   ├── tables.py               # Tables of a scanned page: the search in the page image, the cells, and the HTML tables
+│   └── font_style.py           # Bold and italic words of a scanned page, from the width and the slant of their strokes
+├── searchable/
+│   ├── hidden_text.py          # Invisible text layer of searchable PDFs from OCR programs, for calibre 9.19 and older
+│   ├── layer_pictures.py       # Pictures of a searchable PDF
+│   └── layer_style.py          # Italics and whole lines of the invisible OCR text for calibre 9.20
+├── repair/
+│   ├── structure.py            # Chapter headings, running heads, contents pages, pictures and footnotes out of a paragraph
+│   ├── word_repair.py          # Word repairs after OCR: paragraph and hyphen joins, merged words, text layer repairs
+│   └── spelling.py             # Spelling dictionaries and autocorrect
 ├── requirements.txt            # pdf-oxide==<version> with the SHA-256 of each PyPI file
 ├── ocr_models.json             # OCR model URLs, pinned to a HuggingFace commit, with SHA-256
 ├── tessdata_fast.json          # Tesseract fast language models, pinned to a tessdata_fast commit, with SHA-256
@@ -298,16 +313,16 @@ SHA-256 of each file of that version on PyPI. The PyPI wheels have the `ocr` fea
 | Linux x64, arm64 | `manylinux_2_28_x86_64`, `manylinux_2_28_aarch64` |
 | macOS Intel, Apple silicon | `macosx_10_12_x86_64`, `macosx_11_0_arm64` |
 
-On the first OCR, `deps.py` selects the wheel for the OS and the CPU
+On the first OCR, `downloads.py` selects the wheel for the OS and the CPU
 architecture of the Calibre process. It downloads the wheel from
 `files.pythonhosted.org`, checks the SHA-256 and extracts the wheel. Thus the
 first OCR needs a network connection. PDFs with a text layer do not need PDFOxide.
 
-On the first OCR, `deps.py` reads the file list from the PyPI JSON API and accepts
+On the first OCR, `downloads.py` reads the file list from the PyPI JSON API and accepts
 only a wheel with a hash from `requirements.txt`. After that, OCR needs no network.
 
 The OCR models are not Python packages, so `ocr_models.json` pins them. Each URL
-has a HuggingFace commit instead of `main`, and `deps.py` accepts a file only with
+has a HuggingFace commit instead of `main`, and `downloads.py` accepts a file only with
 its SHA-256. A model file that is already on disk with the correct SHA-256 needs
 no download. To change a model, update the commit and the SHA-256 in
 `ocr_models.json`, and run `python tools/check_models.py`.

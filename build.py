@@ -4,7 +4,8 @@
 - The version comes from __init__.py (version = (x, y, z)).
 - One zip serves all systems: the plugin downloads the pdf_oxide wheel from PyPI at the first OCR (requirements.txt).
 - The zip has only the files from `git ls-files`, without the development tools and docs (tools/, tests/,
-  .github/, docs/, build.py, install.sh, .gitignore, *.xcf). The files are at the root of the zip, as calibre needs.
+  .github/, docs/, build.py, install.sh, .gitignore, *.xcf). The zip keeps the folders of the repository, and
+  __init__.py is at its root, as calibre needs.
 - It stops if there are changes that are not committed (the zip always matches a commit),
   unless --allow-dirty is given.
 

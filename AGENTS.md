@@ -31,26 +31,27 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) completely before you change code, open 
 
 ## Code map
 
-calibre loads the plugin from a zip. `build.py` puts the files at the root of the zip, without `tools/`, `tests/`, `.github/` and the docs.
+calibre loads the plugin from a zip. `build.py` puts the files into the zip with their folders, without `tools/`, `tests/`, `.github/` and the docs.
 
 | File | Content |
 |---|---|
 | `__init__.py` | The plugin class (a subclass of calibre's `PDFInput`) and its options. calibre imports it at each start, so it must stay light. |
-| `pdf_ocr_converter.py` | The OCR group of the Convert dialog. |
-| `converter.py` | The text layer check, the choice of the route, the preview copy and the PDFOxide OCR. |
+| `pdf_ocr_converter.py` | The OCR group of the Convert dialog. calibre finds the bulk convert widget by this module name, so it stays at the root. |
+| `route.py` | The text layer check, the choice of the route and the OCR engine, the OCR language and the preview copy. |
+| `downloads.py` | The downloads of the pdf_oxide wheel and the OCR models, the download locks, and calibre's onnxruntime. |
 | `language.py` | The language of a book without one, from the frequent words of a text. |
-| `tesseract.py` | The Tesseract engine: page images, Tesseract TSV, pdftohtml XML for calibre's reflow, the running heads and the picture captions. |
-| `textlayer.py` | The invisible text layer of a searchable PDF from an OCR program: workarounds for calibre 9.19 and older, and the OCR text check for autocorrect. |
-| `layerpictures.py` | The pictures of a searchable PDF: the picture search in the page images, and the pictures in the pdftohtml XML for calibre's reflow. |
-| `ocrstyle.py` | The italics and the whole lines of the invisible OCR text for calibre 9.20, which gives this text without styles. |
-| `structure.py` | The chapter headings and the running heads of an OCR book, because calibre finds them only for English words. It also finds the printed contents pages and moves the pictures and the footnotes out of a paragraph that a page break cuts. |
-| `tables.py` | The tables of a scanned page: the search in the page image, the cells, and the HTML tables in the book. |
-| `fontstyle.py` | The bold and italic words of a scanned page, from the width and the slant of their strokes. |
-| `layerfix.py` | The word repairs after OCR: paragraph and hyphen joins, merged words and text layer words. |
-| `spellfix.py` | The spelling dictionaries and the autocorrect. |
+| `engines/pdfoxide/ocr.py` | The OCR with PDFOxide: the OCR engine, the text of each page and the HTML book. |
+| `engines/tesseract/` | The Tesseract engine. `book.py` reads a whole PDF, `page_ocr.py` one page, `layout.py` makes the pdftohtml XML for calibre's reflow, `page_furniture.py` finds the running heads and page numbers, `ink_pictures.py` and `picture_cut.py` find the pictures and the captions, `binary.py` finds and downloads Tesseract and its models. |
+| `page/tables.py` | The tables of a scanned page: the search in the page image, the cells, and the HTML tables in the book. |
+| `page/font_style.py` | The bold and italic words of a scanned page, from the width and the slant of their strokes. |
+| `searchable/hidden_text.py` | The invisible text layer of a searchable PDF from an OCR program: workarounds for calibre 9.19 and older, and the OCR text check for autocorrect. |
+| `searchable/layer_pictures.py` | The pictures of a searchable PDF: the picture search in the page images, and the pictures in the pdftohtml XML for calibre's reflow. |
+| `searchable/layer_style.py` | The italics and the whole lines of the invisible OCR text for calibre 9.20, which gives this text without styles. |
+| `repair/structure.py` | The chapter headings and the running heads of an OCR book, because calibre finds them only for English words. It also finds the printed contents pages and moves the pictures and the footnotes out of a paragraph that a page break cuts. |
+| `repair/word_repair.py` | The word repairs after OCR: paragraph and hyphen joins, merged words and text layer words. |
+| `repair/spelling.py` | The spelling dictionaries and the autocorrect. |
 | `quality.py` | The quality check of the finished book for the log. It changes nothing. |
 | `report.py` | The report in the conversion log. |
-| `deps.py` | The downloads of the pdf_oxide wheel and the OCR models, and calibre's onnxruntime. |
 | `requirements.txt` | The pdf_oxide version with the SHA-256 of each PyPI file. |
 | `ocr_models.json` | The PaddleOCR models, pinned to a HuggingFace commit, with SHA-256. |
 | `tessdata_fast.json`, `tessdata_best.json` | The Tesseract language models, pinned to a commit, with SHA-256. |

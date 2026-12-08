@@ -24,8 +24,8 @@ TARGETS = [
 
 
 def load_deps():
-    # deps.py imports calibre only inside functions, so plain Python can load it.
-    spec = importlib.util.spec_from_file_location('deps', os.path.join(ROOT, 'deps.py'))
+    # downloads.py imports calibre only inside functions, so plain Python can load it.
+    spec = importlib.util.spec_from_file_location('downloads', os.path.join(ROOT, 'downloads.py'))
     deps = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(deps)
     return deps

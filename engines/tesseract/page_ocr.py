@@ -1,0 +1,376 @@
+# OCR of one page: Tesseract TSV, a turned or unreadable page, lost lines, tables and pictures.
+
+import os
+import re
+from calibre_plugins.pdf_ocr.page import font_style
+from calibre_plugins.pdf_ocr.engines.tesseract.common import BODY_MAX, BODY_MIN, DPI, PAGE_TIMEOUT, _median, _render, _run
+from calibre_plugins.pdf_ocr.engines.tesseract.ink_pictures import ink_pictures, parse_pictures
+from calibre_plugins.pdf_ocr.engines.tesseract.picture_cut import _cut_pictures, _cut_tables
+from calibre_plugins.pdf_ocr.engines.tesseract.results import PICTURE_ERRORS, STYLE_ERRORS, TABLE_ERRORS
+
+# The top and the bottom share of a page where a running head or a page number can stay upright on a turned page.
+MARGIN_BAND = 0.12
+# Text on its side gives marks with a low confidence, so only a clear line counts as an upright margin line.
+MARGIN_MIN_CONF = 80
+# A line at least this part of the widest line on the page is a full line, which gives the line pitch.
+FULL_LINE = 0.6
+# A gap of about two line pitches between text lines is a dropped line; a larger gap is a section break.
+GAP_MIN, GAP_MAX = 1.7, 2.6
+# Specks in an empty gap give boxes with one letter or none; a short reply such as "No." has two.
+MIN_LOST_LINE_LETTERS = 2
+# The cut edge of a line gives marks with a low confidence, but Tesseract reads a dropped line clearly.
+LOST_LINE_MIN_CONF = 60
+# A page with text words but this low mean confidence is not text: a rotated page, a map or handwriting.
+UNREADABLE_CONF = 50
+UNREADABLE_MIN_WORDS = 10
+# Tesseract OSD gives a random rotation for a page with little text, so only a clear answer turns the page.
+OSD_MIN_CONF = 5
+
+
+def parse_tsv(raw, page=None):
+    # Returns (image width, image height, lines); each line is (left, top, width, height, text) in pixels.
+    width = height = 0
+    lines = {}
+    for row in raw.decode('utf-8', 'replace').splitlines()[1:]:
+        cols = row.split('\t')
+        if len(cols) < 12:
+            continue
+        level = cols[0]
+        left, top, w, h = (int(c) for c in cols[6:10])
+        if level == '1':
+            width, height = max(width, left + w), max(height, top + h)
+            continue
+        text = cols[11].strip()
+        if level != '5' or not text:
+            continue
+        key = tuple(int(c) for c in cols[1:5])
+        line = lines.setdefault(key, [left, top, left + w, top + h, []])
+        line[0], line[1] = min(line[0], left), min(line[1], top)
+        line[2], line[3] = max(line[2], left + w), max(line[3], top + h)
+        line[4].append((text, (left, top, w, h)))
+    out = []
+    for x0, y0, x1, y1, words in lines.values():
+        text = ' '.join(t for t, _ in words)
+        if page is not None:
+            found = font_style.measure_line(page, [box for _, box in words], [font_style.needs(t) for t, _ in words])
+            text = font_style.styled(text, [(t, m) for (t, _), m in zip(words, found)])
+        else:
+            text = font_style.Text(text)
+        # The word boxes show the caption and the marks of a picture inside a line of text.
+        text.boxes = [box for _, box in words]
+        out.append((x0, y0, x1 - x0, y1 - y0, text))
+    out.sort(key=lambda line: (line[1], line[0]))
+    return width, height, out
+
+
+def parse_words(raw):
+    # Returns the words as (left, top, width, height, confidence, text, line key) in pixels.
+    out = []
+    for row in raw.decode('utf-8', 'replace').splitlines()[1:]:
+        cols = row.split('\t')
+        if len(cols) < 12 or cols[0] != '5' or not cols[11].strip():
+            continue
+        try:
+            conf = float(cols[10])
+        except ValueError:
+            continue
+        out.append((*(int(c) for c in cols[6:10]), conf, cols[11].strip(), tuple(cols[1:5])))
+    return out
+
+
+def _tsv(tess, tessdata, lang, image, psm, tmp):
+    cmd = [tess, image, 'stdout', '-l', lang, '--psm', str(psm)]
+    if tessdata:
+        cmd[3:3] = ['--tessdata-dir', tessdata]
+    # Pages run in parallel, so each Tesseract run uses one thread.
+    env = dict(os.environ, OMP_THREAD_LIMIT='1')
+    # The tsv config file is not in a downloaded tessdata folder, so the TSV output is set with variables.
+    cmd += ['-c', 'tessedit_create_tsv=1', '-c', 'tessedit_create_txt=0']
+    return _run(cmd, timeout=PAGE_TIMEOUT, env=env, cwd=tmp)
+
+
+def _styled_tsv(raw, image_path):
+    # The styles only make the book better, so a failed measure keeps the plain text.
+    try:
+        from PIL import Image
+        with Image.open(image_path) as page:
+            return parse_tsv(raw, font_style.prepare(page))
+    except Exception as e:
+        STYLE_ERRORS.append(f'{type(e).__name__}: {e}')
+        return parse_tsv(raw)
+
+
+def _tesseract_tsv(tess, tessdata, lang, image, psm, tmp, picture_dpi=None, styles=False, with_words=False):
+    raw = _tsv(tess, tessdata, lang, image, psm, tmp)
+    lines = _styled_tsv(raw, os.path.join(tmp, image)) if styles else parse_tsv(raw)
+    if not picture_dpi:
+        return lines + (parse_words(raw),) if with_words else lines
+    # The page image shows the pictures better than the blocks of Tesseract, which cut a line picture into parts.
+    try:
+        boxes = ink_pictures(os.path.join(tmp, image), parse_words(raw), picture_dpi)
+    except Exception as e:
+        # The blocks of Tesseract still give pictures, and the conversion log tells the reason once.
+        PICTURE_ERRORS.append(f'{type(e).__name__}: {e}')
+        boxes = None
+    return lines + ((parse_pictures(raw, picture_dpi), False) if boxes is None else (boxes, True)) + (parse_words(raw),)
+
+
+def _missing_line_bands(lines):
+    # Tesseract sometimes drops a whole line in a block of text; a gap of about two line pitches then shows its place.
+    if len(lines) < 4:
+        return [], 0
+    full = max(line[2] for line in lines)
+    body = [line for line in lines if line[2] >= FULL_LINE * full]
+    pitches = sorted(b[1] - a[1] for a, b in zip(body, body[1:]) if 0 < b[1] - a[1] <= 1.6 * a[3])
+    if len(pitches) < 3:
+        return [], 0
+    pitch = pitches[len(pitches) // 2]
+    height = _median(line[3] for line in body)
+    left = min(line[0] for line in body)
+    right = max(line[0] + line[2] for line in body)
+
+    def text_line(line):
+        # Headings and page numbers have other heights, and their gaps are part of the layout.
+        return BODY_MIN * height <= line[3] <= BODY_MAX * height
+    bands = []
+    for a, b in zip(lines, lines[1:]):
+        gap = b[1] - a[1] - a[3]
+        # pdftoppm takes a height of 0 as the full page, and a tall box such as a drop cap leaves no real gap.
+        if text_line(a) and text_line(b) and GAP_MIN * pitch < b[1] - a[1] < GAP_MAX * pitch and gap >= pitch / 2:
+            bands.append((left, a[1] + a[3], right - left, gap))
+    return bands, height
+
+
+def _find_tables(tess, tessdata, lang, image, tmp, words, dpi):
+    # The table search needs the page image, which the page job removes after the first read.
+    from calibre_plugins.pdf_ocr.page import tables as table_module
+    def read(clean):
+        name = image.rsplit('.', 1)[0] + 't.pgm'
+        try:
+            clean.save(os.path.join(tmp, name))
+            return parse_words(_tsv(tess, tessdata, lang, name, 6, tmp))
+        finally:
+            if os.path.exists(os.path.join(tmp, name)):
+                os.remove(os.path.join(tmp, name))
+    try:
+        from PIL import Image
+        with Image.open(os.path.join(tmp, image)) as page:
+            return table_module.find(page, words, dpi, read)
+    except Exception as e:
+        # The table text stays as lines of the page, and the conversion log tells the reason once.
+        TABLE_ERRORS.append(f'{type(e).__name__}: {e}')
+        return []
+
+
+def _line_confidence(line, words):
+    # Returns the mean confidence of the words whose centres are in the box of the line.
+    x, y, w, h = line
+    confs = [c for wx, wy, ww, wh, c, _, _ in words if x <= wx + ww / 2 <= x + w and y <= wy + wh / 2 <= y + h]
+    return sum(confs) / len(confs) if confs else 0.0
+
+
+def _word_confidence(words, boxes=()):
+    # Returns the count and the mean confidence of the words outside the picture boxes, whose marks are not text.
+    def outside(word):
+        cx, cy = word[0] + word[2] / 2, word[1] + word[3] / 2
+        return not any(b[0] <= cx <= b[0] + b[2] and b[1] <= cy <= b[1] + b[3] for b in boxes)
+    text = [word for word in words if re.search(r'[^\W\d_]{2}', word[5]) and outside(word)]
+    return len(text), sum(word[4] for word in text) / len(text) if text else 0.0
+
+
+def _unreadable(words, boxes=()):
+    # A blank page or a picture with a few marks has few words, and the picture search handles it.
+    count, mean = _word_confidence(words, boxes)
+    return count >= UNREADABLE_MIN_WORDS and mean < UNREADABLE_CONF
+
+
+def _readable(words, boxes=()):
+    # A turned page counts only with enough clear words, because a read that lost the text also has few bad words.
+    count, mean = _word_confidence(words, boxes)
+    return count >= UNREADABLE_MIN_WORDS and mean >= UNREADABLE_CONF
+
+
+def _osd(tess, tessdata, image, tmp):
+    # A page with too little text gives no OSD answer, so the defaults mean no turn and no script.
+    cmd = [tess, image, 'stdout', '--psm', '0', '-l', 'osd']
+    if tessdata:
+        cmd[3:3] = ['--tessdata-dir', tessdata]
+    try:
+        out = _run(cmd, timeout=PAGE_TIMEOUT, env=dict(os.environ, OMP_THREAD_LIMIT='1'), cwd=tmp).decode('utf-8', 'replace')
+    except (OSError, RuntimeError):
+        return 0, 0.0, None, 0.0
+
+    def value(key, kind, default):
+        m = re.search(rf'^{key}:\s*(\S+)', out, re.M)
+        try:
+            return kind(m.group(1)) if m else default
+        except ValueError:
+            return default
+    return (value('Rotate', int, 0), value('Orientation confidence', float, 0.0),
+            value('Script', str, None), value('Script confidence', float, 0.0))
+
+
+def _turn(tmp, image, rotate):
+    # OSD gives the clockwise turn that makes the page upright, and Pillow turns counter-clockwise.
+    from PIL import Image
+    path = os.path.join(tmp, image)
+    with Image.open(path) as page:
+        turned = page.rotate(-rotate, expand=True, fillcolor=255)
+    turned.save(path)
+
+
+def _turn_box(box, rotate, width, height):
+    # The same clockwise turn as _turn, for a box (left, top, width, height) of the page as it is in the PDF.
+    x, y, w, h = box[:4]
+    if rotate == 90:
+        return height - y - h, x, h, w
+    if rotate == 180:
+        return width - x - w, height - y - h, w, h
+    if rotate == 270:
+        return y, width - x - w, h, w
+    return x, y, w, h
+
+
+def _upright_margins(lines, words, height):
+    # Returns the clear lines at the top and the bottom, because a running head and a page number can stay upright on a turned map.
+    out = []
+    for line in lines:
+        top, bottom = line[1] + line[3] < MARGIN_BAND * height, line[1] > (1 - MARGIN_BAND) * height
+        if not (top or bottom):
+            continue
+        inside = [w for w in words if line[0] <= w[0] + w[2] / 2 <= line[0] + line[2] and line[1] <= w[1] + w[3] / 2 <= line[1] + line[3]]
+        # A mark of text on its side can read as one clear letter, so only words and a page number count.
+        inside = [w for w in inside if re.search(r'[^\W\d_]{2}', w[5]) or re.fullmatch(r'\d{1,4}', w[5])]
+        if inside and sum(w[4] for w in inside) / len(inside) >= MARGIN_MIN_CONF:
+            out.append((line, top))
+    rows = []
+    # A page number and a footer in one row are one line in a normal read, so the page number search finds them there too.
+    for line, top in sorted(out, key=lambda item: (not item[1], item[0][1], item[0][0])):
+        row = rows[-1] if rows and rows[-1][1] == top and abs(rows[-1][0][1] - line[1]) < line[3] else None
+        if row is None:
+            rows.append((line, top))
+            continue
+        a, b = sorted((row[0], line), key=lambda part: part[0])
+        x, y = a[0], min(a[1], b[1])
+        rows[-1] = ((x, y, max(a[0] + a[2], b[0] + b[2]) - x, max(a[1] + a[3], b[1] + b[3]) - y, f'{a[4]} {b[4]}'), top)
+    return rows
+
+
+def _without_margins(lines, margins, rotate, size):
+    # The upright lines are marks in the turned read, so they go out, and the first read gives them.
+    places = [_turn_box(line[:4], rotate, *size) for line, _ in margins]
+    pad = _median([line[3] for line, _ in margins], 0)
+
+    def near(line):
+        cx, cy = line[0] + line[2] / 2, line[1] + line[3] / 2
+        return any(x - pad <= cx <= x + w + pad and y - pad <= cy <= y + h + pad for x, y, w, h in places)
+    return [line for line in lines if not near(line)]
+
+
+def _add_margins(lines, pictures, tables, margins, size, turned_size):
+    # The running head search takes the first and the last line, so the upright lines go above and below the turned page.
+    width, height = size
+    turned_width, turned_height = turned_size
+    top = [line for line, up in margins if up]
+    bottom = [line for line, up in margins if not up]
+    shift = max((line[1] + line[3] for line in top), default=0)
+    start = min((line[1] for line in bottom), default=height)
+    # The vertical fit uses the text limits of the whole book, so a page lower than the others would lose its last lines.
+    new_height = max(height, shift + turned_height + max((line[1] + line[3] - start for line in bottom), default=0))
+    # The x keeps the distance from the page centre here, and the XML puts the line in the book margins later.
+    move = (turned_width - width) // 2
+    upright = [(line[0] + move, line[1], *line[2:]) for line in top]
+    # A footer that repeats is found at the same place on each page, so it keeps its distance from the page bottom.
+    upright += [(line[0] + move, max(shift + turned_height + line[1] - start, new_height - height + line[1]), *line[2:]) for line in bottom]
+    marks = [(placed[1], line[0]) for placed, line in zip(upright, top + bottom)]
+    out = [(x, y + shift, *rest) for x, y, *rest in lines] + upright
+    pictures = [(x, y + shift, w, h, data, caption, (area[0], area[1] + shift, *area[2:])) for x, y, w, h, data, caption, area in pictures]
+    tables = [(x, y + shift, *rest) for x, y, *rest in tables]
+    return sorted(out, key=lambda line: (line[1], line[0])), pictures, tables, new_height, marks
+
+
+def _ocr_page(job):
+    from calibre_plugins.pdf_ocr.page import tables as table_module
+    pdftoppm, tess, tessdata, lang, page, tmp, dpi, with_pictures, osd_dir = job
+    base = f'p{page}'
+    image = _render(pdftoppm, page, tmp, base, dpi=dpi)
+    state, upright = '', None
+    try:
+        # The picture search reads the whole page image, so it runs only when the book gets pictures.
+        width, height, lines, *found = _tesseract_tsv(tess, tessdata, lang, image, 3, tmp, picture_dpi=dpi if with_pictures else None,
+                                                      styles=True, with_words=True)
+        boxes, ink, words = found if len(found) == 3 else ([], False, found[0])
+        if _unreadable(words, boxes or ()):
+            folder = osd_dir()
+            rotate, conf, _, _ = _osd(tess, folder, image, tmp) if folder is not False else (0, 0.0, None, 0.0)
+            if rotate and conf >= OSD_MIN_CONF:
+                # A running head on an upside-down page is upside down too, and an upside-down 6 can read as a clear 9.
+                margins = _upright_margins(lines, words, height) if rotate != 180 else []
+                _turn(tmp, image, rotate)
+                turned_width, turned_height, turned, *more = _tesseract_tsv(tess, tessdata, lang, image, 3, tmp, picture_dpi=dpi if with_pictures else None,
+                                                                            styles=True, with_words=True)
+                turned_boxes, turned_ink, turned_words = more if len(more) == 3 else ([], False, more[0])
+                if _readable(turned_words, turned_boxes or ()):
+                    lines, upright = _without_margins(turned, margins, rotate, (width, height)), (margins, (width, height))
+                    width, height, boxes, ink, words, state = turned_width, turned_height, turned_boxes, turned_ink, turned_words, f'turned {rotate}'
+            if not state:
+                state = 'picture' if with_pictures else 'unreadable'
+        # The tables come to calibre as pictures, so a book without pictures keeps the text of its tables.
+        tables = _find_tables(tess, tessdata, lang, image, tmp, words, dpi) if with_pictures and (not state or state.startswith('turned')) else []
+    finally:
+        os.remove(os.path.join(tmp, image))
+    pictures, removed = [], 0
+    turn = int(state.split()[1]) if state.startswith('turned') else 0
+    # The pictures and the tables of a turned page share one turned colour image.
+    colour = {}
+    if state == 'picture':
+        # The page is not text, so the book shows it as a picture instead of the marks that Tesseract read.
+        name = _render(pdftoppm, page, tmp, f'{base}full', dpi=dpi, jpeg=True)
+        try:
+            with open(os.path.join(tmp, name), 'rb') as f:
+                pictures = [(0, 0, width, height, f.read(), None, (0, 0, width, height))]
+        finally:
+            os.remove(os.path.join(tmp, name))
+        lines, boxes = [], []
+    if tables:
+        lines, tables = _cut_tables(pdftoppm, page, tmp, dpi, tables, lines, turn, colour)
+        # Only a table that has its picture takes the place of a picture box.
+        boxes = table_module.without_pictures(boxes, tables)
+    if with_pictures and boxes:
+        lines, pictures, removed = _cut_pictures(pdftoppm, page, tmp, dpi, boxes, lines, ink, turn, colour)
+    found = []
+    # The gaps of a turned page are in the turned image, but a band read crops the page as it is in the PDF.
+    bands, line_height = _missing_line_bands(lines) if not state else ([], 0)
+    # The gap of a cut picture is like a dropped line, but a second read of it gives only marks.
+    bands = [b for b in bands if not any(p[1] < b[1] + b[3] and b[1] < p[1] + p[3] for p in [pic[6] for pic in pictures] + tables)]
+    for n, box in enumerate(bands):
+        image = None
+        try:
+            image = _render(pdftoppm, page, tmp, f'{base}b{n}', box, dpi)
+            # Mode 6 reads the band as one block, so it also reads a line that mode 3 did not read.
+            _, _, band, words = _tesseract_tsv(tess, tessdata, lang, image, 6, tmp, with_words=True)
+        except Exception:
+            # The text of the first read stays when the second read of a gap fails.
+            continue
+        finally:
+            if image and os.path.exists(os.path.join(tmp, image)):
+                os.remove(os.path.join(tmp, image))
+        # A speck in an empty gap has few letters, and a box of another height is not a text line.
+        found += [(x + box[0], y + box[1], w, h, t) for x, y, w, h, t in band
+                  if len(re.findall(r'\w', t)) >= MIN_LOST_LINE_LETTERS and BODY_MIN * line_height <= h <= BODY_MAX * line_height
+                  and _line_confidence((x, y, w, h), words) >= LOST_LINE_MIN_CONF]
+    if found:
+        lines = sorted(lines + found, key=lambda line: (line[1], line[0]))
+    marks = []
+    if upright and upright[0]:
+        lines, pictures, tables, height, marks = _add_margins(lines, pictures, tables, *upright, (width, height))
+    if dpi != DPI:
+        # The XML takes pixels at DPI, so the boxes of a page read at a lower DPI grow to that scale.
+        f = DPI / dpi
+        width, height = round(width * f), round(height * f)
+        lines = [(round(x * f), round(y * f), round(w * f), round(h * f), t) for x, y, w, h, t in lines]
+        pictures = [(round(x * f), round(y * f), round(w * f), round(h * f), data, caption, tuple(round(v * f) for v in area))
+                    for x, y, w, h, data, caption, area in pictures]
+        tables = [(round(x * f), round(y * f), round(w * f), round(h * f), *rest) for x, y, w, h, *rest in tables]
+        marks = [(round(y * f), round(x * f)) for y, x in marks]
+    return page, (width, height, lines), len(found), pictures, removed, tables, (state, marks)

@@ -3,10 +3,10 @@ name: e2e
 # Converts PDF files made from public domain texts with calibre and the plugin, and compares the books with the texts.
 on:
   pull_request:
-    paths: ["*.py", "*.json", "requirements.txt", "tests/**", ".github/workflows/e2e.yml"]
+    paths: ["**/*.py", "*.json", "requirements.txt", "tests/**", ".github/workflows/e2e.yml"]
   push:
     branches: [main]
-    paths: ["*.py", "*.json", "requirements.txt", "tests/**", ".github/workflows/e2e.yml"]
+    paths: ["**/*.py", "*.json", "requirements.txt", "tests/**", ".github/workflows/e2e.yml"]
   # A weekly run finds a change of the newest calibre that breaks the plugin.
   schedule:
     - cron: "23 5 * * 1"

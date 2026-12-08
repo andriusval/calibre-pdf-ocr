@@ -85,8 +85,8 @@ def text_stats(pdf_path, hidden):
         try:
             shutil.copyfile(pdf_path, os.path.join(tdir, 'src.pdf'))
             p = popen(cmd, cwd=tdir, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.PIPE)
-            from calibre_plugins.pdf_ocr.layerfix import wait
-            from calibre_plugins.pdf_ocr.tesseract import TOOL_TIMEOUT
+            from calibre_plugins.pdf_ocr.repair.word_repair import wait
+            from calibre_plugins.pdf_ocr.engines.tesseract.common import TOOL_TIMEOUT
             if wait(p, TOOL_TIMEOUT) != 0:
                 return None
             with open(os.path.join(tdir, 'probe.xml'), 'rb') as f:
@@ -149,8 +149,8 @@ def is_ocr_text_layer(pdf_path, log=None):
         try:
             shutil.copyfile(pdf_path, os.path.join(tdir, 'src.pdf'))
             p = popen(cmd, cwd=tdir, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.PIPE)
-            from calibre_plugins.pdf_ocr.layerfix import wait
-            from calibre_plugins.pdf_ocr.tesseract import TOOL_TIMEOUT
+            from calibre_plugins.pdf_ocr.repair.word_repair import wait
+            from calibre_plugins.pdf_ocr.engines.tesseract.common import TOOL_TIMEOUT
             if wait(p, TOOL_TIMEOUT) != 0:
                 return False
             with open(os.path.join(tdir, 'sample.xml'), 'rb') as f:
@@ -267,7 +267,7 @@ def repair_html(path, lang_code, searchable, use_dictionary, log, handled=False,
     fixer = None
     if use_dictionary:
         try:
-            from calibre_plugins.pdf_ocr.spellfix import SpellFixer, WORD_RE, find_dictionary
+            from calibre_plugins.pdf_ocr.repair.spelling import SpellFixer, WORD_RE, find_dictionary
             texts = re.split(r'<[^>]*>', html)
             d = find_dictionary(lang_code, [w for t in texts for w in WORD_RE.findall(t)], log, download)
             if d is not None:

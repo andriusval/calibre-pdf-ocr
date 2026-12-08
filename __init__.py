@@ -3,7 +3,7 @@
 Loading this module must stay cheap: Calibre imports every plugin on each
 start (GUI, calibre-debug, ebook-convert, every worker process). Anything
 heavy — downloading the pdf_oxide wheel, loading pdf_oxide / onnxruntime,
-downloading OCR models — happens in convert() via deps.py.
+downloading OCR models — happens in convert() via downloads.py.
 """
 
 import os
@@ -193,12 +193,12 @@ class PDFOCRPlugin(PDFInput):
         report.start(self, options, stream.name, log)
         try:
             if getattr(options, 'pdf_ocr_preview', False):
-                from calibre_plugins.pdf_ocr.converter import preview_copy
+                from calibre_plugins.pdf_ocr.route import preview_copy
                 with preview_copy(stream.name, log) as path, open(path, 'rb') as preview:
                     result = self._convert(preview, options, file_ext, log, accelerators, report)
             else:
                 result = self._convert(stream, options, file_ext, log, accelerators, report)
-            from calibre_plugins.pdf_ocr import structure
+            from calibre_plugins.pdf_ocr.repair import structure
             structure.clean_titles(os.getcwd(), stream.name, log)
             if self.found_language and isinstance(result, str) and result.endswith('.opf'):
                 structure.set_language(result, self.found_language, log)
@@ -226,7 +226,8 @@ class PDFOCRPlugin(PDFInput):
         pdf_engine = getattr(options, 'pdf_engine', 'calibre')
         if pdf_engine not in OCR_PDF_ENGINES:
             return self._pass_through(pdf_engine, stream, options, file_ext, log, accelerators, report)
-        from calibre_plugins.pdf_ocr.converter import choose_engine, ocr_decision, ocr_lang, run_ocr
+        from calibre_plugins.pdf_ocr.engines.pdfoxide.ocr import run_ocr
+        from calibre_plugins.pdf_ocr.route import choose_engine, ocr_decision, ocr_lang
         # The engine matters only for OCR, so a PDF with a text layer does not look for Tesseract unless Force OCR is on.
         engine = tess = None
         if getattr(options, 'pdf_ocr_force_ocr', False):
@@ -234,7 +235,7 @@ class PDFOCRPlugin(PDFInput):
         use_ocr, has_layer, pages = ocr_decision(stream.name, options, log, can_force=engine == 'tesseract')
         fill = has_layer
         lang = ocr_lang(options, log)
-        from calibre_plugins.pdf_ocr.converter import book_language
+        from calibre_plugins.pdf_ocr.route import book_language
         if lang and re.fullmatch(r'[a-z]{2}', lang) and not book_language(options):
             # calibre would write its interface language into a book without one, so the OCR language from the dialog goes there.
             self.found_language = lang
@@ -250,7 +251,7 @@ class PDFOCRPlugin(PDFInput):
             self.found_language = lang
         if has_layer and not use_ocr and engine is None:
             # A text layer with many errors, for example without diacritics, gives a worse book than OCR of the page images.
-            from calibre_plugins.pdf_ocr.converter import layer_needs_ocr
+            from calibre_plugins.pdf_ocr.route import layer_needs_ocr
             try:
                 found = layer_needs_ocr(stream.name, pages, lang, options, log, self.plugin_path)
             except Exception as e:
@@ -264,25 +265,25 @@ class PDFOCRPlugin(PDFInput):
         if use_ocr and engine is None:
             engine, tess = choose_engine(options, log, self.plugin_path)
         if use_ocr and engine == 'tesseract':
-            from calibre_plugins.pdf_ocr import tesseract
+            from calibre_plugins.pdf_ocr.engines.tesseract import book, results
             log.info(f'PDF OCR: engine Tesseract ({tess})')
             before = set(os.listdir(os.getcwd()))
             if lang is None:
                 # The English model reads a book in another language badly, so a sample of pages selects the model.
                 try:
                     variant = 'best' if getattr(options, 'pdf_ocr_engine', '') == 'tesseract_best' else 'fast'
-                    lang = self.found_language = tesseract.detect_language(self.plugin_path, tess, stream.name, log, variant)
+                    lang = self.found_language = book.detect_language(self.plugin_path, tess, stream.name, log, variant)
                 except Exception as e:
                     log.warn(f'PDF OCR: the language search failed ({e}), so Tesseract uses the English model')
                     from calibre_plugins.pdf_ocr import language
                     report.check(language.found_text(None, ocr=True), key='language')
             try:
                 # Only a PDF with a text layer can fill the lines that Tesseract did not read.
-                result = tesseract.convert(self, stream, options, file_ext, log, accelerators, tess,
+                result = book.convert(self, stream, options, file_ext, log, accelerators, tess,
                                            lang, use_layer=fill)
             except Exception as e:
                 # PDFOxide would give the text layer twice, so a PDF with a text layer goes to calibre's conversion.
-                from calibre_plugins.pdf_ocr.deps import pdf_oxide_supported
+                from calibre_plugins.pdf_ocr.downloads import pdf_oxide_supported
                 log.error(f'PDF OCR: Tesseract failed ({e}), so ' +
                           ('calibre converts the text layer.' if has_layer else
                            'PDFOxide reads the pages.' if pdf_oxide_supported() else 'the conversion stops.'))
@@ -295,29 +296,29 @@ class PDFOCRPlugin(PDFInput):
             else:
                 report.note('route', 'Tesseract OCR, then calibre reflow')
                 # calibre 9.19 keeps a word split at a line end as "Neži- nau"; the repair joins it with the dictionary.
-                from calibre_plugins.pdf_ocr import textlayer
-                from calibre_plugins.pdf_ocr.converter import spell_on
+                from calibre_plugins.pdf_ocr.searchable import hidden_text
+                from calibre_plugins.pdf_ocr.route import spell_on
                 spell = spell_on(options, 'tesseract')
                 index = os.path.join(os.getcwd(), 'index.html')
                 # The joins of words split at a line end change no letters, so they run also without autocorrect.
-                textlayer.repair_html(index, lang, True, True, log, download=spell)
-                from calibre_plugins.pdf_ocr import layerfix, structure
+                hidden_text.repair_html(index, lang, True, True, log, download=spell)
+                from calibre_plugins.pdf_ocr.repair import structure, word_repair
                 # The running heads and the footnotes go out of a cut paragraph first, so that the paragraph repair can join its parts.
                 structure.repair_html(index, log)
-                structure.add_captions(index, tesseract.CAPTIONS, log)
+                structure.add_captions(index, results.CAPTIONS, log)
                 # The word repairs change the words of the page layout, so the verse lines get their breaks first.
-                layerfix.split_verse(index, list(tesseract.VERSE_LINES), log)
-                from calibre_plugins.pdf_ocr import tables
-                tables.repair_html(index, tesseract.TABLES, log)
+                word_repair.split_verse(index, list(results.VERSE_LINES), log)
+                from calibre_plugins.pdf_ocr.page import tables
+                tables.repair_html(index, results.TABLES, log)
                 # With autocorrect, the first conversion must download the dictionary before these repairs, not after them.
-                layerfix.repair_html(index, stream.name, lang, log, download=spell, joined=frozenset(tesseract.JOINED_LINES),
-                                     verse=frozenset(tesseract.VERSE_LINES))
+                word_repair.repair_html(index, stream.name, lang, log, download=spell, joined=frozenset(results.JOINED_LINES),
+                                     verse=frozenset(results.VERSE_LINES))
                 if spell:
-                    from calibre_plugins.pdf_ocr.spellfix import correct_html
+                    from calibre_plugins.pdf_ocr.repair.spelling import correct_html
                     correct_html(index, lang, log)
                 # A preview has only some pages, so a page list of the printed numbers would point most of them to its start.
                 if not getattr(options, 'pdf_ocr_preview', False):
-                    structure.add_page_map(result, index, tesseract.PAGE_OFFSET['offset'], tesseract.PAGE_OFFSET['last'], log)
+                    structure.add_page_map(result, index, results.PAGE_OFFSET['offset'], results.PAGE_OFFSET['last'], log)
                 from calibre_plugins.pdf_ocr import quality
                 quality.check(index, lang, log, stream.name, ocr=True,
                               autocorrect=bool(getattr(options, 'pdf_ocr_autocorrect', False)))
@@ -327,33 +328,33 @@ class PDFOCRPlugin(PDFInput):
             if result is not None:
                 report.note('route', 'PDFOxide OCR')
                 # The text layer can repair the words of any OCR engine, so PDFOxide text gets the same check.
-                from calibre_plugins.pdf_ocr import layerfix
+                from calibre_plugins.pdf_ocr.repair import word_repair
                 index = os.path.join(os.getcwd(), 'index.html')
-                layerfix.repair_html(index, stream.name, lang, log)
+                word_repair.repair_html(index, stream.name, lang, log)
                 from calibre_plugins.pdf_ocr import quality
                 quality.check(index, lang, log, stream.name, ocr=True,
                               autocorrect=bool(getattr(options, 'pdf_ocr_autocorrect', False)))
                 return result
-        from calibre_plugins.pdf_ocr import textlayer
-        handled = textlayer.calibre_handles(stream.name, getattr(options, 'pdf_engine', 'calibre'), log)
-        report.note('calibre fix for searchable PDFs', f'{textlayer.calibre_has_fix()}, used: {handled}')
-        from calibre_plugins.pdf_ocr import layerpictures, ocrstyle
+        from calibre_plugins.pdf_ocr.searchable import hidden_text
+        handled = hidden_text.calibre_handles(stream.name, getattr(options, 'pdf_engine', 'calibre'), log)
+        report.note('calibre fix for searchable PDFs', f'{hidden_text.calibre_has_fix()}, used: {handled}')
+        from calibre_plugins.pdf_ocr.searchable import layer_pictures, layer_style
         keep = getattr(options, 'pdf_ocr_keep_illustrations', False)
         # The page scans of an OCR text layer hold the pictures, but calibre leaves the scans out or the plugin removes them.
-        found = None if handled else textlayer.is_searchable(stream.name)
+        found = None if handled else hidden_text.is_searchable(stream.name)
         # Only the calibre engine reads an XML file, so the pictures cannot go into the output of the other engines.
         xml = getattr(options, 'pdf_engine', 'calibre') == 'calibre'
-        cut = xml and not getattr(options, 'no_images', False) and (textlayer.hidden_pages > 0 if handled else not keep and found)
+        cut = xml and not getattr(options, 'no_images', False) and (hidden_text.hidden_pages > 0 if handled else not keep and found)
         # calibre leaves out only the scans of the pages with invisible text, so the other pages keep their images.
-        only = textlayer.hidden_page_numbers if handled else None
-        with ocrstyle.patched(log, handled) as styled, layerpictures.patched(stream.name, log, cut, only, bool(found) or handled and textlayer.hidden_pages > 0) as (pictures, captions, joined, verse, soft), \
-                textlayer.searchable_pdf(stream.name, keep, log, handled, found, cut) as (searchable, remove_scans):
+        only = hidden_text.hidden_page_numbers if handled else None
+        with layer_style.patched(log, handled) as styled, layer_pictures.patched(stream.name, log, cut, only, bool(found) or handled and hidden_text.hidden_pages > 0) as (pictures, captions, joined, verse, soft), \
+                hidden_text.searchable_pdf(stream.name, keep, log, handled, found, cut) as (searchable, remove_scans):
             result = PDFInput.convert(self, stream, options, file_ext, log, accelerators)
         if cut:
             report.note('pictures of the text layer route', f'{pictures[0]} cut from the page images')
         if styled is not None and styled.pages:
             report.note('italics and lines of the invisible text', f'from the plugin: {styled.pages} pages, {styled.styled_pages} with italics data')
-        elif handled and textlayer.hidden_pages:
+        elif handled and hidden_text.hidden_pages:
             report.note('italics and lines of the invisible text', 'from calibre')
         elif searchable:
             # The workaround of the plugin gives -hidden to pdftohtml, which keeps the italics and the lines itself.
@@ -363,30 +364,30 @@ class PDFOCRPlugin(PDFInput):
         report.note('route', f"calibre text layer, engine {getattr(options, 'pdf_engine', 'calibre')}"
                     + (', searchable PDF' if searchable else ''))
         if remove_scans:
-            textlayer.remove_page_scans(os.getcwd(), log)
-        from calibre_plugins.pdf_ocr.converter import spell_on
+            hidden_text.remove_page_scans(os.getcwd(), log)
+        from calibre_plugins.pdf_ocr.route import spell_on
         index = os.path.join(os.getcwd(), 'index.html')
         spell = spell_on(options, 'text layer')
-        textlayer.repair_html(index, lang, searchable, spell, log, handled)
-        ocr_layer = searchable or textlayer.is_ocr_text_layer(stream.name, log)
+        hidden_text.repair_html(index, lang, searchable, spell, log, handled)
+        ocr_layer = searchable or hidden_text.is_ocr_text_layer(stream.name, log)
         found = (False, None)
         if ocr_layer:
             # The text layer of an OCR program has the same headings as an OCR book; a born-digital PDF stays as calibre makes it.
-            from calibre_plugins.pdf_ocr import structure
+            from calibre_plugins.pdf_ocr.repair import structure
             # Only the cut pictures can split a paragraph, because calibre places them by their top among the lines.
             structure.repair_html(index, log, move=bool(pictures[0]))
             # calibre ends a paragraph at a page break when the next page starts with an indent or after a picture.
-            from calibre_plugins.pdf_ocr import layerfix
-            layerfix.split_verse(index, verse, log)
-            found = layerfix.join_paragraphs(index, lang, log, download=spell, joined=frozenset(joined), verse=frozenset(verse),
+            from calibre_plugins.pdf_ocr.repair import word_repair
+            word_repair.split_verse(index, verse, log)
+            found = word_repair.join_paragraphs(index, lang, log, download=spell, joined=frozenset(joined), verse=frozenset(verse),
                                                 soft=frozenset(soft))
         if captions:
             # The picture search removed the caption lines from the XML, so they come back also in a born-digital part of a book.
-            from calibre_plugins.pdf_ocr import structure
+            from calibre_plugins.pdf_ocr.repair import structure
             structure.add_captions(index, captions, log)
         # Only an OCR text layer has OCR errors; the text of a born-digital PDF stays as it is.
         if spell and ocr_layer:
-            from calibre_plugins.pdf_ocr.spellfix import correct_html
+            from calibre_plugins.pdf_ocr.repair.spelling import correct_html
             correct_html(index, lang, log, found)
         elif spell:
             log.info('PDF OCR: the text layer is not OCR text, so autocorrect does not change it')
