@@ -49,7 +49,7 @@ class Picture:
 
 @dataclasses.dataclass
 class Block:
-    # Docling labels ('section_header', 'text', 'document_index', 'footnote', 'picture', 'table'), and our 'verse' and 'page_anchor' of an empty page.
+    # Docling labels ('section_header', 'text', 'list_item', 'document_index', 'footnote', 'picture', 'table'), and our 'verse' and 'page_anchor' of an empty page.
     kind: str
     # The page number of the anchor at the start of the block, or None.
     anchor: object = None

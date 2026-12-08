@@ -50,6 +50,9 @@ HEAD_SMALL = 0.8
 # A book has fewer chapters than half its pages; more headings than that are subheadings, unless they are this much larger than most.
 HEAD_RATE = 0.5
 SUBHEAD_STEP = 1.25
+# A list item starts with its number, and the next item comes within this many lines.
+LIST_START = re.compile(r'^\(?(\d{1,2})[.)]\s+\S')
+LIST_GAP = 12
 # A paragraph of this many characters is prose, not a list or verse, so a lower-case line after it goes on with it.
 LONG_PARAGRAPH = 120
 
@@ -299,6 +302,9 @@ class _Builder:
     def length(self):
         return self.visible if self.para else 0
 
+    def kind(self):
+        return self.para.kind if self.para else None
+
     def close(self):
         if self.para is not None:
             self.blocks.append(self.para)
@@ -393,9 +399,19 @@ def write_html(book):
     lines = {page.number: page.lines for page in book.pages}
     pictures = {page.number: page.pictures for page in book.pages}
     out = []
+    in_list = False
     for b in book.blocks:
         page_id = f' id="page_{b.anchor}"' if b.anchor is not None else ''
-        if b.kind == 'page_anchor':
+        if in_list and b.kind != 'list_item':
+            out.append('</ol>')
+            in_list = False
+        if b.kind == 'list_item':
+            if not in_list:
+                # The number stays in the text as the book prints it, so the list shows no number of its own.
+                out.append('<ol class="ocr-list" style="list-style-type:none">')
+                in_list = True
+            out.append(f'<li{page_id}>{_paragraph(b, lines)}</li>')
+        elif b.kind == 'page_anchor':
             out.append(_anchor(b.anchor))
         elif b.kind == 'section_header':
             text = ' '.join(_styled(lines[n][i].words, lines[n][i].text.strip()) for n, i, _, _ in b.lines)
@@ -414,6 +430,8 @@ def write_html(book):
         else:
             attrs = ' class="verse"' if b.kind == 'verse' else ' style="text-align:center"' if b.align == 'center' else ''
             out.append(f'<p{page_id}{attrs}>{_paragraph(b, lines)}</p>')
+    if in_list:
+        out.append('</ol>')
     return '\n'.join(out)
 
 
@@ -553,6 +571,38 @@ def _runs(blocks):
         run = []
 
 
+def _notes(lines, height, pitch):
+    # The footnotes are the small lines at the foot of the page, below a gap; returns the text lines and the note lines.
+    notes_from = len(lines)
+    for i in range(len(lines) - 1, 0, -1):
+        # The line height, not the word height, shows the smaller type, because short words without tall letters are low in any type.
+        if lines[i].height >= NOTE_SIZE * height:
+            break
+        notes_from = i
+    if notes_from < len(lines) and lines[notes_from].top - lines[notes_from - 1].bottom > 0.5 * pitch:
+        return lines[:notes_from], lines[notes_from:]
+    return lines, []
+
+
+def _list_items(lines):
+    # A numbered line is a list item only in a run 1, 2, 3 of near lines, so a lone year stays text.
+    found = [(k, int(m.group(1))) for k, ln in enumerate(lines) for m in [LIST_START.match(ln.text)] if m]
+    items = set()
+    for start, (k, n) in enumerate(found):
+        if n != 1:
+            continue
+        run, want = [k], 2
+        for k2, n2 in found[start + 1:]:
+            # Only numbers in order make a list, so another number between them ends the run.
+            if k2 - run[-1] > LIST_GAP or n2 != want:
+                break
+            run.append(k2)
+            want += 1
+        if len(run) >= 2:
+            items.update(id(lines[i]) for i in run)
+    return items
+
+
 def plain(book, title):
     # One paragraph per text line, for a book whose own HTML failed, so that the OCR text stays in the book.
     body = []
@@ -594,6 +644,14 @@ def classify(book, log):
     log.info(f'PDF OCR: own HTML: body line height {height:.1f} pt, word height {size:.1f} pt, line pitch {pitch:.1f} pt, '
              f'{furniture} running heads and page numbers, {noise} noise lines')
     contents = _contents_pages(pages, size)
+    body = []
+    for page, lines, _ in pages:
+        if page.number not in contents:
+            left, right = _edges(lines, height)
+            # Only body lines make a list, so a footnote or a heading with a number does not complete a run.
+            body += [ln for ln in _notes(lines, height, pitch)[0] if not rules.heading(ln, left, right)]
+    items = _list_items(body)
+    item_left = None
     w = _Builder(book)
     heads = notes = joins = glued = verses = 0
     last, last_verse = None, False
@@ -610,17 +668,7 @@ def classify(book, log):
                 w.picture(p, wait=False)
             last = None
             continue
-        # The footnotes are the small lines at the foot of the page, below a gap.
-        notes_from = len(lines)
-        for i in range(len(lines) - 1, 0, -1):
-            # The line height, not the word height, shows the smaller type, because short words without tall letters are low in any type.
-            if lines[i].height >= NOTE_SIZE * height:
-                break
-            notes_from = i
-        note_lines = []
-        if notes_from < len(lines) and lines[notes_from].top - lines[notes_from - 1].bottom > 0.5 * pitch:
-            note_lines = lines[notes_from:]
-        text_lines = lines[:len(lines) - len(note_lines)]
+        text_lines, note_lines = _notes(lines, height, pitch)
         verse = _verse([ln for ln in text_lines if not rules.heading(ln, left, right)], left, height)
         verses += verse
         pic = 0
@@ -686,9 +734,22 @@ def classify(book, log):
                 w.text(ln, 'verse', join='br')
                 last, last_verse = ln, True
                 continue
+            # A number in a sentence that goes on from the line before is not the start of a list.
+            in_sentence = (last is not None and w.kind() != 'list_item' and (SPLIT_END.search(last.text) or not SENTENCE_END.search(last.text))
+                           and rules.goes_on(last, ln, left, right, skip, w.length()))
+            if id(ln) in items and not in_sentence:
+                # Each item of a numbered list is a block of its own, and its next lines go on with it.
+                w.close()
+                w.text(ln, 'list_item')
+                last, last_verse, item_left = ln, False, ln.left
+                continue
             # A change between verse and prose always starts a new paragraph.
             join = 'space'
-            if last is not None and (last_verse or not rules.goes_on(last, ln, left, right, skip, w.length())):
+            near = last is not None and skip == 0 and (last.page is not ln.page or ln.top - last.top <= GAP_BREAK * pitch)
+            # A list item goes on in a near line with a hanging indent, or with a lower-case start after an item without an end mark.
+            item_goes_on = near and w.kind() == 'list_item' and (
+                ln.left > item_left + 0.5 * height or ln.text[:1].islower() and not re.search(r'[.;!?]["»”)]*$', last.text))
+            if last is not None and not item_goes_on and (last_verse or not rules.goes_on(last, ln, left, right, skip, w.length())):
                 w.close()
             elif last is not None:
                 glue = rules.glue(last, ln)

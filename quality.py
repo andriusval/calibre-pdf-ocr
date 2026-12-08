@@ -2,7 +2,8 @@
 
 import re
 
-PARA_RE = re.compile(r'<p\b[^>]*>(.*?)</p>', re.S | re.I)
+# A list item of the own HTML is a paragraph too.
+PARA_RE = re.compile(r'<(p|li)\b[^>]*>(.*?)</\1>', re.S | re.I)
 WORD_RE = re.compile(r'[^\W\d_]+', re.UNICODE)
 # Above these limits, the log suggests another setting; below them, the book is usually good.
 MAX_SPLIT_SHARE = 0.02
@@ -27,7 +28,7 @@ def check(index, lang_code, log, pdf_path=None, ocr=False, autocorrect=False):
     try:
         with open(index, encoding='utf-8') as f:
             html = f.read()
-        paras = [p for p in (plain(m) for m in PARA_RE.findall(html)) if p]
+        paras = [p for p in (plain(m[1]) for m in PARA_RE.findall(html)) if p]
         if not paras:
             return
         notes = []
