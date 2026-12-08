@@ -3,6 +3,8 @@
 import html
 import re
 
+from calibre_plugins.pdf_ocr.engines.tesseract import book_model
+
 # A line whose words are this many times as high as the words of the body text, with few words, is a heading.
 HEAD_SIZE = 1.25
 HEAD_MAX_WORDS = 15
@@ -254,75 +256,148 @@ def _picture(p):
     return out
 
 
-class _Writer:
-    def __init__(self):
-        self.out = []
+class _Builder:
+    # Puts the lines into the blocks of the book model in reading order; it decides the structure but writes no HTML.
+    def __init__(self, book):
+        self.blocks = book.blocks
+        self.index = {id(ln): [page.number, i] for page in book.pages for i, ln in enumerate(page.lines)}
+        self.pictures = {id(p): [page.number, i] for page in book.pages for i, p in enumerate(page.pictures)}
+        self.lines = {page.number: page.lines for page in book.pages}
         self.para = None
         self.waiting = []
         self.pending = None
-        self.last_text = ''
+        # The rules ask for the paragraph length at each line, so the builder keeps the parts and their visible length.
+        self.parts, self.visible = [], 0
 
     def _take(self):
         number, self.pending = self.pending, None
-        return f' id="page_{number}"' if number is not None else ''
+        return number
 
     def page(self, number):
         if self.pending is not None:
             # A page without text keeps its anchor too, so that the page list can point to it.
-            self.out.append(f'<span id="page_{self.pending}"></span>')
+            self.blocks.append(book_model.Block('page_anchor', self.pending))
         self.pending = number
 
-    def text(self, line, attrs='', glue=False, br=False):
-        part = _styled(line.line.words, line.text)
-        before, self.last_text = self.last_text, line.text
+    def text(self, line, kind='text', align='', join='space'):
+        ref = self.index[id(line.line)]
         if self.para is None:
-            self.para = [[part], self._take() + attrs]
-            return
-        if br:
-            # A verse line keeps its own line in the stanza.
-            self.para[0].append('<br/>')
-        anchor = f'<span id="page_{self.pending}"></span>' if self.pending is not None else ''
-        self.pending = None
-        if glue:
-            # The anchor of a new page goes after the word that the page break split, so that the word stays whole.
-            first, _, rest = part.partition(' ')
-            self.para[0][-1] = _join(_drop_hyphen(self.para[0][-1]), first) + anchor
-            if rest:
-                self.para[0].append(rest)
-        elif not br and SPLIT_END.search(before):
-            # A compound split at its hyphen, such as "Aušvice-Birkenau", keeps the hyphen and gets no space.
-            first, _, rest = part.partition(' ')
-            self.para[0][-1] = _join(self.para[0][-1], first) + anchor
-            if rest:
-                self.para[0].append(rest)
+            self.para = book_model.Block(kind, self._take(), [ref + ['start', None]], align=align)
+            self.parts, self.visible = [], 0
+            join = 'start'
         else:
-            self.para[0].extend(p for p in (anchor, part) if p)
+            self.para.lines.append(ref + [join, self._take()])
+        number, i, join, anchor = self.para.lines[-1]
+        n = len(self.parts)
+        before = _visible(self.parts[-1]) if self.parts else 0
+        _add_part(self.parts, _styled(line.line.words, line.text), join, anchor)
+        self.visible += sum(_visible(p) for p in self.parts[max(0, n - 1):]) - before
 
     def length(self):
-        # The tags are not text, so only the visible characters count.
-        return sum(len(re.sub(r'<[^>]*>', '', p)) for p in self.para[0]) if self.para else 0
+        return self.visible if self.para else 0
 
     def close(self):
         if self.para is not None:
-            parts, attrs = self.para
-            text = re.sub(r'</([bi])> <\1>', ' ', ' '.join(parts))
-            self.out.append(f'<p{attrs}>{text}</p>')
+            self.blocks.append(self.para)
             self.para = None
         # Pictures and footnotes that a paragraph cut wait for its end, so that they stand between paragraphs.
-        self.out.extend(self.waiting)
+        self.blocks.extend(self.waiting)
         self.waiting = []
 
     def heading(self, lines):
         self.close()
-        text = ' '.join(_styled(ln.line.words, ln.text) for ln in lines)
-        self.out.append(f'<h2 class="chapter"{self._take()}>{text}</h2>')
+        self.blocks.append(book_model.Block('section_header', self._take(), [self.index[id(ln.line)] + ['space', None] for ln in lines]))
 
-    def block(self, raw, wait):
+    def picture(self, p, wait):
+        block = book_model.Block('table' if p.kind == 'table' and p.rows else 'picture', picture=self.pictures[id(p)])
+        self._add(block, wait)
+
+    def footnote(self, lines, joins, wait):
+        self._add(book_model.Block('footnote', lines=[self.index[id(ln.line)] + [j, None] for ln, j in zip(lines, joins)]), wait)
+
+    def _add(self, block, wait):
         if wait and self.para is not None:
-            self.waiting.append(raw)
+            self.waiting.append(block)
         else:
             self.close()
-            self.out.append(re.sub(r'^<(p|span)', lambda m: '<' + m.group(1) + self._take(), raw, count=1))
+            block.anchor = self._take()
+            self.blocks.append(block)
+
+
+def _anchor(number):
+    return f'<span id="page_{number}"></span>' if number is not None else ''
+
+
+def _paragraph(block, lines):
+    return re.sub(r'</([bi])> <\1>', ' ', ' '.join(_parts(block, lines)))
+
+
+def _visible(part):
+    # The tags are not text, so only the visible characters count.
+    return len(re.sub(r'<[^>]*>', '', part))
+
+
+def _add_part(parts, part, join, anchor):
+    # Adds one line to the parts of a paragraph; a page anchor goes after the word that the page break split.
+    if join == 'start':
+        parts[:] = [part]
+        return
+    if join == 'br':
+        # A verse line keeps its own line in the stanza.
+        parts.append('<br/>')
+    if join in ('glue', 'hyphen'):
+        first, _, rest = part.partition(' ')
+        # A glue join drops the hyphen of a split word, and a compound such as "Aušvice-Birkenau" keeps it, both without a space.
+        parts[-1] = _join(_drop_hyphen(parts[-1]) if join == 'glue' else parts[-1], first) + _anchor(anchor)
+        if rest:
+            parts.append(rest)
+    else:
+        parts.extend(p for p in (_anchor(anchor), part) if p)
+
+
+def _parts(block, lines):
+    parts = []
+    for number, i, join, anchor in block.lines:
+        ln = lines[number][i]
+        _add_part(parts, _styled(ln.words, ln.text.strip()), join, anchor)
+    return parts
+
+
+def _footnote(block, lines):
+    text = ''
+    for number, i, join, _ in block.lines:
+        ln = lines[number][i]
+        part = _styled(ln.words, ln.text.strip())
+        if join == 'start':
+            text = part
+        elif join == 'glue':
+            text = _join(_drop_hyphen(text), part)
+        else:
+            text += ('' if join == 'hyphen' else ' ') + part
+    return text
+
+
+def write_html(book):
+    # Writes the blocks of the book model as the body of the HTML book.
+    lines = {page.number: page.lines for page in book.pages}
+    pictures = {page.number: page.pictures for page in book.pages}
+    out = []
+    for b in book.blocks:
+        page_id = f' id="page_{b.anchor}"' if b.anchor is not None else ''
+        if b.kind == 'page_anchor':
+            out.append(_anchor(b.anchor))
+        elif b.kind == 'section_header':
+            text = ' '.join(_styled(lines[n][i].words, lines[n][i].text.strip()) for n, i, _, _ in b.lines)
+            out.append(f'<h2 class="chapter"{page_id}>{text}</h2>')
+        elif b.kind in ('picture', 'table'):
+            raw = _picture(pictures[b.picture[0]][b.picture[1]])
+            out.append(re.sub(r'^<(p|span)', lambda m: '<' + m.group(1) + page_id, raw, count=1))
+        elif b.kind == 'footnote':
+            out.append(f'<p{page_id} class="ocr-footnote" style="font-size:0.8em">{_footnote(b, lines)}</p>')
+        else:
+            attrs = ' class="verse"' if b.kind == 'verse' else ' style="text-align:center"' if b.align == 'center' else ''
+            out.append(f'<p{page_id}{attrs}>{_paragraph(b, lines)}</p>')
+    return '\n'.join(out)
 
 
 class _Rules:
@@ -358,7 +433,7 @@ class _Rules:
             return ''
         middle = (ln.left + ln.right) / 2
         if ln.left - left > INDENT_MAX * self.height and abs(middle - (left + right) / 2) < 2 * self.height:
-            return ' style="text-align:center"'
+            return 'center'
         return ''
 
     def goes_on(self, a, b, left, right, skip=0.0, length=0):
@@ -439,6 +514,13 @@ def _document(title, body):
 
 
 def render(book, title, log):
+    classify(book, log)
+    return _document(title, write_html(book))
+
+
+def classify(book, log):
+    # Finds the logical blocks of the book: headings, paragraphs, verse, contents, footnotes, pictures and tables.
+    book.blocks = []
     furniture = mark_furniture(book)
     noise = mark_noise(book)
     pages = []
@@ -457,7 +539,7 @@ def render(book, title, log):
     log.info(f'PDF OCR: own HTML: body line height {height:.1f} pt, word height {size:.1f} pt, line pitch {pitch:.1f} pt, '
              f'{furniture} running heads and page numbers, {noise} noise lines')
     contents = _contents_pages(pages, size)
-    w = _Writer()
+    w = _Builder(book)
     heads = notes = joins = glued = verses = 0
     last, last_verse = None, False
     for page, lines, pictures in pages:
@@ -467,10 +549,10 @@ def render(book, title, log):
             # The lines of a printed table of contents stay lines, and its titles are not chapters.
             for ln in lines:
                 w.close()
-                w.text(ln)
+                w.text(ln, 'document_index')
             w.close()
             for _, p in pictures:
-                w.block(_picture(p), wait=False)
+                w.picture(p, wait=False)
             last = None
             continue
         # The footnotes are the small lines at the foot of the page, below a gap.
@@ -508,7 +590,7 @@ def render(book, title, log):
             # The gap of a picture is not a paragraph break, so a paragraph goes on around the picture.
             wait = last is not None and rules.goes_on(last, ln, left, right, skip)
             for k in range(start, pic):
-                w.block(_picture(pictures[k][1]), wait=wait)
+                w.picture(pictures[k][1], wait=wait)
             # The next line of a title has a small gap above it, so it joins the title by its size and place.
             title_line = group and abs(group[-1].size - ln.size) <= 0.2 * ln.size and ln.top - group[-1].bottom < pitch and ln.size >= HEAD_SIZE * size
             if title_line or rules.heading(ln, left, right):
@@ -525,38 +607,39 @@ def render(book, title, log):
                 stanza = last is not None and last_verse and (last.page is not ln.page or ln.top - last.top <= STANZA_GAP * pitch)
                 if not stanza:
                     w.close()
-                w.text(ln, ' class="verse"', br=stanza)
+                w.text(ln, 'verse', join='br')
                 last, last_verse = ln, True
                 continue
             # A change between verse and prose always starts a new paragraph.
+            join = 'space'
             if last is not None and (last_verse or not rules.goes_on(last, ln, left, right, skip, w.length())):
                 w.close()
             elif last is not None:
                 glue = rules.glue(last, ln)
                 glued += glue
                 joins += last.page is not ln.page
-            w.text(ln, rules.align(ln, left, right), glue)
+                # A compound split at its hyphen, such as "Aušvice-Birkenau", keeps the hyphen and gets no space.
+                join = 'glue' if glue else 'hyphen' if SPLIT_END.search(last.text) else 'space'
+            w.text(ln, 'text', rules.align(ln, left, right), join)
             last, last_verse = ln, False
         flush()
         while pic < len(pictures):
-            w.block(_picture(pictures[pic][1]), wait=last is not None)
+            w.picture(pictures[pic][1], wait=last is not None)
             pic += 1
-        parts, before = [], None
+        notes_found, before = [], None
         for ln in note_lines:
             notes += 1
-            part = _styled(ln.line.words, ln.text)
             # A footnote starts with its mark, and a line without a mark goes on with the footnote before it.
-            if parts and not NOTE_START.match(ln.text):
+            if notes_found and not NOTE_START.match(ln.text):
                 # A hyphen at the line end goes only by the vocabulary rule of the body text, and a compound keeps it.
-                if rules.glue(before, ln):
-                    parts[-1] = _join(_drop_hyphen(parts[-1]), part)
-                else:
-                    parts[-1] += ('' if SPLIT_END.search(before.text) else ' ') + part
+                join = 'glue' if rules.glue(before, ln) else 'hyphen' if SPLIT_END.search(before.text) else 'space'
+                notes_found[-1][0].append(ln)
+                notes_found[-1][1].append(join)
             else:
-                parts.append(part)
+                notes_found.append(([ln], ['start']))
             before = ln
-        for part in parts:
-            w.block(f'<p class="ocr-footnote" style="font-size:0.8em">{part}</p>', wait=True)
+        for note, note_joins in notes_found:
+            w.footnote(note, note_joins, wait=True)
         # The edges of the page decide whether its last line goes on, so they stay with that line.
         if last is not None and last.page is page:
             last.edges = (left, right)
@@ -564,4 +647,3 @@ def render(book, title, log):
     w.page(None)
     log.info(f'PDF OCR: own HTML: {heads} headings, {notes} footnote lines, {joins} paragraphs joined across a page break, '
              f'{glued} words joined at a line end, {verses} verse pages')
-    return _document(title, '\n'.join(w.out))

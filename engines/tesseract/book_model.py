@@ -10,7 +10,9 @@ import shutil
 DUMP_ENV = 'PDF_OCR_DUMP_MODEL'
 # With PDF_OCR_LOAD_MODEL set to such a folder, a conversion takes the model and its pictures from there, without OCR.
 LOAD_ENV = 'PDF_OCR_LOAD_MODEL'
-VERSION = 2
+VERSION = 3
+# A model of version 2 has no blocks, but model_html finds the blocks again in each conversion.
+OLD_VERSIONS = (2,)
 
 
 @dataclasses.dataclass
@@ -46,6 +48,20 @@ class Picture:
 
 
 @dataclasses.dataclass
+class Block:
+    # Docling labels ('section_header', 'text', 'document_index', 'footnote', 'picture', 'table'), and our 'verse' and 'page_anchor' of an empty page.
+    kind: str
+    # The page number of the anchor at the start of the block, or None.
+    anchor: object = None
+    # Each line is [page number, line index on the page, join, page anchor or None]; join is 'start', 'space', 'glue', 'hyphen' or 'br'.
+    lines: list = dataclasses.field(default_factory=list)
+    # [page number, picture index on the page] of a picture or a table.
+    picture: object = None
+    # 'center' for a line in the middle of the page.
+    align: str = ''
+
+
+@dataclasses.dataclass
 class Page:
     number: int
     width: int
@@ -67,6 +83,8 @@ class Book:
     # The size of the PDF file, so that a loaded model belongs to the same PDF.
     pdf_bytes: int = 0
     pages: list = dataclasses.field(default_factory=list)
+    # The logical blocks in reading order, which model_html finds and writes as HTML.
+    blocks: list = dataclasses.field(default_factory=list)
     version: int = VERSION
 
 
@@ -118,6 +136,7 @@ def from_dict(data):
                                                      for w in ln['words']], ln['role']) for ln in p['lines']]
         pictures = [Picture(tuple(x['box']), x['name'], x['kind'], x['caption'], x.get('rows', []), x.get('ruled', False)) for x in p['pictures']]
         pages.append(Page(p['number'], p['width'], p['height'], p['dpi'], p['state'], lines, pictures))
+    # model_html finds the blocks again in each conversion, so the saved blocks are only for a review.
     return Book(data['lang'], data['page_offset'], data.get('page_last'), data.get('pdf_bytes', 0), pages)
 
 
@@ -161,7 +180,7 @@ def load(pdf_path, lang, log, picture_dir=None):
         with open(path, encoding='utf-8') as f:
             data = json.load(f)
         # The name of the PDF finds the model, so its size and the language make sure that it is the same book.
-        if data.get('version') != VERSION or data.get('pdf_bytes') not in (0, None, os.path.getsize(pdf_path)) or data.get('lang') != lang:
+        if data.get('version') not in OLD_VERSIONS + (VERSION,) or data.get('pdf_bytes') not in (0, None, os.path.getsize(pdf_path)) or data.get('lang') != lang:
             log.warn(f'PDF OCR: the book model in {path} is for another PDF, language or version, so the plugin runs the OCR')
             return None
         if picture_dir and os.path.isdir(pictures):

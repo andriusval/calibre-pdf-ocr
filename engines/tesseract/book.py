@@ -399,7 +399,6 @@ def ocr_model(plugin_path, tess, pdf_path, lang_code, log, workers=None, use_lay
     # The styles are on the line objects, which both page lists share, so the model has them too.
     model = book_model.build(lang, all_pages, pages, dpis, states, placed, CAPTIONS, TABLES, PAGE_OFFSET['offset'], PAGE_OFFSET['last'],
                              replace, junk, os.path.getsize(pdf_path))
-    book_model.dump(model, pdf_path, log, picture_dir)
     return model
 
 
@@ -414,8 +413,11 @@ def convert(plugin, stream, options, log, tess, lang_code, use_layer=False):
     picture_dir = tempfile.mkdtemp(prefix='pdf_ocr_pictures_')
     try:
         pictures = None if options.no_images else picture_dir
-        model = book_model.load(stream.name, tess_lang(lang_code), log, pictures) or ocr_model(plugin.plugin_path, tess, stream.name, lang_code, log,
-                                                                         use_layer=use_layer, variant=variant, picture_dir=pictures)
+        loaded = book_model.load(stream.name, tess_lang(lang_code), log, pictures)
+        model = loaded or ocr_model(plugin.plugin_path, tess, stream.name, lang_code, log, use_layer=use_layer, variant=variant,
+                                    picture_dir=pictures)
+        # The HTML step changes the line roles, but the saved model keeps the roles of the OCR, so that new rules can run on it.
+        roles = [[ln.role for ln in page.lines] for page in model.pages]
         title = os.path.splitext(os.path.basename(stream.name))[0]
         try:
             text = model_html.render(model, title, log)
@@ -423,6 +425,13 @@ def convert(plugin, stream, options, log, tess, lang_code, use_layer=False):
             # An error of the HTML step must not lose the OCR, so the book gets one paragraph for each line.
             log.exception('PDF OCR: the HTML book from the model failed, so the book has one paragraph for each OCR line')
             text = model_html.plain(model, title)
+            model.blocks = []
+        if loaded is None:
+            for page, page_roles in zip(model.pages, roles):
+                for ln, role in zip(page.lines, page_roles):
+                    ln.role = role
+            # The model goes to the disk after the HTML step, so that it has the blocks, and before the pictures move.
+            book_model.dump(model, stream.name, log, pictures)
         with open(os.path.join(folder, 'index.html'), 'wb') as f:
             f.write(text.encode('utf-8'))
         tables = {p.name for page in model.pages for p in page.pictures if p.kind == 'table' and p.rows}
