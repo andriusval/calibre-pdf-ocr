@@ -22,6 +22,7 @@ BODY_WORDS = 4
 # A first or last line of a page whose letters repeat on this many pages is a running head or a running foot.
 REPEAT_PAGES = 3
 FURNITURE_MAX_WORDS = 10
+FURNITURE_GAP = 1.4
 # A sentence ends with one of these marks, perhaps with a quote or a bracket after it.
 SENTENCE_END = re.compile(r'[.!?…:]["»”’)\]]*$')
 SPLIT_END = re.compile(r'([^\W\d_]+)-$')
@@ -65,8 +66,17 @@ def mark_furniture(book):
     edges = []
     for page in book.pages:
         lines = sorted((ln for ln in page.lines if ln.role == 'text' and ln.text.strip()), key=lambda ln: ln.box[1])
-        if len(lines) >= 3:
-            edges.append([lines[0]] + ([lines[-1]] if lines[-1] is not lines[0] else []))
+        if len(lines) < 4:
+            continue
+        # Only a line with a large gap to the body can be a running head, so a short line of dialogue stays text.
+        steps = sorted(b.box[1] - a.box[1] for a, b in zip(lines, lines[1:]))
+        step = steps[len(steps) // 2]
+        found = []
+        if lines[1].box[1] - lines[0].box[1] > FURNITURE_GAP * step:
+            found.append(lines[0])
+        if lines[-1].box[1] - lines[-2].box[1] > FURNITURE_GAP * step:
+            found.append(lines[-1])
+        edges.append(found)
     counts = {}
     for found in edges:
         for ln in found:
@@ -138,6 +148,14 @@ def _styled(words, fallback):
     return ' '.join(out)
 
 
+def _join(a, b):
+    # Two parts of one word in the same style get one tag, so that no reader puts a space between them.
+    for tag in ('i', 'b', 'i'):
+        if a.endswith(f'</{tag}>') and b.startswith(f'<{tag}>'):
+            a, b = a[:-len(tag) - 3], b[len(tag) + 2:]
+    return a + b
+
+
 def _drop_hyphen(part):
     m = re.search(r'-((?:</[bi]>)*)$', part)
     return part[:m.start()] + m.group(1) if m else part
@@ -167,7 +185,9 @@ class _Writer:
             return
         if glue:
             # The two parts of a word split at a line end become one word.
-            self.para[0][-1] = _drop_hyphen(self.para[0][-1]) + part
+            # A page anchor after the first part stays out of the joined word.
+            index = max(i for i, p in enumerate(self.para[0]) if not p.startswith('<span id="page_'))
+            self.para[0][index] = _join(_drop_hyphen(self.para[0][index]), part)
         else:
             self.para[0].append(part)
         if self.pending is not None:
