@@ -330,9 +330,9 @@ its SHA-256. A model file that is already on disk with the correct SHA-256 needs
 no download. To change a model, update the commit and the SHA-256 in
 `ocr_models.json`, and run `python tools/check_models.py`.
 
-PDFOxide gets only fixes, so Dependabot opens a PR with a new version and hashes
-only for a security update. To update pdf_oxide for a fix, change the version and
-the hashes in `requirements.txt` yourself. The `check-deps` workflow then makes sure that each calibre platform has a
+Dependabot checks PyPI each week and opens a PR with the new version and hashes.
+The `e2e` workflow runs the PDFOxide smoke test on this PR, and the check of the
+PR fails when the PDFOxide book does not have the text. The `check-deps` workflow then makes sure that each calibre platform has a
 pinned wheel and that the Linux wheel has OCR. It also checks each pinned OCR model.
 A monthly run shows a notice when the model repositories have new commits.
 

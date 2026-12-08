@@ -51,13 +51,17 @@ jobs:
         run: |
           python tests/run_e2e.py "$RUNNER_TEMP/pdfs" --calibre "$HOME/calibre-bin/calibre" \
             --plugin dist/calibre-pdf-ocr-*.zip --work "$RUNNER_TEMP/e2e-work" --report "$GITHUB_STEP_SUMMARY"
-      # PDFOxide gets only fixes, so its smoke test runs only on the schedule, and a failure gives a warning, not a failed run.
+      # A new pdf_oxide version must pass the smoke test; on the schedule, a failure gives a warning, so that other work goes on.
       - name: PDFOxide smoke test
-        if: always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        if: always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.actor == 'dependabot[bot]')
         run: |
+          status=0
           python tests/run_e2e.py "$RUNNER_TEMP/pdfs" --calibre "$HOME/calibre-bin/calibre" --engine pdf_oxide \
-            --plugin dist/calibre-pdf-ocr-*.zip --work "$RUNNER_TEMP/e2e-oxide" --report "$GITHUB_STEP_SUMMARY" \
-            || echo "::warning title=PDFOxide smoke test::The PDFOxide smoke test failed, see the summary and the e2e-oxide files of the artifact."
+            --plugin dist/calibre-pdf-ocr-*.zip --work "$RUNNER_TEMP/e2e-oxide" --report "$GITHUB_STEP_SUMMARY" || status=$?
+          if [ "$status" -ne 0 ]; then
+            echo "::warning title=PDFOxide smoke test::The PDFOxide smoke test failed, see the summary and the e2e-oxide files of the artifact."
+            if [ "$GITHUB_EVENT_NAME" = pull_request ]; then exit 1; fi
+          fi
       # The Markdown of each book shows the differences from the source text in tests/corpus.
       - name: Books, Markdown and logs
         if: always()
