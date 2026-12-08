@@ -32,8 +32,18 @@ ENTRY_RE = re.compile(r'(\.{3,}|…).*\s(?=[IlO]*\d)[\dIlO]{1,4}$')
 PAGE_RE = re.compile(r'<[^>]*\sid="page_(\d+)"')
 HEAD_RE = re.compile(r'<(h[1-6])\b([^>]*)>(.*?)</\1>', re.S)
 BLANK = r'<p\b[^>]*>(?:\s|&#160;|&nbsp;|\xa0)*</p>\s*'
-# A title inside a page stands between two blank lines of calibre, and calibre centres it or aligns it to the right.
-MIDDLE_RE = re.compile('(' + BLANK + r')<p( style="text-align:(?:center|right)")>(.*?)</p>(?=\s*' + BLANK + ')', re.S)
+# In prose, the first paragraph of a chapter can follow its title without a blank line, and calibre indents it.
+INDENT = r'<p\b[^>]*style="[^"]*text-indent:\s*(?:[1-9]|0?\.\d*[1-9])'
+AFTER_BLANK_RE = re.compile(r'\s*' + BLANK)
+PAGE_ID_RE = re.compile(r'id="page_\d+"')
+# A bold title between two blank lines can end with a question or an exclamation mark.
+ASKING_TITLE_RE = re.compile(r'^[^\W\d_]+(?:[ -][^\W\d_]+)*[?!]$')
+# A chapter number is a numeral, or a numeral with one word, as "IV", "7" or "Part 2".
+NUMBER_RE = re.compile(r'^(?:[^\W\d_]+ )?(?:\d{1,3}|[IVXLCDM]{1,7})\.?(?: [^\W\d_]+)?$')
+# A title inside a page follows a blank line of calibre and is centred; a chapter number or a part title can stand above it.
+MIDDLE_RE = re.compile(r'(?P<number><h[1-6]\b(?P<numattrs>[^>]*)>(?P<numinner>(?:(?!</h[1-6]>).){1,200}?)</h[1-6]>\s*)?'
+                       r'(?P<blank>' + BLANK + r')<p(?P<attrs> style="text-align:(?:center|right)")>(?P<inner>.*?)</p>'
+                       r'(?=\s*(?:' + BLANK + '|' + INDENT + '))', re.S)
 
 PICTURE_RE = re.compile(r'src="(ocr-picture-\d+-\d+\.jpg)"')
 IMG_TAG_RE = re.compile(r'(<img\b[^>]*?src="(ocr-picture-\d+-\d+\.jpg)"[^>]*>)')
@@ -146,14 +156,36 @@ def _middle_titles(text, looks, skip):
 
     def title(m):
         nonlocal count
-        inner, name = m.group(3), _text(m.group(3))
-        page = next((number for number, start in reversed(pages) if start < m.start()), None)
+        number, blank, attrs, inner = m.group('number') or '', m.group('blank'), m.group('attrs'), m.group('inner')
+        name, start = _text(inner), m.start('blank')
+        page = next((n for n, s in reversed(pages) if s < start), None)
         look = _style(inner)
-        if (page not in skip and look in looks and (look[0] or look[1] > 1) and TITLE_RE.match(name) and len(name.split()) <= MAX_TITLE_WORDS
-                and name[0].isupper() and not _continues(text[m.end():])):
+        # In prose, an indented paragraph follows the title, so any look of the page top titles of this book is enough.
+        prose = not AFTER_BLANK_RE.match(text, m.end())
+        plain = not (look[0] or look[1] > 1)
+        known = look in looks and (prose or not plain)
+        # A plain line of one word, as a place name or a signature, is a title only in capitals.
+        if plain and len(name.split()) < 2 and not name.isupper():
+            known = False
+        titled = TITLE_RE.match(name) or (look[0] and not prose and ASKING_TITLE_RE.match(name))
+        if not (page not in skip and known and titled and len(name.split()) <= MAX_TITLE_WORDS
+                and name[0].isupper() and not _continues(text[m.end():m.end() + 400])):
+            return m.group(0)
+        # The page anchors of the removed blocks stay, because the page list and the links point to them.
+        kept = ''.join(f'<span {a}></span>' for a in PAGE_ID_RE.findall(blank))
+        numattrs = m.group('numattrs') or ''
+        if number and 'class="chapter"' in numattrs and (prose or look != _style(m.group('numinner'))):
+            # A subtitle below a part title joins it, because the part title alone would make a file without text.
+            return f'<h2{numattrs}>{m.group("numinner")}<br/> {inner}</h2>{kept}'
+        if number and 'class="chapter"' not in numattrs and NUMBER_RE.match(_text(m.group('numinner'))):
+            # The page break comes before the chapter number, so the number and the title stay together.
             count += 1
-            return f'{m.group(1)}<h2{m.group(2)} class="chapter">{inner}</h2>'
-        return m.group(0)
+            moved = ''.join(f'<span {a}></span>' for a in PAGE_ID_RE.findall(numattrs))
+            return f'{moved}{kept}<h2{attrs} class="chapter">{m.group("numinner")}<br/> {inner}</h2>'
+        if prose and number:
+            return m.group(0)
+        count += 1
+        return f'{number}{blank}<h2{attrs} class="chapter">{inner}</h2>'
     return MIDDLE_RE.sub(title, text), count
 
 
