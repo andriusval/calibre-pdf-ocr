@@ -19,15 +19,16 @@ SHORT_END = 2.0
 GAP_BREAK = 1.6
 # Lines with this many words or more give the statistics of the body text.
 BODY_WORDS = 4
-# A first or last line of a page whose letters repeat on this many pages is a running head or a running foot.
+# A first or last line whose letters repeat at the same edge of this many pages, inside the span, is a running head.
 REPEAT_PAGES = 3
+REPEAT_SPAN = 8
 FURNITURE_MAX_WORDS = 10
 FURNITURE_GAP = 1.4
 # A sentence ends with one of these marks, perhaps with a quote or a bracket after it.
 SENTENCE_END = re.compile(r'[.!?…:]["»”’)\]]*$')
 SPLIT_END = re.compile(r'([^\W\d_]+)-$')
 WORD = re.compile(r'[^\W\d_]+(?:-[^\W\d_]+)*')
-PAGE_NUMBER = re.compile(r'\W*[\dIlO]{1,4}\W*')
+PAGE_NUMBER = re.compile(r'\W*\d{1,4}\W*')
 
 
 def _median(values, default=0.0):
@@ -62,7 +63,7 @@ class _Line:
 
 
 def mark_furniture(book):
-    # Running heads repeat at the top or the foot of many pages, and a page number stands alone there.
+    # Running heads repeat at the top or the foot of near pages, and a page number stands alone there.
     edges = []
     for page in book.pages:
         lines = sorted((ln for ln in page.lines if ln.role == 'text' and ln.text.strip()), key=lambda ln: ln.box[1])
@@ -71,27 +72,27 @@ def mark_furniture(book):
         # Only a line with a large gap to the body can be a running head, so a short line of dialogue stays text.
         steps = sorted(b.box[1] - a.box[1] for a, b in zip(lines, lines[1:]))
         step = steps[len(steps) // 2]
-        found = []
         if lines[1].box[1] - lines[0].box[1] > FURNITURE_GAP * step:
-            found.append(lines[0])
+            edges.append((page.number, 'top', lines[0]))
         if lines[-1].box[1] - lines[-2].box[1] > FURNITURE_GAP * step:
-            found.append(lines[-1])
-        edges.append(found)
-    counts = {}
-    for found in edges:
-        for ln in found:
-            key = _letters(ln.text)
-            if key and len(ln.text.split()) <= FURNITURE_MAX_WORDS:
-                counts[key] = counts.get(key, 0) + 1
+            edges.append((page.number, 'foot', lines[-1]))
+    seen = {}
+    for number, place, ln in edges:
+        if _letters(ln.text) and len(ln.text.split()) <= FURNITURE_MAX_WORDS:
+            seen.setdefault((_letters(ln.text), place), []).append(number)
+    heads = set()
+    for key, numbers in seen.items():
+        # A section title or a line of dialogue on pages far apart in the book stays text.
+        if any(numbers[i + REPEAT_PAGES - 1] - numbers[i] <= REPEAT_SPAN for i in range(len(numbers) - REPEAT_PAGES + 1)):
+            heads.add(key)
     marked = 0
-    for found in edges:
-        for ln in found:
-            if PAGE_NUMBER.fullmatch(ln.text.strip()):
-                ln.role = 'page_number'
-                marked += 1
-            elif counts.get(_letters(ln.text), 0) >= REPEAT_PAGES and len(ln.text.split()) <= FURNITURE_MAX_WORDS:
-                ln.role = 'running_head'
-                marked += 1
+    for number, place, ln in edges:
+        if PAGE_NUMBER.fullmatch(ln.text.strip()):
+            ln.role = 'page_number'
+            marked += 1
+        elif (_letters(ln.text), place) in heads:
+            ln.role = 'running_head'
+            marked += 1
     return marked
 
 
@@ -183,17 +184,16 @@ class _Writer:
         if self.para is None:
             self.para = [[part], self._take() + attrs]
             return
+        anchor = f'<span id="page_{self.pending}"></span>' if self.pending is not None else ''
+        self.pending = None
         if glue:
-            # The two parts of a word split at a line end become one word.
-            # A page anchor after the first part stays out of the joined word.
-            index = max(i for i, p in enumerate(self.para[0]) if not p.startswith('<span id="page_'))
-            self.para[0][index] = _join(_drop_hyphen(self.para[0][index]), part)
+            # The anchor of a new page goes after the word that the page break split, so that the word stays whole.
+            first, _, rest = part.partition(' ')
+            self.para[0][-1] = _join(_drop_hyphen(self.para[0][-1]), first) + anchor
+            if rest:
+                self.para[0].append(rest)
         else:
-            self.para[0].append(part)
-        if self.pending is not None:
-            # The anchor of a page goes after the word that the page break split, so that the word stays whole.
-            self.para[0].append(f'<span id="page_{self.pending}"></span>')
-            self.pending = None
+            self.para[0].extend(p for p in (anchor, part) if p)
 
     def close(self):
         if self.para is not None:
@@ -277,7 +277,7 @@ def render(book, title, log):
     for page in book.pages:
         scale = 72 / (page.dpi or 300)
         lines = [_Line(page, ln, scale) for ln in page.lines if ln.role == 'text' and ln.text.strip()]
-        lines.sort(key=lambda ln: (ln.top, ln.left))
+        # The model keeps the reading order of Tesseract, so the columns of a page stay apart.
         for a, b in zip(lines, lines[1:]):
             a.below = b.above = b.top - a.top
             a.next = b
@@ -315,6 +315,9 @@ def render(book, title, log):
                 group.clear()
 
         for ln in text_lines:
+            if pic < len(pictures) and pictures[pic][0] <= ln.top:
+                # A title above the picture comes before it.
+                flush()
             while pic < len(pictures) and pictures[pic][0] <= ln.top:
                 raw = f'<p><img src="{html.escape(pictures[pic][1].name)}" alt=""/></p>'
                 w.block(raw, wait=last is not None and rules.goes_on(last, ln, left, right))
@@ -346,7 +349,7 @@ def render(book, title, log):
             notes += 1
             w.block(f'<p class="ocr-footnote" style="font-size:0.8em">{_styled(ln.line.words, ln.text)}</p>', wait=True)
         # The edges of the page decide whether its last line goes on, so they stay with that line.
-        if last is not None:
+        if last is not None and last.page is page:
             last.edges = (left, right)
     w.close()
     w.page(None)

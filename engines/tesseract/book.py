@@ -416,8 +416,14 @@ def convert(plugin, stream, options, file_ext, log, accelerators, tess, lang_cod
         # calibre writes the OPF, the manifest and the metadata around index.html as for its own reflow.
         from calibre_plugins.pdf_ocr.engines.tesseract import model_html
         title = os.path.splitext(os.path.basename(pdf_path))[0]
+        try:
+            text = model_html.render(model, title, log)
+        except Exception:
+            # An error in the experimental HTML must not lose the OCR, so calibre's reflow makes the book instead.
+            log.exception('PDF OCR: own HTML failed, calibre makes the HTML book')
+            return reflow(raw_xml, opts, doc_log, pdf_path)
         with open('index.html', 'wb') as f:
-            f.write(model_html.render(model, title, log).encode('utf-8'))
+            f.write(text.encode('utf-8'))
 
     def ocr_pdftohtml(output_dir, pdf_path, no_images, as_xml=False):
         with open(os.path.join(output_dir, 'index.xml'), 'wb') as f:
