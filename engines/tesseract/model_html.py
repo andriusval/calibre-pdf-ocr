@@ -52,6 +52,10 @@ NOISE_LETTERS = 15
 NOISE_KINDS = 8
 # An ornament between two scenes is much smaller than the text, and OCR can read it as a number such as "1134".
 ORNAMENT_SIZE = 0.5
+# A page with this many body lines has enough text to show its own type size.
+PAGE_BODY_LINES = 5
+# Body type of one book changes less than this factor from page to page, so a larger type is a page of other type.
+TYPE_CHANGE = 1.25
 # A running head is rarely larger than the body type, so a repeated chapter title in larger type stays.
 HEAD_MAX_SIZE = 1.1
 # A running head in smaller type than the body can stand close to the body.
@@ -708,9 +712,18 @@ def classify(book, log):
     book.blocks = []
     furniture = mark_furniture(book)
     noise = mark_noise(book)
+    scales = {page.number: 72 / (page.dpi or 300) for page in book.pages}
+    every = [_Line(page, ln, scales[page.number]) for page in book.pages for ln in page.lines if ln.role == 'text' and ln.text.strip()]
+    size = _stats(every)[1]
+    for page in book.pages:
+        own = [ln.size for ln in every if ln.page is page and ln.words >= BODY_WORDS]
+        ratio = size / _median(own, size)
+        # A page from another book, or a scan with a wrong resolution, has larger type, and its body lines are not headings.
+        if len(own) >= PAGE_BODY_LINES and ratio < 1 / TYPE_CHANGE:
+            scales[page.number] *= ratio
     pages = []
     for page in book.pages:
-        scale = 72 / (page.dpi or 300)
+        scale = scales[page.number]
         lines = [_Line(page, ln, scale) for ln in page.lines if ln.role == 'text' and ln.text.strip()]
         # The model keeps the reading order of Tesseract, so the columns of a page stay apart.
         for a, b in zip(lines, lines[1:]):
