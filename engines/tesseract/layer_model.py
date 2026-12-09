@@ -1,0 +1,254 @@
+# The book model from the text layer of a PDF, so that a PDF with text gets the same blocks as an OCR book.
+
+import html
+import os
+import re
+import shutil
+import tempfile
+from concurrent.futures import ThreadPoolExecutor
+from calibre_plugins.pdf_ocr.engines.tesseract import book_model, model_geometry
+from calibre_plugins.pdf_ocr.engines.tesseract.common import XML_ZOOM as ZOOM
+
+FONT_RE = re.compile(r'<fontspec id="(\d+)" size="(-?\d+)" family="([^"]*)"')
+PAGE_RE = re.compile(r'<page number="(\d+)"[^>]*height="(\d+)" width="(\d+)">(.*?)</page>', re.S)
+TEXT_RE = re.compile(r'<text top="(-?\d+)" left="(-?\d+)" width="(\d+)" height="(\d+)" font="(\d+)">(.*?)</text>', re.S)
+TAG_RE = re.compile(r'<(/?)([bi])>|<[^>]+>|([^<]+)')
+# Parts of one line overlap by this part of the lower part, and a gap of three letter heights separates two columns.
+SAME_ROW = 0.5
+COLUMN_GAP = 3
+# The word gaps of an old OCR layer are mostly below this part of the height.
+WORD_GAP_MAX = 1.0
+# A wide word gap of a justified line is at most this many times the usual wide gap of its page.
+GAP_REACH = 3
+# A gap this part of the height between two parts is a space between words.
+WORD_GAP = 0.15
+
+
+def _runs(inner, base):
+    # Gives (text, style) pieces of a text element, with the style of its tags and of its font name.
+    bold, italic, out = 'b' in base, 'i' in base, []
+    for m in TAG_RE.finditer(inner):
+        if m.group(2):
+            on = not m.group(1)
+            if m.group(2) == 'b':
+                bold = on or 'b' in base
+            else:
+                italic = on or 'i' in base
+        elif m.group(3):
+            out.append((html.unescape(m.group(3)), ('b' if bold else '') + ('i' if italic else '')))
+    return out
+
+
+def _font_style(family):
+    family = family.lower()
+    return ('b' if re.search(r'bold|black|heavy|semibold', family) else '') + ('i' if re.search(r'italic|oblique', family) else '')
+
+
+class _Box:
+    # The gutter search reads the measures of a model line, so a part of a row gives them.
+    def __init__(self, left, right, words):
+        self.left, self.right, self.width, self.words = left, right, right - left, words
+
+
+def _rows(items, gap, gutters=None, twins=False):
+    rows = []
+    for left, top, w, h, runs in items:
+        for row in rows:
+            # Old OCR layers give each word its own top and height, so the test uses the overlap, not the top.
+            over = min(row[3], top + h) - max(row[1], top)
+            # A row of a few parts can be higher than one line, so only the coarse join uses the higher of the two.
+            limit = gap * (max if gutters is not None else min)(h, row[3] - row[1])
+            apart = any(min(row[0], left) < g < max(row[2], left + w) for g in gutters or ())
+            # An OCR program gives all words of its line the same top and height, so wide gaps from scan dirt do not split the line.
+            twin = twins and (top, h) in row[5]
+            near = left - row[2] <= limit and row[0] - (left + w) <= limit
+            if over >= SAME_ROW * min(h, row[3] - row[1]) and (near or twin) and not apart:
+                row[0], row[1], row[2], row[3] = min(row[0], left), min(row[1], top), max(row[2], left + w), max(row[3], top + h)
+                row[4].append((left, w, h, runs))
+                row[5].add((top, h))
+                break
+        else:
+            rows.append([left, top, left + w, top + h, [(left, w, h, runs)], {(top, h)}])
+    return rows
+
+
+def _part_gaps(rows):
+    # Gives the gaps between the parts of each row as a part of their height.
+    for row in rows:
+        parts = sorted(row[4], key=lambda p: p[0])
+        for a, b in zip(parts, parts[1:]):
+            yield max(0, b[0] - a[0] - a[1]) / max(1, min(a[2], b[2]))
+
+
+def _items(page_xml, fonts):
+    # Gives (left, top, width, height, runs) of each text element.
+    items = []
+    for m in TEXT_RE.finditer(page_xml):
+        top, left, w, h = (int(v) for v in m.groups()[:4])
+        items.append((left, top, w, h, _runs(m.group(6), fonts.get(m.group(5), ''))))
+    return items
+
+
+def _page_lines(items):
+    items = [item for item in items if ''.join(t for t, _ in item[4]).strip() and item[2] > 0]
+    # Parts close together are one line of a column, and the gutters between them stop the wider joins.
+    near = _rows(items, WORD_GAP_MAX)
+    height = model_geometry._median(r[3] - r[1] for r in near) if near else 0
+    boxes = [_Box(r[0], r[2], sum(len(''.join(t for t, _ in p[3]).split()) for p in r[4])) for r in near]
+    # pdftohtml joins the words of a normal line, so the word gaps of the page set how far the wider join goes.
+    gaps = sorted(_part_gaps(near))
+    reach = min(COLUMN_GAP, GAP_REACH * gaps[int(0.9 * (len(gaps) - 1))]) if gaps else 0
+    # A layer with an element for each word comes from an OCR program, which gives the words of a line the same top and height.
+    twins = model_geometry._median(len(''.join(t for t, _ in item[4]).split()) for item in items) <= 1
+    gutters = model_geometry._gutters(boxes, height) if height else []
+    rows = _rows(items, max(reach, WORD_GAP_MAX), gutters, twins) if reach > WORD_GAP_MAX or twins else near
+    lines = [(x0, y0, x1 - x0, y1 - y0, _words(parts)) for x0, y0, x1, y1, parts, _ in rows]
+    return [ln for ln in lines if ln[4]]
+
+
+def _pages(raw):
+    # Gives (number, width, height, items) of each page of the pdftohtml XML.
+    fonts = {m.group(1): _font_style(m.group(3)) for m in FONT_RE.finditer(raw)}
+    return [(int(p.group(1)), int(p.group(3)), int(p.group(2)), _items(p.group(4), fonts)) for p in PAGE_RE.finditer(raw)]
+
+
+def parse(raw):
+    # Gives {page number: (width, height, lines)}; each line is (left, top, width, height, words) and each word (text, box, style).
+    return {number: (width, height, _page_lines(items)) for number, width, height, items in _pages(raw)}
+
+
+def _kept(text):
+    # Letter-spaced words have one space between letters and wider gaps between words, so the single spaces go away.
+    keep = [True] * len(text)
+    for m in re.finditer(r'\S+(?: \S+){2,}', text):
+        tokens = m.group(0).split(' ')
+        if sum(len(t) == 1 for t in tokens) * 4 >= len(tokens) * 3 and max(len(t) for t in tokens) <= 2:
+            for i in range(m.start(), m.end()):
+                if text[i] == ' ':
+                    keep[i] = False
+    # A letter-spaced word inside a line of normal words is a run of single letters.
+    for m in re.finditer(r'(?<!\S)\S(?: \S){2,}(?!\S)', text):
+        for i in range(m.start(), m.end()):
+            if text[i] == ' ':
+                keep[i] = False
+    return keep
+
+
+def _words(parts):
+    # The letters of a part share its width, so each word gets a box from the place of its letters.
+    chars, end = [], None
+    for left, w, h, runs in sorted(parts, key=lambda p: p[0]):
+        text = ''.join(t for t, _ in runs)
+        if end is not None and left - end > WORD_GAP * h and chars and not chars[-1][0].isspace() and not text[:1].isspace():
+            chars.append((' ', left, 0, h, ''))
+        step = w / max(1, len(text))
+        keep, k = _kept(text), 0
+        for t, style in runs:
+            for c in t:
+                # OCR programs end a split word with a soft hyphen, and the model joins words only at a hyphen.
+                if keep[k] and not (c == '\xad' and k < len(text) - 1):
+                    chars.append(('-' if c == '\xad' else c, left + k * step, step, h, style))
+                k += 1
+        end = left + w
+    words, cur = [], []
+    for ch in chars + [(' ', 0, 0, 0, '')]:
+        if ch[0].isspace():
+            if cur:
+                x0, x1 = cur[0][1], cur[-1][1] + cur[-1][2]
+                styles = [c[4] for c in cur if c[0].isalnum()] or [cur[0][4]]
+                style = ('b' if all('b' in s for s in styles) else '') + ('i' if all('i' in s for s in styles) else '')
+                words.append((''.join(c[0] for c in cur), (x0, max(c[3] for c in cur)), x1 - x0, style))
+                cur = []
+        else:
+            cur.append(ch)
+    return words
+
+
+def to_lines(lines, sx, sy):
+    # Gives model lines in the pixels of the page image, so the pictures and the lines of OCR pages use one scale.
+    out = []
+    for x, y, w, h, words in lines:
+        model_words = [book_model.Word(t, (round(x0 * sx), round(y * sy), max(1, round(ww * sx)), round(h * sy)), style, -1.0)
+                       for t, (x0, _), ww, style in words]
+        text = ' '.join(wd.text for wd in model_words)
+        out.append(book_model.Line((round(x * sx), round(y * sy), round(w * sx), round(h * sy)), text, model_words))
+    return out
+
+
+def _pictures(job):
+    # The picture search reads the plain text of each element, and a failed search leaves the page without pictures.
+    from calibre_plugins.pdf_ocr.searchable import layer_pictures
+    pdftoppm, tmp, number, width, height, lines = job
+    from calibre_plugins.pdf_ocr.engines.tesseract import common
+    size = (width / ZOOM, height / ZOOM)
+    # The search measures the text near a picture by its lines, as in the reflow route, so it gets whole lines.
+    texts = [(left, top, w, h, ' '.join(word[0] for word in words)) for left, top, w, h, words in lines]
+    try:
+        return layer_pictures._page_pictures((pdftoppm, tmp, texts, number, common.page_dpi(size if all(size) else None)))[:4], None
+    except Exception as e:
+        return (number, [], [], {}), f'{type(e).__name__}: {e}'
+
+
+def layer_book(pdf_path, lang, log, picture_dir=None):
+    # Returns the book model of a PDF with an OCR text layer, with the pictures from the page images, without OCR.
+    from calibre.constants import isbsd
+    from calibre.ebooks.metadata.pdf import get_tools
+    from calibre.ebooks.pdf.pdftohtml import PDFTOHTML
+    from calibre_plugins.pdf_ocr import report
+    from calibre_plugins.pdf_ocr.engines.tesseract import common
+    from calibre_plugins.pdf_ocr.searchable import layer_pictures
+    with tempfile.TemporaryDirectory(prefix='pdf_ocr_layer_') as tmp:
+        shutil.copyfile(pdf_path, os.path.join(tmp, 'src.pdf'))
+        cmd = [PDFTOHTML, '-hidden', '-enc', 'UTF-8', '-xml', '-i', '-q', '-nodrm', 'src.pdf', 'layer.xml']
+        if isbsd:
+            cmd.remove('-nodrm')
+        common._run(cmd, cwd=tmp)
+        with open(os.path.join(tmp, 'layer.xml'), encoding='utf-8', errors='replace') as f:
+            pages = [(number, width, height, _page_lines(items)) for number, width, height, items in _pages(f.read())]
+        found, errors = {}, []
+        if picture_dir is not None:
+            workers = max(1, min(common.MAX_WORKERS, (os.cpu_count() or 2) - 1))
+            with ThreadPoolExecutor(workers) as ex:
+                for (number, cut, gone, changed), error in ex.map(_pictures, [(get_tools()[1], tmp, *page) for page in pages]):
+                    found[number] = (cut, set(gone), changed)
+                    if error:
+                        errors.append(error)
+    if errors:
+        log.warn(f'PDF OCR: the picture search failed on {len(errors)} pages, so they have no pictures: {errors[0]}')
+    # The model rules use the pixels of a page image, so the XML places get the scale of the OCR route.
+    scale = common.DPI / (72 * ZOOM)
+    placed, captions, out, count = {}, {}, [], 0
+    for number, width, height, lines in pages:
+        cut, gone, changed = found.get(number, ((), (), {}))
+        kept = []
+        for n, (left, top, w, h, words) in enumerate(lines):
+            if n in gone:
+                continue
+            if n in changed:
+                # The caption search took some words of this line, so it keeps the words in the rest.
+                start, end = changed[n][0], changed[n][0] + changed[n][1]
+                words = [word for word in words if start <= word[1][0] + word[2] / 2 <= end]
+                if not words:
+                    continue
+                left = min(word[1][0] for word in words)
+                w = max(word[1][0] + word[2] for word in words) - left
+            kept.append((left, top, w, h, words))
+        for i, (box, data, caption) in enumerate(cut, 1):
+            name = layer_pictures.PICTURE_NAME.format(number, i)
+            try:
+                with open(os.path.join(picture_dir, name), 'wb') as f:
+                    f.write(data)
+            except OSError as e:
+                log.warn(f'PDF OCR: could not save a picture of page {number}: {e}')
+                continue
+            placed.setdefault(number, []).append(tuple(round(v * scale) for v in box) + (name,))
+            if caption:
+                captions[name] = caption
+            count += 1
+        out.append((number, (round(width * scale), round(height * scale), kept)))
+    book = book_model.build(lang, [(number, (w, h, [])) for number, (w, h, _) in out], {number: common.DPI for number, _ in out},
+                            {}, placed, captions, {}, pdf_bytes=os.path.getsize(pdf_path))
+    for page, (_, (_, _, lines)) in zip(book.pages, out):
+        page.lines = to_lines(lines, scale, scale)
+    report.note('text layer pictures', f'{count} cut from the page images')
+    return book

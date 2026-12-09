@@ -400,11 +400,11 @@ def ocr_model(plugin_path, tess, pdf_path, lang_code, log, workers=None, use_lay
     return model
 
 
-def convert(plugin, stream, options, log, tess, lang_code, use_layer=False):
-    # Returns the OPF path and the book model; the plugin writes index.html and the OPF in the folder of calibre.
+def convert(plugin, stream, options, log, tess, lang_code, use_layer=False, layer=False):
+    # Returns the OPF path and the book model; with layer, the model comes from the OCR text layer of the PDF without Tesseract.
     from calibre.ebooks.metadata.meta import get_metadata
     from calibre.ebooks.metadata.opf2 import OPFCreator
-    from calibre_plugins.pdf_ocr.engines.tesseract import model_furniture, model_html, model_writer
+    from calibre_plugins.pdf_ocr.engines.tesseract import layer_model, model_furniture, model_html, model_writer
     variant = 'best' if getattr(options, 'pdf_ocr_engine', '') == 'tesseract_best' else 'fast'
     plugin.opts, plugin.log = options, log
     folder = os.getcwd()
@@ -414,8 +414,13 @@ def convert(plugin, stream, options, log, tess, lang_code, use_layer=False):
         # A preview reads a temporary copy of some pages, so it neither loads nor writes the model of the PDF.
         preview = getattr(options, 'pdf_ocr_preview', False)
         loaded = None if preview else book_model.load(stream.name, tess_lang(lang_code), log, pictures)
-        model = loaded or ocr_model(plugin.plugin_path, tess, stream.name, lang_code, log, use_layer=use_layer, variant=variant,
-                                    picture_dir=pictures)
+        if loaded:
+            model = loaded
+        elif layer:
+            model = layer_model.layer_book(stream.name, tess_lang(lang_code), log, pictures)
+        else:
+            model = ocr_model(plugin.plugin_path, tess, stream.name, lang_code, log, use_layer=use_layer, variant=variant,
+                              picture_dir=pictures)
         # The HTML step changes the line roles, but the saved model keeps the roles of the OCR, so that new rules can run on it.
         roles = [[ln.role for ln in page.lines] for page in model.pages]
         title = os.path.splitext(os.path.basename(stream.name))[0]

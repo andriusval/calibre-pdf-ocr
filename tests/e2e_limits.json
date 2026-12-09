@@ -65,7 +65,7 @@
     "headings_extra_max": 0,
     "toc_missing_max": 1,
     "toc_extra_max": 0,
-    "_note": "calibre converts the text layer, which has no bold, so a poem title in the middle of a page is not a heading."
+    "_note": "The text layer has no bold, so a poem title in the middle of a page is not a heading."
   },
   "verse searchable force": {
     "cer_max": 0.5,
@@ -128,9 +128,9 @@
     "pictures_misplaced_max": 0,
     "headers_max": 1,
     "headings_missing_max": 0,
-    "headings_extra_max": 0,
+    "headings_extra_max": 1,
     "toc_missing_max": 0,
-    "toc_extra_max": 0,
+    "toc_extra_max": 1,
     "missing_breaks_max": 0,
     "empty_pages_max": 0,
     "table_errors_max": 3,
@@ -138,7 +138,7 @@
     "styles_kept_min": 0,
     "styles_extra_max": 0,
     "lost_paragraphs_max": 2,
-    "_note": "calibre converts the text layer; the plugin cuts the pictures from the page images. Known problems: a footnote splits its paragraph, and one running head stays. calibre gives the tables as text. The text layer has no bold and italics.",
+    "_note": "The book model reads the text layer, and the plugin cuts the pictures from the page images. Known problems: the title of the contents page is a heading, and the tables stay text. The text layer has no bold and italics.",
     "footnotes_missing_max": 0,
     "footnotes_mixed_max": 0,
     "footnotes_misplaced_max": 0

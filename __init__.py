@@ -208,6 +208,55 @@ class PDFOCRPlugin(PDFInput):
         report.finish(log)
         return result
 
+    def _layer_model(self, stream, options, log, lang):
+        # The text layer of an OCR program goes into the book model, which finds the blocks of the book better than calibre's reflow.
+        from calibre_plugins.pdf_ocr import report
+        from calibre_plugins.pdf_ocr.searchable import hidden_text
+        try:
+            ocr_layer = hidden_text.is_searchable(stream.name) or hidden_text.is_ocr_text_layer(stream.name, log)
+        except Exception as e:
+            log.warn(f'PDF OCR: the text layer check failed ({e}), so calibre converts the text layer')
+            return None
+        if not ocr_layer:
+            return None
+        from calibre_plugins.pdf_ocr.engines.tesseract import book
+        before = set(os.listdir(os.getcwd()))
+        try:
+            result, model = book.convert(self, stream, options, log, None, lang, layer=True)
+        except Exception as e:
+            log.error(f'PDF OCR: the book model of the text layer failed ({e}), so calibre converts the text layer')
+            # calibre adds every file of the folder to the book, so the files of the failed run must go.
+            for name in set(os.listdir(os.getcwd())) - before:
+                path = os.path.join(os.getcwd(), name)
+                shutil.rmtree(path) if os.path.isdir(path) else os.remove(path)
+            report.note('text layer model error', str(e))
+            return None
+        report.note('route', 'OCR text layer, then the book model')
+        return self._finish_model(stream, options, log, lang, result, model, 'text layer')
+
+    def _finish_model(self, stream, options, log, lang, result, model, source):
+        from calibre_plugins.pdf_ocr.route import spell_on
+        spell = spell_on(options, source)
+        index = os.path.join(os.getcwd(), 'index.html')
+        from calibre_plugins.pdf_ocr.repair import structure, word_repair
+        # The model has no chapter words, so the heading repair finds the chapters that the type size does not show.
+        structure.repair_html(index, log, move=False, heads=False)
+        # This repair splits merged words and repairs words from the text layer with the dictionary, so it downloads it.
+        word_repair.repair_html(index, stream.name, lang, log, download=True, join_paragraphs=False)
+        if spell:
+            from calibre_plugins.pdf_ocr.repair.spelling import correct_html
+            correct_html(index, lang, log)
+        # A preview has only some pages, so a page list of the printed numbers would point most of them to its start.
+        if not getattr(options, 'pdf_ocr_preview', False):
+            structure.add_page_map(result, index, model.page_offset, model.page_last, log)
+        # The contents come last, so that they have the chapters of the heading repair too; own TOC options of the user win.
+        if not any(getattr(options, name, None) for name in ('level1_toc', 'level2_toc', 'level3_toc', 'use_auto_toc')):
+            structure.add_toc(result, index, log)
+        from calibre_plugins.pdf_ocr import quality
+        quality.check(index, lang, log, stream.name, ocr=True,
+                      autocorrect=bool(getattr(options, 'pdf_ocr_autocorrect', False)))
+        return result
+
     def _pass_through(self, pdf_engine, stream, options, file_ext, log, accelerators, report):
         # An engine that extracts no text, such as "images", gives OCR nothing to replace, so calibre converts alone.
         text = f'PDF OCR: the calibre PDF engine "{pdf_engine}" extracts no text, so the plugin does no OCR and no repairs'
@@ -293,29 +342,14 @@ class PDFOCRPlugin(PDFInput):
                 use_ocr = not has_layer
             else:
                 report.note('route', 'Tesseract OCR, then the book model')
-                from calibre_plugins.pdf_ocr.route import spell_on
-                spell = spell_on(options, 'tesseract')
-                index = os.path.join(os.getcwd(), 'index.html')
-                from calibre_plugins.pdf_ocr.repair import structure, word_repair
-                # The model has no chapter words, so the heading repair finds the chapters that the type size does not show.
-                structure.repair_html(index, log, move=False, heads=False)
-                # This repair splits merged words and repairs words from the text layer with the dictionary, so it downloads it.
-                word_repair.repair_html(index, stream.name, lang, log, download=True, join_paragraphs=False)
-                if spell:
-                    from calibre_plugins.pdf_ocr.repair.spelling import correct_html
-                    correct_html(index, lang, log)
-                # A preview has only some pages, so a page list of the printed numbers would point most of them to its start.
-                if not getattr(options, 'pdf_ocr_preview', False):
-                    structure.add_page_map(result, index, model.page_offset, model.page_last, log)
-                # The contents come last, so that they have the chapters of the heading repair too; own TOC options of the user win.
-                if not any(getattr(options, name, None) for name in ('level1_toc', 'level2_toc', 'level3_toc', 'use_auto_toc')):
-                    structure.add_toc(result, index, log)
-                from calibre_plugins.pdf_ocr import quality
-                quality.check(index, lang, log, stream.name, ocr=True,
-                              autocorrect=bool(getattr(options, 'pdf_ocr_autocorrect', False)))
-                return result
+                return self._finish_model(stream, options, log, lang, result, model, 'tesseract')
         if use_ocr:
             result = pdfoxide.convert(self, stream, options, log, lang)
+            if result is not None:
+                return result
+        # Keep illustrations asks for the images of the PDF, which only calibre's conversion extracts.
+        if has_layer and not use_ocr and pdf_engine == 'calibre' and not getattr(options, 'pdf_ocr_keep_illustrations', False):
+            result = self._layer_model(stream, options, log, lang)
             if result is not None:
                 return result
         from calibre_plugins.pdf_ocr.searchable import hidden_text

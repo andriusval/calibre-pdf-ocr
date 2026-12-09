@@ -116,7 +116,7 @@ python3 tests/run_e2e.py /tmp/pdfs --plugin dist/calibre-pdf-ocr-<version>.zip -
 
 The test uses its own calibre settings folder, so your calibre settings do not change. It needs Tesseract 5.5 in PATH.
 
-The unit tests in `tests/test_model_html.py` check the rules of the book model of the Tesseract route. They make small book models in the code, so they need no PDF, no calibre and no Tesseract. Add a test for each new rule of `model_html`.
+The unit tests in `tests/test_model_html.py` check the rules of the book model of the Tesseract route. They make small book models in the code, so they need no PDF, no calibre and no Tesseract. Add a test for each new rule of `model_html`. The unit tests in `tests/test_layer_model.py` check the lines that `layer_model` reads from the pdftohtml XML of a text layer.
 
 Before you push, run the same checks as the CI:
 
