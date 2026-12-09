@@ -3,7 +3,7 @@
 import re
 from calibre_plugins.pdf_ocr.engines.tesseract.model_geometry import (
     BODY_WORDS, HEAD_MAX_WORDS, HEAD_SIZE, NOTE_START, PAGE_BODY_LINES, PAGE_NUMBER, REPEAT_SPAN, _edges, _letters, _Line, _median, _page_parts, _stats)
-from calibre_plugins.pdf_ocr.engines.tesseract.model_furniture import mark_furniture, mark_noise
+from calibre_plugins.pdf_ocr.engines.tesseract.model_furniture import mark_furniture, mark_noise, mark_numbered_heads
 from calibre_plugins.pdf_ocr.engines.tesseract.model_writer import _Builder, _document, write_html
 
 # A heading has a gap of this many line pitches above and below it, unlike the short last line of a paragraph.
@@ -232,7 +232,8 @@ def render(book, title, log):
 def classify(book, log):
     # Finds the logical blocks of the book: headings, paragraphs, verse, contents, footnotes, pictures and tables.
     book.blocks = []
-    furniture = mark_furniture(book)
+    numbered = mark_numbered_heads(book)
+    furniture = numbered + mark_furniture(book)
     noise = mark_noise(book)
     pages, scales = _book_parts(book)
     every = [ln for _, lines, _ in pages for ln in lines]

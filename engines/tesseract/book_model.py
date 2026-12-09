@@ -3,7 +3,6 @@
 import dataclasses
 import json
 import os
-import re
 import shutil
 
 # With PDF_OCR_DUMP_MODEL set to a folder, each conversion writes its model there as JSON, so that you can examine the OCR result.
@@ -109,21 +108,14 @@ def _line(line, role='text'):
     return Line((x, y, w, h), str(text), _words(text), role)
 
 
-def build(lang, all_pages, kept_pages, dpis, states, placed, captions, tables, offset, last=None, replace=None, junk=frozenset(),
-          pdf_bytes=0):
-    # all_pages has the lines before the removal of running heads and page numbers, and kept_pages the lines after it.
+def build(lang, pages, dpis, states, placed, captions, tables, replace=None, junk=frozenset(), pdf_bytes=0):
+    # The model finds the running heads and the page offset itself, so the OCR gives every line as text or OCR marks.
     state_of = {n: state for state, numbers in states.items() for n in numbers}
-    kept = {number: {id(line) for line in lines} for number, (_, _, lines) in kept_pages}
-    book = Book(lang, offset, last, pdf_bytes)
-    for number, (width, height, lines) in all_pages:
+    book = Book(lang, None, None, pdf_bytes)
+    for number, (width, height, lines) in pages:
         page = Page(number, width, height, dpis.get(number, 0), state_of.get(number, ''))
         for line in lines:
-            role = 'text'
-            if id(line) in junk:
-                role = 'marks'
-            elif id(line) not in kept.get(number, set()):
-                role = 'page_number' if re.fullmatch(r'\W*\d{1,4}\W*', str(line[4])) else 'running_head'
-            page.lines.append(_line((replace or {}).get(id(line), line), role))
+            page.lines.append(_line((replace or {}).get(id(line), line), 'marks' if id(line) in junk else 'text'))
         for x, y, w, h, name in placed.get(number, []):
             rows, ruled = tables.get(name, ([], False))
             kind = 'table' if name in tables else 'picture'

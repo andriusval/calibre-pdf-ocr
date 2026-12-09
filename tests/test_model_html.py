@@ -146,6 +146,19 @@ class PageNumbers(unittest.TestCase):
         self.assertEqual(book.pages[-1].lines[-1].role, 'page_number')
 
 
+class PageOffset(unittest.TestCase):
+    def test_heads_with_page_numbers_give_the_offset(self):
+        pages = []
+        for n in range(1, 7):
+            p = body_page(n, top=400)
+            head = f'{n + 10} THE BOOK TITLE' if n % 2 == 0 else f'CHAPTER ONE {n + 10}'
+            p.lines.insert(0, line(LEFT, 250, head, height=30, width=700))
+            pages.append(p)
+        book = classify(pages)
+        self.assertEqual((book.page_offset, book.page_last), (-10, 6))
+        self.assertEqual([p.lines[0].role for p in book.pages], ['running_head'] * 6)
+
+
 class TypeSize(unittest.TestCase):
     def test_page_with_larger_type_has_no_headings(self):
         big = prose(300, 6, height=70, pitch=100) + prose(300 + 7 * 100, 6, first=4, height=70, pitch=100)
