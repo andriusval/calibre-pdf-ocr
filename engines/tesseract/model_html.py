@@ -234,7 +234,7 @@ def classify(book, log):
     book.blocks = []
     furniture = mark_furniture(book)
     noise = mark_noise(book)
-    pages = _book_parts(book)
+    pages, scales = _book_parts(book)
     every = [ln for _, lines, _ in pages for ln in lines]
     height, size, pitch = _stats(every)
     rules = _Rules(height, size, pitch, _vocabulary(every))
@@ -248,7 +248,7 @@ def classify(book, log):
             left, right = _edges(lines, height)
             # Only body lines make a list, so a footnote or a heading with a number does not complete a run.
             body += [ln for ln in _notes(lines, height, pitch)[0] if not rules.heading(ln, left, right)]
-    c = _Classifier(book, rules, head_pages, _list_items(body))
+    c = _Classifier(book, rules, head_pages, _list_items(body), scales)
     for page, lines, pictures in pages:
         c.part(page, lines, pictures, page.number in contents)
     c.w.close()
@@ -261,7 +261,7 @@ def classify(book, log):
 
 
 def _book_parts(book):
-    # Gives (page, lines, pictures) for each part of each page, in reading order and with the lines in points.
+    # A page of other type gets its own scale here, so the parts and the scales go together to the later steps.
     scales = {page.number: 72 / (page.dpi or 300) for page in book.pages}
     every = [_Line(page, ln, scales[page.number]) for page in book.pages for ln in page.lines if ln.role == 'text' and ln.text.strip()]
     size = _stats(every)[1]
@@ -281,7 +281,7 @@ def _book_parts(book):
         pages.append((page, lines, sorted(((p.box[1] * scale, p) for p in page.pictures), key=lambda item: item[0])))
     height = _stats([ln for _, lines, _ in pages for ln in lines])[0]
     # The model has the lines of a page from top to bottom, so the lines of each column must come together again.
-    return [part for page, lines, pictures in pages for part in _page_parts(page, lines, pictures, height)]
+    return [part for page, lines, pictures in pages for part in _page_parts(page, lines, pictures, height, scales[page.number])], scales
 
 
 def _head_pages(book):
@@ -297,8 +297,8 @@ def _head_pages(book):
 
 class _Classifier:
     # Goes through the parts of the pages in reading order, and gives each line to a heading, a paragraph, verse, a list or a footnote.
-    def __init__(self, book, rules, head_pages, items):
-        self.w = _Builder(book)
+    def __init__(self, book, rules, head_pages, items, scales):
+        self.w, self.scales = _Builder(book), scales
         self.rules, self.head_pages, self.items = rules, head_pages, items
         self.heads = self.notes = self.joins = self.glued = self.verses = 0
         self.last, self.last_verse, self.item_left, self.shown = None, False, None, None
@@ -348,14 +348,14 @@ class _Classifier:
         self.last = None
 
     def _pictures_before(self, ln):
-        # Gives the height of the pictures above the line, which go into the book before it.
+        # The height of the pictures above the line is not a paragraph gap, so the paragraph rules get it apart.
         skip, pictures = 0.0, self.pictures
         if self.pic < len(pictures) and pictures[self.pic][0] <= ln.top:
             # A title above the picture comes before it.
             self._flush()
         start = self.pic
         while self.pic < len(pictures) and pictures[self.pic][0] <= ln.top:
-            skip += pictures[self.pic][1].box[3] * 72 / (self.page.dpi or 300)
+            skip += pictures[self.pic][1].box[3] * self.scales[self.page.number]
             self.pic += 1
         # The gap of a picture is not a paragraph break, so a paragraph goes on around the picture.
         wait = self.last is not None and self.rules.goes_on(self.last, ln, self.left, self.right, skip)
@@ -364,7 +364,6 @@ class _Classifier:
         return skip
 
     def _heading(self, ln):
-        # True when the line goes into the group of a heading.
         rules, group, text_lines, left, right = self.rules, self.group, self.text_lines, self.left, self.right
         size, pitch = rules.size, rules.pitch
         # The next line of a title has a small gap and a similar size, but a full body line after a title is text.
@@ -404,7 +403,7 @@ class _Classifier:
         return True
 
     def _flush(self):
-        # Writes the group of heading lines as one heading.
+        # A title in two or more lines is one heading, so its lines wait in a group until the next line of another kind.
         group, w = self.group, self.w
         if not group:
             return
@@ -423,7 +422,6 @@ class _Classifier:
         self.label_group = False
 
     def _body(self, ln, skip):
-        # Writes a line of verse, of a list or of a paragraph.
         rules, w, last = self.rules, self.w, self.last
         left, right = self.left, self.right
         if self.verse:

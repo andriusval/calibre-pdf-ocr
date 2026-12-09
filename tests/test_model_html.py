@@ -167,8 +167,11 @@ class Contents(unittest.TestCase):
             pages.append(page(3 + 2 * k, [line(700, 400, t, height=90, width=900)] + prose(700, 10)))
             pages.append(body_page(4 + 2 * k))
         book = classify(pages)
-        index = [b for b in blocks(book) if b[0] == 'document_index']
-        self.assertTrue(index)
+        index = [text for kind, _, text in blocks(book) if kind == 'document_index']
+        self.assertEqual(len(index), len(lines))
+        self.assertIn('Pirmas skyrius', index)
+        heads = [(level, text) for kind, level, text in blocks(book) if kind == 'section_header']
+        self.assertEqual(heads, [(1, t) for t in titles])
 
 
 if __name__ == '__main__':

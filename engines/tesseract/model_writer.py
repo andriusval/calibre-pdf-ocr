@@ -4,6 +4,7 @@ import html
 import re
 from calibre_plugins.pdf_ocr.engines.tesseract import book_model
 
+
 def _wrap(text, style):
     # Takes plain text and gives HTML; the marks around a styled run stay outside the tag, because a mark has no style.
     if not style:

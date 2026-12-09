@@ -93,7 +93,7 @@ def _gutters(lines, height):
     return edges[1:-1]
 
 
-def _page_parts(page, lines, pictures, height):
+def _page_parts(page, lines, pictures, height, scale):
     # Gives the parts of a page in reading order: a band of lines over all columns, then each column below it.
     gutters = _gutters(lines, height)
     if not gutters:
@@ -135,7 +135,6 @@ def _page_parts(page, lines, pictures, height):
     for item in pictures:
         # A picture goes with the part that has its middle in its width and is nearest to its top.
         p = item[1]
-        scale = 72 / (page.dpi or 300)
         middle, top = (p.box[0] + p.box[2] / 2) * scale, item[0]
         near = [o for o in out if min(ln.left for ln in o[1]) <= middle <= max(ln.right for ln in o[1])] or out
         best = min(near, key=lambda o: 0 if o[1][0].top <= top <= o[1][-1].bottom else min(abs(o[1][0].top - top), abs(o[1][-1].bottom - top)))
