@@ -71,7 +71,21 @@ def calibre_handles(pdf_path, engine, log):
     return True
 
 
+_stats_cache = {}
+
+
 def text_stats(pdf_path, hidden):
+    # Each probe reads the whole PDF, and one conversion asks for the same probe more than once.
+    try:
+        key = (pdf_path, hidden, os.path.getsize(pdf_path), os.path.getmtime(pdf_path))
+    except OSError:
+        return _text_stats(pdf_path, hidden)
+    if key not in _stats_cache:
+        _stats_cache[key] = _text_stats(pdf_path, hidden)
+    return _stats_cache[key]
+
+
+def _text_stats(pdf_path, hidden):
     # Returns (pages, pages with text, letters of text); the probe extracts no images, so it is fast.
     import shutil
     from calibre.constants import isbsd
@@ -100,10 +114,12 @@ def text_stats(pdf_path, hidden):
 
 
 def is_searchable(pdf_path):
-    hidden = text_stats(pdf_path, True)
+    from concurrent.futures import ThreadPoolExecutor
+    # The two probes are separate processes, so they run at the same time.
+    with ThreadPoolExecutor(2) as ex:
+        hidden, visible = ex.map(lambda h: text_stats(pdf_path, h), (True, False))
     if not hidden or not hidden[2] or hidden[1] < SEARCHABLE_MIN_PAGES * hidden[0]:
         return False
-    visible = text_stats(pdf_path, False)
     return visible is not None and visible[2] < SEARCHABLE_MAX_VISIBLE * hidden[2]
 
 

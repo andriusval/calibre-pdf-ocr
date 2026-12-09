@@ -59,15 +59,17 @@ def _rows(items, gap, gutters=None, twins=False):
         for row in rows:
             # Old OCR layers give each word its own top and height, so the test uses the overlap, not the top.
             over = min(row[3], top + h) - max(row[1], top)
+            # Most rows of a page are above or below the part, and the cheap test skips the gap measures for them.
+            if over < SAME_ROW * min(h, row[3] - row[1]):
+                continue
             # A row of a few parts can be higher than one line, so only the coarse join uses the higher of the two.
             limit = gap * (max if gutters is not None else min)(h, row[3] - row[1])
-            apart = any(min(row[0], left) < g < max(row[2], left + w) for g in gutters or ())
             # An OCR program gives all words of its line the same top and height, so wide gaps from scan dirt do not split the line.
             twin = twins and (top, h) in row[5]
             near = left - row[2] <= limit and row[0] - (left + w) <= limit
             far = max(left - row[2], row[0] - (left + w)) > TWIN_GAP * max(h, row[3] - row[1])
             twin = twin and not far
-            if over >= SAME_ROW * min(h, row[3] - row[1]) and (near or twin) and not apart:
+            if (near or twin) and not any(min(row[0], left) < g < max(row[2], left + w) for g in gutters or ()):
                 row[0], row[1], row[2], row[3] = min(row[0], left), min(row[1], top), max(row[2], left + w), max(row[3], top + h)
                 row[4].append((left, w, h, runs))
                 row[5].add((top, h))
