@@ -13,6 +13,8 @@ MAX_UNKNOWN = 0.10
 # A short book has few paragraphs, so a few splits are no reason for advice.
 MIN_SPLITS_FOR_ADVICE = 10
 EXAMPLES = 3
+# A broken font map gives replacement or private-use characters instead of letters.
+JUNK_RE = re.compile('[' + chr(0xfffd) + chr(0xe000) + '-' + chr(0xf8ff) + ']')
 
 
 def plain(fragment):
@@ -99,6 +101,17 @@ def unknown_share(text, lang_code, log, dictionary=None):
         if w not in known:
             known[w] = fixer.recognized(w)
     return sum(not known[w] for w in words) / len(words)
+
+
+def layer_signals(text):
+    # Returns the share of 1-letter words and of junk characters, which split words and broken font maps make high.
+    import unicodedata
+    # A letter with a separate accent or an elision such as "l'homme" is not a 1-letter word.
+    text = re.sub(r"(?<=[^\W\d_])['’](?=[^\W\d_])", '', unicodedata.normalize('NFC', text))
+    words = WORD_RE.findall(text)
+    one = sum(1 for w in words if len(w) == 1) / len(words) if words else 0.0
+    chars = len(re.sub(r'\s', '', text))
+    return one, len(JUNK_RE.findall(text)) / chars if chars else 0.0
 
 
 def layer_agreement(text, pdf_path):

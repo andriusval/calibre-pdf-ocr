@@ -213,5 +213,67 @@ class Contents(unittest.TestCase):
         self.assertEqual(heads, [(1, t) for t in titles])
 
 
+
+class Paragraphs(unittest.TestCase):
+    def test_lines_beside_a_picture_make_one_paragraph(self):
+        # The lines beside the picture end at its edge, so the page edge must not make each of them a short line.
+        y = 300 + 7 * PITCH
+        beside = [line(LEFT, y + k * PITCH, f'beside{k} the river ran past the old mill and the boys', width=1000) for k in range(7)]
+        beside.append(line(LEFT, y + 7 * PITCH, 'beside7 the end.', width=400))
+        p = page(2, prose(300, 6) + beside + prose(y + 9 * PITCH, 6, first=5))
+        p.pictures.append(book_model.Picture((1400, y, 700, 8 * PITCH), 'p.jpg'))
+        book = classify([body_page(1), p, body_page(3)])
+        texts = [text for kind, _, text in blocks(book) if 'beside0' in text]
+        self.assertEqual(len(texts), 1)
+        self.assertIn('beside7 the end.', texts[0])
+
+    def test_quote_with_a_ragged_edge_goes_on_in_lower_case(self):
+        quote = [line(LEFT + 150, 300 + 7 * PITCH + k * PITCH, t, width=w) for k, (t, w) in enumerate(
+            [('Quote the river ran past the old mill and the', 1500), ('boys watched it from the bank while', 1200), ('the sun went down.', 600)])]
+        p = page(2, prose(300, 6) + quote + prose(300 + 11 * PITCH, 8, first=4))
+        book = classify([body_page(1), p, body_page(3)])
+        texts = [text for kind, _, text in blocks(book) if 'Quote' in text]
+        self.assertEqual(len(texts), 1)
+        self.assertIn('the sun went down.', texts[0])
+
+    def test_lower_case_after_a_wide_line_goes_on_only_in_prose(self):
+        # Free verse has lower-case lines without marks too, so only a page of prose joins them.
+        rules = model_html._Rules(9.6, 9.6, 14.4, {})
+        a = model_geometry._Line(None, line(LEFT, 400, 'the river ran past the old mill and', width=1400), 72 / DPI)
+        b = model_geometry._Line(None, line(LEFT, 400 + PITCH, 'the boys watched it.', width=600), 72 / DPI)
+        a.part = b.part = 'page'
+        left, right = LEFT * 72 / DPI, RIGHT * 72 / DPI
+        self.assertFalse(rules.goes_on(a, b, left, right))
+        self.assertTrue(rules.goes_on(a, b, left, right, prose=True))
+
+class Notes(unittest.TestCase):
+    def test_note_mark_links_to_its_footnote(self):
+        lines = prose(300, 8)
+        lines.append(line(LEFT, 300 + 8 * PITCH, 'the boys watched the mill1 from the bank.', width=900))
+        lines.append(line(LEFT, 3200, '1 The old mill stood by the river.', height=28, width=800))
+        book = classify([body_page(1), page(2, lines), body_page(3)])
+        from calibre_plugins.pdf_ocr.engines.tesseract import model_writer
+        out = model_writer.write_html(book)
+        self.assertIn('mill<a class="ocr-noteref" href="#note_2_1" id="ref_note_2_1"><sup>1</sup></a>', out)
+        self.assertIn('<a href="#ref_note_2_1" id="note_2_1">1</a> The old mill', out)
+
+    def test_note_link_after_a_hyphen_join_stays_whole(self):
+        from calibre_plugins.pdf_ocr.engines.tesseract import model_writer
+        parts = ['the wind-']
+        link = '<a class="ocr-noteref" href="#n" id="ref_n"><sup>1</sup></a>'
+        model_writer._add_part(parts, f'mill{link} from the bank', 'glue', 7)
+        self.assertEqual(parts, [f'the windmill{link}<span id="page_7"></span>', 'from the bank'])
+
+    def test_names_and_scene_marks_are_not_note_marks(self):
+        lines = prose(300, 8)
+        lines.append(line(LEFT, 300 + 8 * PITCH, 'the CO2 of the mill rose.', width=900))
+        lines.append(line(1000, 300 + 10 * PITCH, '* * *', width=200))
+        lines.append(line(LEFT, 3200, '2 The old mill stood by the river.', height=28, width=800))
+        lines.append(line(LEFT, 3240, '* A note of the translator.', height=28, width=800))
+        book = classify([body_page(1), page(2, lines), body_page(3)])
+        from calibre_plugins.pdf_ocr.engines.tesseract import model_writer
+        self.assertNotIn('ocr-noteref', model_writer.write_html(book))
+
+
 if __name__ == '__main__':
     unittest.main()

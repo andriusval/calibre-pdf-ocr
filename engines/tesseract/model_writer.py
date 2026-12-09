@@ -3,6 +3,10 @@
 import html
 import re
 from calibre_plugins.pdf_ocr.engines.tesseract import book_model
+from calibre_plugins.pdf_ocr.engines.tesseract.model_geometry import NOTE_START
+
+# A note mark follows a word and its marks, such as "word1" or "„word“2" or a star after a full stop.
+NOTE_MARK = re.compile(r'(.*[^\W\d_][.,;:!?…"“”»)\]]*?)(\d{1,3}|[*†‡§])([.,;:!?…"“”»)\]]*)', re.S)
 
 
 def _wrap(text, style):
@@ -23,21 +27,66 @@ def _wrap_tags(text, style):
     return text
 
 
-def _styled(words, fallback):
+def _styled(words, fallback, refs=None):
     # Words keep their bold and italic style; a run of words with one style gets one tag.
     if not words:
         return html.escape(fallback)
     out, run, style = [], [], None
     for w in words:
         s = w.style or ''
-        if s != style and run:
+        ref = refs.get(id(w)) if refs else None
+        if (s != style or ref) and run:
             out.append(_wrap(' '.join(run), style))
             run = []
         style = s
+        if ref:
+            before, mark, after, name = ref
+            link = f'<a class="ocr-noteref" href="#{name}" id="ref_{name}"><sup>{html.escape(mark)}</sup></a>'
+            out.append(_wrap(before, s) + link + html.escape(after) if before else link + html.escape(after))
+            continue
         run.append(w.text)
     if run:
         out.append(_wrap(' '.join(run), style))
     return ' '.join(out)
+
+
+def _note_links(book, lines):
+    # Gives {word id: (text before, mark, text after, name)} and {footnote id: (mark, name)} for the marks found on the page of each note.
+    refs, notes, used = {}, {}, set()
+    text = {}
+    for b in book.blocks:
+        if b.kind in ('text', 'list_item', 'verse'):
+            for number, i, _, _ in b.lines:
+                text.setdefault(number, []).append(lines[number][i].words)
+    for b in book.blocks:
+        if b.kind != 'footnote' or not b.lines:
+            continue
+        number, i = b.lines[0][:2]
+        m = NOTE_START.match(lines[number][i].text.strip())
+        if not m:
+            continue
+        mark, found = m.group(1), None
+        for words in text.get(number, ()):
+            for k, w in enumerate(words):
+                if id(w) in used:
+                    continue
+                glued = NOTE_MARK.fullmatch(w.text)
+                # A capital before a digit is a name such as "CO2" or "B12", but a lower-case letter or a mark is a note.
+                if glued and glued.group(2) == mark and (not glued.group(1)[-1].isupper() or not mark.isdigit()):
+                    found = w, (glued.group(1), mark, glued.group(3))
+                elif w.text == mark and not mark.isdigit() and k and re.search(r'[^\W\d_]', words[k - 1].text):
+                    # A number apart from its word can be a date such as "rugsėjo 8", so only a star apart is a mark.
+                    found = w, ('', mark, '')
+                if found:
+                    break
+            if found:
+                break
+        if found:
+            name = f'note_{number}_{len(notes) + 1}'
+            used.add(id(found[0]))
+            refs[id(found[0])] = found[1] + (name,)
+            notes[id(b)] = mark, name
+    return refs, notes
 
 
 def _join(a, b):
@@ -149,8 +198,8 @@ def _anchor(number):
     return f'<span id="page_{number}"></span>' if number is not None else ''
 
 
-def _paragraph(block, lines):
-    return re.sub(r'</([bi])> <\1>', ' ', ' '.join(_parts(block, lines)))
+def _paragraph(block, lines, refs=None):
+    return re.sub(r'</([bi])> <\1>', ' ', ' '.join(_parts(block, lines, refs)))
 
 
 def _visible(part):
@@ -167,7 +216,9 @@ def _add_part(parts, part, join, anchor):
         # A verse line keeps its own line in the stanza.
         parts.append('<br/>')
     if join in ('glue', 'hyphen'):
-        first, _, rest = part.partition(' ')
+        # A space inside a tag, such as the attributes of a note link, does not end the first word.
+        m = re.match(r'(?:<[^>]*>|[^ <])*', part)
+        first, rest = m.group(0), part[m.end():].lstrip(' ')
         # A glue join drops the hyphen of a split word, and a compound such as "Aušvice-Birkenau" keeps it, both without a space.
         parts[-1] = _join(_drop_hyphen(parts[-1]) if join == 'glue' else parts[-1], first) + _anchor(anchor)
         if rest:
@@ -176,19 +227,25 @@ def _add_part(parts, part, join, anchor):
         parts.extend(p for p in (_anchor(anchor), part) if p)
 
 
-def _parts(block, lines):
+def _parts(block, lines, refs=None):
     parts = []
     for number, i, join, anchor in block.lines:
         ln = lines[number][i]
-        _add_part(parts, _styled(ln.words, ln.text.strip()), join, anchor)
+        _add_part(parts, _styled(ln.words, ln.text.strip(), refs), join, anchor)
     return parts
 
 
-def _footnote(block, lines):
+def _footnote(block, lines, note=None):
     text = ''
     for number, i, join, _ in block.lines:
         ln = lines[number][i]
         part = _styled(ln.words, ln.text.strip())
+        if note and join == 'start':
+            # The mark of the note links back to its place in the text, so that a reader can go back.
+            mark, name = note
+            part, n = re.subn('^((?:<[bi]>)*)' + re.escape(html.escape(mark)), lambda m: m.group(1) + f'<a href="#ref_{name}" id="{name}">{html.escape(mark)}</a>', part, count=1)
+            # A mark in a style tag cannot link back, but the link from the text still needs its target.
+            part = part if n else f'<a id="{name}"></a>' + part
         if join == 'start':
             text = part
         elif join == 'glue':
@@ -204,6 +261,7 @@ def write_html(book):
     pictures = {page.number: page.pictures for page in book.pages}
     out = []
     in_list = False
+    refs, notes = _note_links(book, lines)
     for b in book.blocks:
         page_id = f' id="page_{b.anchor}"' if b.anchor is not None else ''
         if in_list and b.kind != 'list_item':
@@ -214,7 +272,7 @@ def write_html(book):
                 # The number stays in the text as the book prints it, so the list shows no number of its own.
                 out.append('<ol class="ocr-list" style="list-style-type:none">')
                 in_list = True
-            out.append(f'<li{page_id}>{_paragraph(b, lines)}</li>')
+            out.append(f'<li{page_id}>{_paragraph(b, lines, refs)}</li>')
         elif b.kind == 'page_anchor':
             out.append(_anchor(b.anchor))
         elif b.kind == 'section_header':
@@ -230,10 +288,10 @@ def write_html(book):
             raw = _picture(pictures[b.picture[0]][b.picture[1]])
             out.append(re.sub(r'^<(p|span)', lambda m: '<' + m.group(1) + page_id, raw, count=1))
         elif b.kind == 'footnote':
-            out.append(f'<p{page_id} class="ocr-footnote" style="font-size:0.8em">{_footnote(b, lines)}</p>')
+            out.append(f'<p{page_id} class="ocr-footnote" style="font-size:0.8em">{_footnote(b, lines, notes.get(id(b)))}</p>')
         else:
             attrs = ' class="verse"' if b.kind == 'verse' else ' style="text-align:center"' if b.align == 'center' else ''
-            out.append(f'<p{page_id}{attrs}>{_paragraph(b, lines)}</p>')
+            out.append(f'<p{page_id}{attrs}>{_paragraph(b, lines, refs)}</p>')
     if in_list:
         out.append('</ol>')
     return '\n'.join(out)

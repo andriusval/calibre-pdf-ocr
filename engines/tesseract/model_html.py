@@ -2,7 +2,7 @@
 
 import re
 from calibre_plugins.pdf_ocr.engines.tesseract.model_geometry import (
-    BODY_WORDS, HEAD_MAX_WORDS, HEAD_SIZE, NOTE_START, PAGE_BODY_LINES, PAGE_NUMBER, REPEAT_SPAN, _edges, _letters, _Line, _median, _page_parts, _stats)
+    BODY_WORDS, HEAD_MAX_WORDS, HEAD_SIZE, NOTE_START, PAGE_BODY_LINES, PAGE_NUMBER, REPEAT_SPAN, _edges, _quantile, _letters, _Line, _median, _page_parts, _stats)
 from calibre_plugins.pdf_ocr.engines.tesseract.model_furniture import mark_furniture, mark_noise, mark_numbered_heads
 from calibre_plugins.pdf_ocr.engines.tesseract.model_writer import _Builder, _document, write_html
 
@@ -38,6 +38,10 @@ LIST_START = re.compile(r'^\(?(\d{1,2})[.)]\s+\S')
 LIST_GAP = 12
 # A paragraph of this many characters is prose, not a list or verse, so a lower-case line after it goes on with it.
 LONG_PARAGRAPH = 120
+# A verse line is rarely this wide a part of the text width, so a lower-case line after such a line goes on.
+WIDE_LINE = 0.6
+# On a page of prose, at least this part of the body lines reach the right margin, but the lines of free verse end anywhere.
+PROSE_FULL = 0.5
 
 
 def _vocabulary(lines):
@@ -84,11 +88,15 @@ class _Rules:
             return 'center'
         return ''
 
-    def goes_on(self, a, b, left, right, skip=0.0, length=0):
+    def goes_on(self, a, b, left, right, skip=0.0, length=0, prose=False):
         # True when line b goes on with the paragraph of line a; skip is the height of the pictures between them.
         same_page = a.part is b.part
         # A lower-case start after a hyphen, or after a long paragraph that ends with a letter or a comma, goes on with the sentence.
         if b.text[:1].islower() and (SPLIT_END.search(a.text) or length >= LONG_PARAGRAPH and re.search(r'[^\W\d_,]$|,$', a.text)):
+            return True
+        # A quote with a ragged right edge has no full lines, but its sentence goes on in lower case after a wide line.
+        if (prose and b.text[:1].islower() and re.search(r'[^\W\d_]$|,$', a.text) and left is not None and right is not None
+                and a.width >= WIDE_LINE * (right - left) and a.part is b.part and b.top - a.top <= GAP_BREAK * self.pitch):
             return True
         a_right = right if same_page else a.edges[1]
         if self.indented(b, left):
@@ -110,6 +118,25 @@ class _Rules:
         joined = (m.group(1) + first.group(0)).lower()
         hyphened = (m.group(1) + '-' + first.group(0)).lower()
         return self.vocabulary.get(hyphened, 0) <= self.vocabulary.get(joined, 0) or self.vocabulary.get(hyphened, 0) == 0
+
+
+def _side_edges(lines, pictures, scale, height, pitch):
+    # Gives {line id: (left, right)} for the lines beside a picture, because the page edges make each of them look short.
+    out = {}
+    for _, p in pictures:
+        x, y, w, h = (v * scale for v in p.box)
+        # The text keeps a margin around the picture, so a line just above or below the picture box is beside it too.
+        rows = [ln for ln in lines if ln.bottom >= y - pitch and ln.top <= y + h + pitch]
+        before = [ln for ln in rows if ln.right <= x + height]
+        after = [ln for ln in rows if ln.left >= x + w - height]
+        # One line beside a picture is a caption or a mark, not a column of text.
+        if len(before) >= 2:
+            edge = _quantile([ln.right for ln in before], 0.8)
+            out.update((id(ln), (out.get(id(ln), (None, None))[0], edge)) for ln in before)
+        if len(after) >= 2:
+            edge = _quantile([ln.left for ln in after], 0.2)
+            out.update((id(ln), (edge, out.get(id(ln), (None, None))[1])) for ln in after)
+    return out
 
 
 def _verse(lines, left, height):
@@ -308,6 +335,11 @@ class _Classifier:
         rules, w = self.rules, self.w
         self.page, self.pictures, self.pic = page, pictures, 0
         self.left, self.right = _edges(lines, rules.height)
+        self.side = _side_edges(lines, pictures, self.scales[page.number], rules.height, rules.pitch)
+        body = [ln for ln in lines if ln.words >= BODY_WORDS]
+        # Short verse lines can share one right edge too, but they cover only a narrow part of the page.
+        wide = self.left is not None and self.right - self.left >= PROSE_FULL * page.width * self.scales[page.number]
+        self.prose = wide and sum(rules.full(ln, self.right) for ln in body) >= PROSE_FULL * len(body)
         # A page with columns comes as several parts, and only its first part starts the page.
         if page is not self.shown:
             w.page(page.number)
@@ -359,7 +391,7 @@ class _Classifier:
             skip += pictures[self.pic][1].box[3] * self.scales[self.page.number]
             self.pic += 1
         # The gap of a picture is not a paragraph break, so a paragraph goes on around the picture.
-        wait = self.last is not None and self.rules.goes_on(self.last, ln, self.left, self.right, skip)
+        wait = self.last is not None and self._goes_on(self.last, ln, skip)
         for k in range(start, self.pic):
             self.w.picture(pictures[k][1], wait=wait)
         return skip
@@ -435,7 +467,7 @@ class _Classifier:
             return
         # A number in a sentence that goes on from the line before is not the start of a list.
         in_sentence = (last is not None and w.kind() != 'list_item' and (SPLIT_END.search(last.text) or not SENTENCE_END.search(last.text))
-                       and rules.goes_on(last, ln, left, right, skip, w.length()))
+                       and self._goes_on(last, ln, skip, w.length()))
         if id(ln) in self.items and not in_sentence:
             # Each item of a numbered list is a block of its own, and its next lines go on with it.
             w.close()
@@ -448,7 +480,7 @@ class _Classifier:
         # A list item goes on in a near line with a hanging indent, or with a lower-case start after an item without an end mark.
         item_goes_on = near and w.kind() == 'list_item' and (
             ln.left > self.item_left + 0.5 * rules.height or ln.text[:1].islower() and not re.search(r'[.;!?]["»”)]*$', last.text))
-        if last is not None and not item_goes_on and (self.last_verse or not rules.goes_on(last, ln, left, right, skip, w.length())):
+        if last is not None and not item_goes_on and (self.last_verse or not self._goes_on(last, ln, skip, w.length())):
             w.close()
         elif last is not None:
             glue = rules.glue(last, ln)
@@ -458,6 +490,12 @@ class _Classifier:
             join = 'glue' if glue else 'hyphen' if SPLIT_END.search(last.text) else 'space'
         w.text(ln, 'text', rules.align(ln, left, right), join)
         self.last, self.last_verse = ln, False
+
+    def _goes_on(self, a, b, skip=0.0, length=0):
+        # A line beside a picture ends at the picture, so its own edges decide whether it is full or indented.
+        left = self.side.get(id(b), (None, None))[0]
+        right = self.side.get(id(a), (None, None))[1]
+        return self.rules.goes_on(a, b, self.left if left is None else left, self.right if right is None else right, skip, length, self.prose)
 
     def _footnotes(self, note_lines):
         found, before = [], None

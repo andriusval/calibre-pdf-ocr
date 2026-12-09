@@ -11,6 +11,10 @@ LAYER_MAX_UNKNOWN = 0.10
 LAYER_SAMPLE_PAGES = 3
 # The OCR route is much slower, so the sample must have at most half of the unknown words of the text layer.
 LAYER_GAIN = 0.5
+# Usual text has 2-12 % 1-letter words; a layer of split words such as "M uham m ad" has many more.
+LAYER_MAX_ONE_LETTER = 0.2
+# A good layer has almost no junk characters, but a broken font map gives many.
+LAYER_MAX_JUNK = 0.005
 
 
 def book_language(options):
@@ -127,7 +131,7 @@ def layer_needs_ocr(pdf_path, pages, lang_code, options, log, plugin_path):
         log.info('PDF OCR: PDFOxide cannot replace a text layer, so the plugin does not check it; Force OCR with Tesseract can replace a bad layer')
         report.note('text layer check', 'none, engine PDFOxide')
         return None
-    from calibre_plugins.pdf_ocr.quality import unknown_share
+    from calibre_plugins.pdf_ocr.quality import layer_signals, unknown_share
     texts = {n: t for n, t in enumerate(pages, 1) if len(''.join(t.split())) >= 50}
     from calibre_plugins.pdf_ocr.repair.word_repair import script_traits
     cased, spaced = script_traits(' '.join(texts.values()))
@@ -143,13 +147,17 @@ def layer_needs_ocr(pdf_path, pages, lang_code, options, log, plugin_path):
     from calibre_plugins.pdf_ocr.repair.spelling import find_dictionary
     # Without a dictionary, a layer without diacritics looks good, so the check downloads it once, as autocorrect does.
     d = find_dictionary(lang_code, WORD_RE.findall(whole), log, download=True)
-    # All counts use one dictionary, so that their comparison is fair.
-    layer = unknown_share(whole, lang_code, log, d) if d is not None else None
-    if layer is None:
+    if d is None:
         report.note('text layer check', 'none, no spelling dictionary')
         return None
-    if layer <= LAYER_MAX_UNKNOWN:
-        report.note('text layer check', f'{layer:.1%} unknown words')
+    # All counts use one dictionary, so that their comparison is fair.
+    layer = unknown_share(whole, lang_code, log, d)
+    one, junk = layer_signals(whole)
+    # A layer of single letters has no long lower-case words, so the unknown words alone do not show it.
+    split = one > LAYER_MAX_ONE_LETTER or junk > LAYER_MAX_JUNK
+    signals = f'{one:.1%} 1-letter words, {junk:.2%} junk characters'
+    if not split and (layer is None or layer <= LAYER_MAX_UNKNOWN):
+        report.note('text layer check', ('no lower-case words' if layer is None else f'{layer:.1%} unknown words') + f', {signals}')
         return None
     engine, tess = choose_engine(options, log, plugin_path)
     if engine != 'tesseract':
@@ -162,16 +170,24 @@ def layer_needs_ocr(pdf_path, pages, lang_code, options, log, plugin_path):
     from calibre_plugins.pdf_ocr.engines.tesseract.book import sample_text
     variant = 'best' if getattr(options, 'pdf_ocr_engine', '') == 'tesseract_best' else 'fast'
     try:
-        ocr = unknown_share(_joined('\n'.join(sample_text(plugin_path, tess, pdf_path, lang_code, numbers, log, variant))), lang_code, log, d)
+        ocr_text = _joined('\n'.join(sample_text(plugin_path, tess, pdf_path, lang_code, numbers, log, variant)))
+        ocr = unknown_share(ocr_text, lang_code, log, d)
     except Exception as e:
         # The text layer is still a book, so a failed sample keeps the usual route.
         log.warn(f'PDF OCR: Tesseract could not read the sample pages ({e}), so calibre converts the text layer')
         return None
-    sample = unknown_share(_joined('\n'.join(texts[n] for n in numbers)), lang_code, log, d)
+    layer_text = _joined('\n'.join(texts[n] for n in numbers))
+    sample = unknown_share(layer_text, lang_code, log, d)
     share = lambda v: 'no lower-case words' if v is None else f'{v:.1%} unknown words'
     text = f'{share(sample)} in the text layer, {share(ocr)} in the Tesseract text of pages {", ".join(str(report.pdf_page(n)) for n in numbers)}'
     # An old language or dialect has many unknown words also in the OCR text, so only a clear gain changes the route.
     better = ocr is not None and sample is not None and ocr <= sample * LAYER_GAIN
+    if split and not better:
+        # Split words and junk count as errors too, because the unknown words miss the pieces of one or two letters.
+        bad = sum(layer_signals(layer_text)) + (sample or 0)
+        good = sum(layer_signals(ocr_text)) + (ocr or 0)
+        text += f'; with the 1-letter words and the junk characters, {bad:.1%} in the text layer and {good:.1%} in the Tesseract text'
+        better = good <= bad * LAYER_GAIN
     report.note('text layer check', text + (', so Tesseract reads the book' if better else ''))
     if better:
         report.check('The text layer of the PDF had many wrong words, so Tesseract read the page images. Force OCR is not needed.')
