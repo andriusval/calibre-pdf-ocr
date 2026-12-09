@@ -116,11 +116,14 @@ python3 tests/run_e2e.py /tmp/pdfs --plugin dist/calibre-pdf-ocr-<version>.zip -
 
 The test uses its own calibre settings folder, so your calibre settings do not change. It needs Tesseract 5.5 in PATH.
 
+The unit tests in `tests/test_model_html.py` check the rules of the book model of the Tesseract route. They make small book models in the code, so they need no PDF, no calibre and no Tesseract. Add a test for each new rule of `model_html`.
+
 Before you push, run the same checks as the CI:
 
 ```
 python3 -m compileall -q .
 pip install ruff==0.17.6 && ruff check --select E9,F --target-version py310 .
+python3 -m unittest discover -s tests
 python3 build.py
 python3 tools/ste100_check.py --diff origin/main
 ```

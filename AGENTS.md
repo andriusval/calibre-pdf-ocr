@@ -58,5 +58,6 @@ calibre loads the plugin from a zip. `build.py` puts the files into the zip with
 | `tesseract_bin.json` | The portable Tesseract for Windows, with SHA-256. |
 | `build.py`, `install.sh` | The plugin zip, and its installation for development. |
 | `tools/check_wheels.py`, `tools/check_models.py`, `tools/check_tessdata.py` | The checks of the pinned downloads (workflow `check-deps`). |
+| `tests/test_model_html.py` | The unit tests of the book model rules, on small models that the tests make. |
 | `tests/make_pdfs.py`, `tests/run_e2e.py`, `tests/e2e_limits.json` | The e2e test (workflow `e2e`): PDF files from the Markdown texts in `tests/corpus/`, EPUB conversions, book structure checks and limits. |
 | `tools/check_text.py`, `tools/ste100_check.py`, `tools/similar_issues.py` | The text checks of issues and PRs (workflows `pr-checks` and `issue-check`). |
