@@ -234,6 +234,34 @@ def classify(book, log):
     book.blocks = []
     furniture = mark_furniture(book)
     noise = mark_noise(book)
+    pages = _book_parts(book)
+    every = [ln for _, lines, _ in pages for ln in lines]
+    height, size, pitch = _stats(every)
+    rules = _Rules(height, size, pitch, _vocabulary(every))
+    log.info(f'PDF OCR: own HTML: body line height {height:.1f} pt, word height {size:.1f} pt, line pitch {pitch:.1f} pt, '
+             f'{furniture} running heads and page numbers, {noise} noise lines')
+    head_pages = _head_pages(book)
+    contents = _contents_pages(pages, size, head_pages)
+    body = []
+    for page, lines, _ in pages:
+        if page.number not in contents:
+            left, right = _edges(lines, height)
+            # Only body lines make a list, so a footnote or a heading with a number does not complete a run.
+            body += [ln for ln in _notes(lines, height, pitch)[0] if not rules.heading(ln, left, right)]
+    c = _Classifier(book, rules, head_pages, _list_items(body))
+    for page, lines, pictures in pages:
+        c.part(page, lines, pictures, page.number in contents)
+    c.w.close()
+    c.w.page(None)
+    demoted = _levels(book.blocks, len({p[0].number for p in pages if p[1]}))
+    _runs(book.blocks)
+    log.info(f'PDF OCR: own HTML: {demoted} frequent small headings are subheadings')
+    log.info(f'PDF OCR: own HTML: {c.heads} headings, {c.notes} footnote lines, {c.joins} paragraphs joined across a page break, '
+             f'{c.glued} words joined at a line end, {c.verses} verse pages')
+
+
+def _book_parts(book):
+    # Gives (page, lines, pictures) for each part of each page, in reading order and with the lines in points.
     scales = {page.number: 72 / (page.dpi or 300) for page in book.pages}
     every = [_Line(page, ln, scales[page.number]) for page in book.pages for ln in page.lines if ln.role == 'text' and ln.text.strip()]
     size = _stats(every)[1]
@@ -253,185 +281,197 @@ def classify(book, log):
         pages.append((page, lines, sorted(((p.box[1] * scale, p) for p in page.pictures), key=lambda item: item[0])))
     height = _stats([ln for _, lines, _ in pages for ln in lines])[0]
     # The model has the lines of a page from top to bottom, so the lines of each column must come together again.
-    pages = [part for page, lines, pictures in pages for part in _page_parts(page, lines, pictures, height)]
-    every = [ln for _, lines, _ in pages for ln in lines]
-    height, size, pitch = _stats(every)
-    rules = _Rules(height, size, pitch, _vocabulary(every))
-    log.info(f'PDF OCR: own HTML: body line height {height:.1f} pt, word height {size:.1f} pt, line pitch {pitch:.1f} pt, '
-             f'{furniture} running heads and page numbers, {noise} noise lines')
+    return [part for page, lines, pictures in pages for part in _page_parts(page, lines, pictures, height)]
+
+
+def _head_pages(book):
+    # Gives the pages of each head text, because a chapter title with the same text starts a chapter.
     head_pages = {}
     for page in book.pages:
         for ln in page.lines:
             # Only a head above the text names a chapter, because a footnote can repeat at the foot of near pages.
             if ln.role == 'running_head' and _letters(ln.text) and not NOTE_START.match(ln.text) and ln.box[1] < page.height / 2:
                 head_pages.setdefault(_letters(ln.text), []).append(page.number)
-    contents = _contents_pages(pages, size, head_pages)
-    body = []
-    for page, lines, _ in pages:
-        if page.number not in contents:
-            left, right = _edges(lines, height)
-            # Only body lines make a list, so a footnote or a heading with a number does not complete a run.
-            body += [ln for ln in _notes(lines, height, pitch)[0] if not rules.heading(ln, left, right)]
-    items = _list_items(body)
-    item_left = None
-    w = _Builder(book)
-    heads = notes = joins = glued = verses = 0
-    last, last_verse = None, False
-    shown = None
-    for page, lines, pictures in pages:
-        left, right = _edges(lines, height)
+    return head_pages
+
+
+class _Classifier:
+    # Goes through the parts of the pages in reading order, and gives each line to a heading, a paragraph, verse, a list or a footnote.
+    def __init__(self, book, rules, head_pages, items):
+        self.w = _Builder(book)
+        self.rules, self.head_pages, self.items = rules, head_pages, items
+        self.heads = self.notes = self.joins = self.glued = self.verses = 0
+        self.last, self.last_verse, self.item_left, self.shown = None, False, None, None
+
+    def part(self, page, lines, pictures, contents):
+        rules, w = self.rules, self.w
+        self.page, self.pictures, self.pic = page, pictures, 0
+        self.left, self.right = _edges(lines, rules.height)
         # A page with columns comes as several parts, and only its first part starts the page.
-        if page is not shown:
+        if page is not self.shown:
             w.page(page.number)
-            shown = page
-        if page.number in contents:
-            # The lines of a printed table of contents stay lines, and its titles are not chapters.
-            for ln in lines:
-                w.close()
-                w.text(ln, 'document_index')
-            w.close()
-            for _, p in pictures:
-                w.picture(p, wait=False)
-            last = None
-            continue
-        text_lines, note_lines = _notes(lines, height, pitch)
-        verse = _verse([ln for ln in text_lines if not rules.heading(ln, left, right)], left, height)
-        verses += verse
-        pic = 0
-        group = []
+            self.shown = page
+        if contents:
+            self._contents(lines)
+            return
+        self.text_lines, note_lines = _notes(lines, rules.height, rules.pitch)
+        self.verse = _verse([ln for ln in self.text_lines if not rules.heading(ln, self.left, self.right)], self.left, rules.height)
+        self.verses += self.verse
+        self.group = []
         # 1 for a group of large title lines, 2 for a group of bold lines in the body type.
-        group_level = [1]
+        self.group_level = 1
         # True while the group starts with a chapter label at the top of the page.
-        label_group = [False]
-
-        def flush():
-            nonlocal heads
-            if not group:
-                return
-            if not _title(' '.join(ln.text for ln in group)):
-                # A large mark of a picture, such as "*" or "Nd", is text, not a heading.
-                for ln in group:
-                    w.close()
-                    w.text(ln, 'text', rules.align(ln, left, right))
-                w.close()
-            else:
-                # A large title right after a chapter title on the same page is its subtitle, but a chapter label always starts a chapter.
-                subtitle = group_level[0] == 2 or w.after_chapter(page.number)
-                w.heading(group, 2 if subtitle and not label_group[0] else 1)
-                heads += 1
-            group.clear()
-            label_group[0] = False
-
-        for ln in text_lines:
-            skip = 0.0
-            if pic < len(pictures) and pictures[pic][0] <= ln.top:
-                # A title above the picture comes before it.
-                flush()
-            start = pic
-            while pic < len(pictures) and pictures[pic][0] <= ln.top:
-                skip += pictures[pic][1].box[3] * 72 / (page.dpi or 300)
-                pic += 1
-            # The gap of a picture is not a paragraph break, so a paragraph goes on around the picture.
-            wait = last is not None and rules.goes_on(last, ln, left, right, skip)
-            for k in range(start, pic):
-                w.picture(pictures[k][1], wait=wait)
-            # The next line of a title has a small gap and a similar size, but a full body line after a title is text.
-            title_line = (group and abs(group[-1].size - ln.size) <= 0.2 * ln.size and ln.top - group[-1].bottom < pitch
-                          and ln.size >= HEAD_SIZE * size and ln.words <= HEAD_MAX_WORDS and not rules.full(ln, right))
-            # A chapter label at the top of a page goes into one heading with the title after it, but a page number before text stays.
-            if (ln is text_lines[0] and not group and ln.words <= 3 and CHAPTER_LABEL.fullmatch(ln.text.strip()) and len(text_lines) > 1
-                    and text_lines[1].top - ln.bottom < 3 * pitch
-                    and (text_lines[1].size >= HEAD_SIZE * size or rules.heading(text_lines[1], left, right) or _bold(text_lines[1]))):
-                group_level[0] = 1
-                label_group[0] = True
-                group.append(ln)
-                last = None
+        self.label_group = False
+        for ln in self.text_lines:
+            skip = self._pictures_before(ln)
+            if self._heading(ln):
                 continue
-            if label_group[0] and len(group) == 1 and ln is text_lines[1]:
-                # The title that made the label a label joins it, also when no other heading rule takes it.
-                group.append(ln)
-                last = None
-                continue
-            # A title in small capitals has the text of the running head of the next pages, but the end of a paragraph does not.
-            named = ln.words <= HEAD_MAX_WORDS and _title(ln.text) and not ln.text.rstrip().endswith('.') and (
-                last is None or bool(SENTENCE_END.search(last.text))) and any(
-                page.number < n <= page.number + REPEAT_SPAN for n in head_pages.get(_letters(ln.text), ()))
-            if not named and not title_line and ln.size < HEAD_SIZE * size and rules.heading(ln, left, right) and _title(ln.text):
-                # A bold line in the body type between gaps is a subheading, which goes into the contents below its chapter.
-                if not (group and group_level[0] == 2 and ln.top - group[-1].bottom < pitch):
-                    flush()
-                group_level[0] = 2
-                group.append(ln)
-                last = None
-                continue
-            if title_line or named or rules.heading(ln, left, right):
-                # Lines of one title follow each other closely and have the same size.
-                if not (group and group_level[0] == 1 and abs(group[-1].size - ln.size) <= 0.2 * ln.size and ln.top - group[-1].bottom < pitch):
-                    flush()
-                group_level[0] = 1
-                group.append(ln)
-                last = None
-                continue
-            flush()
-            glue = False
-            if verse:
-                # A stanza ends at a gap, and a verse page keeps each line.
-                stanza = last is not None and last_verse and (last.part is not ln.part or ln.top - last.top <= STANZA_GAP * pitch)
-                if not stanza:
-                    w.close()
-                w.text(ln, 'verse', join='br')
-                last, last_verse = ln, True
-                continue
-            # A number in a sentence that goes on from the line before is not the start of a list.
-            in_sentence = (last is not None and w.kind() != 'list_item' and (SPLIT_END.search(last.text) or not SENTENCE_END.search(last.text))
-                           and rules.goes_on(last, ln, left, right, skip, w.length()))
-            if id(ln) in items and not in_sentence:
-                # Each item of a numbered list is a block of its own, and its next lines go on with it.
-                w.close()
-                w.text(ln, 'list_item')
-                last, last_verse, item_left = ln, False, ln.left
-                continue
-            # A change between verse and prose always starts a new paragraph.
-            join = 'space'
-            near = last is not None and skip == 0 and (last.part is not ln.part or ln.top - last.top <= GAP_BREAK * pitch)
-            # A list item goes on in a near line with a hanging indent, or with a lower-case start after an item without an end mark.
-            item_goes_on = near and w.kind() == 'list_item' and (
-                ln.left > item_left + 0.5 * height or ln.text[:1].islower() and not re.search(r'[.;!?]["»”)]*$', last.text))
-            if last is not None and not item_goes_on and (last_verse or not rules.goes_on(last, ln, left, right, skip, w.length())):
-                w.close()
-            elif last is not None:
-                glue = rules.glue(last, ln)
-                glued += glue
-                joins += last.page is not ln.page
-                # A compound split at its hyphen, such as "Aušvice-Birkenau", keeps the hyphen and gets no space.
-                join = 'glue' if glue else 'hyphen' if SPLIT_END.search(last.text) else 'space'
-            w.text(ln, 'text', rules.align(ln, left, right), join)
-            last, last_verse = ln, False
-        flush()
-        while pic < len(pictures):
-            w.picture(pictures[pic][1], wait=last is not None)
-            pic += 1
-        notes_found, before = [], None
-        for ln in note_lines:
-            notes += 1
-            # A footnote starts with its mark, and a line without a mark goes on with the footnote before it.
-            if notes_found and not NOTE_START.match(ln.text):
-                # A hyphen at the line end goes only by the vocabulary rule of the body text, and a compound keeps it.
-                join = 'glue' if rules.glue(before, ln) else 'hyphen' if SPLIT_END.search(before.text) else 'space'
-                notes_found[-1][0].append(ln)
-                notes_found[-1][1].append(join)
-            else:
-                notes_found.append(([ln], ['start']))
-            before = ln
-        for note, note_joins in notes_found:
-            w.footnote(note, note_joins, wait=True)
+            self._flush()
+            self._body(ln, skip)
+        self._flush()
+        while self.pic < len(pictures):
+            w.picture(pictures[self.pic][1], wait=self.last is not None)
+            self.pic += 1
+        self._footnotes(note_lines)
         # The edges of the page decide whether its last line goes on, so they stay with that line.
-        if last is not None and lines and last.part is lines[0].part:
-            last.edges = (left, right)
-    w.close()
-    w.page(None)
-    demoted = _levels(book.blocks, len({p[0].number for p in pages if p[1]}))
-    _runs(book.blocks)
-    log.info(f'PDF OCR: own HTML: {demoted} frequent small headings are subheadings')
-    log.info(f'PDF OCR: own HTML: {heads} headings, {notes} footnote lines, {joins} paragraphs joined across a page break, '
-             f'{glued} words joined at a line end, {verses} verse pages')
+        if self.last is not None and lines and self.last.part is lines[0].part:
+            self.last.edges = (self.left, self.right)
+
+    def _contents(self, lines):
+        # The lines of a printed table of contents stay lines, and its titles are not chapters.
+        for ln in lines:
+            self.w.close()
+            self.w.text(ln, 'document_index')
+        self.w.close()
+        for _, p in self.pictures:
+            self.w.picture(p, wait=False)
+        self.last = None
+
+    def _pictures_before(self, ln):
+        # Gives the height of the pictures above the line, which go into the book before it.
+        skip, pictures = 0.0, self.pictures
+        if self.pic < len(pictures) and pictures[self.pic][0] <= ln.top:
+            # A title above the picture comes before it.
+            self._flush()
+        start = self.pic
+        while self.pic < len(pictures) and pictures[self.pic][0] <= ln.top:
+            skip += pictures[self.pic][1].box[3] * 72 / (self.page.dpi or 300)
+            self.pic += 1
+        # The gap of a picture is not a paragraph break, so a paragraph goes on around the picture.
+        wait = self.last is not None and self.rules.goes_on(self.last, ln, self.left, self.right, skip)
+        for k in range(start, self.pic):
+            self.w.picture(pictures[k][1], wait=wait)
+        return skip
+
+    def _heading(self, ln):
+        # True when the line goes into the group of a heading.
+        rules, group, text_lines, left, right = self.rules, self.group, self.text_lines, self.left, self.right
+        size, pitch = rules.size, rules.pitch
+        # The next line of a title has a small gap and a similar size, but a full body line after a title is text.
+        title_line = (group and abs(group[-1].size - ln.size) <= 0.2 * ln.size and ln.top - group[-1].bottom < pitch
+                      and ln.size >= HEAD_SIZE * size and ln.words <= HEAD_MAX_WORDS and not rules.full(ln, right))
+        # A chapter label at the top of a page goes into one heading with the title after it, but a page number before text stays.
+        if (ln is text_lines[0] and not group and ln.words <= 3 and CHAPTER_LABEL.fullmatch(ln.text.strip()) and len(text_lines) > 1
+                and text_lines[1].top - ln.bottom < 3 * pitch
+                and (text_lines[1].size >= HEAD_SIZE * size or rules.heading(text_lines[1], left, right) or _bold(text_lines[1]))):
+            self.group_level, self.label_group = 1, True
+            return self._join_group(ln)
+        if self.label_group and len(group) == 1 and ln is text_lines[1]:
+            # The title that made the label a label joins it, also when no other heading rule takes it.
+            return self._join_group(ln)
+        # A title in small capitals has the text of the running head of the next pages, but the end of a paragraph does not.
+        page = self.page.number
+        named = ln.words <= HEAD_MAX_WORDS and _title(ln.text) and not ln.text.rstrip().endswith('.') and (
+            self.last is None or bool(SENTENCE_END.search(self.last.text))) and any(
+            page < n <= page + REPEAT_SPAN for n in self.head_pages.get(_letters(ln.text), ()))
+        if not named and not title_line and ln.size < HEAD_SIZE * size and rules.heading(ln, left, right) and _title(ln.text):
+            # A bold line in the body type between gaps is a subheading, which goes into the contents below its chapter.
+            if not (group and self.group_level == 2 and ln.top - group[-1].bottom < pitch):
+                self._flush()
+            self.group_level = 2
+            return self._join_group(ln)
+        if title_line or named or rules.heading(ln, left, right):
+            # Lines of one title follow each other closely and have the same size.
+            if not (group and self.group_level == 1 and abs(group[-1].size - ln.size) <= 0.2 * ln.size and ln.top - group[-1].bottom < pitch):
+                self._flush()
+            self.group_level = 1
+            return self._join_group(ln)
+        return False
+
+    def _join_group(self, ln):
+        self.group.append(ln)
+        self.last = None
+        return True
+
+    def _flush(self):
+        # Writes the group of heading lines as one heading.
+        group, w = self.group, self.w
+        if not group:
+            return
+        if not _title(' '.join(ln.text for ln in group)):
+            # A large mark of a picture, such as "*" or "Nd", is text, not a heading.
+            for ln in group:
+                w.close()
+                w.text(ln, 'text', self.rules.align(ln, self.left, self.right))
+            w.close()
+        else:
+            # A large title right after a chapter title on the same page is its subtitle, but a chapter label always starts a chapter.
+            subtitle = self.group_level == 2 or w.after_chapter(self.page.number)
+            w.heading(group, 2 if subtitle and not self.label_group else 1)
+            self.heads += 1
+        group.clear()
+        self.label_group = False
+
+    def _body(self, ln, skip):
+        # Writes a line of verse, of a list or of a paragraph.
+        rules, w, last = self.rules, self.w, self.last
+        left, right = self.left, self.right
+        if self.verse:
+            # A stanza ends at a gap, and a verse page keeps each line.
+            stanza = last is not None and self.last_verse and (last.part is not ln.part or ln.top - last.top <= STANZA_GAP * rules.pitch)
+            if not stanza:
+                w.close()
+            w.text(ln, 'verse', join='br')
+            self.last, self.last_verse = ln, True
+            return
+        # A number in a sentence that goes on from the line before is not the start of a list.
+        in_sentence = (last is not None and w.kind() != 'list_item' and (SPLIT_END.search(last.text) or not SENTENCE_END.search(last.text))
+                       and rules.goes_on(last, ln, left, right, skip, w.length()))
+        if id(ln) in self.items and not in_sentence:
+            # Each item of a numbered list is a block of its own, and its next lines go on with it.
+            w.close()
+            w.text(ln, 'list_item')
+            self.last, self.last_verse, self.item_left = ln, False, ln.left
+            return
+        # A change between verse and prose always starts a new paragraph.
+        join = 'space'
+        near = last is not None and skip == 0 and (last.part is not ln.part or ln.top - last.top <= GAP_BREAK * rules.pitch)
+        # A list item goes on in a near line with a hanging indent, or with a lower-case start after an item without an end mark.
+        item_goes_on = near and w.kind() == 'list_item' and (
+            ln.left > self.item_left + 0.5 * rules.height or ln.text[:1].islower() and not re.search(r'[.;!?]["»”)]*$', last.text))
+        if last is not None and not item_goes_on and (self.last_verse or not rules.goes_on(last, ln, left, right, skip, w.length())):
+            w.close()
+        elif last is not None:
+            glue = rules.glue(last, ln)
+            self.glued += glue
+            self.joins += last.page is not ln.page
+            # A compound split at its hyphen, such as "Aušvice-Birkenau", keeps the hyphen and gets no space.
+            join = 'glue' if glue else 'hyphen' if SPLIT_END.search(last.text) else 'space'
+        w.text(ln, 'text', rules.align(ln, left, right), join)
+        self.last, self.last_verse = ln, False
+
+    def _footnotes(self, note_lines):
+        found, before = [], None
+        for ln in note_lines:
+            self.notes += 1
+            # A footnote starts with its mark, and a line without a mark goes on with the footnote before it.
+            if found and not NOTE_START.match(ln.text):
+                # A hyphen at the line end goes only by the vocabulary rule of the body text, and a compound keeps it.
+                join = 'glue' if self.rules.glue(before, ln) else 'hyphen' if SPLIT_END.search(before.text) else 'space'
+                found[-1][0].append(ln)
+                found[-1][1].append(join)
+            else:
+                found.append(([ln], ['start']))
+            before = ln
+        for note, joins in found:
+            self.w.footnote(note, joins, wait=True)
