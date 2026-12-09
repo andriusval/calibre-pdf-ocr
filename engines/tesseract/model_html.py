@@ -97,6 +97,8 @@ class _Line:
         heights = [wd.box[3] * scale for wd in line.words if wd.box and re.search(r'[^\W\d_]{2,}', wd.text)]
         self.size = _median(heights, self.height)
         self.edges = (None, None)
+        # The part of the page, a column or a band of full lines, that the line is in.
+        self.part = page
         self.above = self.below = None
         self.next = None
 
@@ -267,6 +269,90 @@ def _stats(lines):
         if a.page is b.page and 0 < step < 3 * height:
             pitches.append(step)
     return height, size, _median(pitches, 1.4 * height)
+
+
+def _gutters(lines, height):
+    # A gutter is a gap between columns that no body line crosses, and each column beside it has body lines of its own.
+    body = [ln for ln in lines if ln.words >= BODY_WORDS]
+    if len(body) < 2 * PAGE_BODY_LINES:
+        return []
+    start, end = min(ln.left for ln in body), max(ln.right for ln in body)
+    steps = int(end - start) + 1
+    cover = [0] * steps
+    for ln in body:
+        for x in range(int(ln.left - start), int(ln.right - start)):
+            cover[x] += 1
+    # A title or a long line over two columns crosses the gutter, so a few lines may cross it.
+    limit = max(1, len(body) // 20)
+    gaps, x = [], 0
+    while x < steps:
+        if cover[x] <= limit:
+            y = x
+            while y < steps and cover[y] <= limit:
+                y += 1
+            if x > 0 and y < steps and y - x >= 0.5 * height:
+                gaps.append(start + (x + y) / 2)
+            x = y
+        x += 1
+    edges = [start - 1] + gaps + [end + 1]
+    # A column of page numbers or of short words, as in a table of contents, is not a column of text.
+    while len(edges) > 2:
+        counts = [sum(1 for ln in body if a <= ln.left and ln.right <= b) for a, b in zip(edges, edges[1:])]
+        if min(counts) >= PAGE_BODY_LINES:
+            break
+        k = counts.index(min(counts))
+        del edges[k if k == len(counts) - 1 else k + 1]
+    return edges[1:-1]
+
+
+def _page_parts(page, lines, pictures, height):
+    # Gives the parts of a page in reading order: a band of lines over all columns, then each column below it.
+    gutters = _gutters(lines, height)
+    if not gutters:
+        return [(page, lines, pictures)]
+    parts, run = [], []
+
+    def column(ln):
+        return sum(1 for g in gutters if ln.left + ln.width / 2 > g)
+
+    def close_run():
+        for k in range(len(gutters) + 1):
+            part = [ln for ln in run if column(ln) == k]
+            if part:
+                parts.append(part)
+        run.clear()
+    wide = []
+    for ln in sorted(lines, key=lambda ln: ln.top):
+        if any(ln.left < g < ln.right for g in gutters):
+            close_run()
+            wide.append(ln)
+            continue
+        if wide:
+            parts.append(wide)
+            wide = []
+        run.append(ln)
+    close_run()
+    if wide:
+        parts.append(wide)
+    out = []
+    for part in parts:
+        token = object()
+        for a, b in zip(part, part[1:]):
+            a.below = b.above = b.top - a.top
+            a.next = b
+        for ln in part:
+            ln.part = token
+        part[-1].next = None
+        out.append([page, part, []])
+    for item in pictures:
+        # A picture goes with the part that has its middle in its width and is nearest to its top.
+        p = item[1]
+        scale = 72 / (page.dpi or 300)
+        middle, top = (p.box[0] + p.box[2] / 2) * scale, item[0]
+        near = [o for o in out if min(ln.left for ln in o[1]) <= middle <= max(ln.right for ln in o[1])] or out
+        best = min(near, key=lambda o: 0 if o[1][0].top <= top <= o[1][-1].bottom else min(abs(o[1][0].top - top), abs(o[1][-1].bottom - top)))
+        best[2].append(item)
+    return [(page, part, sorted(pics, key=lambda item: item[0])) for page, part, pics in out]
 
 
 def _edges(lines, height):
@@ -549,7 +635,7 @@ class _Rules:
 
     def goes_on(self, a, b, left, right, skip=0.0, length=0):
         # True when line b goes on with the paragraph of line a; skip is the height of the pictures between them.
-        same_page = a.page is b.page
+        same_page = a.part is b.part
         # A lower-case start after a hyphen, or after a long paragraph that ends with a letter or a comma, goes on with the sentence.
         if b.text[:1].islower() and (SPLIT_END.search(a.text) or length >= LONG_PARAGRAPH and re.search(r'[^\W\d_,]$|,$', a.text)):
             return True
@@ -725,12 +811,13 @@ def classify(book, log):
     for page in book.pages:
         scale = scales[page.number]
         lines = [_Line(page, ln, scale) for ln in page.lines if ln.role == 'text' and ln.text.strip()]
-        # The model keeps the reading order of Tesseract, so the columns of a page stay apart.
         for a, b in zip(lines, lines[1:]):
             a.below = b.above = b.top - a.top
             a.next = b
-        pictures = sorted(((p.box[1] * scale, p) for p in page.pictures), key=lambda item: item[0])
-        pages.append((page, lines, pictures))
+        pages.append((page, lines, sorted(((p.box[1] * scale, p) for p in page.pictures), key=lambda item: item[0])))
+    height = _stats([ln for _, lines, _ in pages for ln in lines])[0]
+    # The model has the lines of a page from top to bottom, so the lines of each column must come together again.
+    pages = [part for page, lines, pictures in pages for part in _page_parts(page, lines, pictures, height)]
     every = [ln for _, lines, _ in pages for ln in lines]
     height, size, pitch = _stats(every)
     rules = _Rules(height, size, pitch, _vocabulary(every))
@@ -754,9 +841,13 @@ def classify(book, log):
     w = _Builder(book)
     heads = notes = joins = glued = verses = 0
     last, last_verse = None, False
+    shown = None
     for page, lines, pictures in pages:
         left, right = _edges(lines, height)
-        w.page(page.number)
+        # A page with columns comes as several parts, and only its first part starts the page.
+        if page is not shown:
+            w.page(page.number)
+            shown = page
         if page.number in contents:
             # The lines of a printed table of contents stay lines, and its titles are not chapters.
             for ln in lines:
@@ -849,7 +940,7 @@ def classify(book, log):
             glue = False
             if verse:
                 # A stanza ends at a gap, and a verse page keeps each line.
-                stanza = last is not None and last_verse and (last.page is not ln.page or ln.top - last.top <= STANZA_GAP * pitch)
+                stanza = last is not None and last_verse and (last.part is not ln.part or ln.top - last.top <= STANZA_GAP * pitch)
                 if not stanza:
                     w.close()
                 w.text(ln, 'verse', join='br')
@@ -866,7 +957,7 @@ def classify(book, log):
                 continue
             # A change between verse and prose always starts a new paragraph.
             join = 'space'
-            near = last is not None and skip == 0 and (last.page is not ln.page or ln.top - last.top <= GAP_BREAK * pitch)
+            near = last is not None and skip == 0 and (last.part is not ln.part or ln.top - last.top <= GAP_BREAK * pitch)
             # A list item goes on in a near line with a hanging indent, or with a lower-case start after an item without an end mark.
             item_goes_on = near and w.kind() == 'list_item' and (
                 ln.left > item_left + 0.5 * height or ln.text[:1].islower() and not re.search(r'[.;!?]["»”)]*$', last.text))
@@ -899,11 +990,11 @@ def classify(book, log):
         for note, note_joins in notes_found:
             w.footnote(note, note_joins, wait=True)
         # The edges of the page decide whether its last line goes on, so they stay with that line.
-        if last is not None and last.page is page:
+        if last is not None and lines and last.part is lines[0].part:
             last.edges = (left, right)
     w.close()
     w.page(None)
-    demoted = _levels(book.blocks, len([p for p in pages if p[1]]))
+    demoted = _levels(book.blocks, len({p[0].number for p in pages if p[1]}))
     _runs(book.blocks)
     log.info(f'PDF OCR: own HTML: {demoted} frequent small headings are subheadings')
     log.info(f'PDF OCR: own HTML: {heads} headings, {notes} footnote lines, {joins} paragraphs joined across a page break, '

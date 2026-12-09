@@ -32,6 +32,7 @@ We use these goals to judge each change. Formulas and the layout of scientific p
 - **Two OCR engines** — Tesseract is the default, with the `tessdata_fast` or `tessdata_best` models. It gives the best accuracy for Latin-script languages. PDFOxide uses PaddleOCR models and calibre's ONNX Runtime, and it is better for non-Latin scripts. PDFOxide gets only fixes; the new features are for Tesseract.
 - **Little to install** — on Windows, the plugin downloads a portable Tesseract if the computer has no Tesseract 5.5 or newer. On macOS and Linux, you install Tesseract with the package manager. The plugin downloads the language models itself, so no language packages are necessary.
 - **Paragraphs, not lines** — the plugin puts the text of all pages at the same margin and indent, and gives the lines few type sizes. Thus calibre joins the lines of each paragraph.
+- **Columns** — the Tesseract engine reads a page with two or more columns column by column. A title over all columns comes before them.
 - **Pictures** — the Tesseract engine cuts the pictures from the page images and puts them into the book, near their place in the text.
 - **Tables** — the Tesseract engine finds tables with lines, with shaded rows or with columns of short cells, and puts them into the book as HTML tables.
 - **Bold and italics** — the Tesseract engine finds bold and italic words from the width and the slant of their strokes, and keeps them in the book.
