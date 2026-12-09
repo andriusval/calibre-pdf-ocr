@@ -1,8 +1,6 @@
 # Bold and italic words of a scanned page, which Tesseract does not give, found from the width and the slant of their strokes.
 
 import operator
-import re
-from xml.sax.saxutils import escape
 
 # Italic letters lean by about 12 degrees, so their strokes stand upright after a shear of this size.
 SLANT = 0.22
@@ -173,27 +171,3 @@ def decide(pages, body_min, body_max):
                 found['i'] += bool(s[1])
     return found
 
-
-def markup(text):
-    # Returns the escaped text of a line with the b and i tags of calibre's pdftohtml XML.
-    styles = [w[2] if len(w) > 2 else '' for w in text.words] if isinstance(text, Text) else ()
-    tokens = text.split(' ')
-    if len(styles) != len(tokens) or not any(styles):
-        return escape(text)
-    out, run, style = [], [], ''
-    for token, s in zip(tokens + [None], styles + [None]):
-        if token is None or s != style:
-            if run:
-                # The marks around a styled run stay outside its tags, as in the source text of most books.
-                lead, core, tail = re.match(r'^(\W*)(.*?)(\W*)$', ' '.join(run), re.S).groups()
-                if tail.endswith('-'):
-                    # calibre joins a word split at the line end only if the hyphen is inside the tags, as in <i>kriau-</i>.
-                    core, tail = core + tail, ''
-                part = escape(core)
-                for tag in style if core else '':
-                    part = f'<{tag}>{part}</{tag}>'
-                out.append(escape(lead) + part + escape(tail))
-            run, style = [], s
-        if token is not None:
-            run.append(token)
-    return ' '.join(out)

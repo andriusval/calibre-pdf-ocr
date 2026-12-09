@@ -406,7 +406,6 @@ def convert(plugin, stream, options, log, tess, lang_code, use_layer=False, laye
     from calibre.ebooks.metadata.opf2 import OPFCreator
     from calibre_plugins.pdf_ocr.engines.tesseract import layer_model, model_furniture, model_html, model_writer
     variant = 'best' if getattr(options, 'pdf_ocr_engine', '') == 'tesseract_best' else 'fast'
-    plugin.opts, plugin.log = options, log
     folder = os.getcwd()
     picture_dir = tempfile.mkdtemp(prefix='pdf_ocr_pictures_')
     try:
