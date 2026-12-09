@@ -113,20 +113,26 @@ def _edge_row(order, step, scale):
 
 def mark_furniture(book):
     # Running heads repeat at the top or the foot of near pages, and a page number stands alone there.
-    edges, seen, places, steps, heights, firsts = [], {}, {}, [], [], {}
+    edges, seen, places, steps, heights, firsts, own = [], {}, {}, [], [], {}, {}
     # The measures are in points, because a large page renders at a lower DPI than the others.
     scales = {page.number: 72 / (page.dpi or 300) for page in book.pages}
     for page in book.pages:
         text = [ln for ln in page.lines if ln.role == 'text' and ln.text.strip()]
         tops = sorted(ln.box[1] * scales[page.number] for ln in text)
+        # Only body lines give the step of the page, so a contents line beside its page number does not make it small.
+        body = sorted(ln.box[1] * scales[page.number] for ln in text if len(ln.text.split()) >= BODY_WORDS)
+        page_steps = [b - a for a, b in zip(body, body[1:])]
+        page_heights = [ln.box[3] * scales[page.number] for ln in text]
         steps += [b - a for a, b in zip(tops, tops[1:])]
-        heights += [ln.box[3] * scales[page.number] for ln in text]
+        heights += page_heights
+        if len(page_steps) >= PAGE_BODY_LINES:
+            own[page.number] = (_median(page_steps, 1), _median(page_heights, 1))
     # The line step of the whole book, because a page with a table or a picture has few lines.
     step, height = _median(steps, 1), _median(heights, 1)
 
-    def small(ln, scale):
-        # A chapter title or a chapter number has larger type than a running head, so a title such as "1 skyrius" stays.
-        return ln.box[3] * scale < HEAD_MAX_SIZE * height
+    def small(ln, scale, page):
+        # A chapter title has larger type than a running head, but a page of another book can have larger type with its page number.
+        return ln.box[3] * scale < HEAD_MAX_SIZE * max(height, own.get(page.number, (0, 0))[1])
 
     def small_type(ln, scale):
         return ln.box[3] * scale < HEAD_SMALL * height
@@ -135,8 +141,8 @@ def mark_furniture(book):
         # A foot head is measured from the page bottom, because pages can have different heights.
         return (ln.box[1] if place == 'top' else page.height - ln.box[1] - ln.box[3]) * scales[page.number]
 
-    def candidate(ln, scale):
-        return _letters(ln.text) and len(ln.text.split()) <= FURNITURE_MAX_WORDS and small(ln, scale)
+    def candidate(ln, scale, page):
+        return _letters(ln.text) and len(ln.text.split()) <= FURNITURE_MAX_WORDS and small(ln, scale, page)
 
     for page in book.pages:
         scale = scales[page.number]
@@ -158,7 +164,7 @@ def mark_furniture(book):
             while order and len(rows) < EDGE_ROWS:
                 row, gap = _edge_row(order, step, scale)
                 # A next row is a part of the head only in small type and near the row before, so a title stays text.
-                if before is not None and not all((small(ln, scale) if PAGE_NUMBER.fullmatch(ln.text.strip()) else small_type(ln, scale))
+                if before is not None and not all((small(ln, scale, page) if PAGE_NUMBER.fullmatch(ln.text.strip()) else small_type(ln, scale))
                                                   and abs(ln.box[1] - before.box[1]) * scale < 1.5 * step
                                                   and not NOTE_START.match(ln.text) for ln in row):
                     break
@@ -167,10 +173,11 @@ def mark_furniture(book):
                 # The whole band of the row goes, so a third line beside a head is not read as the next row.
                 band = order[0].box[1] * scale
                 order = [ln for ln in order if abs(ln.box[1] * scale - band) >= 0.5 * step]
-                apart = gap > FURNITURE_GAP * step
+                # A page of smaller type than the book has smaller gaps, so its own line step counts for a line alone in its row.
+                apart = gap > FURNITURE_GAP * (min(step, own.get(page.number, (step, 0))[0]) if len(row) == 1 else step)
                 rows.append((row, apart))
                 # A head has a large gap or smaller type, and a next row needs a longer word, so dialogue and footnotes stay text.
-                heads_here = [ln for ln in row if (apart or small_type(ln, scale)) and candidate(ln, scale)
+                heads_here = [ln for ln in row if (apart or small_type(ln, scale)) and candidate(ln, scale, page)
                               and (before is None or len(_letters(ln.text)) >= 3)]
                 for ln in heads_here:
                     seen.setdefault((_letters(ln.text), place), []).append(page.number)
@@ -204,7 +211,7 @@ def mark_furniture(book):
                 if ln in known:
                     ln.role = 'running_head'
                 # A number alone is a page number only away from the body text or beside a running head, so a year of the text stays.
-                elif PAGE_NUMBER.fullmatch(ln.text.strip()) and (apart or known) and small(ln, scale):
+                elif PAGE_NUMBER.fullmatch(ln.text.strip()) and (apart or known) and small(ln, scale, page):
                     ln.role = 'page_number'
                 else:
                     continue
