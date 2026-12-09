@@ -50,6 +50,8 @@ NOISE_CONF = 40
 # A text line of 15 letters has more than 8 different letters, but a pattern repeats a few.
 NOISE_LETTERS = 15
 NOISE_KINDS = 8
+# An ornament between two scenes is much smaller than the text, and OCR can read it as a number such as "1134".
+ORNAMENT_SIZE = 0.5
 # A running head is rarely larger than the body type, so a repeated chapter title in larger type stays.
 HEAD_MAX_SIZE = 1.1
 # A running head in smaller type than the body can stand close to the body.
@@ -223,7 +225,17 @@ def _confidence(line):
 def mark_noise(book):
     # A pattern or a frame that Tesseract read as text has a low confidence and repeats very few letters.
     marked = 0
+    height = _median([ln.box[3] for page in book.pages for ln in page.lines if ln.role == 'text' and ln.text.strip()])
     for page in book.pages:
+        texts = [ln for ln in page.lines if ln.role == 'text' and ln.text.strip()]
+        middle = _median([ln.box[0] + ln.box[2] / 2 for ln in texts], page.width / 2)
+        for ln in texts:
+            # A small line without letters in the middle of the text column is an ornament, not a word of the book.
+            alone = not any(o is not ln and o.box[1] < ln.box[1] + ln.box[3] and ln.box[1] < o.box[1] + o.box[3] for o in texts)
+            if (alone and not any(c.isalpha() or c.isspace() for c in ln.text.strip()) and ln.box[3] < ORNAMENT_SIZE * height
+                    and abs(ln.box[0] + ln.box[2] / 2 - middle) < ln.box[3]):
+                ln.role = 'marks'
+                marked += 1
         for ln in page.lines:
             conf = _confidence(ln)
             letters = [c.lower() for c in ln.text if c.isalpha()]
