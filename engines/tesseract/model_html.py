@@ -588,7 +588,9 @@ def _contents_pages(pages, size, head_pages):
             key = _letters(re.sub(r'[\s.…·]*\d{1,4}\s*$', '', ln.text))
             # The contents name a title in the body type, so a half title in large type is not a contents line.
             named += ln.size < HEAD_SIZE * size and any(n > page.number for n in titles.get(key, ()))
-        if named >= CONTENTS_LINES and 2 * named >= len(lines) - 1:
+        # OCR can read the page numbers of the contents as lines of their own, and they do not count against the titles.
+        words = [ln for ln in lines if not PAGE_NUMBER.fullmatch(ln.text.strip())]
+        if named >= CONTENTS_LINES and 2 * named >= len(words) - 1:
             found.add(page.number)
     return found
 

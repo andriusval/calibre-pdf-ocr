@@ -24,6 +24,8 @@ SUGGEST_MAX_COST = 2.0
 SUGGEST_MARK_COST = 0.3
 TIE = object()
 MAX_CANDIDATES = 4000
+# A dictionary has a few megabytes, so a download that takes longer than this is stuck.
+DOWNLOAD_SECONDS = 120
 # An apostrophe between letters belongs to the word (doesn't, aujourd'hui), so the parts are not checked alone.
 WORD_RE = re.compile(r"[^\W\d_]+(?:['\u2019][^\W\d_]+)*", re.UNICODE)
 # A word, then the text up to the next word; a line break in the scan leaves "sody- bas" or "sody bas".
@@ -469,6 +471,25 @@ def _remove_broken(folder, nick):
             shutil.rmtree(path, ignore_errors=True)
 
 
+def _with_deadline(job, seconds):
+    # A stalled connection can wait for hours, so the conversion goes on without the dictionary after the deadline.
+    import threading
+    done, error = threading.Event(), []
+
+    def run():
+        try:
+            job()
+        except Exception as e:
+            error.append(e)
+        finally:
+            done.set()
+    threading.Thread(target=run, daemon=True).start()
+    if not done.wait(seconds):
+        raise TimeoutError(f'no download after {seconds} seconds')
+    if error:
+        raise error[0]
+
+
 def _download_dictionary(locale, log):
     # calibre's own Download dictionaries uses this catalog, function and nickname, so the result is an ordinary calibre dictionary.
     import tempfile
@@ -510,7 +531,7 @@ def _download_dictionary(locale, log):
                  f"dictionaries ({entry['directory']}), as Edit book > Download dictionaries does")
         # calibre writes the locales file before it downloads the word list, so the download goes to a folder that calibre does not read.
         with tempfile.TemporaryDirectory(prefix='.pdf_ocr_download-', dir=folder) as tmp:
-            import_from_online(entry['directory'], nick, dest_dir=tmp)
+            _with_deadline(lambda: import_from_online(entry['directory'], nick, dest_dir=tmp), DOWNLOAD_SECONDS)
             good = [name for name in os.listdir(tmp) if _valid_dictionary(os.path.join(tmp, name))]
             if not good:
                 with open(mark, 'w', encoding='utf-8') as f:
