@@ -1,0 +1,151 @@
+# The measures of the book model in points: the lines, the line steps, the margins and the columns of a page.
+
+import re
+
+# A line whose words are this many times as high as the words of the body text, with few words, is a heading.
+HEAD_SIZE = 1.25
+HEAD_MAX_WORDS = 15
+# Lines with this many words or more give the statistics of the body text.
+BODY_WORDS = 4
+REPEAT_SPAN = 8
+PAGE_NUMBER = re.compile(r'\W*\d{1,4}\W*')
+NOTE_START = re.compile(r'^(\d{1,3}|[*†‡§])[ .)]*[^\W\d_]')
+# A page with this many body lines has enough text to show its own type size.
+PAGE_BODY_LINES = 5
+
+
+def _median(values, default=0.0):
+    values = sorted(values)
+    return values[len(values) // 2] if values else default
+
+
+def _quantile(values, q, default=0.0):
+    values = sorted(values)
+    return values[min(len(values) - 1, int(q * len(values)))] if values else default
+
+
+def _letters(text):
+    return ''.join(c.lower() for c in text if c.isalpha())
+
+
+class _Line:
+    # A text line of the model in points, with the facts that the paragraph rules use.
+    def __init__(self, page, line, scale):
+        x, y, w, h = line.box
+        self.page, self.line = page, line
+        self.left, self.top, self.width, self.height = x * scale, y * scale, w * scale, h * scale
+        self.right, self.bottom = self.left + self.width, self.top + self.height
+        self.text = line.text.strip()
+        self.words = len(self.text.split())
+        # The median word height ignores a single tall letter, such as Į, that makes the box of a body line taller.
+        heights = [wd.box[3] * scale for wd in line.words if wd.box and re.search(r'[^\W\d_]{2,}', wd.text)]
+        self.size = _median(heights, self.height)
+        self.edges = (None, None)
+        # The part of the page, a column or a band of full lines, that the line is in.
+        self.part = page
+        self.above = self.below = None
+        self.next = None
+
+
+def _stats(lines):
+    body = [ln for ln in lines if ln.words >= BODY_WORDS]
+    height = _median([ln.height for ln in body], 10.0)
+    size = _median([ln.size for ln in body], height)
+    pitches = []
+    for a, b in zip(body, body[1:]):
+        step = b.top - a.top
+        if a.page is b.page and 0 < step < 3 * height:
+            pitches.append(step)
+    return height, size, _median(pitches, 1.4 * height)
+
+
+def _gutters(lines, height):
+    # A gutter is a gap between columns that no body line crosses, and each column beside it has body lines of its own.
+    body = [ln for ln in lines if ln.words >= BODY_WORDS]
+    if len(body) < 2 * PAGE_BODY_LINES:
+        return []
+    start, end = min(ln.left for ln in body), max(ln.right for ln in body)
+    steps = int(end - start) + 1
+    cover = [0] * steps
+    for ln in body:
+        for x in range(int(ln.left - start), int(ln.right - start)):
+            cover[x] += 1
+    # A title or a long line over two columns crosses the gutter, so a few lines may cross it.
+    limit = max(1, len(body) // 20)
+    gaps, x = [], 0
+    while x < steps:
+        if cover[x] <= limit:
+            y = x
+            while y < steps and cover[y] <= limit:
+                y += 1
+            if x > 0 and y < steps and y - x >= 0.5 * height:
+                gaps.append(start + (x + y) / 2)
+            x = y
+        x += 1
+    edges = [start - 1] + gaps + [end + 1]
+    # A column of page numbers or of short words, as in a table of contents, is not a column of text.
+    while len(edges) > 2:
+        counts = [sum(1 for ln in body if a <= ln.left and ln.right <= b) for a, b in zip(edges, edges[1:])]
+        if min(counts) >= PAGE_BODY_LINES:
+            break
+        k = counts.index(min(counts))
+        del edges[k if k == len(counts) - 1 else k + 1]
+    return edges[1:-1]
+
+
+def _page_parts(page, lines, pictures, height):
+    # Gives the parts of a page in reading order: a band of lines over all columns, then each column below it.
+    gutters = _gutters(lines, height)
+    if not gutters:
+        return [(page, lines, pictures)]
+    parts, run = [], []
+
+    def column(ln):
+        return sum(1 for g in gutters if ln.left + ln.width / 2 > g)
+
+    def close_run():
+        for k in range(len(gutters) + 1):
+            part = [ln for ln in run if column(ln) == k]
+            if part:
+                parts.append(part)
+        run.clear()
+    wide = []
+    for ln in sorted(lines, key=lambda ln: ln.top):
+        if any(ln.left < g < ln.right for g in gutters):
+            close_run()
+            wide.append(ln)
+            continue
+        if wide:
+            parts.append(wide)
+            wide = []
+        run.append(ln)
+    close_run()
+    if wide:
+        parts.append(wide)
+    out = []
+    for part in parts:
+        token = object()
+        for a, b in zip(part, part[1:]):
+            a.below = b.above = b.top - a.top
+            a.next = b
+        for ln in part:
+            ln.part = token
+        part[-1].next = None
+        out.append([page, part, []])
+    for item in pictures:
+        # A picture goes with the part that has its middle in its width and is nearest to its top.
+        p = item[1]
+        scale = 72 / (page.dpi or 300)
+        middle, top = (p.box[0] + p.box[2] / 2) * scale, item[0]
+        near = [o for o in out if min(ln.left for ln in o[1]) <= middle <= max(ln.right for ln in o[1])] or out
+        best = min(near, key=lambda o: 0 if o[1][0].top <= top <= o[1][-1].bottom else min(abs(o[1][0].top - top), abs(o[1][-1].bottom - top)))
+        best[2].append(item)
+    return [(page, part, sorted(pics, key=lambda item: item[0])) for page, part, pics in out]
+
+
+def _edges(lines, height):
+    # The margins of a page are the edges of most of its body lines, so a short or a centred line does not move them.
+    body = [ln for ln in lines if ln.words >= BODY_WORDS]
+    if len(body) < 3:
+        return None, None
+    return _quantile([ln.left for ln in body], 0.2), _quantile([ln.right for ln in body], 0.8)

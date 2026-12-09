@@ -406,7 +406,7 @@ def convert(plugin, stream, options, log, tess, lang_code, use_layer=False):
     # Returns the OPF path and the book model; the plugin writes index.html and the OPF in the folder of calibre.
     from calibre.ebooks.metadata.meta import get_metadata
     from calibre.ebooks.metadata.opf2 import OPFCreator
-    from calibre_plugins.pdf_ocr.engines.tesseract import model_html
+    from calibre_plugins.pdf_ocr.engines.tesseract import model_html, model_writer
     variant = 'best' if getattr(options, 'pdf_ocr_engine', '') == 'tesseract_best' else 'fast'
     plugin.opts, plugin.log = options, log
     folder = os.getcwd()
@@ -426,7 +426,7 @@ def convert(plugin, stream, options, log, tess, lang_code, use_layer=False):
         except Exception:
             # An error of the HTML step must not lose the OCR, so the book gets one paragraph for each line.
             log.exception('PDF OCR: the HTML book from the model failed, so the book has one paragraph for each OCR line')
-            text = model_html.plain(model, title)
+            text = model_writer.plain(model, title)
             model.blocks = []
         if loaded is None and not preview:
             for page, page_roles in zip(model.pages, roles):

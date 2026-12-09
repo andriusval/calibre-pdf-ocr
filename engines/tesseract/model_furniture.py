@@ -1,0 +1,181 @@
+# The running heads, the page numbers and the OCR noise of the book model, which do not go into the book.
+
+from calibre_plugins.pdf_ocr.engines.tesseract.model_geometry import (
+    BODY_WORDS, HEAD_SIZE, NOTE_START, PAGE_BODY_LINES, PAGE_NUMBER, REPEAT_SPAN, _letters, _median)
+
+# A first or last line whose letters repeat at the same edge of this many pages, inside the span, is a running head.
+REPEAT_PAGES = 2
+FURNITURE_MAX_WORDS = 10
+FURNITURE_GAP = 1.4
+EDGE_LINES = 2
+EDGE_ROWS = 3
+# A running head stands within this many line steps of its usual place, so a chapter title lower on its first page stays text.
+HEAD_PLACE = 3
+# A printer's mark below a page number is short, such as a sheet number and the name of the author.
+MARK_WORDS = 4
+# Real text lines have a median word confidence above 70, but a frame or a pattern read as text is below 40.
+NOISE_CONF = 40
+# A text line of 15 letters has more than 8 different letters, but a pattern repeats a few.
+NOISE_LETTERS = 15
+NOISE_KINDS = 8
+# An ornament between two scenes is much smaller than the text, and OCR can read it as a number such as "1134".
+ORNAMENT_SIZE = 0.5
+# A running head is rarely larger than the body type, so a repeated chapter title in larger type stays.
+HEAD_MAX_SIZE = 1.1
+# A running head in smaller type than the body can stand close to the body.
+HEAD_SMALL = 0.8
+
+
+def _edge_row(order, step, scale):
+    # OCR can give a running head and its page number as two lines of one row, so the row is the edge of the page.
+    top = order[0].box[1] * scale
+    row = [ln for ln in order if abs(ln.box[1] * scale - top) < 0.5 * step][:EDGE_LINES]
+    rest = [ln for ln in order if abs(ln.box[1] * scale - top) >= 0.5 * step]
+    return row, abs(rest[0].box[1] * scale - top) if rest else float('inf')
+
+
+def mark_furniture(book):
+    # Running heads repeat at the top or the foot of near pages, and a page number stands alone there.
+    edges, seen, places, steps, heights, firsts, own = [], {}, {}, [], [], {}, {}
+    # The measures are in points, because a large page renders at a lower DPI than the others.
+    scales = {page.number: 72 / (page.dpi or 300) for page in book.pages}
+    for page in book.pages:
+        text = [ln for ln in page.lines if ln.role == 'text' and ln.text.strip()]
+        tops = sorted(ln.box[1] * scales[page.number] for ln in text)
+        # Only body lines give the step of the page, so a contents line beside its page number does not make it small.
+        body = sorted(ln.box[1] * scales[page.number] for ln in text if len(ln.text.split()) >= BODY_WORDS)
+        page_steps = [b - a for a, b in zip(body, body[1:])]
+        page_heights = [ln.box[3] * scales[page.number] for ln in text]
+        steps += [b - a for a, b in zip(tops, tops[1:])]
+        heights += page_heights
+        if len(page_steps) >= PAGE_BODY_LINES:
+            own[page.number] = (_median(page_steps, 1), _median(page_heights, 1))
+    # The line step of the whole book, because a page with a table or a picture has few lines.
+    step, height = _median(steps, 1), _median(heights, 1)
+
+    def small(ln, scale, page):
+        # A chapter title has larger type than a running head, but a page of another book can have larger type with its page number.
+        return ln.box[3] * scale < HEAD_MAX_SIZE * max(height, own.get(page.number, (0, 0))[1])
+
+    def small_type(ln, scale):
+        return ln.box[3] * scale < HEAD_SMALL * height
+
+    def place_of(ln, place, page):
+        # A foot head is measured from the page bottom, because pages can have different heights.
+        return (ln.box[1] if place == 'top' else page.height - ln.box[1] - ln.box[3]) * scales[page.number]
+
+    def candidate(ln, scale, page):
+        return _letters(ln.text) and len(ln.text.split()) <= FURNITURE_MAX_WORDS and small(ln, scale, page)
+
+    for page in book.pages:
+        scale = scales[page.number]
+        shown = sorted((ln for ln in page.lines if ln.role != 'marks' and ln.text.strip()), key=lambda ln: ln.box[1])
+        for place, ln in (('top', shown[:1]), ('foot', shown[-1:])):
+            # Left and right pages can have other margins, so each side of the book has its own edge.
+            firsts.setdefault((place, page.number % 2), []).extend(place_of(head, place, page) for head in ln)
+            # A head that the page head search already removed counts too, so a head on few pages is found.
+            for head in ln:
+                if head.role == 'running_head' and _letters(head.text):
+                    seen.setdefault((_letters(head.text), place), []).append(page.number)
+                    places.setdefault((_letters(head.text), place), []).append(place_of(head, place, page))
+        lines = sorted((ln for ln in shown if ln.role == 'text'), key=lambda ln: ln.box[1])
+        if len(lines) < 2:
+            continue
+        for place, order in (('top', lines), ('foot', lines[::-1])):
+            rows, before, numbers_only = [], None, False
+            # A head can stand in a few rows, such as a name in three lines or a page number above a printer's mark.
+            while order and len(rows) < EDGE_ROWS:
+                row, gap = _edge_row(order, step, scale)
+                # A next row is a part of the head only in small type and near the row before, so a title stays text.
+                if before is not None and not all((small(ln, scale, page) if PAGE_NUMBER.fullmatch(ln.text.strip()) else small_type(ln, scale))
+                                                  and abs(ln.box[1] - before.box[1]) * scale < 1.5 * step
+                                                  and not NOTE_START.match(ln.text) for ln in row):
+                    break
+                if numbers_only and not all(PAGE_NUMBER.fullmatch(ln.text.strip()) for ln in row):
+                    break
+                # The whole band of the row goes, so a third line beside a head is not read as the next row.
+                band = order[0].box[1] * scale
+                order = [ln for ln in order if abs(ln.box[1] * scale - band) >= 0.5 * step]
+                # A page of smaller type than the book has smaller gaps, so its own line step counts for a line alone in its row.
+                apart = gap > FURNITURE_GAP * (min(step, own.get(page.number, (step, 0))[0]) if len(row) == 1 else step)
+                rows.append((row, apart))
+                # A head has a large gap or smaller type, and a next row needs a longer word, so dialogue and footnotes stay text.
+                heads_here = [ln for ln in row if (apart or small_type(ln, scale)) and candidate(ln, scale, page)
+                              and (before is None or len(_letters(ln.text)) >= 3)]
+                for ln in heads_here:
+                    seen.setdefault((_letters(ln.text), place), []).append(page.number)
+                    places.setdefault((_letters(ln.text), place), []).append(place_of(ln, place, page))
+                # The next row is a part of the head only after a row of small head lines with letters, so the body text stays out.
+                if not row or not heads_here or len(heads_here) < len(row):
+                    break
+                # After a line with a number at its start, such as a footnote or a printer's mark, only a page number can follow.
+                numbers_only = any(NOTE_START.match(ln.text) for ln in row)
+                before = row[0]
+            edges.append((place, rows, page))
+    # A head stands at the edge where the pages usually start or end, so a chapter label lower on its first page stays text.
+    edge = {key: _median(values, 0) for key, values in firsts.items()}
+    heads = set()
+    for key, numbers in seen.items():
+        numbers = sorted(set(numbers))
+        # A section title or a line of dialogue on pages far apart in the book stays text.
+        if any(numbers[i + REPEAT_PAGES - 1] - numbers[i] <= REPEAT_SPAN for i in range(len(numbers) - REPEAT_PAGES + 1)):
+            heads.add(key)
+    marked = 0
+    for place, rows, page in edges:
+        scale = scales[page.number]
+        pending = []
+        for row, apart in rows:
+            # OCR gives one head different heights on different pages, so a known head can be taller, but not as tall as a heading.
+            known = [ln for ln in row if (_letters(ln.text), place) in heads and ln.box[3] * scale < HEAD_SIZE * height
+                     and abs(place_of(ln, place, page) - _median(places[(_letters(ln.text), place)], 0)) <= HEAD_PLACE * step
+                     and place_of(ln, place, page) <= edge.get((place, page.number % 2), 0) + HEAD_PLACE * step]
+            found = []
+            for ln in row:
+                if ln in known:
+                    ln.role = 'running_head'
+                # A number alone is a page number only away from the body text or beside a running head, so a year of the text stays.
+                elif PAGE_NUMBER.fullmatch(ln.text.strip()) and (apart or known) and small(ln, scale, page):
+                    ln.role = 'page_number'
+                else:
+                    continue
+                found.append(ln)
+            if found:
+                # A small line outside a head or a page number, such as a printer's mark, is not text either.
+                for ln in pending:
+                    ln.role = 'running_head'
+                marked += len(found) + len(pending)
+                pending = []
+            # A printer's mark repeats in the book, so a small line of text below a page number stays.
+            elif not pending and row is rows[0][0] and all(small_type(ln, scale) and len(ln.text.split()) <= MARK_WORDS
+                                                                  and len(set(seen.get((_letters(ln.text), place), ()))) >= 2 for ln in row):
+                pending += row
+            else:
+                break
+    return marked
+
+
+def _confidence(line):
+    return _median([w.conf for w in line.words if w.conf >= 0], None)
+
+
+def mark_noise(book):
+    # A pattern or a frame that Tesseract read as text has a low confidence and repeats very few letters.
+    marked = 0
+    height = _median([ln.box[3] for page in book.pages for ln in page.lines if ln.role == 'text' and ln.text.strip()])
+    for page in book.pages:
+        texts = [ln for ln in page.lines if ln.role == 'text' and ln.text.strip()]
+        middle = _median([ln.box[0] + ln.box[2] / 2 for ln in texts], page.width / 2)
+        for ln in texts:
+            # A small line without letters in the middle of the text column is an ornament, not a word of the book.
+            alone = not any(o is not ln and o.box[1] < ln.box[1] + ln.box[3] and ln.box[1] < o.box[1] + o.box[3] for o in texts)
+            if (alone and not any(c.isalpha() or c.isspace() for c in ln.text.strip()) and ln.box[3] < ORNAMENT_SIZE * height
+                    and abs(ln.box[0] + ln.box[2] / 2 - middle) < ln.box[3]):
+                ln.role = 'marks'
+                marked += 1
+        for ln in page.lines:
+            conf = _confidence(ln)
+            letters = [c.lower() for c in ln.text if c.isalpha()]
+            if ln.role == 'text' and conf is not None and conf < NOISE_CONF and len(letters) >= NOISE_LETTERS and len(set(letters)) <= NOISE_KINDS:
+                ln.role = 'marks'
+                marked += 1
+    return marked

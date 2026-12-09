@@ -13,7 +13,7 @@ if 'calibre_plugins.pdf_ocr' not in sys.modules:
     sys.modules['calibre_plugins.pdf_ocr'] = types.ModuleType('calibre_plugins.pdf_ocr')
     sys.modules['calibre_plugins.pdf_ocr'].__path__ = [ROOT]
 
-from calibre_plugins.pdf_ocr.engines.tesseract import book_model, model_html  # noqa: E402
+from calibre_plugins.pdf_ocr.engines.tesseract import book_model, model_geometry, model_html  # noqa: E402
 
 WIDTH, HEIGHT, DPI = 2480, 3508, 300
 LEFT, RIGHT = 300, 2180
@@ -94,7 +94,7 @@ class Columns(unittest.TestCase):
             y = 400 + k * 80
             lines.append(line(LEFT, y, f'chapter title number {k} of the book', width=900))
             lines.append(line(2050, y, str(10 + 20 * k), width=80))
-        self.assertEqual(model_html._gutters([model_html._Line(None, ln, 72 / DPI) for ln in lines], 10), [])
+        self.assertEqual(model_geometry._gutters([model_geometry._Line(None, ln, 72 / DPI) for ln in lines], 10), [])
 
 
 class Ornaments(unittest.TestCase):
