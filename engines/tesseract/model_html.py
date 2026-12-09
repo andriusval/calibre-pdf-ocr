@@ -42,6 +42,12 @@ LONG_PARAGRAPH = 120
 WIDE_LINE = 0.6
 # On a page of prose, at least this part of the body lines reach the right margin, but the lines of free verse end anywhere.
 PROSE_FULL = 0.5
+# The lines around a line that give the right edge of its block of text.
+FIT_LINES = 3
+# A part beside a part is another column only when it is about as wide, because line numbers and side notes are narrow.
+COLUMN_SHARE = 0.5
+# A ragged or centered quote leaves a few type heights of room at a line end, and a verse line usually leaves more.
+FIT_ROOM = 5
 
 
 def _vocabulary(lines):
@@ -278,7 +284,10 @@ def classify(book, log):
             body += [ln for ln in _notes(lines, height, pitch)[0] if not rules.heading(ln, left, right)]
     c = _Classifier(book, rules, head_pages, _list_items(body), scales)
     for page, lines, pictures in pages:
-        c.part(page, lines, pictures, page.number in contents)
+        # The parts beside a part are the other columns, so a column is a part of the page width.
+        columns = sum(1 for p, other, _ in pages if p is page and other and lines and other[0].top < lines[-1].bottom and lines[0].top < other[-1].bottom
+                      and _span(other) >= COLUMN_SHARE * _span(lines))
+        c.part(page, lines, pictures, page.number in contents, max(1, columns))
     c.w.close()
     c.w.page(None)
     demoted = _levels(book.blocks, len({p[0].number for p in pages if p[1]}))
@@ -286,6 +295,10 @@ def classify(book, log):
     log.info(f'PDF OCR: own HTML: {demoted} frequent small headings are subheadings')
     log.info(f'PDF OCR: own HTML: {c.heads} headings, {c.notes} footnote lines, {c.joins} paragraphs joined across a page break, '
              f'{c.glued} words joined at a line end, {c.verses} verse pages')
+
+
+def _span(lines):
+    return max(ln.right for ln in lines) - min(ln.left for ln in lines)
 
 
 def _book_parts(book):
@@ -331,14 +344,14 @@ class _Classifier:
         self.heads = self.notes = self.joins = self.glued = self.verses = 0
         self.last, self.last_verse, self.item_left, self.shown = None, False, None, None
 
-    def part(self, page, lines, pictures, contents):
+    def part(self, page, lines, pictures, contents, columns=1):
         rules, w = self.rules, self.w
         self.page, self.pictures, self.pic = page, pictures, 0
         self.left, self.right = _edges(lines, rules.height)
         self.side = _side_edges(lines, pictures, self.scales[page.number], rules.height, rules.pitch)
         body = [ln for ln in lines if ln.words >= BODY_WORDS]
-        # Short verse lines can share one right edge too, but they cover only a narrow part of the page.
-        wide = self.left is not None and self.right - self.left >= PROSE_FULL * page.width * self.scales[page.number]
+        # Short verse lines can share one right edge too, but they cover only a narrow part of the page or of its column.
+        wide = self.left is not None and self.right - self.left >= PROSE_FULL * page.width * self.scales[page.number] / columns
         self.prose = wide and sum(rules.full(ln, self.right) for ln in body) >= PROSE_FULL * len(body)
         # A page with columns comes as several parts, and only its first part starts the page.
         if page is not self.shown:
@@ -495,7 +508,26 @@ class _Classifier:
         # A line beside a picture ends at the picture, so its own edges decide whether it is full or indented.
         left = self.side.get(id(b), (None, None))[0]
         right = self.side.get(id(a), (None, None))[1]
-        return self.rules.goes_on(a, b, self.left if left is None else left, self.right if right is None else right, skip, length, self.prose)
+        return self.rules.goes_on(a, b, self.left if left is None else left, self.right if right is None else right, skip, length,
+                                  self.prose and not self._fits(a, b, right))
+
+    # Only an indented quote gets this check, because the lines of the body keep the join rule of a wide line.
+
+    def _fits(self, a, b, right=None):
+        # A prose line breaks only when the next word has no room at its end, but a verse line ends where the poet wants.
+        if self.left is None or min(a.left, b.left) - self.left < INDENT_MIN * self.rules.height:
+            return False
+        lines = self.text_lines if a in self.text_lines else []
+        k = lines.index(a) if lines else 0
+        # Only the lines with the same left edge are the block, because a quote has its own edges.
+        near = [ln for ln in lines[max(0, k - FIT_LINES):k + FIT_LINES + 2]
+                if ln.part is a.part and abs(ln.left - a.left) <= 2 * self.rules.height] or [a, b]
+        # A line beside a picture ends at the picture, even when the lines below it are wider.
+        edge = min(max(ln.right for ln in near), right if right is not None else self.right)
+        # A dash or an opening quote is not the word that had no room.
+        words = [w for w in b.line.words if re.search(r'\w', w.text)]
+        first = words[0].box[2] * b.width / b.line.box[2] if words and words[0].box and b.line.box[2] else len(b.text.split()[0]) * b.size / 2
+        return a.right + first + FIT_ROOM * b.size <= edge
 
     def _footnotes(self, note_lines):
         found, before = [], None

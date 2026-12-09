@@ -3,8 +3,16 @@
 import html
 import re
 from calibre_plugins.pdf_ocr.engines.tesseract import book_model
-from calibre_plugins.pdf_ocr.engines.tesseract.model_geometry import NOTE_START
+from calibre_plugins.pdf_ocr.engines.tesseract.model_geometry import NOTE_START, _median
 
+# The height of a note mark and the place of its foot as parts of the height of the words of its line.
+NOTE_SIZE = 0.8
+NOTE_FOOT = 0.7
+# A number after the end of a sentence and before a word can start the next note on the same line.
+NOTE_END = re.compile(r'[.!?…)»“"]$')
+# A short word with a full stop, such as the page or volume abbreviation, comes before a number that is not a note.
+NOTE_ABBREV = re.compile(r'[^\W\d_]{1,3}\.')
+NOTE_NEXT = re.compile(r'[^\W\d_]|[„"«(]')
 # A note mark follows a word and its marks, such as "word1" or "„word“2" or a star after a full stop.
 NOTE_MARK = re.compile(r'(.*[^\W\d_][.,;:!?…"“”»)\]]*?)(\d{1,3}|[*†‡§])([.,;:!?…"“”»)\]]*)', re.S)
 
@@ -41,7 +49,7 @@ def _styled(words, fallback, refs=None):
         style = s
         if ref:
             before, mark, after, name = ref
-            link = f'<a class="ocr-noteref" href="#{name}" id="ref_{name}"><sup>{html.escape(mark)}</sup></a>'
+            link = f'<a class="ocr-noteref" role="doc-noteref" href="#{name}" id="ref_{name}"><sup>{html.escape(mark)}</sup></a>'
             out.append(_wrap(before, s) + link + html.escape(after) if before else link + html.escape(after))
             continue
         run.append(w.text)
@@ -50,8 +58,18 @@ def _styled(words, fallback, refs=None):
     return ' '.join(out)
 
 
+def _raised(word, words):
+    # A note mark is small and its foot is high in the line, but a date number stands on the line.
+    letters = [w.box for w in words if w is not word and w.box and re.search(r'[^\W\d_]{2,}', w.text)]
+    if not word.box or not letters:
+        return False
+    top = _median([b[1] for b in letters], 0)
+    height = _median([b[1] + b[3] for b in letters], 0) - top
+    return height > 0 and word.box[3] <= NOTE_SIZE * height and word.box[1] + word.box[3] <= top + NOTE_FOOT * height
+
+
 def _note_links(book, lines):
-    # Gives {word id: (text before, mark, text after, name)} and {footnote id: (mark, name)} for the marks found on the page of each note.
+    # Gives {word id: (text before, mark, text after, name)} and {footnote id: [(mark, name or None)]} for the notes of each footnote block.
     refs, notes, used = {}, {}, set()
     text = {}
     for b in book.blocks:
@@ -65,29 +83,45 @@ def _note_links(book, lines):
         m = NOTE_START.match(lines[number][i].text.strip())
         if not m:
             continue
-        mark, found = m.group(1), None
-        for words in text.get(number, ()):
-            for k, w in enumerate(words):
-                if id(w) in used:
-                    continue
-                glued = NOTE_MARK.fullmatch(w.text)
-                # A capital before a digit is a name such as "CO2" or "B12", but a lower-case letter or a mark is a note.
-                if glued and glued.group(2) == mark and (not glued.group(1)[-1].isupper() or not mark.isdigit()):
-                    found = w, (glued.group(1), mark, glued.group(3))
-                elif w.text == mark and not mark.isdigit() and k and re.search(r'[^\W\d_]', words[k - 1].text):
-                    # A number apart from its word can be a date such as "rugsėjo 8", so only a star apart is a mark.
-                    found = w, ('', mark, '')
-                if found:
-                    break
+        marks = [m.group(1)] + [mark for _, _, mark in _inner_cuts(b, lines, m.group(1))]
+        notes[id(b)] = []
+        for mark in marks:
+            found = _note_ref(text.get(number, ()), mark, used)
+            name = None
             if found:
-                break
-        if found:
-            name = f'note_{number}_{len(notes) + 1}'
-            used.add(id(found[0]))
-            refs[id(found[0])] = found[1] + (name,)
-            notes[id(b)] = mark, name
+                name = f'note_{number}_{len(refs) + 1}'
+                used.add(id(found[0]))
+                refs[id(found[0])] = found[1] + (name,)
+            notes[id(b)].append((mark, name))
     return refs, notes
 
+
+def _inner_cuts(block, lines, first):
+    # Gives (line index in the block, word index, mark) where a note of a shared line starts; only the next numbers in turn count.
+    if not first.isdigit():
+        return []
+    words = [(n, k, wd) for n, (number, i, *_) in enumerate(block.lines) for k, wd in enumerate(lines[number][i].words)]
+    out, expected = [], int(first) + 1
+    for j in range(1, len(words) - 1):
+        before, wd, after = words[j - 1][2].text, words[j][2].text, words[j + 1][2].text
+        if (wd == str(expected) and NOTE_END.search(before) and not NOTE_ABBREV.fullmatch(before) and NOTE_NEXT.match(after)):
+            out.append((words[j][0], words[j][1], wd))
+            expected += 1
+    return out
+
+def _note_ref(paragraphs, mark, used):
+    for words in paragraphs:
+        for k, w in enumerate(words):
+            if id(w) in used:
+                continue
+            glued = NOTE_MARK.fullmatch(w.text)
+            # A capital before a digit is a name such as "CO2" or "B12", but a lower-case letter or a mark is a note.
+            if glued and glued.group(2) == mark and (not glued.group(1)[-1].isupper() or not mark.isdigit()):
+                return w, (glued.group(1), mark, glued.group(3))
+            if w.text == mark and k and re.search(r'[^\W\d_]', words[k - 1].text) and (not mark.isdigit() or _raised(w, words)):
+                # A number apart from its word can be a date such as "rugsėjo 8", so it must stand above the line.
+                return w, ('', mark, '')
+    return None
 
 def _join(a, b):
     # Two parts of one word in the same style get one tag, so that no reader puts a space between them.
@@ -235,25 +269,39 @@ def _parts(block, lines, refs=None):
     return parts
 
 
-def _footnote(block, lines, note=None):
-    text = ''
-    for number, i, join, _ in block.lines:
+def _footnote(block, lines, notes=None):
+    first, *inner = notes or [(None, None)]
+    cuts = {(n, k): note for (n, k, _), note in zip(_inner_cuts(block, lines, first[0]) if first[0] else [], inner)}
+    notes_html, text = [], ''
+    for n, (number, i, join, _) in enumerate(block.lines):
         ln = lines[number][i]
-        part = _styled(ln.words, ln.text.strip())
-        if note and join == 'start':
-            # The mark of the note links back to its place in the text, so that a reader can go back.
-            mark, name = note
-            part, n = re.subn('^((?:<[bi]>)*)' + re.escape(html.escape(mark)), lambda m: m.group(1) + f'<a href="#ref_{name}" id="{name}">{html.escape(mark)}</a>', part, count=1)
-            # A mark in a style tag cannot link back, but the link from the text still needs its target.
-            part = part if n else f'<a id="{name}"></a>' + part
-        if join == 'start':
-            text = part
-        elif join == 'glue':
-            text = _join(_drop_hyphen(text), part)
-        else:
-            text += ('' if join == 'hyphen' else ' ') + part
-    return text
+        # Each note of a shared line gets its own paragraph, so the words are cut before their styles become tags.
+        starts = [k for k in range(len(ln.words)) if (n, k) in cuts]
+        pieces = [(0, ln.words[:starts[0]] if starts else ln.words)] + [(k, ln.words[k:e]) for k, e in zip(starts, starts[1:] + [len(ln.words)])]
+        for p, (k, words) in enumerate(pieces):
+            part = _styled(words, ln.text.strip()) if words or not ln.words else ''
+            if p:
+                notes_html.append(text)
+                text = _back_link(part, *cuts[(n, k)])
+                continue
+            if not part:
+                continue
+            if join == 'start':
+                # The mark of the note links back to its place in the text, so that a reader can go back.
+                text = _back_link(part, *first)
+            elif join == 'glue':
+                text = _join(_drop_hyphen(text), part)
+            else:
+                text += ('' if join == 'hyphen' or not text else ' ') + part
+    return '</p>\n<p class="ocr-footnote" style="font-size:0.8em">'.join(notes_html + [text])
 
+
+def _back_link(part, mark, name):
+    if not name:
+        return part
+    part, n = re.subn('^((?:<[bi]>)*)' + re.escape(html.escape(mark)), lambda m: m.group(1) + f'<a href="#ref_{name}" id="{name}" role="doc-backlink">{html.escape(mark)}</a>', part, count=1)
+    # A mark in a style tag cannot link back, but the link from the text still needs its target.
+    return part if n else f'<a id="{name}"></a>' + part
 
 def write_html(book):
     # Writes the blocks of the book model as the body of the HTML book.

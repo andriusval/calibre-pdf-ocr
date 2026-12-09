@@ -229,12 +229,33 @@ class Paragraphs(unittest.TestCase):
 
     def test_quote_with_a_ragged_edge_goes_on_in_lower_case(self):
         quote = [line(LEFT + 150, 300 + 7 * PITCH + k * PITCH, t, width=w) for k, (t, w) in enumerate(
-            [('Quote the river ran past the old mill and the', 1500), ('boys watched it from the bank while', 1200), ('the sun went down.', 600)])]
+            [('Quote the river ran past the old mill and the', 1500), ('boys watched it from the bank while', 1400), ('the sun went down.', 600)])]
         p = page(2, prose(300, 6) + quote + prose(300 + 11 * PITCH, 8, first=4))
         book = classify([body_page(1), p, body_page(3)])
         texts = [text for kind, _, text in blocks(book) if 'Quote' in text]
         self.assertEqual(len(texts), 1)
         self.assertIn('the sun went down.', texts[0])
+
+    def test_verse_quote_on_a_prose_page_keeps_its_lines(self):
+        # Each verse line has room for the first word of the next line, so the poet, not the edge, ended it.
+        verse = [('Quote the river ran past the old mill', 1200), ('and the boys watched it from the bank', 1700), ('while the sun went down', 1000),
+                 ('behind the hills and the wind came', 1350)]
+        quote = [line(LEFT + 150, 300 + 7 * PITCH + k * PITCH, t, width=w) for k, (t, w) in enumerate(verse)]
+        p = page(2, prose(300, 6) + quote + prose(300 + 12 * PITCH, 8, first=4))
+        book = classify([body_page(1), p, body_page(3)])
+        texts = [text for kind, _, text in blocks(book) if 'Quote' in text]
+        self.assertEqual(len(texts), 1)
+        self.assertNotIn('and the boys', texts[0])
+
+    def test_quote_in_a_column_goes_on_in_lower_case(self):
+        quote = [line(300, 400 + 7 * PITCH + k * PITCH, t, width=w) for k, (t, w) in enumerate(
+            [('Quote the river ran past the old', 830), ('mill and the boys watched it', 800), ('from the bank.', 300)])]
+        left = prose(400, 6, left=200, right=1180, last_full=True) + quote + prose(400 + 11 * PITCH, 8, first=4, left=200, right=1180, last_full=True)
+        right = prose(400, 20, first=3, left=1300, right=2280, last_full=True)
+        book = classify([body_page(1), page(2, sorted(left + right, key=lambda ln: ln.box[1])), body_page(3)])
+        texts = [text for kind, _, text in blocks(book) if 'Quote' in text]
+        self.assertEqual(len(texts), 1)
+        self.assertIn('from the bank.', texts[0])
 
     def test_lower_case_after_a_wide_line_goes_on_only_in_prose(self):
         # Free verse has lower-case lines without marks too, so only a page of prose joins them.
@@ -254,8 +275,8 @@ class Notes(unittest.TestCase):
         book = classify([body_page(1), page(2, lines), body_page(3)])
         from calibre_plugins.pdf_ocr.engines.tesseract import model_writer
         out = model_writer.write_html(book)
-        self.assertIn('mill<a class="ocr-noteref" href="#note_2_1" id="ref_note_2_1"><sup>1</sup></a>', out)
-        self.assertIn('<a href="#ref_note_2_1" id="note_2_1">1</a> The old mill', out)
+        self.assertIn('mill<a class="ocr-noteref" role="doc-noteref" href="#note_2_1" id="ref_note_2_1"><sup>1</sup></a>', out)
+        self.assertIn('<a href="#ref_note_2_1" id="note_2_1" role="doc-backlink">1</a> The old mill', out)
 
     def test_note_link_after_a_hyphen_join_stays_whole(self):
         from calibre_plugins.pdf_ocr.engines.tesseract import model_writer
@@ -273,6 +294,54 @@ class Notes(unittest.TestCase):
         book = classify([body_page(1), page(2, lines), body_page(3)])
         from calibre_plugins.pdf_ocr.engines.tesseract import model_writer
         self.assertNotIn('ocr-noteref', model_writer.write_html(book))
+
+    def test_raised_number_apart_is_a_mark_and_a_date_is_not(self):
+        lines = prose(300, 8)
+        mill = line(LEFT, 300 + 8 * PITCH, 'the boys saw the mill 1 and on May 2 the river rose.', width=1500)
+        for w in mill.words:
+            # The words of the line stand on one base line, and the note mark is small and high.
+            w.box = (w.box[0], w.box[1], w.box[2], 15) if w.text == '1' else (w.box[0], w.box[1] + 10, w.box[2], 30) if w.text == '2' else w.box
+        lines.append(mill)
+        lines.append(line(LEFT, 3200, '1 The old mill stood by the river.', height=28, width=800))
+        lines.append(line(LEFT, 3240, '2 A note on the river.', height=28, width=800))
+        book = classify([body_page(1), page(2, lines), body_page(3)])
+        from calibre_plugins.pdf_ocr.engines.tesseract import model_writer
+        out = model_writer.write_html(book)
+        self.assertIn('<sup>1</sup>', out)
+        self.assertNotIn('<sup>2</sup>', out)
+
+    def test_two_notes_on_one_line_get_two_paragraphs(self):
+        lines = prose(300, 8)
+        lines.append(line(LEFT, 300 + 8 * PITCH, 'the mill1 and the river2 rose.', width=900))
+        lines.append(line(LEFT, 3200, '1 Ibid., p. 182. 2 The old mill stood by the river.', height=28, width=1500))
+        book = classify([body_page(1), page(2, lines), body_page(3)])
+        from calibre_plugins.pdf_ocr.engines.tesseract import model_writer
+        out = model_writer.write_html(book)
+        self.assertIn('href="#note_2_2"', out)
+        self.assertIn('p. 182.</p>\n<p class="ocr-footnote" style="font-size:0.8em"><a href="#ref_note_2_2" id="note_2_2" role="doc-backlink">2</a> The old', out)
+
+    def test_shared_note_line_in_italics_and_after_a_quote_stays_whole(self):
+        lines = prose(300, 8)
+        lines.append(line(LEFT, 300 + 8 * PITCH, 'the mill1 and the river2 and the bank3 rose.', width=1200))
+        lines.append(line(LEFT, 3200, '1 Ibid., p. 182. 2 He said "No." 3 The old mill.', height=28, width=1500, style='i'))
+        book = classify([body_page(1), page(2, lines), body_page(3)])
+        from calibre_plugins.pdf_ocr.engines.tesseract import model_writer
+        out = model_writer.write_html(book)
+        import xml.dom.minidom
+        xml.dom.minidom.parseString('<body>' + out.replace('&', '&amp;').replace('&amp;amp;', '&amp;') + '</body>')
+        for n in (1, 2, 3):
+            self.assertIn(f'id="note_2_{n}"', out)
+        self.assertEqual(out.count('class="ocr-footnote"'), 3)
+
+    def test_volume_number_does_not_start_a_note(self):
+        lines = prose(300, 8)
+        lines.append(line(LEFT, 300 + 8 * PITCH, 'the mill1 and the river2 rose.', width=900))
+        lines.append(line(LEFT, 3200, '1 Smith, vol. 2 of the works.', height=28, width=800))
+        lines.append(line(LEFT, 3240, '2 The old mill stood by the river.', height=28, width=800))
+        book = classify([body_page(1), page(2, lines), body_page(3)])
+        from calibre_plugins.pdf_ocr.engines.tesseract import model_writer
+        out = model_writer.write_html(book)
+        self.assertIn('id="note_2_2" role="doc-backlink">2</a> The old mill', out)
 
 
 if __name__ == '__main__':

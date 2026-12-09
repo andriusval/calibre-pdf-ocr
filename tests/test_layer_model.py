@@ -53,6 +53,12 @@ class Lines(unittest.TestCase):
         found = words(xml((100, 100, 400, 18, '- N e , - tarė ji. "Hey J u d e . . . " choras', 0)))
         self.assertEqual(found, [['-', 'Ne,', '-', 'tarė', 'ji.', '"Hey', 'Jude..."', 'choras']])
 
+    def test_small_word_lower_than_its_line_stays_in_it(self):
+        # Tom Sawyer: an "I" of a smaller font has its own top, but it is inside the height of its line.
+        found = words(xml((46, 164, 5, 7, '"', 0), (54, 169, 3, 5, 'I', 0), (63, 167, 48, 8, 'never did', 0), (116, 168, 15, 6, 'see', 0),
+                          (50, 190, 120, 8, 'She went to the door', 0)))
+        self.assertEqual(found, [['"', 'I', 'never', 'did', 'see'], ['She', 'went', 'to', 'the', 'door']])
+
     def test_normal_short_words_stay(self):
         found = words(xml((100, 100, 300, 18, 'he is in a big old house', 0)))
         self.assertEqual(found, [['he', 'is', 'in', 'a', 'big', 'old', 'house']])

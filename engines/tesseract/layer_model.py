@@ -22,6 +22,8 @@ WORD_GAP_MAX = 1.0
 GAP_REACH = 3
 # Words of one OCR line join over scan dirt, but a gap of more heights than this is a gap between columns.
 TWIN_GAP = 8
+# A part of a row this many times higher than its usual part is a large initial, not a line.
+TALL_PART = 1.5
 # A gap this part of the height between two parts is a space between words.
 WORD_GAP = 0.15
 
@@ -71,12 +73,35 @@ def _rows(items, gap, gutters=None, twins=False):
             twin = twin and not far
             if (near or twin) and not any(min(row[0], left) < g < max(row[2], left + w) for g in gutters or ()):
                 row[0], row[1], row[2], row[3] = min(row[0], left), min(row[1], top), max(row[2], left + w), max(row[3], top + h)
-                row[4].append((left, w, h, runs))
+                row[4].append((left, w, h, runs, top))
                 row[5].add((top, h))
                 break
         else:
-            rows.append([left, top, left + w, top + h, [(left, w, h, runs)], {(top, h)}])
+            rows.append([left, top, left + w, top + h, [(left, w, h, runs, top)], {(top, h)}])
     return rows
+
+
+def _inside_part(row, y):
+    # A tall row can hold a large initial beside lines below its top line, so only a part of normal height takes the word.
+    normal = model_geometry._median([p[2] for p in row[4]], 0)
+    return any(p[4] <= y <= p[4] + p[2] and p[2] <= TALL_PART * normal for p in row[4])
+
+
+def _absorb(rows):
+    # A word in smaller type, such as an "I" of another font, can sit lower, but inside its line it is a part of it.
+    hosts, gone = [], set()
+    for r in sorted(rows, key=lambda r: r[1] - r[3]):
+        text = ''.join(t for item in r[4] for t, _ in item[3]).strip()
+        host = next((q for q in hosts if q[0] <= r[0] and r[2] <= q[2] and q[1] <= r[1] and r[3] <= q[3] and r[3] - r[1] < q[3] - q[1]
+                     and _inside_part(q, (r[1] + r[3]) / 2)), None) if 0 < len(text) <= 3 else None
+        if host is None:
+            hosts.append(r)
+            continue
+        host[1], host[3] = min(host[1], r[1]), max(host[3], r[3])
+        host[4].extend(r[4])
+        host[5] |= r[5]
+        gone.add(id(r))
+    return [r for r in rows if id(r) not in gone]
 
 
 def _part_gaps(rows):
@@ -108,7 +133,7 @@ def _page_lines(items):
     # A layer with an element for each word comes from an OCR program, which gives the words of a line the same top and height.
     twins = model_geometry._median(len(''.join(t for t, _ in item[4]).split()) for item in items) <= 1
     gutters = model_geometry._gutters(boxes, height) if height else []
-    rows = _rows(items, max(reach, WORD_GAP_MAX), gutters, twins) if reach > WORD_GAP_MAX or twins else near
+    rows = _absorb(_rows(items, max(reach, WORD_GAP_MAX), gutters, twins) if reach > WORD_GAP_MAX or twins else near)
     lines = [(x0, y0, x1 - x0, y1 - y0, _words(parts)) for x0, y0, x1, y1, parts, _ in rows]
     return [ln for ln in lines if ln[4]]
 
@@ -149,10 +174,10 @@ def _kept(text):
 def _words(parts):
     # The letters of a part share its width, so each word gets a box from the place of its letters.
     chars, end = [], None
-    for left, w, h, runs in sorted(parts, key=lambda p: p[0]):
+    for left, w, h, runs, top in sorted(parts, key=lambda p: p[0]):
         text = ''.join(t for t, _ in runs)
         if end is not None and left - end > WORD_GAP * h and chars and not chars[-1][0].isspace() and not text[:1].isspace():
-            chars.append((' ', left, 0, h, ''))
+            chars.append((' ', left, 0, h, '', top))
         step = w / max(1, len(text))
         keep, k = _kept(text), 0
         for t, style in runs:
@@ -160,29 +185,35 @@ def _words(parts):
                 # OCR programs end a split word with a soft hyphen, and the model joins words only at a hyphen.
                 end = c == '\xad' and not text[k + 1:].strip()
                 if keep[k] and (c != '\xad' or end):
-                    chars.append(('-' if c == '\xad' else c, left + k * step, step, h, style))
+                    chars.append(('-' if c == '\xad' else c, left + k * step, step, h, style, top))
                 k += 1
         end = left + w
     words, cur = [], []
-    for ch in chars + [(' ', 0, 0, 0, '')]:
+    for ch in chars + [(' ', 0, 0, 0, '', 0)]:
         if ch[0].isspace():
             if cur:
                 x0, x1 = cur[0][1], cur[-1][1] + cur[-1][2]
                 styles = [c[4] for c in cur if c[0].isalnum()] or [cur[0][4]]
                 style = ('b' if all('b' in s for s in styles) else '') + ('i' if all('i' in s for s in styles) else '')
-                words.append((''.join(c[0] for c in cur), (x0, max(c[3] for c in cur)), x1 - x0, style))
+                top = min(c[5] for c in cur)
+                words.append((''.join(c[0] for c in cur), (x0, max(c[3] for c in cur)), x1 - x0, style, (top, max(c[5] + c[3] for c in cur) - top)))
                 cur = []
         else:
             cur.append(ch)
     return words
 
 
+# A raised note mark has its own place in the line, and the other words keep the line box, so that the type size stays.
+NOTE_ONLY = re.compile(r'[\d*†‡§]{1,3}')
+
+
 def to_lines(lines, sx, sy):
     # Gives model lines in the pixels of the page image, so the pictures and the lines of OCR pages use one scale.
     out = []
     for x, y, w, h, words in lines:
-        model_words = [book_model.Word(t, (round(x0 * sx), round(y * sy), max(1, round(ww * sx)), round(h * sy)), style, -1.0)
-                       for t, (x0, _), ww, style in words]
+        model_words = [book_model.Word(t, (round(x0 * sx), round(own[0] * sy if NOTE_ONLY.fullmatch(t) else y * sy), max(1, round(ww * sx)),
+                                           round(own[1] * sy if NOTE_ONLY.fullmatch(t) else h * sy)), style, -1.0)
+                       for t, (x0, _), ww, style, own in words]
         text = ' '.join(wd.text for wd in model_words)
         out.append(book_model.Line((round(x * sx), round(y * sy), round(w * sx), round(h * sy)), text, model_words))
     return out
