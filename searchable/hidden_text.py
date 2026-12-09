@@ -5,6 +5,7 @@ import os
 import re
 import subprocess
 import tempfile
+import time
 
 # Only inline tags can be between the parts of a split word; a block tag shows a new heading, paragraph or item.
 TAGS = r'((?:\s*</?(?:span|a|b|i|u|em|strong|font|small|sub|sup)\b[^>]*>)*)'
@@ -142,21 +143,35 @@ def is_ocr_text_layer(pdf_path, log=None):
     # Pages from the middle of the book avoid the cover and the title pages; only these pages give their images.
     first = max(1, stats[0] // 2 - SCAN_SAMPLE_PAGES // 2)
     last = min(stats[0], first + SCAN_SAMPLE_PAGES - 1)
-    cmd = [PDFTOHTML, '-hidden', '-enc', 'UTF-8', '-xml', '-q', '-nodrm', '-f', str(first), '-l', str(last), 'src.pdf', 'sample.xml']
+    cmd = [PDFTOHTML, '-hidden', '-enc', 'UTF-8', '-xml', '-q', '-nodrm']
     if isbsd:
         cmd.remove('-nodrm')
+    from concurrent.futures import ThreadPoolExecutor
+    from calibre_plugins.pdf_ocr.repair.word_repair import wait
+    from calibre_plugins.pdf_ocr.engines.tesseract.common import MAX_WORKERS, TOOL_TIMEOUT
+    deadline = time.monotonic() + TOOL_TIMEOUT
+
+    def sample_page(number):
+        # A page that pdftohtml cannot read gives no XML, and the other sample pages still decide.
+        try:
+            p = popen(cmd + ['-f', str(number), '-l', str(number), 'src.pdf', f's{number}.xml'], cwd=tdir,
+                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.PIPE)
+            if wait(p, max(1, deadline - time.monotonic())) != 0:
+                return b''
+            with open(os.path.join(tdir, f's{number}.xml'), 'rb') as f:
+                return f.read()
+        except OSError:
+            return b''
+
     with tempfile.TemporaryDirectory() as tdir:
         try:
             shutil.copyfile(pdf_path, os.path.join(tdir, 'src.pdf'))
-            p = popen(cmd, cwd=tdir, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.PIPE)
-            from calibre_plugins.pdf_ocr.repair.word_repair import wait
-            from calibre_plugins.pdf_ocr.engines.tesseract.common import TOOL_TIMEOUT
-            if wait(p, TOOL_TIMEOUT) != 0:
-                return False
-            with open(os.path.join(tdir, 'sample.xml'), 'rb') as f:
-                raw = f.read()
         except OSError:
             return False
+        # pdftohtml writes each page scan as a PNG file, which is slow, so the sample pages run in parallel processes.
+        workers = max(1, min(MAX_WORKERS, (os.cpu_count() or 2) - 1))
+        with ThreadPoolExecutor(workers) as ex:
+            raw = b''.join(ex.map(sample_page, range(first, last + 1)))
     text_pages = scans = 0
     for page in re.finditer(rb'<page\b[^>]*height="(\d+)" width="(\d+)"[^>]*>(.*?)</page>', raw, re.S):
         if sum(len(re.sub(rb'<[^>]*>|\s', b'', t)) for t in TEXT_RE.findall(page.group(3))) < SCAN_MIN_LETTERS:

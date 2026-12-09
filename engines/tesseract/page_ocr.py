@@ -100,30 +100,46 @@ def _tsv(tess, tessdata, lang, image, psm, tmp):
     return out
 
 
-def _styled_tsv(raw, image_path):
+def _styled_tsv(raw, page):
     # The styles only make the book better, so a failed measure keeps the plain text.
     try:
-        from PIL import Image
-        with Image.open(image_path) as page:
-            return parse_tsv(raw, font_style.prepare(page))
+        if isinstance(page, Exception):
+            raise page
+        return parse_tsv(raw, font_style.prepare(page))
     except Exception as e:
         STYLE_ERRORS.append(f'{type(e).__name__}: {e}')
         return parse_tsv(raw)
 
 
+def _open_page(path):
+    # The error of a failed open goes to the style measure, which then keeps the plain text and logs the reason.
+    try:
+        from PIL import Image
+        return Image.open(path)
+    except Exception as e:
+        return e
+
+
 def _tesseract_tsv(tess, tessdata, lang, image, psm, tmp, picture_dpi=None, styles=False, with_words=False):
     raw = _tsv(tess, tessdata, lang, image, psm, tmp)
-    lines = _styled_tsv(raw, os.path.join(tmp, image)) if styles else parse_tsv(raw)
-    if not picture_dpi:
-        return lines + (parse_words(raw),) if with_words else lines
-    # The page image shows the pictures better than the blocks of Tesseract, which cut a line picture into parts.
+    path = os.path.join(tmp, image)
+    # The style measure and the picture search share one decoded page, because a page image is large.
+    page = _open_page(path) if styles or picture_dpi else None
     try:
-        boxes = ink_pictures(os.path.join(tmp, image), parse_words(raw), picture_dpi)
-    except Exception as e:
-        # The blocks of Tesseract still give pictures, and the conversion log tells the reason once.
-        PICTURE_ERRORS.append(f'{type(e).__name__}: {e}')
-        boxes = None
-    return lines + ((parse_pictures(raw, picture_dpi), False) if boxes is None else (boxes, True)) + (parse_words(raw),)
+        lines = _styled_tsv(raw, page) if styles else parse_tsv(raw)
+        if not picture_dpi:
+            return lines + (parse_words(raw),) if with_words else lines
+        # The page image shows the pictures better than the blocks of Tesseract, which cut a line picture into parts.
+        try:
+            boxes = ink_pictures(path, parse_words(raw), picture_dpi, image=None if isinstance(page, Exception) else page)
+        except Exception as e:
+            # The blocks of Tesseract still give pictures, and the conversion log tells the reason once.
+            PICTURE_ERRORS.append(f'{type(e).__name__}: {e}')
+            boxes = None
+        return lines + ((parse_pictures(raw, picture_dpi), False) if boxes is None else (boxes, True)) + (parse_words(raw),)
+    finally:
+        if page is not None and not isinstance(page, Exception):
+            page.close()
 
 
 def _missing_line_bands(lines):

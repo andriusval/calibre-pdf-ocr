@@ -62,19 +62,25 @@ def _page_pictures(job):
     from calibre_plugins.pdf_ocr.engines.tesseract import common, ink_pictures, picture_cut
     pdftoppm, tmp, texts, number, dpi = job
     scale = dpi / (72 * common.XML_ZOOM)
-    # A lossless colour image, so that each picture gets only one JPEG compression.
-    common._run([pdftoppm, '-q', '-r', str(dpi), '-singlefile', '-f', str(number), '-l', str(number), 'src.pdf', f'l{number}'],
+    # The search needs only a gray image, which is a third of the size of a colour image, and most pages have no picture.
+    common._run([pdftoppm, '-q', '-gray', '-r', str(dpi), '-singlefile', '-f', str(number), '-l', str(number), 'src.pdf', f'g{number}'],
            timeout=common.PAGE_TIMEOUT, cwd=tmp)
     path = os.path.join(tmp, f'l{number}.ppm')
+    gray_path = os.path.join(tmp, f'g{number}.pgm')
     try:
         from PIL import Image
-        with Image.open(path) as image:
-            light = ink_pictures.paper_level(image.convert('L')) >= LIGHT_PAPER
-        words = _words(texts, scale)
-        boxes = (ink_pictures.ink_pictures(path, words, dpi, contrast=INK_CONTRAST, max_gray=250) if light else ink_pictures.ink_pictures(path, words, dpi)) or []
+        with Image.open(gray_path) as gray:
+            gray.load()
+            light = ink_pictures.paper_level(gray) >= LIGHT_PAPER
+            words = _words(texts, scale)
+            options = {'contrast': INK_CONTRAST, 'max_gray': 250} if light else {}
+            boxes = ink_pictures.ink_pictures(gray_path, words, dpi, image=gray, **options) or []
         if not boxes:
             # A light page without pictures is blank, and its scan has nothing for the book.
             return number, [], [], {}, light
+        # A lossless colour image, so that each picture gets only one JPEG compression.
+        common._run([pdftoppm, '-q', '-r', str(dpi), '-singlefile', '-f', str(number), '-l', str(number), 'src.pdf', f'l{number}'],
+               timeout=common.PAGE_TIMEOUT, cwd=tmp)
         lines = _lines(texts, scale)
         found, gone, changed = [], [], {}
         height = common._median([line[3] for line in lines], 1)
@@ -119,8 +125,9 @@ def _page_pictures(job):
                          and box[0] <= line[0] + line[2] / 2 <= box[0] + box[2] and box[1] <= line[1] + line[3] / 2 <= box[1] + box[3]]
         return number, found, gone, changed, False
     finally:
-        if os.path.exists(path):
-            os.remove(path)
+        for name in (path, gray_path):
+            if os.path.exists(name):
+                os.remove(name)
 
 
 def add_pictures(output_dir, pdf_path, log, captions, only=None):

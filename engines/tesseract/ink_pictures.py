@@ -1,6 +1,8 @@
 # The picture search in a page image: ink that is not near text is a picture.
 
+import contextlib
 import re
+
 from calibre_plugins.pdf_ocr.engines.tesseract.common import DPI
 
 # Tesseract marks a picture as a block without words; a smaller block is a rule, a speck or an ornament, in inches.
@@ -128,6 +130,11 @@ def _clear_borders(grid, w, h, width):
                     clear(line(i))
 
 
+# Byte tables that map each nonzero cell to 1 or to 255 in one C step instead of a Python loop over the cells.
+ONE = bytes([0] + [1] * 255)
+FULL = bytes([0] + [255] * 255)
+
+
 def paper_level(page):
     # Returns the gray level of the paper, because most of a page is paper, and the paper is lighter than 90 % of the pixels.
     hist = page.reduce(4).histogram()
@@ -139,14 +146,15 @@ def paper_level(page):
     return 255
 
 
-def ink_pictures(image_path, words, dpi=DPI, contrast=INK_CONTRAST, max_gray=INK_MAX_GRAY):
+def ink_pictures(image_path, words, dpi=DPI, contrast=INK_CONTRAST, max_gray=INK_MAX_GRAY, image=None):
     # Returns the picture boxes (left, top, width, height) in pixels from the ink of the page that is not text, or None without Pillow.
     try:
         from PIL import Image, ImageChops, ImageDraw, ImageFilter
     except ImportError:
         return None
-    with Image.open(image_path) as page:
-        page = page.convert('L')
+    # A caller that has the decoded page gives it, and then the function ignores image_path and does not read the large file again.
+    with (contextlib.nullcontext(image) if image is not None else Image.open(image_path)) as page:
+        page = page if page.mode == 'L' else page.convert('L')
         f = max(1, round(dpi * INK_CELL))
         w, h = page.width // f, page.height // f
         if w < 3 or h < 3:
@@ -157,7 +165,7 @@ def ink_pictures(image_path, words, dpi=DPI, contrast=INK_CONTRAST, max_gray=INK
     # reduce() gives the mean of each cell, so the mean shows the number of dark pixels in it.
     least = 255 * INK_MIN_PIXELS // (f * f)
     ink = dark.reduce(f).point([255 if v >= least else 0 for v in range(256)])
-    grid = bytearray(1 if v else 0 for v in ink.tobytes())
+    grid = bytearray(ink.tobytes().translate(ONE))
     _clear_borders(grid, w, h, round(INK_BORDER_WIDTH * dpi / f))
     edge = max(1, round(PICTURE_EDGE * dpi / f))
     for y in range(h):
@@ -169,17 +177,16 @@ def ink_pictures(image_path, words, dpi=DPI, contrast=INK_CONTRAST, max_gray=INK
     text = [word for word in words if _text_word(word)]
     near = Image.new('L', (w, h), 0)
     draw = ImageDraw.Draw(near)
+    # A larger box is the same as a dilation of the boxes, and it costs much less than a large MaxFilter.
+    margin = round(INK_TEXT_MARGIN * dpi / f) + 1
     for x, y, ww, hh, *_ in text:
-        draw.rectangle((x // f - 1, y // f - 1, (x + ww) // f + 1, (y + hh) // f + 1), fill=255)
-    margin = round(INK_TEXT_MARGIN * dpi / f)
-    if margin:
-        near = near.filter(ImageFilter.MaxFilter(2 * margin + 1))
-    core = ImageChops.subtract(Image.frombytes('L', (w, h), bytes(255 if v else 0 for v in grid)), near)
+        draw.rectangle((x // f - margin, y // f - margin, (x + ww) // f + margin, (y + hh) // f + margin), fill=255)
+    core = ImageChops.subtract(Image.frombytes('L', (w, h), bytes(grid).translate(FULL)), near)
     # A small dilation and erosion join the strokes of a line picture, but they do not join a picture to the text.
     core = core.filter(ImageFilter.MaxFilter(3)).filter(ImageFilter.MinFilter(3))
     side, area = PICTURE_MIN_SIDE * dpi, PICTURE_MIN_AREA * dpi * dpi
     boxes = []
-    for x0, y0, x1, y1, cells in _components(bytearray(1 if v else 0 for v in core.tobytes()), w, h):
+    for x0, y0, x1, y1, cells in _components(bytearray(core.tobytes().translate(ONE)), w, h):
         box = (x0 * f, y0 * f, (x1 - x0) * f, (y1 - y0) * f)
         if min(box[2], box[3]) < side or box[2] * box[3] < area or max(box[2], box[3]) > PICTURE_MAX_RATIO * min(box[2], box[3]):
             continue
