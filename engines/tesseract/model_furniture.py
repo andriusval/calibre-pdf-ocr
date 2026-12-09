@@ -264,16 +264,26 @@ def _numbered_heads(pages):
     numbered = set() if offset is None else sure | {n for n in feet if numbers[n][1] == n - offset} | {n for n, found in ends.items() if n - offset in found}
     return out, len(heads), len(feet), (offset, max(numbered, default=None))
 
+def numbered_lines(pages, dpis):
+    # Large pages render at a lower DPI, so the search gets the boxes in points, and it gives back the lines of the caller.
+    views = []
+    for number, (width, height, lines) in pages:
+        scale = 72 / (dpis.get(number) or 300)
+        # The rounding keeps equal pixel places equal, so the choice of the last line does not change.
+        views.append((number, (width * scale, height * scale, [(*(round(v * scale, 3) for v in line[:4]), line[4], line) for line in lines])))
+    found, heads, feet, offset = _numbered_heads(views)
+    return [view[5] for view in found], heads, feet, offset
+
+
 def mark_numbered_heads(book):
     # The heads with the printed page number give the page offset, so the page list of the book points to printed pages.
-    pages = []
     for page in book.pages:
         for ln in page.lines:
             # A loaded model can have the roles of an older version, so this search starts again from the text.
             if ln.role in ('running_head', 'page_number'):
                 ln.role = 'text'
-        pages.append((page.number, (page.width, page.height, [(*ln.box, ln.text, ln) for ln in page.lines])))
-    found, heads, feet, (book.page_offset, book.page_last) = _numbered_heads(pages)
+    pages = [(page.number, (page.width, page.height, [(*ln.box, ln.text, ln) for ln in page.lines])) for page in book.pages]
+    found, heads, feet, (book.page_offset, book.page_last) = numbered_lines(pages, {page.number: page.dpi for page in book.pages})
     for line in found:
         ln = line[5]
         if ln.role == 'text':

@@ -1,6 +1,5 @@
 # OCR of a whole PDF with Tesseract: page images, parallel page jobs, the text layer, and the book from the book model.
 
-import collections
 import os
 import re
 import shutil
@@ -14,6 +13,7 @@ from calibre_plugins.pdf_ocr.engines.tesseract import book_model, ocr_cache
 from calibre_plugins.pdf_ocr.engines.tesseract.binary import tess_lang, tessdata_dir
 from calibre_plugins.pdf_ocr.engines.tesseract.common import BODY_MAX, BODY_MIN, DPI, MAX_WORKERS, _median, _render, _run, page_dpi
 from calibre_plugins.pdf_ocr.engines.tesseract.layout import _mark_lines, _note_marks, _strip_marks
+from calibre_plugins.pdf_ocr.engines.tesseract.model_furniture import _footers, numbered_lines
 from calibre_plugins.pdf_ocr.engines.tesseract.page_ocr import MIN_LOST_LINE_LETTERS, UNREADABLE_CONF, _ocr_page, _osd, _tsv, parse_words
 from calibre_plugins.pdf_ocr.engines.tesseract.results import (
     CAPTIONS,
@@ -219,15 +219,6 @@ def detect_language(plugin_path, tess, pdf_path, log, variant='fast'):
     return code
 
 
-def _footers(pages):
-    # A footer is the last line of a page that is only a number, or whose words without the numbers end two or more pages.
-    def key(line):
-        return ' '.join(re.sub(r'\d+', ' ', line[4]).split()).casefold()
-    lasts = {number: max(lines, key=lambda line: line[1]) for number, (_, _, lines) in pages if lines}
-    counts = collections.Counter(key(line) for line in lasts.values())
-    return {number for number, line in lasts.items() if not key(line) or counts[key(line)] > 1}
-
-
 def _clean_lines(pages):
     # Returns the lines without the raised footnote marks by line id, and the ids of the lines of OCR marks.
     median = _median([line[3] for _, (_, _, lines) in pages for line in lines])
@@ -383,8 +374,13 @@ def ocr_model(plugin_path, tess, pdf_path, lang_code, log, workers=None, use_lay
         report.note('Tesseract pictures', f'{sum(map(len, placed.values())) - len(TABLES)} cut from {pages_with} pages, '
                     f'{removed} lines of marks in them removed')
     pages, added = fill_from_text_layer(pages, layer, {n: placed.get(n, []) + captioned.get(n, []) for n in set(placed) | set(captioned)})
+    # The model marks the heads again later, but the style and the footnote mark statistics must not count them.
+    numbered, heads, feet, _ = numbered_lines(pages, dpis)
+    report.note('Tesseract running heads', f'{heads} heads and {feet} page numbers with the printed page number')
+    skip = {id(line) for line in numbered}
+    text_pages = [(number, (width, height, [line for line in lines if id(line) not in skip])) for number, (width, height, lines) in pages]
     try:
-        found = font_style.decide(pages, BODY_MIN, BODY_MAX)
+        found = font_style.decide(text_pages, BODY_MIN, BODY_MAX)
         report.note('Tesseract styles', f"{found['b']} bold and {found['i']} italic words")
     except Exception as e:
         # The words keep their text without styles, which is the same book as before this step.
@@ -398,7 +394,7 @@ def ocr_model(plugin_path, tess, pdf_path, lang_code, log, workers=None, use_lay
     if failed:
         log.warn(f"PDF OCR: Tesseract failed on {len(failed)} of {count} pages: {', '.join(map(str, failed))}")
         report.check(f"Tesseract failed on PDF pages {', '.join(str(report.pdf_page(n)) for n in failed)}, so their text is not in the book.")
-    replace, junk = _clean_lines(pages)
+    replace, junk = _clean_lines(text_pages)
     # The styles are on the line objects, so the model has them too, and the model finds the running heads itself.
     model = book_model.build(lang, pages, dpis, states, placed, CAPTIONS, TABLES, replace, junk, os.path.getsize(pdf_path))
     return model
@@ -408,7 +404,7 @@ def convert(plugin, stream, options, log, tess, lang_code, use_layer=False):
     # Returns the OPF path and the book model; the plugin writes index.html and the OPF in the folder of calibre.
     from calibre.ebooks.metadata.meta import get_metadata
     from calibre.ebooks.metadata.opf2 import OPFCreator
-    from calibre_plugins.pdf_ocr.engines.tesseract import model_html, model_writer
+    from calibre_plugins.pdf_ocr.engines.tesseract import model_furniture, model_html, model_writer
     variant = 'best' if getattr(options, 'pdf_ocr_engine', '') == 'tesseract_best' else 'fast'
     plugin.opts, plugin.log = options, log
     folder = os.getcwd()
@@ -430,6 +426,11 @@ def convert(plugin, stream, options, log, tess, lang_code, use_layer=False):
             log.exception('PDF OCR: the HTML book from the model failed, so the book has one paragraph for each OCR line')
             text = model_writer.plain(model, title)
             model.blocks = []
+            try:
+                # The page list needs the page offset, and the failed step possibly did not find it.
+                model_furniture.mark_numbered_heads(model)
+            except Exception:
+                log.exception('PDF OCR: the page offset search failed, so the book has no page list')
         if loaded is None and not preview:
             for page, page_roles in zip(model.pages, roles):
                 for ln, role in zip(page.lines, page_roles):
