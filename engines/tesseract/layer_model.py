@@ -48,8 +48,9 @@ def _font_style(family):
 
 class _Box:
     # The gutter search reads the measures of a model line, so a part of a row gives them.
-    def __init__(self, left, right, words):
+    def __init__(self, left, top, right, bottom, words):
         self.left, self.right, self.width, self.words = left, right, right - left, words
+        self.top, self.bottom = top, bottom
 
 
 def _rows(items, gap, gutters=None, twins=False):
@@ -98,7 +99,7 @@ def _page_lines(items):
     # Parts close together are one line of a column, and the gutters between them stop the wider joins.
     near = _rows(items, WORD_GAP_MAX)
     height = model_geometry._median(r[3] - r[1] for r in near) if near else 0
-    boxes = [_Box(r[0], r[2], sum(len(''.join(t for t, _ in p[3]).split()) for p in r[4])) for r in near]
+    boxes = [_Box(r[0], r[1], r[2], r[3], sum(len(''.join(t for t, _ in p[3]).split()) for p in r[4])) for r in near]
     # pdftohtml joins the words of a normal line, so the word gaps of the page set how far the wider join goes.
     gaps = sorted(_part_gaps(near))
     reach = min(COLUMN_GAP, GAP_REACH * gaps[int(0.9 * (len(gaps) - 1))]) if gaps else 0

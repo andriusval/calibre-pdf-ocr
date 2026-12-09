@@ -12,6 +12,10 @@ PAGE_NUMBER = re.compile(r'\W*\d{1,4}\W*')
 NOTE_START = re.compile(r'^(\d{1,3}|[*†‡§])[ .)]*[^\W\d_]')
 # A page with this many body lines has enough text to show its own type size.
 PAGE_BODY_LINES = 5
+# The ends of an OCR line box can go this part of the line height into a narrow gutter.
+EDGE_SHARE = 0.75
+# At least this part of the lines of the shorter column stand beside a line of the other column.
+SIDE_SHARE = 0.5
 
 
 def _median(values, default=0.0):
@@ -66,13 +70,18 @@ def _gutters(lines, height):
         return []
     start, end = min(ln.left for ln in body), max(ln.right for ln in body)
     steps = int(end - start) + 1
-    cover = [0] * steps
+    cover, boxes = [0] * steps, [0] * steps
+    # OCR boxes of two columns can touch over a narrow gutter, so only the middle of each line covers the page.
+    edge = EDGE_SHARE * height
+    body = [ln for ln in body if ln.left + edge < ln.right - edge]
     for ln in body:
-        for x in range(int(ln.left - start), int(ln.right - start)):
+        for x in range(int(ln.left + edge - start), int(ln.right - edge - start)):
             cover[x] += 1
+        for x in range(int(ln.left - start), int(ln.right - start)):
+            boxes[x] += 1
     # A title or a long line over two columns crosses the gutter, so a few lines may cross it.
     limit = max(1, len(body) // 20)
-    gaps, x = [], 0
+    gaps, touch, x = [], [], 0
     while x < steps:
         if cover[x] <= limit:
             y = x
@@ -80,17 +89,33 @@ def _gutters(lines, height):
                 y += 1
             if x > 0 and y < steps and y - x >= 0.5 * height:
                 gaps.append(start + (x + y) / 2)
+                touch.append(min(boxes[x:y]) > limit)
             x = y
         x += 1
     edges = [start - 1] + gaps + [end + 1]
     # A column of page numbers or of short words, as in a table of contents, is not a column of text.
     while len(edges) > 2:
-        counts = [sum(1 for ln in body if a <= ln.left and ln.right <= b) for a, b in zip(edges, edges[1:])]
-        if min(counts) >= PAGE_BODY_LINES:
-            break
-        k = counts.index(min(counts))
-        del edges[k if k == len(counts) - 1 else k + 1]
+        columns = [[ln for ln in body if a <= ln.left + edge and ln.right - edge <= b] for a, b in zip(edges, edges[1:])]
+        counts = [len(c) for c in columns]
+        if min(counts) < PAGE_BODY_LINES:
+            k = counts.index(min(counts))
+            k = k if k == len(counts) - 1 else k + 1
+        else:
+            # Text that goes around a picture can touch at a gap too, but the lines of two columns are at the same height.
+            apart = [k for k in range(len(columns) - 1) if touch[k] and _side_by_side(columns[k], columns[k + 1]) < SIDE_SHARE * min(counts[k], counts[k + 1])]
+            if not apart:
+                break
+            k = apart[0] + 1
+        del edges[k]
+        del touch[k - 1]
     return edges[1:-1]
+
+
+def _side_by_side(left, right):
+    # A tall line can stand beside two short lines, so the side with fewer such lines gives the count.
+    def beside(one, other):
+        return sum(1 for a in one if any(min(a.bottom, b.bottom) > max(a.top, b.top) for b in other))
+    return min(beside(left, right), beside(right, left))
 
 
 def _page_parts(page, lines, pictures, height, scale):
@@ -98,6 +123,7 @@ def _page_parts(page, lines, pictures, height, scale):
     gutters = _gutters(lines, height)
     if not gutters:
         return [(page, lines, pictures)]
+    edge = EDGE_SHARE * height
     parts, run = [], []
 
     def column(ln):
@@ -111,7 +137,7 @@ def _page_parts(page, lines, pictures, height, scale):
         run.clear()
     wide = []
     for ln in sorted(lines, key=lambda ln: ln.top):
-        if any(ln.left < g < ln.right for g in gutters):
+        if any(ln.left + edge < g < ln.right - edge for g in gutters):
             close_run()
             wide.append(ln)
             continue

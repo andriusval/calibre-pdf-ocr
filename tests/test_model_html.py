@@ -88,6 +88,32 @@ class Columns(unittest.TestCase):
         middle = text[text.index('alpha'):text.rindex('omega')]
         self.assertNotIn('omega', middle[:middle.rindex('alpha')])
 
+    def test_columns_over_a_narrow_gutter_read_one_after_the_other(self):
+        # OCR boxes of two columns can touch over a narrow gutter, as in an old magazine.
+        left = prose(400, 20, left=200, right=1215, last_full=True)
+        right = prose(400, 20, first=3, left=1210, right=2280)
+        for ln in left:
+            ln.text = ln.text + ' alpha'
+        for ln in right:
+            ln.text = ln.text + ' omega'
+        mixed = sorted(left + right, key=lambda ln: (ln.box[1], ln.box[0]))
+        book = classify([body_page(1), page(2, mixed), body_page(3)])
+        text = text_of(book)
+        middle = text[text.index('alpha'):text.rindex('omega')]
+        self.assertNotIn('omega', middle[:middle.rindex('alpha')])
+
+    def test_text_beside_a_picture_is_not_two_columns(self):
+        # The lines beside a picture touch the lines below it at the edge of the picture, but not at the same height.
+        lines = prose(400, 10, left=1180, right=2280, last_full=True) + prose(400 + 10 * PITCH, 10, first=3, left=200, right=1190)
+        boxes = [model_geometry._Line(None, ln, 72 / DPI) for ln in lines]
+        self.assertEqual(model_geometry._gutters(boxes, 10), [])
+
+    def test_columns_with_a_wide_gap_stay_beside_pictures(self):
+        # A picture in each column leaves few lines at the same height, but a wide gutter still shows two columns.
+        lines = prose(400, 12, left=200, right=1180, last_full=True) + prose(400 + 8 * PITCH, 12, first=3, left=1300, right=2280)
+        boxes = [model_geometry._Line(None, ln, 72 / DPI) for ln in lines]
+        self.assertEqual(len(model_geometry._gutters(boxes, 10)), 1)
+
     def test_contents_with_numbers_is_not_two_columns(self):
         lines = []
         for k in range(12):
