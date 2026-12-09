@@ -89,6 +89,8 @@ class Book:
     # The logical blocks in reading order, which model_html finds and writes as HTML.
     blocks: list = dataclasses.field(default_factory=list)
     version: int = VERSION
+    # The route that made the model, so that one route does not load the model of the other route.
+    source: str = 'tesseract'
 
 
 def _words(text):
@@ -133,7 +135,7 @@ def from_dict(data):
         pictures = [Picture(tuple(x['box']), x['name'], x['kind'], x['caption'], x.get('rows', []), x.get('ruled', False)) for x in p['pictures']]
         pages.append(Page(p['number'], p['width'], p['height'], p['dpi'], p['state'], lines, pictures))
     # model_html finds the blocks again in each conversion, so the saved blocks are only for a review.
-    return Book(data['lang'], data['page_offset'], data.get('page_last'), data.get('pdf_bytes', 0), pages)
+    return Book(data['lang'], data['page_offset'], data.get('page_last'), data.get('pdf_bytes', 0), pages, source=data.get('source', 'tesseract'))
 
 
 def to_dict(book):
@@ -166,7 +168,7 @@ def dump(book, pdf_path, log, picture_dir=None):
         return None
 
 
-def load(pdf_path, lang, log, picture_dir=None):
+def load(pdf_path, lang, log, picture_dir=None, source='tesseract'):
     # Returns the model of an earlier conversion, or None, so that the conversion runs the OCR.
     folder = os.environ.get(LOAD_ENV)
     if not folder:
@@ -176,8 +178,8 @@ def load(pdf_path, lang, log, picture_dir=None):
         with open(path, encoding='utf-8') as f:
             data = json.load(f)
         # The name of the PDF finds the model, so its size and the language make sure that it is the same book.
-        if data.get('version') not in OLD_VERSIONS + (VERSION,) or data.get('pdf_bytes') not in (0, None, os.path.getsize(pdf_path)) or data.get('lang') != lang:
-            log.warn(f'PDF OCR: the book model in {path} is for another PDF, language or version, so the plugin runs the OCR')
+        if data.get('version') not in OLD_VERSIONS + (VERSION,) or data.get('pdf_bytes') not in (0, None, os.path.getsize(pdf_path)) or data.get('lang') != lang or data.get('source', 'tesseract') != source:
+            log.warn(f'PDF OCR: the book model in {path} is for another PDF, language, version or route, so the plugin makes it again')
             return None
         if picture_dir and os.path.isdir(pictures):
             for name in os.listdir(pictures):

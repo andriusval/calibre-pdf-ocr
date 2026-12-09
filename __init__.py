@@ -213,7 +213,11 @@ class PDFOCRPlugin(PDFInput):
         from calibre_plugins.pdf_ocr import report
         from calibre_plugins.pdf_ocr.searchable import hidden_text
         try:
-            ocr_layer = hidden_text.is_searchable(stream.name) or hidden_text.is_ocr_text_layer(stream.name, log)
+            # The reflow route needs the same answers when this route gives up, so they stay on the plugin.
+            self.layer_checks['searchable'] = hidden_text.is_searchable(stream.name)
+            ocr_layer = self.layer_checks['searchable']
+            if not ocr_layer:
+                self.layer_checks['ocr'] = ocr_layer = hidden_text.is_ocr_text_layer(stream.name, log)
         except Exception as e:
             log.warn(f'PDF OCR: the text layer check failed ({e}), so calibre converts the text layer')
             return None
@@ -223,6 +227,9 @@ class PDFOCRPlugin(PDFInput):
         before = set(os.listdir(os.getcwd()))
         try:
             result, model = book.convert(self, stream, options, log, None, lang, layer=True)
+            result = self._finish_model(stream, options, log, lang, result, model, 'text layer')
+            report.note('route', 'OCR text layer, then the book model')
+            return result
         except Exception as e:
             log.error(f'PDF OCR: the book model of the text layer failed ({e}), so calibre converts the text layer')
             # calibre adds every file of the folder to the book, so the files of the failed run must go.
@@ -231,8 +238,6 @@ class PDFOCRPlugin(PDFInput):
                 shutil.rmtree(path) if os.path.isdir(path) else os.remove(path)
             report.note('text layer model error', str(e))
             return None
-        report.note('route', 'OCR text layer, then the book model')
-        return self._finish_model(stream, options, log, lang, result, model, 'text layer')
 
     def _finish_model(self, stream, options, log, lang, result, model, source):
         from calibre_plugins.pdf_ocr.route import spell_on
@@ -272,6 +277,7 @@ class PDFOCRPlugin(PDFInput):
         # calibre sets these only in PDFInput.convert, and the PDFOxide route skips it, so a reused plugin keeps old values.
         self.is_image_collection, self.pages_input = False, None
         self.found_language = None
+        self.layer_checks = {}
         pdf_engine = getattr(options, 'pdf_engine', 'calibre')
         if pdf_engine not in OCR_PDF_ENGINES:
             return self._pass_through(pdf_engine, stream, options, file_ext, log, accelerators, report)
@@ -358,7 +364,9 @@ class PDFOCRPlugin(PDFInput):
         from calibre_plugins.pdf_ocr.searchable import layer_pictures, layer_style
         keep = getattr(options, 'pdf_ocr_keep_illustrations', False)
         # The page scans of an OCR text layer hold the pictures, but calibre leaves the scans out or the plugin removes them.
-        found = None if handled else hidden_text.is_searchable(stream.name)
+        found = None if handled else self.layer_checks.get('searchable')
+        if found is None and not handled:
+            found = hidden_text.is_searchable(stream.name)
         # Only the calibre engine reads an XML file, so the pictures cannot go into the output of the other engines.
         xml = getattr(options, 'pdf_engine', 'calibre') == 'calibre'
         cut = xml and not getattr(options, 'no_images', False) and (hidden_text.hidden_pages > 0 if handled else not keep and found)
@@ -387,7 +395,7 @@ class PDFOCRPlugin(PDFInput):
         spell = spell_on(options, 'text layer')
         # A join of a word split with a hyphen changes no letters, so it uses the dictionary also without autocorrect.
         hidden_text.repair_html(index, lang, searchable, True, log, handled)
-        ocr_layer = searchable or hidden_text.is_ocr_text_layer(stream.name, log)
+        ocr_layer = searchable or self.layer_checks.get('ocr') or hidden_text.is_ocr_text_layer(stream.name, log)
         found = (False, None)
         if ocr_layer:
             # The text layer of an OCR program has the same headings as an OCR book; a born-digital PDF stays as calibre makes it.

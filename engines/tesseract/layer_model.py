@@ -20,6 +20,8 @@ COLUMN_GAP = 3
 WORD_GAP_MAX = 1.0
 # A wide word gap of a justified line is at most this many times the usual wide gap of its page.
 GAP_REACH = 3
+# Words of one OCR line join over scan dirt, but a gap of more heights than this is a gap between columns.
+TWIN_GAP = 8
 # A gap this part of the height between two parts is a space between words.
 WORD_GAP = 0.15
 
@@ -62,6 +64,8 @@ def _rows(items, gap, gutters=None, twins=False):
             # An OCR program gives all words of its line the same top and height, so wide gaps from scan dirt do not split the line.
             twin = twins and (top, h) in row[5]
             near = left - row[2] <= limit and row[0] - (left + w) <= limit
+            far = max(left - row[2], row[0] - (left + w)) > TWIN_GAP * max(h, row[3] - row[1])
+            twin = twin and not far
             if over >= SAME_ROW * min(h, row[3] - row[1]) and (near or twin) and not apart:
                 row[0], row[1], row[2], row[3] = min(row[0], left), min(row[1], top), max(row[2], left + w), max(row[3], top + h)
                 row[4].append((left, w, h, runs))
@@ -122,12 +126,17 @@ def _kept(text):
     keep = [True] * len(text)
     for m in re.finditer(r'\S+(?: \S+){2,}', text):
         tokens = m.group(0).split(' ')
+        # A formula has short tokens too, but a letter-spaced heading has no math signs.
+        if re.search(r'[=+*/<>]', m.group(0)):
+            continue
         if sum(len(t) == 1 for t in tokens) * 4 >= len(tokens) * 3 and max(len(t) for t in tokens) <= 2:
             for i in range(m.start(), m.end()):
                 if text[i] == ' ':
                     keep[i] = False
-    # A letter-spaced word inside a line of normal words is a run of single letters.
-    for m in re.finditer(r'(?<!\S)\S(?: \S){2,}(?!\S)', text):
+    # A letter-spaced word or number inside a line of normal words is a run of single letters or digits, with its quotes and end marks.
+    for m in re.finditer(r'(?<!\S)(?:["„“(] )?[^\W_](?: [^\W_])+(?: [.,;:!?…"“”)])*(?!\S)', text):
+        if m.group(0).count(' ') < 2:
+            continue
         for i in range(m.start(), m.end()):
             if text[i] == ' ':
                 keep[i] = False
@@ -146,7 +155,8 @@ def _words(parts):
         for t, style in runs:
             for c in t:
                 # OCR programs end a split word with a soft hyphen, and the model joins words only at a hyphen.
-                if keep[k] and not (c == '\xad' and k < len(text) - 1):
+                end = c == '\xad' and not text[k + 1:].strip()
+                if keep[k] and (c != '\xad' or end):
                     chars.append(('-' if c == '\xad' else c, left + k * step, step, h, style))
                 k += 1
         end = left + w
@@ -248,6 +258,7 @@ def layer_book(pdf_path, lang, log, picture_dir=None):
         out.append((number, (round(width * scale), round(height * scale), kept)))
     book = book_model.build(lang, [(number, (w, h, [])) for number, (w, h, _) in out], {number: common.DPI for number, _ in out},
                             {}, placed, captions, {}, pdf_bytes=os.path.getsize(pdf_path))
+    book.source = 'text layer'
     for page, (_, (_, _, lines)) in zip(book.pages, out):
         page.lines = to_lines(lines, scale, scale)
     report.note('text layer pictures', f'{count} cut from the page images')

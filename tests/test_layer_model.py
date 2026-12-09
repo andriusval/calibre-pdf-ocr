@@ -32,6 +32,15 @@ class Lines(unittest.TestCase):
         found = words(xml((50, 100, 300, 18, 'the old auto\xadmo\xad', 0), (50, 122, 300, 18, 'bile went on', 0)))
         self.assertEqual(found, [['the', 'old', 'automo-'], ['bile', 'went', 'on']])
 
+    def test_soft_hyphen_with_a_space_after_it_ends_a_split_word(self):
+        found = words(xml((50, 100, 300, 18, 'the old auto\xadmo\xad ', 0), (50, 122, 300, 18, 'bile went on', 0)))
+        self.assertEqual(found, [['the', 'old', 'automo-'], ['bile', 'went', 'on']])
+
+    def test_formulas_stay_apart_and_spaced_numbers_join(self):
+        # A table cell is an element of its own, so only the single characters of one element can join.
+        found = words(xml((50, 100, 300, 18, 'x = y + z', 0), (50, 122, 300, 18, 'VILNIUS 2 0 0 4', 0)))
+        self.assertEqual(found, [['x', '=', 'y', '+', 'z'], ['VILNIUS', '2004']])
+
     def test_letter_spaced_heading_becomes_words(self):
         found = words(xml((100, 100, 300, 18, 'P A S T A N G Ų   P R A S M Ė', 0)))
         self.assertEqual(found, [['PASTANGŲ', 'PRASMĖ']])
@@ -39,6 +48,10 @@ class Lines(unittest.TestCase):
     def test_letter_spaced_word_in_a_line_becomes_one_word(self):
         found = words(xml((100, 100, 400, 18, 'Vyras j u o d a i s drabužiais bėgo, tarė j i s .', 0)))
         self.assertEqual(found, [['Vyras', 'juodais', 'drabužiais', 'bėgo,', 'tarė', 'jis.']])
+
+    def test_letter_spaced_word_keeps_its_marks(self):
+        found = words(xml((100, 100, 400, 18, '- N e , - tarė ji. "Hey J u d e . . . " choras', 0)))
+        self.assertEqual(found, [['-', 'Ne,', '-', 'tarė', 'ji.', '"Hey', 'Jude..."', 'choras']])
 
     def test_normal_short_words_stay(self):
         found = words(xml((100, 100, 300, 18, 'he is in a big old house', 0)))
@@ -52,7 +65,7 @@ class Lines(unittest.TestCase):
 
     def test_words_of_one_ocr_line_join_over_dirt_gaps(self):
         # An OCR program gives the words of its line the same top and height, also with wide gaps between them.
-        found = words(xml((50, 100, 60, 18, 'one', 0), (118, 100, 62, 18, 'two', 0), (400, 100, 60, 18, 'three', 0),
+        found = words(xml((50, 100, 60, 18, 'one', 0), (118, 100, 62, 18, 'two', 0), (290, 100, 60, 18, 'three', 0),
                           (50, 130, 60, 18, 'next', 0), (115, 130, 60, 18, 'line', 0)))
         self.assertEqual(found, [['one', 'two', 'three'], ['next', 'line']])
 

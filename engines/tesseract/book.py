@@ -413,7 +413,7 @@ def convert(plugin, stream, options, log, tess, lang_code, use_layer=False, laye
         pictures = None if options.no_images else picture_dir
         # A preview reads a temporary copy of some pages, so it neither loads nor writes the model of the PDF.
         preview = getattr(options, 'pdf_ocr_preview', False)
-        loaded = None if preview else book_model.load(stream.name, tess_lang(lang_code), log, pictures)
+        loaded = None if preview else book_model.load(stream.name, tess_lang(lang_code), log, pictures, 'text layer' if layer else 'tesseract')
         if loaded:
             model = loaded
         elif layer:
