@@ -404,7 +404,7 @@ def convert(plugin, stream, options, log, tess, lang_code, use_layer=False, laye
     # Returns the OPF path and the book model; with layer, the model comes from the OCR text layer of the PDF without Tesseract.
     from calibre.ebooks.metadata.meta import get_metadata
     from calibre.ebooks.metadata.opf2 import OPFCreator
-    from calibre_plugins.pdf_ocr.engines.tesseract import layer_model, model_furniture, model_html, model_writer
+    from calibre_plugins.pdf_ocr.engines.tesseract import layer_model, model_furniture, model_html, model_outline, model_writer
     variant = 'best' if getattr(options, 'pdf_ocr_engine', '') == 'tesseract_best' else 'fast'
     folder = os.getcwd()
     picture_dir = tempfile.mkdtemp(prefix='pdf_ocr_pictures_')
@@ -423,8 +423,10 @@ def convert(plugin, stream, options, log, tess, lang_code, use_layer=False, laye
         # The HTML step changes roles and moves quote marks, but the saved model keeps the OCR result, so that new rules can use it.
         roles = [[(ln.role, ln.text, list(ln.words), [wd.text for wd in ln.words]) for ln in page.lines] for page in model.pages]
         title = os.path.splitext(os.path.basename(stream.name))[0]
+        # A preview copy has only some pages, so the bookmarks of the whole PDF point to wrong pages.
+        outline = [] if preview else model_outline.useful(model_outline.read(stream.name), max((p.number for p in model.pages), default=0))
         try:
-            text = model_html.render(model, title, log)
+            text = model_html.render(model, title, log, outline)
         except Exception:
             # An error of the HTML step must not lose the OCR, so the book gets one paragraph for each line.
             log.exception('PDF OCR: the HTML book from the model failed, so the book has one paragraph for each OCR line')

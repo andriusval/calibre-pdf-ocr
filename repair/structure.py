@@ -382,18 +382,31 @@ def set_language(opf, lang, log):
         return False
 
 
-def add_toc(opf, index, log):
+def add_toc(opf, index, log, extra=()):
     # A table of contents of two levels: chapters (h2) start a file, and subheadings (h3) go below their chapter without a break.
     try:
         from calibre.ebooks.metadata.toc import TOC
         with open(index, encoding='utf-8') as f:
             text = f.read()
-        heads = list(re.finditer(r'<(h[23])\b([^>]*)>(.*?)</\1>', text, re.S))
+        heads = [(m.start(), 0, m) for m in re.finditer(r'<(h[23])\b([^>]*)>(.*?)</\1>', text, re.S)]
+        anchors = [(int(m.group(1)), m.start()) for m in re.finditer(r'\sid="page_(\d+)"', text)]
+        for page, title, top in extra:
+            # A PDF bookmark without a heading points to the start of its page, or of the next page with an anchor.
+            at = next(((n, start) for n, start in anchors if n >= page), None)
+            if at is not None:
+                heads.append((at[1], 1, (f'page_{at[0]}', title, top)))
+        heads.sort(key=lambda h: h[:2])
         if not heads:
             return 0
         name = os.path.basename(index)
         toc, chapter, out, pos, count = TOC(base_path=os.path.dirname(opf)), None, [], 0, 0
-        for m in heads:
+        for _, bookmark, m in heads:
+            if bookmark:
+                anchor, title, top = m
+                # A bookmark without a heading stays out of the chapter order, so the subheadings after it stay below their chapter.
+                (chapter if not top and chapter is not None else toc).add_item(name, anchor, title)
+                count += 1
+                continue
             title = html.unescape(re.sub(r'<[^>]*>', '', m.group(3))).strip()
             if not title:
                 continue

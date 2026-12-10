@@ -256,7 +256,7 @@ class PDFOCRPlugin(PDFInput):
             structure.add_page_map(result, index, model.page_offset, model.page_last, log)
         # The contents come last, so that they have the chapters of the heading repair too; own TOC options of the user win.
         if not any(getattr(options, name, None) for name in ('level1_toc', 'level2_toc', 'level3_toc', 'use_auto_toc')):
-            structure.add_toc(result, index, log)
+            structure.add_toc(result, index, log, getattr(model, 'toc_extra', ()))
         from calibre_plugins.pdf_ocr import quality
         quality.check(index, lang, log, stream.name, ocr=True,
                       autocorrect=bool(getattr(options, 'pdf_ocr_autocorrect', False)))

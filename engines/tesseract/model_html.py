@@ -3,6 +3,7 @@
 import re
 from calibre_plugins.pdf_ocr.engines.tesseract.model_geometry import (
     BODY_WORDS, HEAD_MAX_WORDS, HEAD_SIZE, NOTE_START, PAGE_BODY_LINES, PAGE_NUMBER, REPEAT_SPAN, _edges, _quantile, _letters, _Line, _median, _page_parts, _stats)
+from calibre_plugins.pdf_ocr.engines.tesseract import model_outline
 from calibre_plugins.pdf_ocr.engines.tesseract.model_furniture import mark_furniture, mark_noise, mark_numbered_heads
 from calibre_plugins.pdf_ocr.engines.tesseract.model_writer import _Builder, _document, write_html
 
@@ -272,12 +273,12 @@ def _list_items(lines):
     return items
 
 
-def render(book, title, log):
-    classify(book, log)
+def render(book, title, log, outline=()):
+    classify(book, log, outline)
     return _document(title, write_html(book))
 
 
-def classify(book, log):
+def classify(book, log, outline=()):
     # Finds the logical blocks of the book: headings, paragraphs, verse, contents, footnotes, pictures and tables.
     book.blocks = []
     numbered = mark_numbered_heads(book)
@@ -306,6 +307,9 @@ def classify(book, log):
     c.w.close()
     c.w.page(None)
     demoted = _levels(book.blocks, len({p[0].number for p in pages if p[1]}))
+    if outline:
+        found, made, extra = model_outline.apply(book, outline)
+        log.info(f'PDF OCR: own HTML: of {len(outline)} PDF bookmarks, {found} are headings, {made} made new headings and {extra} go only to the contents')
     _runs(book.blocks)
     log.info(f'PDF OCR: own HTML: {demoted} frequent small headings are subheadings')
     log.info(f'PDF OCR: own HTML: {c.heads} headings, {c.notes} footnote lines, {c.joins} paragraphs joined across a page break, '

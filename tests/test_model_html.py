@@ -13,7 +13,7 @@ if 'calibre_plugins.pdf_ocr' not in sys.modules:
     sys.modules['calibre_plugins.pdf_ocr'] = types.ModuleType('calibre_plugins.pdf_ocr')
     sys.modules['calibre_plugins.pdf_ocr'].__path__ = [ROOT]
 
-from calibre_plugins.pdf_ocr.engines.tesseract import book_model, model_furniture, model_geometry, model_html, model_writer  # noqa: E402
+from calibre_plugins.pdf_ocr.engines.tesseract import book_model, model_furniture, model_geometry, model_html, model_outline, model_writer  # noqa: E402
 
 WIDTH, HEIGHT, DPI = 2480, 3508, 300
 LEFT, RIGHT = 300, 2180
@@ -312,6 +312,53 @@ class Paragraphs(unittest.TestCase):
         mark = line(LEFT + 1405, 296, chr(0x201c) + ' ' + chr(0x201d), height=14, width=30)
         self.assertTrue(model_furniture._attach_quote(mark, [host, mark], 40))
         self.assertEqual(len(host.text.split()), len(host.words))
+
+
+class Outline(unittest.TestCase):
+    def test_bookmarks_of_the_scans_are_no_chapters(self):
+        # A scan program can add one bookmark for each page, or the same title many times.
+        pages = [(0, f'C:/scans/page {n}.tif', n) for n in range(1, 41)]
+        self.assertEqual(model_outline.useful(pages, 40), [])
+        blank = [(0, 'Blank Page', n) for n in (1, 20, 39)]
+        self.assertEqual(model_outline.useful(blank, 40), [])
+        chapters = [(0, 'The river', 3), (0, 'The mill', 20), (0, 'Contents', 99)]
+        self.assertEqual(model_outline.useful(chapters, 40), chapters[:2])
+        numbers = [(0, str(n), 3 * n) for n in range(1, 10)] + [(0, f'Chapter {n}', 3 * n + 1) for n in range(1, 4)]
+        self.assertEqual(model_outline.useful(numbers, 40), numbers)
+        # Many section bookmarks below few chapters are a detailed outline, not the bookmarks of the scans.
+        sections = [(0, f'Part {n}', 10 * n) for n in range(1, 4)] + [(1, f'Section {n}', n) for n in range(1, 31)]
+        self.assertEqual(model_outline.useful(sections, 40), sections)
+
+    def test_bookmark_finds_its_heading_or_makes_one(self):
+        # The second chapter title is in body type, so only its bookmark shows that it is a heading.
+        def chapter(number, title):
+            return page(number, [line(LEFT, 300, title, height=80, width=600)] + prose(500, 8, first=number))
+        quiet = page(4, [line(LEFT, 300, 'The mill', width=300)] + prose(500, 8, first=4))
+        book = classify([chapter(2, 'The river'), body_page(3), quiet, body_page(5), chapter(6, 'The bank')])
+        lines = {p.number: p.lines for p in book.pages}
+        found = model_outline.apply(book, [(0, 'The river', 2), (0, 'The mill', 4), (0, 'Behind the hills', 5), (0, '3', 6)])
+        self.assertEqual(found, (2, 1, 1))
+        heads = [' '.join(lines[n][i].text for n, i, *_ in b.lines) for b in book.blocks if b.kind == 'section_header']
+        self.assertEqual(heads, ['The river', 'The mill', 'The bank'])
+        self.assertEqual(book.toc_extra, [(5, 'Behind the hills', True)])
+
+    def test_bookmark_with_words_does_not_take_another_heading(self):
+        # Only a bookmark with a number and no words takes a heading with other text, and each bookmark stays on its own page.
+        def chapter(number, title):
+            return page(number, [line(LEFT, 300, title, height=80, width=600)] + prose(500, 8, first=number))
+        book = classify([body_page(1), chapter(2, 'Xqzt Vvk'), chapter(3, 'Chapter Six'), chapter(4, 'The bank')])
+        found = model_outline.apply(book, [(0, 'Chapter Five', 2), (0, 'Chapter Six', 3), (0, 'Introduction', 4)])
+        self.assertEqual(found, (1, 0, 2))
+        self.assertEqual(book.toc_extra, [(2, 'Chapter Five', True), (4, 'Introduction', True)])
+
+    def test_part_label_goes_into_the_new_heading(self):
+        # The part label stays above its chapter title, so the chapter keeps its page break.
+        quiet = page(3, [line(LEFT, 300, 'PART TWO', width=300), line(LEFT, 400, 'The mill', width=300)] + prose(500, 8, first=3))
+        book = classify([body_page(1), body_page(2), quiet, body_page(4)])
+        self.assertEqual(model_outline.apply(book, [(0, 'The mill', 3)]), (0, 1, 0))
+        lines = {p.number: p.lines for p in book.pages}
+        heads = [(' '.join(lines[n][i].text for n, i, *_ in b.lines), b.page_break) for b in book.blocks if b.kind == 'section_header']
+        self.assertEqual(heads, [('PART TWO The mill', True)])
 
 
 class Notes(unittest.TestCase):
