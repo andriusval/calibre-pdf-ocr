@@ -13,7 +13,7 @@ if 'calibre_plugins.pdf_ocr' not in sys.modules:
     sys.modules['calibre_plugins.pdf_ocr'] = types.ModuleType('calibre_plugins.pdf_ocr')
     sys.modules['calibre_plugins.pdf_ocr'].__path__ = [ROOT]
 
-from calibre_plugins.pdf_ocr.engines.tesseract import book_model, model_geometry, model_html  # noqa: E402
+from calibre_plugins.pdf_ocr.engines.tesseract import book_model, model_furniture, model_geometry, model_html, model_writer  # noqa: E402
 
 WIDTH, HEIGHT, DPI = 2480, 3508, 300
 LEFT, RIGHT = 300, 2180
@@ -266,8 +266,61 @@ class Paragraphs(unittest.TestCase):
         left, right = LEFT * 72 / DPI, RIGHT * 72 / DPI
         self.assertFalse(rules.goes_on(a, b, left, right))
         self.assertTrue(rules.goes_on(a, b, left, right, prose=True))
+    def test_quote_mark_line_goes_into_its_row(self):
+        # OCR gave the raised quote mark as a line of its own, so the paragraph broke after it.
+        lines = prose(300, 8)
+        mark = line(LEFT + 640, 300 + 3 * PITCH - 8, '"', height=20, width=14)
+        p = page(2, lines[:3] + [mark] + lines[3:])
+        book = classify([body_page(1), p, body_page(3)])
+        texts = [b for b in book.blocks if b.lines and b.lines[0][0] == 2]
+        self.assertEqual(len(texts), 1)
+        self.assertEqual(mark.role, 'marks')
+        self.assertEqual(lines[3].text.count('"'), 1)
+
+    def test_ragged_quote_on_a_page_of_dialogue_goes_on(self):
+        # The page has few full lines, but the wide quote line had no room for the next word.
+        talk = [line(LEFT + 90, 300 + (3 + k) * PITCH, f'The boys ran home {WORDS[k]} and sat down.', width=700) for k in range(8)]
+        quote = [line(LEFT + 150, 300 + (12 + k) * PITCH, t, width=w) for k, (t, w) in enumerate(
+            [('Quote the river ran past the old mill and', 1350), ('watched it from the bank while the sun went', 1400), ('down behind the hills.', 500)])]
+        p = page(2, prose(300, 3) + talk + quote)
+        book = classify([body_page(1), p, body_page(3)])
+        texts = [text for _, _, text in blocks(book) if 'Quote' in text]
+        self.assertEqual(len(texts), 1)
+        self.assertIn('down behind the hills.', texts[0])
+
+    def test_centered_verse_keeps_its_lines(self):
+        # Each line of a centered poem has the same middle, and the poet ended each line.
+        verse = [('Quote the river ran past the old mill', 1400), ('and the boys watched it', 900), ('from the bank while the sun went down', 1500),
+                 ('behind the hills', 800), ('and the wind came cold over the water', 1300)]
+        lines = [line((LEFT + RIGHT - w) // 2, 300 + (5 + k) * PITCH, t, width=w) for k, (t, w) in enumerate(verse)]
+        book = classify([body_page(1), page(2, prose(300, 3) + lines), body_page(3)])
+        texts = [text for _, _, text in blocks(book) if 'Quote' in text]
+        self.assertEqual(len(texts), 1)
+        self.assertNotIn('and the boys', texts[0])
+
+    def test_closing_quote_goes_onto_the_nearer_word(self):
+        # The mark touches the word before it, and the next word is only a narrow space away.
+        boxes = [('he', 300, 60), ('said,', 380, 120), ('and', 512, 80), ('went', 610, 100), ('home', 730, 100)]
+        host = book_model.Line((300, 300, 530, 40), 'he said, and went home', [book_model.Word(t, (x, 300, w, 40), '', 90.0) for t, x, w in boxes])
+        mark = line(500, 296, chr(0x201d), height=14, width=8)
+        self.assertTrue(model_furniture._attach_quote(mark, [host, mark], 40))
+        self.assertEqual(host.text, 'he said,' + chr(0x201d) + ' and went home')
+
+    def test_spaced_quote_marks_keep_one_word(self):
+        # OCR can give two marks with a space, but the line keeps one word for each token, so a second mark line can attach too.
+        host = line(LEFT, 300, 'the river ran past the old mill', width=1400)
+        mark = line(LEFT + 1405, 296, chr(0x201c) + ' ' + chr(0x201d), height=14, width=30)
+        self.assertTrue(model_furniture._attach_quote(mark, [host, mark], 40))
+        self.assertEqual(len(host.text.split()), len(host.words))
+
 
 class Notes(unittest.TestCase):
+    def test_note_mark_before_a_quote_mark(self):
+        # A raised quote mark can come after the note mark, and the word keeps its note.
+        for quote in (chr(0x2019), "'", chr(0xab)):
+            with self.subTest(quote=quote):
+                self.assertEqual(model_writer.NOTE_MARK.fullmatch('said1' + quote).group(2), '1')
+
     def test_note_mark_links_to_its_footnote(self):
         lines = prose(300, 8)
         lines.append(line(LEFT, 300 + 8 * PITCH, 'the boys watched the mill1 from the bank.', width=900))

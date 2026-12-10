@@ -48,6 +48,10 @@ FIT_LINES = 3
 COLUMN_SHARE = 0.5
 # A ragged or centered quote leaves a few type heights of room at a line end, and a verse line usually leaves more.
 FIT_ROOM = 5
+# The middles of two centered lines are this many type heights apart at most, because of OCR boxes.
+CENTER_MIN = 2
+# Centered verse has most of its lines on one middle, right of the left edge of the page.
+CENTER_SHARE = 0.6
 
 
 def _vocabulary(lines):
@@ -143,6 +147,17 @@ def _side_edges(lines, pictures, scale, height, pitch):
             edge = _quantile([ln.left for ln in after], 0.2)
             out.update((id(ln), (edge, out.get(id(ln), (None, None))[1])) for ln in after)
     return out
+
+
+def _centered(lines, left, height):
+    # True when most lines share one middle and start right of the left edge, as centered poem lines do, but full lines do not.
+    if len(lines) < 3 or left is None:
+        return False
+    middle = _median([(ln.left + ln.right) / 2 for ln in lines], 0)
+    on = [ln for ln in lines if abs((ln.left + ln.right) / 2 - middle) <= CENTER_MIN * height and ln.left - left >= INDENT_MIN * height]
+    # Dialogue lines start at one indent and full lines end at one edge, but centered lines of other lengths start and end at other places.
+    return (len(on) >= CENTER_SHARE * len(lines) and max(ln.left for ln in on) - min(ln.left for ln in on) > CENTER_MIN * height
+            and max(ln.right for ln in on) - min(ln.right for ln in on) > CENTER_MIN * height)
 
 
 def _verse(lines, left, height):
@@ -351,7 +366,8 @@ class _Classifier:
         self.side = _side_edges(lines, pictures, self.scales[page.number], rules.height, rules.pitch)
         body = [ln for ln in lines if ln.words >= BODY_WORDS]
         # Short verse lines can share one right edge too, but they cover only a narrow part of the page or of its column.
-        wide = self.left is not None and self.right - self.left >= PROSE_FULL * page.width * self.scales[page.number] / columns
+        self.span = page.width * self.scales[page.number] / columns
+        wide = self.left is not None and self.right - self.left >= PROSE_FULL * self.span
         self.prose = wide and sum(rules.full(ln, self.right) for ln in body) >= PROSE_FULL * len(body)
         # A page with columns comes as several parts, and only its first part starts the page.
         if page is not self.shown:
@@ -361,6 +377,7 @@ class _Classifier:
             self._contents(lines)
             return
         self.text_lines, note_lines = _notes(lines, rules.height, rules.pitch)
+        self.centered = _centered(self.text_lines, self.left, rules.height)
         self.verse = _verse([ln for ln in self.text_lines if not rules.heading(ln, self.left, self.right)], self.left, rules.height)
         self.verses += self.verse
         self.group = []
@@ -508,22 +525,40 @@ class _Classifier:
         # A line beside a picture ends at the picture, so its own edges decide whether it is full or indented.
         left = self.side.get(id(b), (None, None))[0]
         right = self.side.get(id(a), (None, None))[1]
+        block = self._block(a, b)
+        fits = block is not None and self._fits(a, b, block, right)        # A ragged quote breaks a sentence at a wide line only when the next word has no room, and centered verse keeps its lines.
+        if (block is not None and not fits and b.text[:1].islower() and re.search(r'[^\W\d_]$|,$', a.text) and skip == 0
+                and b.left - min(ln.left for ln in block) < INDENT_MIN * self.rules.height
+                and not self.centered and (self.prose or max(ln.right for ln in block) - min(ln.left for ln in block) >= PROSE_FULL * self.span)
+                and a.part is b.part and b.top - a.top <= GAP_BREAK * self.rules.pitch
+                and a.width >= WIDE_LINE * (max(ln.right for ln in block) - min(ln.left for ln in block))):
+            return True
+        # Only an indented quote gets the fit check, because the lines of the body keep the join rule of a wide line.
         return self.rules.goes_on(a, b, self.left if left is None else left, self.right if right is None else right, skip, length,
-                                  self.prose and not self._fits(a, b, right))
+                                  self.prose and not fits)
 
-    # Only an indented quote gets this check, because the lines of the body keep the join rule of a wide line.
+    def _block(self, a, b):
+        # Gives the lines of the indented block of a and b, without the lines after a paragraph gap, or None for body lines.
+        height, pitch = self.rules.height, self.rules.pitch
+        if self.left is None or min(a.left, b.left) - self.left < INDENT_MIN * height or a not in self.text_lines:
+            return None
+        lines = self.text_lines
+        k = lines.index(a)
 
-    def _fits(self, a, b, right=None):
+        def inside(ln, other):
+            return ln.part is a.part and ln.left - self.left >= INDENT_MIN * height and abs(ln.top - other.top) <= GAP_BREAK * pitch
+        block = [a]
+        for step in (-1, 1):
+            j = k
+            while 0 <= j + step < len(lines) and abs(j + step - k) <= FIT_LINES + 1 and inside(lines[j + step], lines[j]):
+                j += step
+                block.append(lines[j])
+        return block
+
+    def _fits(self, a, b, block, right=None):
         # A prose line breaks only when the next word has no room at its end, but a verse line ends where the poet wants.
-        if self.left is None or min(a.left, b.left) - self.left < INDENT_MIN * self.rules.height:
-            return False
-        lines = self.text_lines if a in self.text_lines else []
-        k = lines.index(a) if lines else 0
-        # Only the lines with the same left edge are the block, because a quote has its own edges.
-        near = [ln for ln in lines[max(0, k - FIT_LINES):k + FIT_LINES + 2]
-                if ln.part is a.part and abs(ln.left - a.left) <= 2 * self.rules.height] or [a, b]
         # A line beside a picture ends at the picture, even when the lines below it are wider.
-        edge = min(max(ln.right for ln in near), right if right is not None else self.right)
+        edge = min(max(ln.right for ln in block), right if right is not None else self.right)
         # A dash or an opening quote is not the word that had no room.
         words = [w for w in b.line.words if re.search(r'\w', w.text)]
         first = words[0].box[2] * b.width / b.line.box[2] if words and words[0].box and b.line.box[2] else len(b.text.split()[0]) * b.size / 2

@@ -14,7 +14,7 @@ NOTE_END = re.compile(r'[.!?…)»“"]$')
 NOTE_ABBREV = re.compile(r'[^\W\d_]{1,3}\.')
 NOTE_NEXT = re.compile(r'[^\W\d_]|[„"«(]')
 # A note mark follows a word and its marks, such as "word1" or "„word“2" or a star after a full stop.
-NOTE_MARK = re.compile(r'(.*[^\W\d_][.,;:!?…"“”»)\]]*?)(\d{1,3}|[*†‡§])([.,;:!?…"“”»)\]]*)', re.S)
+NOTE_MARK = re.compile(r'(.*[^\W\d_][.,;:!?…"\'`“”„‘’‚«»)\]]*?)(\d{1,3}|[*†‡§])([.,;:!?…"\'`“”„‘’‚«»)\]]*)', re.S)
 
 
 def _wrap(text, style):

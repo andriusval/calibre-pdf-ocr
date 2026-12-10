@@ -4,6 +4,7 @@ import collections
 import re
 from calibre_plugins.pdf_ocr.engines.tesseract.common import BODY_MIN, MIN_PAGE_LINES, _word_line
 from calibre_plugins.pdf_ocr.engines.tesseract.common import _median as _upper_median
+from calibre_plugins.pdf_ocr.engines.tesseract.book_model import Word
 from calibre_plugins.pdf_ocr.engines.tesseract.model_geometry import (
     BODY_WORDS, HEAD_SIZE, NOTE_START, PAGE_BODY_LINES, PAGE_NUMBER, REPEAT_SPAN, _letters, _median)
 
@@ -24,6 +25,11 @@ NOISE_LETTERS = 15
 NOISE_KINDS = 8
 # An ornament between two scenes is much smaller than the text, and OCR can read it as a number such as "1134".
 ORNAMENT_SIZE = 0.5
+# OCR can give a raised quote mark as a small line of its own, which then cuts the paragraph of the line beside it.
+QUOTE_MARKS = set('"\'`“”„‘’‚«»')
+QUOTE_SIZE = 0.8
+# A mark this close to a word, as a part of the line height, touches the word, so the text has no space there.
+QUOTE_TOUCH = 0.25
 # A running head is rarely larger than the body type, so a repeated chapter title in larger type stays.
 HEAD_MAX_SIZE = 1.1
 # A running head in smaller type than the body can stand close to the body.
@@ -170,6 +176,10 @@ def mark_noise(book):
         texts = [ln for ln in page.lines if ln.role == 'text' and ln.text.strip()]
         middle = _median([ln.box[0] + ln.box[2] / 2 for ln in texts], page.width / 2)
         for ln in texts:
+            if _attach_quote(ln, texts, height):
+                ln.role = 'marks'
+                marked += 1
+                continue
             # A small line without letters in the middle of the text column is an ornament, not a word of the book.
             alone = not any(o is not ln and o.box[1] < ln.box[1] + ln.box[3] and ln.box[1] < o.box[1] + o.box[3] for o in texts)
             if (alone and not any(c.isalpha() or c.isspace() for c in ln.text.strip()) and ln.box[3] < ORNAMENT_SIZE * height
@@ -183,6 +193,41 @@ def mark_noise(book):
                 ln.role = 'marks'
                 marked += 1
     return marked
+
+
+def _attach_quote(ln, texts, height):
+    # Puts a small line of quote marks into the text line of its row, at its place among the words, and returns True.
+    marks = ''.join(ln.text.split())
+    if not marks or not set(marks) <= QUOTE_MARKS or len(marks) > 3 or ln.box[3] >= QUOTE_SIZE * height:
+        return False
+    x, y, w, h = ln.box
+    middle = x + w / 2
+
+    def overlap(o):
+        return min(y + h, o.box[1] + o.box[3]) - max(y, o.box[1])
+    hosts = [o for o in texts if o is not ln and o.role == 'text' and any(c.isalnum() for c in o.text) and overlap(o) > 0
+             and o.box[0] - 2 * h <= middle <= o.box[0] + o.box[2] + 2 * h]
+    if not hosts:
+        return False
+    host = max(hosts, key=overlap)
+    tokens = host.text.split()
+    # A repaired line has no word boxes, so nothing gives the place of the mark.
+    if len(tokens) != len(host.words) or not all(wd.box for wd in host.words):
+        return False
+    k = sum(1 for wd in host.words if wd.box[0] + wd.box[2] / 2 < middle)
+    touch = QUOTE_TOUCH * host.box[3]
+    after = host.words[k].box[0] - (x + w) if k < len(tokens) else touch
+    before = x - (host.words[k - 1].box[0] + host.words[k - 1].box[2]) if k > 0 else touch
+    # A mark after a word can be near the next word too, so the mark goes onto the nearer word.
+    if after < touch and after <= before:
+        host.words[k].text = tokens[k] = marks + tokens[k]
+    elif before < touch:
+        host.words[k - 1].text = tokens[k - 1] = tokens[k - 1] + marks
+    else:
+        host.words.insert(k, Word(marks, ln.box, '', ln.words[0].conf if ln.words else -1.0))
+        tokens.insert(k, marks)
+    host.text = ' '.join(tokens)
+    return True
 
 
 # A running head with a page number is short, and a book has it on many pages.

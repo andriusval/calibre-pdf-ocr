@@ -420,8 +420,8 @@ def convert(plugin, stream, options, log, tess, lang_code, use_layer=False, laye
         else:
             model = ocr_model(plugin.plugin_path, tess, stream.name, lang_code, log, use_layer=use_layer, variant=variant,
                               picture_dir=pictures)
-        # The HTML step changes the line roles, but the saved model keeps the roles of the OCR, so that new rules can run on it.
-        roles = [[ln.role for ln in page.lines] for page in model.pages]
+        # The HTML step changes roles and moves quote marks, but the saved model keeps the OCR result, so that new rules can use it.
+        roles = [[(ln.role, ln.text, list(ln.words), [wd.text for wd in ln.words]) for ln in page.lines] for page in model.pages]
         title = os.path.splitext(os.path.basename(stream.name))[0]
         try:
             text = model_html.render(model, title, log)
@@ -437,8 +437,10 @@ def convert(plugin, stream, options, log, tess, lang_code, use_layer=False, laye
                 log.exception('PDF OCR: the page offset search failed, so the book has no page list')
         if loaded is None and not preview:
             for page, page_roles in zip(model.pages, roles):
-                for ln, role in zip(page.lines, page_roles):
-                    ln.role = role
+                for ln, (role, line_text, words, word_texts) in zip(page.lines, page_roles):
+                    ln.role, ln.text, ln.words = role, line_text, words
+                    for wd, t in zip(words, word_texts):
+                        wd.text = t
             # The model goes to the disk after the HTML step, so that it has the blocks, and before the pictures move.
             book_model.dump(model, stream.name, log, pictures)
         with open(os.path.join(folder, 'index.html'), 'wb') as f:
