@@ -14,6 +14,8 @@ if 'calibre_plugins.pdf_ocr' not in sys.modules:
     sys.modules['calibre_plugins.pdf_ocr'].__path__ = [ROOT]
 
 from calibre_plugins.pdf_ocr.engines.tesseract import book_model, model_furniture, model_geometry, model_html, model_outline, model_writer  # noqa: E402
+from calibre_plugins.pdf_ocr.engines.tesseract import book, page_ocr  # noqa: E402
+from calibre_plugins.pdf_ocr.page import font_style  # noqa: E402
 
 WIDTH, HEIGHT, DPI = 2480, 3508, 300
 LEFT, RIGHT = 300, 2180
@@ -359,6 +361,57 @@ class Outline(unittest.TestCase):
         lines = {p.number: p.lines for p in book.pages}
         heads = [(' '.join(lines[n][i].text for n, i, *_ in b.lines), b.page_break) for b in book.blocks if b.kind == 'section_header']
         self.assertEqual(heads, [('PART TWO The mill', True)])
+
+
+class DropCaps(unittest.TestCase):
+    def test_place_of_a_drop_cap(self):
+        # The first two lines start right of the column and the first word lost its large letter.
+        rows = [(300, 100, 600, 80, 'CHAPTER THREE')] + [(380, 300 + 60 * k, 1500, 40, t) for k, t in enumerate(['uran Duran sang loud', 'in the car on the road'])]
+        rows += [(300, 420 + 60 * k, 1580, 40, 'the river ran past the old mill and the boys') for k in range(4)]
+        places = page_ocr._drop_cap_places(rows)
+        self.assertEqual([i for i, _ in places], [1])
+        x, y, w, h = places[0][1]
+        self.assertTrue(x < 300 and x + w < 380 and y < 300 and y + h >= 400)
+
+    def test_indented_block_with_capitals_is_no_place(self):
+        # The first word of an indented quote starts with a capital, so no letter is lost.
+        rows = [(300, 300 + 60 * k, 1580, 40, 'the river ran past the old mill and the boys') for k in range(3)]
+        rows += [(380, 520 + 60 * k, 1500, 40, t) for k, t in enumerate(['Quote of the river', 'and the boys watched'])]
+        rows += [(300, 700, 1580, 40, 'the river ran past the old mill and the boys')]
+        self.assertEqual(page_ocr._drop_cap_places(rows), [])
+
+    def test_marks_before_the_first_word_give_its_start(self):
+        # A part of the large letter came as a mark "„" before "uran", so the start is the box of "uran".
+        text = font_style.Text('„ uran Duran')
+        text.boxes = [(310, 300, 20, 40), (380, 300, 100, 40), (500, 300, 100, 40)]
+        self.assertEqual(page_ocr._first_word(text), 1)
+
+    def test_words_of_the_book_choose_the_letter(self):
+        # An ornate "K" can read as "X", and only "keista" is a word of the book.
+        def text(t, cap=False):
+            out = font_style.Text(t)
+            out.drop_cap = cap
+            return out
+        lines = [(0, 0, 10, 10, text('Xeista, bet gerai', True)), (0, 20, 10, 10, text('Labai keista, keista diena')),
+                 (0, 40, 10, 10, text('Dora came', True)), (0, 60, 10, 10, text('kora')), (0, 80, 10, 10, text('TI think', True)), (0, 100, 10, 10, text('I am, I go'))]
+        self.assertEqual(book._drop_cap_words([(1, (100, 100, lines))]), (3, 2))
+        self.assertEqual([str(ln[4]) for ln in lines[::2]], ['Keista, bet gerai', 'Dora came', 'I think'])
+
+
+class SplitRows(unittest.TestCase):
+    def test_two_lines_of_one_row_are_one_paragraph(self):
+        # OCR cut the row "Presently she stopped, and said to herself:" into two lines.
+        lines = prose(300, 6) + [line(LEFT, 700, 'Presently she stopped,', width=600), line(LEFT + 640, 690, 'and said to herself:', width=560)]
+        lines += prose(760, 6, first=3)
+        kinds = [(kind, text) for kind, _, text in blocks(classify([page(1, lines)]))]
+        self.assertIn(('text', 'Presently she stopped, and said to herself:'), kinds)
+
+    def test_small_marks_in_a_drawing_go(self):
+        # Letters in a drawing read as "1ESS -", but the label "NATURAL" and a web address stay.
+        pic = types.SimpleNamespace(box=(300, 1000, 900, 800))
+        words = model_furniture.collections.Counter({'river': 5})
+        marks = [book_model.Line((450, 1400, 100, 20), t, []) for t in ('1ESS -', "'TflEASU", '_^', 'NATURAL', 'klausykla.lt', 'river 12', '1934 m.', 'McCartney', "O'Brien")]
+        self.assertEqual([model_furniture._picture_mark(ln, [pic], 40, words) for ln in marks], [True, True, True] + [False] * 6)
 
 
 class Notes(unittest.TestCase):

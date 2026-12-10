@@ -8,6 +8,8 @@ from calibre_plugins.pdf_ocr.engines.tesseract.book_model import Word
 from calibre_plugins.pdf_ocr.engines.tesseract.model_geometry import (
     BODY_WORDS, HEAD_SIZE, NOTE_START, PAGE_BODY_LINES, PAGE_NUMBER, REPEAT_SPAN, _letters, _median)
 
+WORD_RE = re.compile(r'[^\W\d_]+')
+PUNCTUATION = '.,;:!?…"\'`“”„‘’‚«»()[]-–—*©'
 # A first or last line whose letters repeat at the same edge of this many pages, inside the span, is a running head.
 REPEAT_PAGES = 2
 FURNITURE_MAX_WORDS = 10
@@ -25,6 +27,9 @@ NOISE_LETTERS = 15
 NOISE_KINDS = 8
 # An ornament between two scenes is much smaller than the text, and OCR can read it as a number such as "1134".
 ORNAMENT_SIZE = 0.5
+# Letters inside a drawing are smaller than the text, and OCR reads them as marks such as "1ESS -", which are no words of the book.
+PICTURE_MARK_SIZE = 0.6
+PICTURE_MARK_WORDS = 3
 # OCR can give a raised quote mark as a small line of its own, which then cuts the paragraph of the line beside it.
 QUOTE_MARKS = set('"\'`“”„‘’‚«»')
 QUOTE_SIZE = 0.8
@@ -172,7 +177,12 @@ def mark_noise(book):
     # A pattern or a frame that Tesseract read as text has a low confidence and repeats very few letters.
     marked = 0
     height = _median([ln.box[3] for page in book.pages for ln in page.lines if ln.role == 'text' and ln.text.strip()])
+    words = collections.Counter(w.lower() for page in book.pages for ln in page.lines if ln.role == 'text' for w in WORD_RE.findall(ln.text))
     for page in book.pages:
+        for ln in page.lines:
+            if ln.role == 'text' and ln.text.strip() and _picture_mark(ln, page.pictures, height, words):
+                ln.role = 'marks'
+                marked += 1
         texts = [ln for ln in page.lines if ln.role == 'text' and ln.text.strip()]
         middle = _median([ln.box[0] + ln.box[2] / 2 for ln in texts], page.width / 2)
         for ln in texts:
@@ -193,6 +203,26 @@ def mark_noise(book):
                 ln.role = 'marks'
                 marked += 1
     return marked
+
+
+def _picture_mark(ln, pictures, height, words):
+    # A small line in a drawing or on its edge goes only when no word of it is a word that the book has again.
+    x, y, w, h = ln.box
+    if h >= PICTURE_MARK_SIZE * height or len(ln.text.split()) > PICTURE_MARK_WORDS:
+        return False
+    near = any(px - height <= x and x + w <= px + pw + height and py - height <= y and y + h <= py + ph + height for px, py, pw, ph in (p.box for p in pictures))
+    # A web address of a logo is text too, so its parts count as words.
+    return near and not any(_plain_word(t, words) for t in re.split(r'[\s./#@]+', ln.text))
+
+
+def _plain_word(token, words):
+    # A label such as "NATURAL", "McCartney" or "1934" has the form of a word or a number, but a misread mark mixes them.
+    t = token.strip(PUNCTUATION)
+    if words[t.lower()] > 1 or re.fullmatch(r'\d+(?:[.,/–-]\d+)*', t):
+        return True
+    parts = re.split(r"['’]", t)
+    cases = [''.join('U' if c.isupper() else 'l' for c in p) for p in parts]
+    return len(t) >= 2 and all(p.isalpha() for p in parts) and all(re.fullmatch(r'(?:U?l+)+|U+', c) for c in cases)
 
 
 def _attach_quote(ln, texts, height):

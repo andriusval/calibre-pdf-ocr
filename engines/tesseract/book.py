@@ -1,5 +1,6 @@
 # OCR of a whole PDF with Tesseract: page images, parallel page jobs, the text layer, and the book from the book model.
 
+import collections
 import os
 import re
 import shutil
@@ -14,7 +15,7 @@ from calibre_plugins.pdf_ocr.engines.tesseract.binary import tess_lang, tessdata
 from calibre_plugins.pdf_ocr.engines.tesseract.common import BODY_MAX, BODY_MIN, DPI, MAX_WORKERS, _median, _render, _run, page_dpi
 from calibre_plugins.pdf_ocr.engines.tesseract.layout import _mark_lines, _note_marks, _strip_marks
 from calibre_plugins.pdf_ocr.engines.tesseract.model_furniture import _footers, numbered_lines
-from calibre_plugins.pdf_ocr.engines.tesseract.page_ocr import MIN_LOST_LINE_LETTERS, UNREADABLE_CONF, _ocr_page, _osd, _tsv, parse_words
+from calibre_plugins.pdf_ocr.engines.tesseract.page_ocr import MIN_LOST_LINE_LETTERS, UNREADABLE_CONF, _ocr_page, _osd, _tsv, parse_words, with_first_letter
 from calibre_plugins.pdf_ocr.engines.tesseract.results import (
     CAPTIONS,
     PAGE_STATES,
@@ -34,6 +35,9 @@ SCRIPT_CHECK_SHARE = 0.05
 # The English model reads a Latin script with a mean confidence above 90, and another script below 60.
 SCRIPT_CHECK_CONF = 75
 LANG_SAMPLE_PLACES = (0.3, 0.4, 0.5, 0.6, 0.7)
+WORD_RE = re.compile(r'[^\W\d_]+')
+# A word that the book has twice or more is a word, but one use can be the OCR error itself.
+DROP_SWAP_MIN = 2
 
 
 def page_count(folder):
@@ -219,6 +223,41 @@ def detect_language(plugin_path, tess, pdf_path, log, variant='fast'):
     return code
 
 
+def _drop_cap_words(pages):
+    # An ornate large letter can read as another letter, such as "Xeista" for "Keista", so the words of the book choose the letter.
+    counts = collections.Counter(w.lower() for _, (_, _, lines) in pages for line in lines for w in WORD_RE.findall(str(line[4])))
+    letters = {w[0] for w in counts}
+    caps = changed = 0
+    for _, (_, _, lines) in pages:
+        for k, (x, y, w, h, text) in enumerate(lines):
+            if not getattr(text, 'drop_cap', False):
+                continue
+            caps += 1
+            found = WORD_RE.match(str(text))
+            if not found or len(found.group(0)) < 2:
+                continue
+            rest = found.group(0)[1:].lower()
+            # Each word counts once for its own line, so only another use in the book confirms the letter as read.
+            if counts[found.group(0).lower()] > 1:
+                continue
+            read = found.group(0)[0].lower()
+            ranked = sorted(letters - {read}, key=lambda c: counts[c + rest], reverse=True) or [read]
+            best, second = counts[ranked[0] + rest], counts[ranked[1] + rest] if len(ranked) > 1 else 0
+            plain = font_style.Text(str(text)[1:])
+            plain.words, plain.boxes, plain.confs = list(text.words), list(text.boxes), text.confs
+            if plain.words:
+                plain.words[0] = (plain.words[0][0][1:],) + tuple(plain.words[0][1:])
+            # A rare name keeps the letter as read, so only a word that the book has more often, and one letter alone, change it.
+            if best >= DROP_SWAP_MIN and best > second:
+                lines[k] = (x, y, w, h, with_first_letter(plain, ranked[0].upper()))
+                changed += 1
+            elif counts[rest] >= DROP_SWAP_MIN:
+                # The line was a word of the book without the letter, so the letter came from a speck and not from a drop cap.
+                lines[k] = (x, y, w, h, plain)
+                changed += 1
+    return caps, changed
+
+
 def _clean_lines(pages):
     # Returns the lines without the raised footnote marks by line id, and the ids of the lines of OCR marks.
     median = _median([line[3] for _, (_, _, lines) in pages for line in lines])
@@ -374,6 +413,8 @@ def ocr_model(plugin_path, tess, pdf_path, lang_code, log, workers=None, use_lay
         report.note('Tesseract pictures', f'{sum(map(len, placed.values())) - len(TABLES)} cut from {pages_with} pages, '
                     f'{removed} lines of marks in them removed')
     pages, added = fill_from_text_layer(pages, layer, {n: placed.get(n, []) + captioned.get(n, []) for n in set(placed) | set(captioned)})
+    caps, changed = _drop_cap_words(pages)
+    report.note('Tesseract drop caps', f'{caps} large first letters read, {changed} of them changed to make a word of the book')
     # The model marks the heads again later, but the style and the footnote mark statistics must not count them.
     numbered, heads, feet, _ = numbered_lines(pages, dpis)
     report.note('Tesseract running heads', f'{heads} heads and {feet} page numbers with the printed page number')

@@ -26,6 +26,111 @@ UNREADABLE_CONF = 50
 UNREADABLE_MIN_WORDS = 10
 # Tesseract OSD gives a random rotation for a page with little text, so only a clear answer turns the page.
 OSD_MIN_CONF = 5
+# A drop cap stands beside the first 2 or 3 lines of a paragraph, which start this many line heights right of the column.
+DROP_INDENT = 1.0
+DROP_LINES = 3
+# Tesseract reads a drop cap alone as one letter, also an italic one, but an empty place gives marks with a low confidence.
+DROP_MIN_CONF = 50
+
+
+def _drop_cap_places(lines):
+    # Gives (line index, box) for the places of large first letters that Tesseract did not read, left of the first lines of a paragraph.
+    if len(lines) < 4:
+        return []
+    full = max(line[2] for line in lines)
+    body = [line for line in lines if line[2] >= FULL_LINE * full]
+    if len(body) < 3:
+        return []
+    height = _median(line[3] for line in body)
+    left = min(line[0] for line in body)
+
+    def text_line(line):
+        return BODY_MIN * height <= line[3] <= BODY_MAX * height
+
+    def start(line):
+        # A part of the large letter can come as a mark before the first word, so the first word with letters gives the start.
+        k = _first_word(line[4])
+        return line[4].boxes[k][0] if k else line[0]
+    out = []
+    for i, a in enumerate(lines):
+        before = lines[i - 1] if i else None
+        # The first word goes on in small letters or in capitals after the large letter, such as "uran" or "URAN" for "Duran".
+        first = a[4].split(' ')[_first_word(a[4])] if a[4] else ''
+        if (not text_line(a) or start(a) - left < DROP_INDENT * height or not first[:1].isalpha() or not (first[:1].islower() or first.isupper())
+                or before is not None and a[1] - before[1] - before[3] < height):
+            continue
+        run = [a]
+        for b in lines[i + 1:i + DROP_LINES]:
+            if not (text_line(b) and abs(start(b) - start(a)) <= height / 2 and b[1] - run[-1][1] - run[-1][3] < height):
+                break
+            run.append(b)
+        # A large letter is as tall as two or three lines, and only the read of its place shows whether it is there.
+        if len(run) < 2:
+            continue
+        top = max(0, a[1] - height // 2)
+        x = max(0, left - height // 2)
+        # The large letter can reach close to the first word, so the box ends just before that word.
+        out.append((i, (x, top, start(a) - height // 8 - x, run[-1][1] + run[-1][3] - top)))
+    return out
+
+
+def _first_word(text):
+    # Gives the index of the first token with a letter or a digit, when each token has its box, else 0.
+    boxes = getattr(text, 'boxes', ())
+    tokens = str(text).split(' ')
+    if len(boxes) != len(tokens):
+        return 0
+    return next((k for k, t in enumerate(tokens) if re.search(r'\w', t)), 0)
+
+
+def _drop_caps(pdftoppm, tess, tessdata, lang, page, tmp, dpi, base, lines, areas=()):
+    # Puts the large first letter of a paragraph before its first word, because Tesseract often skips a letter of other size.
+    lines = list(lines)
+    for n, (i, box) in enumerate(_drop_cap_places(lines)):
+        # A picture beside the text is no letter, and a read of it can give a letter with a high confidence.
+        if any(a[0] < box[0] + box[2] and box[0] < a[0] + a[2] and a[1] < box[1] + box[3] and box[1] < a[1] + a[3] for a in areas):
+            continue
+        image = None
+        try:
+            image = _render(pdftoppm, page, tmp, f'{base}d{n}', box, dpi)
+            # Mode 10 reads the image as one character.
+            words = parse_words(_tsv(tess, tessdata, lang, image, 10, tmp))
+        except Exception:
+            # The line keeps the text of the first read when the read of the letter fails.
+            continue
+        finally:
+            if image and os.path.exists(os.path.join(tmp, image)):
+                os.remove(os.path.join(tmp, image))
+        # The edge of the next letter can come with the large letter as a mark, such as "D)".
+        letter = re.sub(r'[\W\d_]', '', ''.join(w[5] for w in words))
+        if len(words) != 1 or len(letter) != 1 or words[0][4] < DROP_MIN_CONF:
+            continue
+        # A large letter alone has no line to show its size, so "P" can read as "p", but a drop cap is always a capital.
+        letter = letter.upper()
+        x, y, w, h, text = lines[i]
+        k = _first_word(text)
+        if k:
+            # The marks before the first word are parts of the large letter, so the letter takes their place.
+            rest = font_style.Text(' '.join(str(text).split(' ')[k:]))
+            rest.words, rest.boxes, rest.confs = list(text.words)[k:], list(text.boxes)[k:], list(text.confs)[k:]
+            text = rest
+        new = with_first_letter(text, letter, box[0])
+        # The book vocabulary checks the letter later, because an ornate letter can read as another letter.
+        new.drop_cap = True
+        lines[i] = (x, y, w, h, new)
+    return lines
+
+
+def with_first_letter(text, letter, left=None):
+    # Puts a letter before the first word of a line and keeps the styles, the boxes and the confidences of the words.
+    new = font_style.Text(letter + text)
+    if text.words:
+        new.words = [(letter + text.words[0][0],) + tuple(text.words[0][1:])] + list(text.words[1:])
+    boxes = list(text.boxes)
+    if boxes and left is not None:
+        boxes[0] = (left, boxes[0][1], boxes[0][0] + boxes[0][2] - left, boxes[0][3])
+    new.boxes, new.confs = boxes, text.confs
+    return new
 
 
 def parse_tsv(raw, page=None):
@@ -388,11 +493,17 @@ def _ocr_page(job):
             if image and os.path.exists(os.path.join(tmp, image)):
                 os.remove(os.path.join(tmp, image))
         # A speck in an empty gap has few letters, and a box of another height is not a text line.
-        found += [(x + box[0], y + box[1], w, h, t) for x, y, w, h, t in band
-                  if len(re.findall(r'\w', t)) >= MIN_LOST_LINE_LETTERS and BODY_MIN * line_height <= h <= BODY_MAX * line_height
-                  and _line_confidence((x, y, w, h), words) >= LOST_LINE_MIN_CONF]
+        for x, y, w, h, t in band:
+            if (len(re.findall(r'\w', t)) >= MIN_LOST_LINE_LETTERS and BODY_MIN * line_height <= h <= BODY_MAX * line_height
+                    and _line_confidence((x, y, w, h), words) >= LOST_LINE_MIN_CONF):
+                # The word boxes of a band read are in the band image, but the drop cap search needs them on the page.
+                if getattr(t, 'boxes', None):
+                    t.boxes = [(bx + box[0], by + box[1], bw, bh) for bx, by, bw, bh in t.boxes]
+                found.append((x + box[0], y + box[1], w, h, t))
     if found:
         lines = sorted(lines + found, key=lambda line: (line[1], line[0]))
+    if not state:
+        lines = _drop_caps(pdftoppm, tess, tessdata, lang, page, tmp, dpi, base, lines, [pic[6] for pic in pictures] + [t[:4] for t in tables])
     marks = []
     if upright and upright[0]:
         lines, pictures, tables, height, marks = _add_margins(lines, pictures, tables, *upright, (width, height))

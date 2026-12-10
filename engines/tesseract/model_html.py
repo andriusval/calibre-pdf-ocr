@@ -41,6 +41,9 @@ LIST_GAP = 12
 LONG_PARAGRAPH = 120
 # A verse line is rarely this wide a part of the text width, so a lower-case line after such a line goes on.
 WIDE_LINE = 0.6
+# Two lines of one row overlap by most of their height, and the gap between them is not wider than a few letters.
+ROW_SHARE = 0.5
+ROW_GAP = 2
 # On a page of prose, at least this part of the body lines reach the right margin, but the lines of free verse end anywhere.
 PROSE_FULL = 0.5
 # The lines around a line that give the right edge of its block of text.
@@ -129,6 +132,15 @@ class _Rules:
         joined = (m.group(1) + first.group(0)).lower()
         hyphened = (m.group(1) + '-' + first.group(0)).lower()
         return self.vocabulary.get(hyphened, 0) <= self.vocabulary.get(joined, 0) or self.vocabulary.get(hyphened, 0) == 0
+
+
+def _wrapped(lines, pictures, scale):
+    # Gives the ids of the lines inside the box of a picture, where the text goes around the picture shape.
+    out = set()
+    for _, p in pictures:
+        x, y, w, h = (v * scale for v in p.box)
+        out.update(id(ln) for ln in lines if ln.left < x + w and ln.right > x and ln.top >= y and ln.bottom <= y + h)
+    return out
 
 
 def _side_edges(lines, pictures, scale, height, pitch):
@@ -368,6 +380,7 @@ class _Classifier:
         self.page, self.pictures, self.pic = page, pictures, 0
         self.left, self.right = _edges(lines, rules.height)
         self.side = _side_edges(lines, pictures, self.scales[page.number], rules.height, rules.pitch)
+        self.wrapped = _wrapped(lines, pictures, self.scales[page.number])
         body = [ln for ln in lines if ln.words >= BODY_WORDS]
         # Short verse lines can share one right edge too, but they cover only a narrow part of the page or of its column.
         self.span = page.width * self.scales[page.number] / columns
@@ -526,9 +539,18 @@ class _Classifier:
         self.last, self.last_verse = ln, False
 
     def _goes_on(self, a, b, skip=0.0, length=0):
+        # OCR can cut one row into two lines, so a line just right of the end of the line before goes on with it.
+        if (a.part is b.part and not self.verse and not self.centered and b.text[:1].islower()
+                and not SENTENCE_END.search(a.text) and not a.text.rstrip()[-1:].isdigit() and min(a.bottom, b.bottom) - max(a.top, b.top) >= ROW_SHARE * min(a.height, b.height)
+                and 0 <= b.left - a.right <= ROW_GAP * self.rules.height):
+            return True
         # A line beside a picture ends at the picture, so its own edges decide whether it is full or indented.
         left = self.side.get(id(b), (None, None))[0]
         right = self.side.get(id(a), (None, None))[1]
+        # Text around a picture of free shape starts at another place in each row, so only a step right is an indent.
+        if (left is None and id(a) in self.wrapped and id(b) in self.wrapped
+                and self.rules.goes_on(a, b, min(a.left, b.left), self.right if right is None else right, skip, length)):
+            return True
         block = self._block(a, b)
         fits = block is not None and self._fits(a, b, block, right)        # A ragged quote breaks a sentence at a wide line only when the next word has no room, and centered verse keeps its lines.
         if (block is not None and not fits and b.text[:1].islower() and re.search(r'[^\W\d_]$|,$', a.text) and skip == 0
