@@ -11,7 +11,7 @@ from qt.core import QCheckBox, QComboBox, QFormLayout, QGroupBox, QHBoxLayout, Q
 
 from calibre.gui2.convert.pdf_input import PluginWidget as CalibrePDFWidget
 
-from calibre_plugins.pdf_ocr import ENGINE_TIPS, KEEP_HELP, OCR_ENGINES, OCR_OPTIONS, OCR_PDF_ENGINES
+from calibre_plugins.pdf_ocr import ENGINE_TIPS, OCR_ENGINES, OCR_OPTIONS, OCR_PDF_ENGINES
 from calibre_plugins.pdf_ocr.engines.pdfoxide import LANG_TO_OCR, ocr_model_for
 from calibre_plugins.pdf_ocr.engines.tesseract.binary import LANG_TO_TESS
 
@@ -90,9 +90,6 @@ class PluginWidget(CalibrePDFWidget):
         self.opt_pdf_ocr_preview = QCheckBox('Preview: convert only 10 pages from the middle of the PDF', box)
         layout.addRow(self.opt_pdf_ocr_preview)
         # Force OCR changes the whole conversion, so it is the last check box, next to the OCR engine and language.
-        self.opt_pdf_ocr_keep_illustrations = QCheckBox(
-            'Keep illustrations of searchable PDFs (slow; without it, the plugin cuts the pictures from the pages)', box)
-        layout.addRow(self.opt_pdf_ocr_keep_illustrations)
         self.opt_pdf_ocr_autocorrect = QCheckBox('Autocorrect with spelling dictionary (will download if not present)', box)
         layout.addRow(self.opt_pdf_ocr_autocorrect)
         self.opt_pdf_ocr_force_ocr = QCheckBox('Force OCR for searchable PDFs (reads page images, verifies with the text layer if present)', box)
@@ -137,11 +134,8 @@ class PluginWidget(CalibrePDFWidget):
         self.pass_through_note.setWordWrap(True)
         grid.addWidget(self.pass_through_note, grid.rowCount(), 0, 1, grid.columnCount())
         grid.addWidget(box, grid.rowCount(), 0, 1, grid.columnCount())
-        self.opt_pdf_engine.currentIndexChanged.connect(self.update_keep_illustrations)
         self.opt_pdf_engine.currentIndexChanged.connect(self.update_ocr_box)
         self.update_ocr_box()
-        self.opt_pdf_ocr_force_ocr.toggled.connect(self.update_keep_illustrations)
-        self.update_keep_illustrations()
         self.opt_pdf_ocr_engine.currentIndexChanged.connect(self.engine_changed)
         # A fill without the chosen language shows Auto, so only a choice of the user changes the remembered language.
         self.opt_pdf_ocr_language.activated.connect(self._language_chosen)
@@ -251,20 +245,6 @@ class PluginWidget(CalibrePDFWidget):
         self.pass_through_note.setVisible(pass_through)
         self.ocr_box.setToolTip(text)
 
-    def update_keep_illustrations(self):
-        # A gray option with its reason is clearer than an option that disappears.
-        from calibre_plugins.pdf_ocr.searchable.hidden_text import calibre_has_fix
-        if self.opt_pdf_ocr_force_ocr.isChecked():
-            reason = 'Force OCR reads the page images, so the book has no illustrations.'
-        elif calibre_has_fix() and self.opt_pdf_engine.currentText() == 'calibre':
-            reason = 'Your calibre skips the page scans of searchable PDFs itself, so the plugin cannot keep the illustrations.'
-        elif self.opt_pdf_engine.currentText() != 'calibre':
-            reason = 'It works only with the PDF engine "calibre".'
-        else:
-            reason = ''
-        self.opt_pdf_ocr_keep_illustrations.setEnabled(not reason)
-        self.opt_pdf_ocr_keep_illustrations.setToolTip(rich_tip(KEEP_HELP, *(['Not available now: ' + reason] if reason else [])))
-
     def initialize_options(self, get_option, get_help, db=None, book_id=None):
         # calibre's widget names only its own options, so the OCR options join the list here.
         if OCR_OPTIONS[0] not in self._options:
@@ -275,7 +255,6 @@ class PluginWidget(CalibrePDFWidget):
         # The book is known only now, so the "auto" item can name its language.
         self._fill_ocr_languages()
         self.update_engine_status()
-        self.update_keep_illustrations()
         self.update_ocr_box()
 
     def _book_language(self):

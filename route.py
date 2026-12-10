@@ -255,8 +255,8 @@ def ocr_lang(options, log):
     return value
 
 
-def choose_engine(options, log, plugin_path=None):
-    # Returns ('tesseract', path) or ('pdf_oxide', None); Tesseract falls back to PDFOxide only if it is not available.
+def choose_engine(options, log, plugin_path=None, oxide=True):
+    # Returns ('tesseract', path) or ('pdf_oxide', None); Tesseract falls back to PDFOxide only if it is not available and oxide is True.
     from calibre_plugins.pdf_ocr.engines import pdfoxide
     from calibre_plugins.pdf_ocr.engines.tesseract.binary import RECOMMENDED_VERSION, _version, bundled_tesseract, find_tesseract
     if pdfoxide.chosen(options):
@@ -283,6 +283,9 @@ def choose_engine(options, log, plugin_path=None):
         return 'tesseract', path
     report.note('Tesseract', 'not found')
     from calibre_plugins.pdf_ocr import tesseract_install_hint
+    if not oxide:
+        log.warn('PDF OCR: Tesseract 4 or newer is not available, so calibre converts the text layer. ' + tesseract_install_hint())
+        return None, None
     if not pdfoxide.supported():
         # calibre converts a PDF with a text layer, and run_ocr stops a conversion that needs OCR.
         log.warn(f'PDF OCR: Tesseract 4 or newer is not available, and {pdfoxide.OLD_CALIBRE}. ' + tesseract_install_hint())

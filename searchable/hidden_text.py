@@ -1,6 +1,5 @@
-# The invisible text layer of OCR programs: workarounds for calibre 9.19 and older, and the OCR text check for autocorrect.
+# The text layer checks of a PDF, and the repair of the words that calibre's reflow leaves split.
 
-import contextlib
 import os
 import re
 import subprocess
@@ -26,49 +25,6 @@ SCAN_MIN_LETTERS = 50
 # The spaces of the line break are in the tag groups, so a join keeps only the tags.
 def _tags(*groups):
     return ''.join(re.sub(r'\s+(?=<)', '', g) for g in groups)
-
-
-_has_fix = False
-# The report must not name a source of italics for a PDF in which calibre found no invisible text.
-hidden_pages = 0
-# The numbers of these pages, from 1, because only their page scans hold pictures that calibre leaves out.
-hidden_page_numbers = frozenset()
-
-
-def calibre_has_fix(log=None):
-    # calibre after 9.19 finds the pages with invisible text itself, with find_ocr_pages and a function of its podofo.
-    global _has_fix
-    if _has_fix:
-        return True
-    try:
-        from calibre.ebooks.pdf import pdftohtml
-        if not hasattr(pdftohtml, 'find_ocr_pages'):
-            return False
-        # The Python code can be newer than the binaries (CALIBRE_DEVELOP_FROM), and then find_ocr_pages finds nothing.
-        from calibre.utils.podofo import get_podofo
-        # A failure is not kept, because one error must not turn on the old workarounds for the whole session.
-        _has_fix = hasattr(get_podofo().PDFDoc, 'page_content_stats')
-    except Exception as e:
-        if log is not None:
-            log.warn(f'PDF OCR: could not check for the searchable PDF support of calibre, so the plugin uses its own: {e}')
-    return _has_fix
-
-
-def calibre_handles(pdf_path, engine, log):
-    global hidden_pages, hidden_page_numbers
-    hidden_pages, hidden_page_numbers = 0, frozenset()
-    # Only the calibre engine of a newer calibre leaves out the page scans; the pdftohtml engine still extracts them.
-    if engine != 'calibre' or not calibre_has_fix(log):
-        return False
-    from calibre.ebooks.pdf.pdftohtml import find_ocr_pages
-    ocr_pages = find_ocr_pages(pdf_path)
-    hidden_page_numbers = ocr_pages.hidden_text if ocr_pages is not None else frozenset()
-    hidden_pages = len(hidden_page_numbers)
-    # calibre gives no -hidden when podofo cannot read the PDF, so then the workaround of the plugin stays.
-    if ocr_pages is None:
-        log.warn('PDF OCR: calibre could not read the PDF to find invisible text, so the plugin uses its own workaround')
-        return False
-    return True
 
 
 _stats_cache = {}
@@ -125,10 +81,11 @@ def is_searchable(pdf_path):
 
 def page_content_stats(pdf_path, log=None):
     # calibre 9.20 and newer read the text and the image area of each page with podofo, which decodes no images.
-    if not calibre_has_fix():
-        return None
     try:
         from calibre.utils.podofo import get_page_content_stats
+    except ImportError:
+        return None
+    try:
         return get_page_content_stats(pdf_path)
     except Exception as e:
         # Then pdftohtml does the slow check, and the log must give the reason.
@@ -200,91 +157,8 @@ def is_ocr_text_layer(pdf_path, log=None):
     return bool(text_pages) and scans * 2 >= text_pages
 
 
-@contextlib.contextmanager
-def searchable_pdf(pdf_path, keep_illustrations, log, handled=False, searchable=None, pictures=False):
-    # Yields (searchable, remove_scans): remove_scans is True when the page scans must go from the book.
-    if handled:
-        # calibre uses the invisible text itself and does not extract the page scans, so the option has no effect.
-        if keep_illustrations:
-            log.info('PDF OCR: this calibre converts searchable PDFs itself, without page scans, so "Keep '
-                     'illustrations" has no effect')
-        yield False, False
-        return
-    if searchable is None:
-        searchable = is_searchable(pdf_path)
-    extra = []
-    if searchable:
-        # Without -hidden, pdftohtml leaves out invisible text; calibre's own fix adds it only with no visible text at all.
-        extra.append('-hidden')
-        if not keep_illustrations:
-            # Each page is one scanned image, and its extraction takes most of the conversion time.
-            extra.append('-i')
-            if pictures:
-                log.info('PDF OCR: a searchable PDF, so pdftohtml skips the page scans, and the plugin cuts the '
-                         'pictures from the page images.')
-            else:
-                log.warn('PDF OCR: a searchable PDF, so the book has no images: illustrations are part of the '
-                         'page scans. To keep them, turn on "Keep illustrations of searchable PDFs".')
-        log.info(f"PDF OCR: a searchable PDF, keep illustrations: {keep_illustrations}, pdftohtml gets {' '.join(extra) or 'nothing extra'}")
-        from calibre_plugins.pdf_ocr import report
-        report.note('searchable PDF workaround', f"keep illustrations {keep_illustrations}, pdftohtml gets {' '.join(extra) or 'nothing extra'}")
-    if not extra:
-        yield searchable, searchable and keep_illustrations
-        return
-    from calibre.ebooks.pdf import pdftohtml
-    original = pdftohtml.popen
-
-    def popen(cmd, **kw):
-        if cmd and os.path.basename(cmd[0]).lower().startswith('pdftohtml'):
-            cmd = [cmd[0]] + [x for x in extra if x not in cmd] + list(cmd[1:])
-        return original(cmd, **kw)
-
-    pdftohtml.popen = popen
-    try:
-        yield searchable, searchable and keep_illustrations
-    finally:
-        pdftohtml.popen = original
-
-
-def remove_page_scans(folder, log):
-    # pdftohtml's index.xml has the size of each image, so an image that covers its page can go from the book.
-    xml = os.path.join(folder, 'index.xml')
-    if not os.path.exists(xml):
-        log.warn('PDF OCR: "Remove" for page scans works only with the calibre PDF engine, so the page scans stay')
-        return
-    try:
-        from lxml import etree
-        root = etree.parse(xml).getroot()
-    except Exception as e:
-        log.warn(f'PDF OCR: could not read index.xml to find page scans: {e}')
-        return
-    scans = set()
-    for page in root.iter('page'):
-        pw, ph = float(page.get('width', 0)), float(page.get('height', 0))
-        for img in page.iter('image'):
-            if pw and ph and float(img.get('width', 0)) >= 0.9 * pw and float(img.get('height', 0)) >= 0.9 * ph:
-                scans.add(os.path.basename(img.get('src', '')))
-    path = os.path.join(folder, 'index.html')
-    if not scans or not os.path.exists(path):
-        return
-    with open(path, encoding='utf-8') as f:
-        html = f.read()
-    removed = [0]
-
-    def drop(m):
-        if os.path.basename(m.group(1)) in scans:
-            removed[0] += 1
-            return ''
-        return m.group(0)
-
-    html = re.sub(r'<img\s[^>]*?src="([^"]+)"[^>]*>', drop, html)
-    with open(path, 'w', encoding='utf-8') as f:
-        f.write(html)
-    log.info(f'PDF OCR: removed {removed[0]} page scans from the book, other images stay')
-
-
 def repair_html(path, lang_code, searchable, use_dictionary, log, handled=False, download=True):
-    # OCR programs end lines with a soft hyphen or with spaces after the hyphen, which calibre leaves as broken words.
+    # OCR programs leave words split at line ends, but calibre 9.20 joins them itself, and a second join could change a compound.
     if handled or not os.path.exists(path):
         return
     with open(path, encoding='utf-8') as f:

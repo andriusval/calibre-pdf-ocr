@@ -67,7 +67,7 @@ CALIBRE_PLUGINS="/path/to/Calibre Settings/plugins" ./install.sh   # for develop
 
 The plugin needs calibre 7.20 or newer, the first version with the option for the PDF engine. The PDFOxide engine needs calibre 9.0 or newer, because calibre 8.x crashes after a PDFOxide conversion. With an older calibre, the Convert dialog shows PDFOxide in gray, and Tesseract reads the pages. We tested the plugin with calibre 9.19 and 9.20 on Windows, and with calibre 7.20, 8.8, 9.0, 9.15, 9.16, 9.19 and 9.20 on Linux.
 
-We recommend calibre 9.20 or newer. Its PDF reflow joins the lines of a paragraph better, also in a PDF with a text layer, which goes to calibre's conversion. With calibre 9.19 and older, the plugin repairs only some of these paragraphs. With calibre 9.0 and older, the e2e test also found more split paragraphs and page headers that stay in the book.
+We recommend calibre 9.20 or newer. Its PDF reflow joins the lines of a paragraph better in a PDF with its own text, which goes to calibre's conversion. With calibre 9.19 and older, the plugin repairs only some of these paragraphs. With calibre 9.0 and older, the e2e test also found more split paragraphs and page headers that stay in the book.
 
 The first OCR downloads the files of the engine. Tesseract needs the `tessdata_fast` model of the language (1-4 MB) from GitHub. On Windows without Tesseract 5.5 or newer, the plugin also downloads a portable Tesseract (about 39 MB). PDFOxide needs the pdf_oxide wheel (about 11 MB) from PyPI and the OCR models (5-8 MB per language) from HuggingFace. The word repairs after OCR and the text layer check download the spelling dictionary of the language, once. For a bad text layer, Tesseract and its model can also download.
 
@@ -80,7 +80,6 @@ The plugin has all options of calibre's PDF Input, with the same names and defau
 | `--pdf-ocr-engine` | `tesseract` | `tesseract`: Tesseract with the `tessdata_fast` models, best accuracy for Latin-script languages. `tesseract_best`: Tesseract with the `tessdata_best` models, about 2.4 times slower in our test. `pdf_oxide`: better accuracy for non-Latin scripts, with PaddleOCR models. If Tesseract is not available, PDFOxide reads the pages (see "Tesseract engine"). PDFOxide needs calibre 9.0 or newer. |
 | `--pdf-ocr-language` | `auto` | The OCR language as an ISO 639-1 code, for example `lt`, `de` or `ru`. `auto`: the language of the book. Tesseract uses the model of this language, PDFOxide the model of its script. The spelling correction uses the same language. |
 | `--pdf-ocr-force-ocr` | `false` | Read the page images also when the PDF has a text layer. With Tesseract, the text layer only fills a line that Tesseract did not read. With PDFOxide it is **not available yet** for a PDF with a text layer, see below. |
-| `--pdf-ocr-keep-illustrations` | `false` | For a searchable PDF without Force OCR, calibre 9.19 or older: keep the images of the PDF in place of the picture search. Slow, see "Searchable PDFs from OCR programs". |
 | `--pdf-ocr-preview` | `false` | Convert only 10 pages from the middle of the PDF, to check the OCR settings, the language and the paragraphs quickly. Turn it off for the whole book. |
 | `--pdf-ocr-autocorrect` | `false` | Autocorrect the words with the spelling dictionary of the OCR language (see below). Recommended for PDFOxide. It works also for Tesseract and, without Force OCR, for the text layer of a searchable PDF. If calibre has no dictionary for the language, the plugin downloads it once. |
 
@@ -190,33 +189,20 @@ calibre 9.19 portable (Windows): OCR runs on `Calibre\app\bin\onnxruntime.dll`.
 
 ABBYY FineReader, OCRmyPDF and other OCR programs make searchable PDFs: each page is one scanned image with invisible OCR text over it. The plugin (`searchable/hidden_text.py`) finds such a PDF with two fast checks without images. With `-hidden`, most pages must have text; without it, fewer than half of them.
 
-With the calibre PDF engine, the plugin makes the book of a searchable PDF from the book model (step 3 of the conversion flow). In our test of 26 searchable books, this gave fewer text errors, split paragraphs and wrong page breaks than calibre's reflow. The rest of this section is for the cases where calibre converts the text layer: the pdftohtml engine, Keep illustrations, an error of the model step, or a PDF that the checks do not find as OCR text.
+The plugin makes the book of a searchable PDF from the book model (step 3 of the conversion flow), with the PDF engines "calibre" and "pdftohtml". In our test of 26 searchable books, this gave fewer text errors, split paragraphs and wrong page breaks than calibre's reflow. If the model step fails, Tesseract reads the page images. Only without Tesseract, or when the checks do not find the text as OCR text, calibre converts the text layer.
 
-calibre 9.19 and older versions convert a searchable PDF to an empty book. For these versions, the plugin gives `-hidden` to calibre's pdftohtml. It also joins the parts of words that calibre leaves split:
+Then the plugin joins the parts of words that calibre leaves split:
 
 - A soft hyphen at the end of a line, with spaces or inline font tags after it, always joins the two parts.
 - In a searchable PDF, a hyphen and a space can split a word too. The plugin joins the parts only if the joined word is elsewhere in the document, or the dictionary knows it. calibre's own check uses the same rule. Otherwise the text stays as calibre gave it. These joins change no letters, so they run also without the spelling correction.
 
-calibre after 9.19 has its own fix (calibre PR #3513 and later changes), but only in its calibre PDF engine. It finds the pages with invisible text, uses their text, joins split words and does not extract their page scans. With this engine, the plugin does none of the repairs in this section, and "Keep illustrations of searchable PDFs" is gray in the Convert dialog. The plugin finds the fix by its functions (`find_ocr_pages` and a function of calibre's podofo), not by the version number.
-
-calibre 9.20 takes the invisible text from pdftotext, which gives no italics and splits justified lines into parts. Then each part becomes a paragraph. With calibre 9.20, the plugin adds the italics and joins the parts of a line again. For this, pdftohtml reads the PDF one more time. With JPEG 2000 page scans, this is slow: in our test, a book of 234 pages took 34 seconds longer.
-
-The plugin keeps its own repairs in two cases. With the pdftohtml engine, calibre still extracts every page scan. For that engine, calibre already joins the words that a soft hyphen splits, so the plugin repair has nothing to do for these words. When calibre cannot read a PDF to find its invisible text (for example some encrypted PDFs), calibre gives no `-hidden`. In a rare case, the pdftotext step of calibre fails, and calibre then keeps the page scans; the plugin does not remove them.
+calibre 9.19 and older versions, and the pdftohtml engine, convert a searchable PDF to an empty book. The plugin has no workaround for this. Without Tesseract, the log and the check list then tell you to install Tesseract or to use the calibre engine of calibre 9.20 or newer. calibre 9.20 converts the text, but it leaves out the page scans, so the book has no pictures. Its verse lines can join, and some words that a soft hyphen splits stay split. The log and the check list tell you about the pictures.
 
 calibre after 9.19 also has the PDF engine "images". It makes each page an image and extracts no text, as for a comic. The plugin does OCR and repairs only with the PDF engines "calibre" and "pdftohtml". With any other engine, calibre converts the PDF alone, and the plugin options have no effect. The Convert dialog then shows a note, and the OCR group is gray. If Force OCR or autocorrect is on, the log shows a warning.
 
-**Pictures of searchable PDFs.** calibre and the plugin skip the page scans of a searchable PDF, so the plugin cuts the pictures from the page images. It uses the same picture search as the Tesseract engine: ink that is not near text. Then it adds the pictures to the pdftohtml XML, and calibre's reflow places them between the paragraphs. On light paper, the light gray tones of a photo count as ink. A picture inside a paragraph moves below the end of the paragraph. Text beside a picture joins its paragraph, and a caption under a picture stays text after the picture, as in the OCR route. A page scan without text, such as a blank page, goes from the book. In our test, the search added 17 seconds to a book of 266 pages (21 s instead of 4 s). With `--no-images`, the plugin does no picture search.
+**Pictures of searchable PDFs.** The page scans of a searchable PDF hold its pictures, so the plugin cuts the pictures from the page images (`searchable/layer_pictures.py`). It uses the same picture search as the Tesseract engine: ink that is not near text. On light paper, the light gray tones of a photo count as ink. A caption under a picture stays text after the picture, as in the OCR route. With `--no-images`, the plugin does no picture search.
 
-**Keep illustrations of searchable PDFs** (`--pdf-ocr-keep-illustrations`) tells what to do with the scanned images of a searchable PDF. It works only without Force OCR, with the calibre PDF engine of calibre 9.19 or older:
-
-| Setting | Result | 118-page test book |
-|---|---|---|
-| off (default) | The images are not extracted, and the plugin cuts the pictures from the page images (see above). | 6 s, 148 KB EPUB (before the picture search) |
-| on | The images are extracted, and the images that cover a full page are removed from the book. Smaller images stay. | 92 s, 3.5 MB EPUB |
-
-Without the plugin, calibre keeps each page scan in the book next to its text (93 s, 22 MB EPUB for the same book). The plugin does not offer this.
-
-In the Convert dialog, the OCR group first has the check boxes Keep illustrations, Autocorrect and "Force OCR for searchable PDFs". Then it has the OCR engine and the OCR language (the list "OCR language model"). Sometimes Keep illustrations has no effect: with Force OCR, with another PDF engine, or with a calibre that skips the page scans itself. Then it is gray, and its tool tip gives the reason.
+In the Convert dialog, the OCR group first has the check boxes Autocorrect and "Force OCR for searchable PDFs". Then it has the OCR engine and the OCR language (the list "OCR language model").
 
 ### Autocorrect of OCR text
 
@@ -284,7 +270,7 @@ calibre-pdf-ocr-<version>.zip
 │       ├── model_geometry.py   # Line measures, margins and columns of a page
 │       ├── model_furniture.py  # Running heads, page numbers, page offset and OCR noise
 │       ├── model_writer.py     # HTML of the blocks
-│       ├── layout.py           # Footnote marks, OCR marks and the line pairs of the text layer route
+│       ├── layout.py           # Footnote marks and OCR marks
 │       ├── ink_pictures.py     # Picture search in a page image
 │       ├── picture_cut.py      # Pictures and tables cut from the page image, picture captions
 │       ├── binary.py           # Tesseract program and language models: search and downloads
@@ -294,9 +280,8 @@ calibre-pdf-ocr-<version>.zip
 │   ├── tables.py               # Tables of a scanned page: the search in the page image, the cells, and the HTML tables
 │   └── font_style.py           # Bold and italic words of a scanned page, from the width and the slant of their strokes
 ├── searchable/
-│   ├── hidden_text.py          # Invisible text layer of searchable PDFs from OCR programs, for calibre 9.19 and older
-│   ├── layer_pictures.py       # Pictures of a searchable PDF
-│   └── layer_style.py          # Italics and whole lines of the invisible OCR text for calibre 9.20
+│   ├── hidden_text.py          # Text layer checks of a PDF, and the repair of split words after calibre's reflow
+│   └── layer_pictures.py       # Pictures of a searchable PDF
 ├── repair/
 │   ├── structure.py            # Chapter headings, running heads, contents pages, pictures and footnotes out of a paragraph
 │   ├── word_repair.py          # Word repairs after OCR: paragraph and hyphen joins, merged words, text layer repairs
