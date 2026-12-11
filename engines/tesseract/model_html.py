@@ -564,6 +564,21 @@ class _Classifier:
                 and a.part is b.part and b.top - a.top <= GAP_BREAK * self.rules.pitch
                 and a.width >= WIDE_LINE * (max(ln.right for ln in block) - min(ln.left for ln in block))):
             return True
+        # Text beside a picture that the search missed ends early in each row, so the room at the edge of the nearby lines decides.
+        near = self._near(a) if (block is None and self.right is not None and a.part is b.part and a in self.text_lines) else []
+        # The edge comes from the other lines, because the longest line of a stanza is no sign of a narrow column.
+        others = [ln for ln in near if ln is not a]
+        # Verse lines also end early, but only prose splits a word at a long line end and goes on in lower case, unlike a dash.
+        edge = max((ln.right for ln in others), default=0) - SHORT_END * self.rules.height
+        ids = {id(ln) for ln in near}
+        split = any(id(x) in ids and id(y) in ids and x.right >= edge and SPLIT_END.search(x.text) and y.text[:1].islower()
+                    for x, y in zip(self.text_lines, self.text_lines[1:]))
+        # The gap limit keeps a picture beside the two lines, so a picture between them still ends the paragraph.
+        if (others and split and b.text[:1].islower() and re.search(r'(?:[^\W\d_]|,)(?:\s+\|)?$', a.text)
+                and not self.verse and not self.centered and b.top - a.top <= GAP_BREAK * self.rules.pitch
+                and a.left - self.left <= INDENT_MAX * self.rules.height and b.left - self.left < INDENT_MIN * self.rules.height
+                and not self._fits(a, b, others, right)):
+            return True
         # Only an indented quote gets the fit check, because the lines of the body keep the join rule of a wide line.
         return self.rules.goes_on(a, b, self.left if left is None else left, self.right if right is None else right, skip, length,
                                   self.prose and not fits)
@@ -585,6 +600,18 @@ class _Classifier:
                 j += step
                 block.append(lines[j])
         return block
+
+    def _near(self, a):
+        # Gives a and its near lines without a paragraph gap, because their right ends show the text edge in this part of the page.
+        lines, pitch = self.text_lines, self.rules.pitch
+        k = lines.index(a)
+        near = [a]
+        for step in (-1, 1):
+            j = k
+            while 0 <= j + step < len(lines) and abs(j + step - k) <= FIT_LINES + 1 and lines[j + step].part is a.part and abs(lines[j + step].top - lines[j].top) <= GAP_BREAK * pitch:
+                j += step
+                near.append(lines[j])
+        return near
 
     def _fits(self, a, b, block, right=None):
         # A prose line breaks only when the next word has no room at its end, but a verse line ends where the poet wants.

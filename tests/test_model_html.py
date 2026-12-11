@@ -247,6 +247,26 @@ class Paragraphs(unittest.TestCase):
         self.assertEqual(len(texts), 1)
         self.assertIn('beside7 the end.', texts[0])
 
+    def test_narrow_lines_beside_a_missed_picture_go_on(self):
+        # The picture search missed the picture, so these rows end early, and a split word shows that they are prose.
+        y = 300 + 6 * PITCH + 150
+        narrow = [line(LEFT + 80, y, '— We can go to the river,', width=700), line(LEFT, y + PITCH, 'cut a hole and catch the fish.', width=750),
+                  line(LEFT + 80, y + 2 * PITCH, '— The old man will watch us from the riv-', width=880), line(LEFT, y + 3 * PITCH, 'er bank, said the wolf.', width=600)]
+        book = classify([body_page(1), page(2, prose(300, 6) + narrow), body_page(3)])
+        texts = [text for kind, _, text in blocks(book) if kind == 'text']
+        self.assertIn('— We can go to the river, cut a hole and catch the fish.', texts)
+        self.assertIn('— The old man will watch us from the riv- er bank, said the wolf.', texts)
+
+    def test_short_lines_on_a_prose_page_stay_apart(self):
+        # A split word shows prose, but the next word fits at the edge of the full lines, so these short lines end their paragraphs.
+        y = 300 + 6 * PITCH
+        full = [line(LEFT, y, 'the boys watched it from the bank while the riv-', width=RIGHT - LEFT), line(LEFT, y + PITCH, 'er ran past the old mill.', width=700)]
+        short = [line(LEFT + 80, y + 2 * PITCH, '— We are here,', width=400), line(LEFT, y + 3 * PITCH, 'and the boys sat down,', width=600),
+                 line(LEFT, y + 4 * PITCH, 'the wind came cold,', width=520), line(LEFT, y + 5 * PITCH, 'the sun went down.', width=500)]
+        book = classify([body_page(1), page(2, prose(300, 6) + full + short + prose(y + 7 * PITCH, 6, first=2)), body_page(3)])
+        texts = [text for kind, _, text in blocks(book) if kind in ('text', 'verse')]
+        self.assertFalse([t for t in texts if 'We are here, and' in t or 'sat down, the wind' in t])
+
     def test_quote_with_a_ragged_edge_goes_on_in_lower_case(self):
         quote = [line(LEFT + 150, 300 + 7 * PITCH + k * PITCH, t, width=w) for k, (t, w) in enumerate(
             [('Quote the river ran past the old mill and the', 1500), ('boys watched it from the bank while', 1400), ('the sun went down.', 600)])]
