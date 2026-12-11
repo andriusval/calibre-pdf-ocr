@@ -335,14 +335,19 @@ def _span(lines):
 def _book_parts(book):
     # A page of other type gets its own scale here, so the parts and the scales go together to the later steps.
     scales = {page.number: 72 / (page.dpi or 300) for page in book.pages}
-    every = [_Line(page, ln, scales[page.number]) for page in book.pages for ln in page.lines if ln.role == 'text' and ln.text.strip()]
-    size = _stats(every)[1]
-    for page in book.pages:
-        own = [ln.size for ln in every if ln.page is page and ln.words >= BODY_WORDS]
-        ratio = size / _median(own, size)
-        # A page from another book, or a scan with a wrong resolution, has larger type, and its body lines are not headings.
-        if len(own) >= PAGE_BODY_LINES and ratio < 1 / TYPE_CHANGE:
-            scales[page.number] *= ratio
+    # Many pages of larger type raise the median, so the size of the book comes again after each scale change.
+    for _ in range(3):
+        every = [_Line(page, ln, scales[page.number]) for page in book.pages for ln in page.lines if ln.role == 'text' and ln.text.strip()]
+        size, changed = _stats(every)[1], False
+        for page in book.pages:
+            own = [ln.size for ln in every if ln.page is page and ln.words >= BODY_WORDS]
+            ratio = size / _median(own, size)
+            # A page from another book, or a scan with a wrong resolution, has larger type, and its body lines are not headings.
+            if len(own) >= PAGE_BODY_LINES and ratio < 1 / TYPE_CHANGE:
+                scales[page.number] *= ratio
+                changed = True
+        if not changed:
+            break
     pages = []
     for page in book.pages:
         scale = scales[page.number]

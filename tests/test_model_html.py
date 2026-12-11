@@ -193,6 +193,17 @@ class TypeSize(unittest.TestCase):
         book = classify([body_page(n) for n in range(1, 5)] + [page(5, big)] + [body_page(6)])
         self.assertFalse([b for b in blocks(book) if b[0] == 'section_header'])
 
+    def test_page_of_less_large_type_among_large_pages_has_no_headings(self):
+        # The large pages raise the median of the first pass, so only the second pass finds the page of medium type.
+        def mixed(number, height):
+            heights = [round(height * f) for f in (0.85, 0.92, 1.0, 1.08, 1.15)]
+            words = [' '.join(WORDS[(number + k * 7 + j) % len(WORDS)] for j in range(9)) for k in range(20)]
+            return page(number, [line(LEFT, 300 + k * round(1.5 * height), w, heights[k % 5], RIGHT - LEFT) for k, w in enumerate(words)])
+        talk = ['— And is there food there? - asked the wolf.', '- Three times a day, - said the policeman.', '— Then it is not so bad, - said the wolves.']
+        medium = prose(300, 6, height=52, pitch=83) + [line(LEFT + 80, 300 + (6 + k) * 83, t, height=52, width=1100) for k, t in enumerate(talk)]
+        pages = [mixed(n, 40) for n in range(1, 6)] + [mixed(n, 80) for n in range(6, 9)] + [page(9, medium), mixed(10, 40)]
+        self.assertFalse([b for b in blocks(classify(pages)) if b[0] == 'section_header'])
+
 
 class Contents(unittest.TestCase):
     def test_contents_page_with_number_lines(self):
