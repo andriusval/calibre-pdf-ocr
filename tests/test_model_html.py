@@ -213,6 +213,13 @@ class Contents(unittest.TestCase):
         self.assertIn('Pirmas skyrius', index)
         heads = [(level, text) for kind, level, text in blocks(book) if kind == 'section_header']
         self.assertEqual(heads, [(1, t) for t in titles])
+        # Each title of the contents links to its heading, but a part label and a page number have no link.
+        out = model_writer.write_html(book)
+        for k, t in enumerate(titles):
+            self.assertIn(f'<p><a href="#page_{3 + 2 * k}">{t}</a></p>', out)
+            self.assertIn(f'<h2 class="chapter" id="page_{3 + 2 * k}">{t}</h2>', out)
+        self.assertNotIn('>1 DALIS</a>', out)
+        self.assertNotIn('>5</a>', out)
 
 
 

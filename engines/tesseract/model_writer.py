@@ -3,7 +3,7 @@
 import html
 import re
 from calibre_plugins.pdf_ocr.engines.tesseract import book_model
-from calibre_plugins.pdf_ocr.engines.tesseract.model_geometry import NOTE_START, _median
+from calibre_plugins.pdf_ocr.engines.tesseract.model_geometry import NOTE_START, _letters, _median
 
 # The height of a note mark and the place of its foot as parts of the height of the words of its line.
 NOTE_SIZE = 0.8
@@ -13,6 +13,8 @@ NOTE_END = re.compile(r'[.!?…)»“"]$')
 # A short word with a full stop, such as the page or volume abbreviation, comes before a number that is not a note.
 NOTE_ABBREV = re.compile(r'[^\W\d_]{1,3}\.')
 NOTE_NEXT = re.compile(r'[^\W\d_]|[„"«(]')
+# A line of the printed contents can end with a leader and the page number, which its heading does not have.
+CONTENTS_END = re.compile(r'[\s.…·_-]*\d{1,4}\s*$')
 # A note mark follows a word and its marks, such as "word1" or "„word“2" or a star after a full stop.
 NOTE_MARK = re.compile(r'(.*[^\W\d_][.,;:!?…"\'`“”„‘’‚«»)\]]*?)(\d{1,3}|[*†‡§])([.,;:!?…"\'`“”„‘’‚«»)\]]*)', re.S)
 
@@ -303,6 +305,30 @@ def _back_link(part, mark, name):
     # A mark in a style tag cannot link back, but the link from the text still needs its target.
     return part if n else f'<a id="{name}"></a>' + part
 
+def _contents_links(book, lines):
+    # Gives {contents block id: heading id} and {heading block id: its id}, so that a reader can go from the printed contents to a chapter.
+    heads = []
+    for k, b in enumerate(book.blocks):
+        if b.kind == 'section_header':
+            texts = [lines[n][i].text for n, i, *_ in b.lines]
+            name = f'page_{b.anchor}' if b.anchor is not None else f'heading_{k}'
+            heads.append((k, b, name, {_letters(' '.join(texts))} | {_letters(t) for t in texts}))
+    links, targets, start = {}, {}, 0
+    for k, b in enumerate(book.blocks):
+        if b.kind != 'document_index' or not b.lines:
+            continue
+        key = _letters(CONTENTS_END.sub('', ' '.join(lines[n][i].text for n, i, *_ in b.lines)))
+        if len(key) < 3:
+            continue
+        # The entries come in the order of the chapters, so the search starts after the heading of the entry before.
+        for j in range(start, len(heads)):
+            pos, head, name, keys = heads[j]
+            if pos > k and key in keys:
+                links[id(b)], targets[id(head)], start = name, name, j + 1
+                break
+    return links, targets
+
+
 def write_html(book):
     # Writes the blocks of the book model as the body of the HTML book.
     lines = {page.number: page.lines for page in book.pages}
@@ -310,8 +336,9 @@ def write_html(book):
     out = []
     in_list = False
     refs, notes = _note_links(book, lines)
+    links, targets = _contents_links(book, lines)
     for b in book.blocks:
-        page_id = f' id="page_{b.anchor}"' if b.anchor is not None else ''
+        page_id = f' id="page_{b.anchor}"' if b.anchor is not None else f' id="{targets[id(b)]}"' if id(b) in targets else ''
         if in_list and b.kind != 'list_item':
             out.append('</ol>')
             in_list = False
@@ -335,6 +362,8 @@ def write_html(book):
         elif b.kind in ('picture', 'table'):
             raw = _picture(pictures[b.picture[0]][b.picture[1]])
             out.append(re.sub(r'^<(p|span)', lambda m: '<' + m.group(1) + page_id, raw, count=1))
+        elif b.kind == 'document_index' and id(b) in links:
+            out.append(f'<p{page_id}><a href="#{links[id(b)]}">{_paragraph(b, lines, refs)}</a></p>')
         elif b.kind == 'footnote':
             out.append(f'<p{page_id} class="ocr-footnote" style="font-size:0.8em">{_footnote(b, lines, notes.get(id(b)))}</p>')
         else:
