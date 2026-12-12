@@ -277,7 +277,10 @@ def _footers(pages):
 
 
 def _end_numbers(text):
-    # Returns the numbers at the start and at the end of a line, where a running head has its page number.
+    # Returns the numbers at the ends of a line, or a number alone between marks as in "— 12 —", but a dialogue dash does not count.
+    alone = re.fullmatch(r'[^\w\s]*\s*([0-9]{1,4})\s*[^\w\s]*', text.strip())
+    if alone:
+        return {int(alone.group(1))}
     tokens = text.split()
     # A superscript digit is a digit for isdigit but not for int, so only plain digits count.
     return {int(d) for d in (re.sub(r'\W', '', t) for t in tokens[:1] + tokens[-1:]) if re.fullmatch(r'[0-9]{1,4}', d)}

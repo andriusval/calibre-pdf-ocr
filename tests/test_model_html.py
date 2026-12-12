@@ -186,6 +186,23 @@ class PageOffset(unittest.TestCase):
         self.assertEqual((book.page_offset, book.page_last), (-10, 6))
         self.assertEqual([p.lines[0].role for p in book.pages], ['running_head'] * 6)
 
+    def test_page_numbers_between_marks_give_the_offset(self):
+        pages = []
+        for n in range(1, 7):
+            p = body_page(n, top=400)
+            head = f'— {n + 10} —' if n % 2 == 0 else f'< {n + 10} >'
+            p.lines.insert(0, line(1100, 250, head, height=30, width=200))
+            pages.append(p)
+        book = classify(pages)
+        self.assertEqual((book.page_offset, book.page_last), (-10, 6))
+        self.assertEqual([p.lines[0].role for p in book.pages], ['page_number'] * 6)
+
+    def test_dialogue_line_gives_no_page_number(self):
+        # A dialogue line starts with a dash, so its number is a word of the text, not a page number.
+        self.assertEqual(model_furniture._end_numbers('— 45 metai praėjo, — tarė jis.'), set())
+        self.assertEqual(model_furniture._end_numbers('— 12 —'), {12})
+        self.assertEqual(model_furniture._end_numbers('< 30 >'), {30})
+
 
 class TypeSize(unittest.TestCase):
     def test_page_with_larger_type_has_no_headings(self):
