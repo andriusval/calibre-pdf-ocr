@@ -313,19 +313,35 @@ def _contents_links(book, lines):
             texts = [lines[n][i].text for n, i, *_ in b.lines]
             name = f'page_{b.anchor}' if b.anchor is not None else f'heading_{k}'
             heads.append((k, b, name, {_letters(' '.join(texts))} | {_letters(t) for t in texts}))
-    links, targets, start = {}, {}, 0
+    entries = []
     for k, b in enumerate(book.blocks):
         if b.kind != 'document_index' or not b.lines:
             continue
         key = _letters(CONTENTS_END.sub('', ' '.join(lines[n][i].text for n, i, *_ in b.lines)))
-        if len(key) < 3:
-            continue
-        # The entries come in the order of the chapters, so the search starts after the heading of the entry before.
-        for j in range(start, len(heads)):
-            pos, head, name, keys = heads[j]
-            if pos > k and key in keys:
-                links[id(b)], targets[id(head)], start = name, name, j + 1
-                break
+        if len(key) >= 3:
+            entries.append((k, b.lines[0][0], key))
+    # The entries of near pages are one contents, because a book can have a short contents and a full one.
+    runs = []
+    for entry in entries:
+        if runs and entry[1] - runs[-1][-1][1] <= 1:
+            runs[-1].append(entry)
+        else:
+            runs.append([entry])
+    links, targets = {}, {}
+    for run in runs:
+        first = run[0][0]
+        after = sum(any(pos > first and key in keys for pos, _, _, keys in heads) for _, _, key in run)
+        before = sum(any(pos < first and key in keys for pos, _, _, keys in heads) for _, _, key in run)
+        # Most entries show if the contents is before its chapters or after them, so one direction applies to the whole contents.
+        pool = [h for h in heads if (h[0] > first if after >= before else h[0] < first)]
+        start = 0
+        for k, _, key in run:
+            # The entries come in the order of the chapters, so the search starts after the heading of the entry before.
+            for j in range(start, len(pool)):
+                _, head, name, keys = pool[j]
+                if key in keys:
+                    links[id(book.blocks[k])], targets[id(head)], start = name, name, j + 1
+                    break
     return links, targets
 
 

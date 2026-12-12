@@ -232,6 +232,58 @@ class Contents(unittest.TestCase):
         self.assertNotIn('>1 DALIS</a>', out)
         self.assertNotIn('>5</a>', out)
 
+    def test_contents_page_at_the_end_of_the_book(self):
+        # Many Lithuanian books print the contents after the last chapter, so the titles are on earlier pages.
+        titles = ['Pirmas skyrius', 'Antras skyrius', 'Trečias skyrius']
+        pages = [body_page(1)]
+        for k, t in enumerate(titles):
+            pages.append(page(2 + 2 * k, [line(700, 400, t, height=90, width=900)] + prose(700, 10)))
+            pages.append(body_page(3 + 2 * k))
+        lines = [line(1000, 300, 'Turinys', height=60, width=300)]
+        lines += [line(LEFT, 520 + k * 180, f'{t} {2 + 2 * k}', width=1800) for k, t in enumerate(titles)]
+        pages.append(page(8, lines))
+        book = classify(pages)
+        index = [text for kind, _, text in blocks(book) if kind == 'document_index']
+        self.assertEqual(index, ['Turinys'] + [f'{t} {2 + 2 * k}' for k, t in enumerate(titles)])
+        heads = [(level, text) for kind, level, text in blocks(book) if kind == 'section_header']
+        self.assertEqual(heads, [(1, t) for t in titles])
+        out = model_writer.write_html(book)
+        for k, t in enumerate(titles):
+            self.assertIn(f'<p><a href="#page_{2 + 2 * k}">{t} {2 + 2 * k}</a></p>', out)
+
+    def test_title_page_and_repeated_notes_are_not_contents(self):
+        # A colophon repeats the large title of the first page, and notes repeat "Ten pat.", but neither is a contents page.
+        first = page(1, [line(700, 400, 'Rudens vakarai', height=90, width=900), line(700, 600, 'Jonas Jonaitis', height=90, width=900)])
+        colophon = page(6, [line(LEFT, 300, 'Rudens vakarai'), line(LEFT, 400, 'Jonas Jonaitis'), line(LEFT, 500, 'Romanas'), line(LEFT, 600, 'ISBN 978-9986')])
+        notes = page(5, prose(300, 2) + [line(LEFT, 500, '1 Ten pat.'), line(LEFT, 560, '2 Ten pat.')])
+        pages = [first, body_page(2), page(3, prose(300, 20) + [line(LEFT, 1600, '1 Ten pat.')]), body_page(4), notes, colophon]
+        self.assertFalse([b for b in blocks(classify(pages)) if b[0] == 'document_index'])
+
+    def test_links_of_a_short_and_a_full_contents(self):
+        # A short contents at the start links forward, and a full contents at the end links back to the same chapters.
+        titles = ['Pirmas skyrius', 'Antras skyrius', 'Trečias skyrius']
+        short = page(2, [line(1000, 300, 'Turinys', height=60, width=300)] + [line(LEFT, 520 + k * 180, f'{t} {3 + 2 * k}', width=1800) for k, t in enumerate(titles)])
+        pages = [body_page(1), short]
+        for k, t in enumerate(titles):
+            pages.append(page(3 + 2 * k, [line(700, 400, t, height=90, width=900)] + prose(700, 10)))
+            pages.append(body_page(4 + 2 * k))
+        pages.append(page(9, [line(1000, 300, 'Turinys', height=60, width=300)] + [line(LEFT, 520 + k * 180, f'{t} {3 + 2 * k}', width=1800) for k, t in enumerate(titles)]))
+        out = model_writer.write_html(classify(pages))
+        for k, t in enumerate(titles):
+            self.assertEqual(out.count(f'<a href="#page_{3 + 2 * k}">{t} {3 + 2 * k}</a>'), 2)
+
+    def test_contents_of_titles_in_the_body_type(self):
+        # Poem titles in the body type are not headings by size, but each one is a line of the page that its number gives.
+        titles = ['Žiema', 'Vienas rytas', 'Pasnigus', 'Paukščių kalba']
+        pages = [body_page(1)]
+        for k, t in enumerate(titles):
+            pages.append(page(2 + k, [line(LEFT, 300, t, width=400)] + prose(300 + 2 * PITCH, 12, first=k)))
+        lines = [line(1000, 300, 'Turinys', height=60, width=300)]
+        lines += [line(LEFT, 450 + k * PITCH, f'{t} {k + 4}', width=600) for k, t in enumerate(titles)]
+        pages.append(page(6, lines))
+        index = [text for kind, _, text in blocks(classify(pages)) if kind == 'document_index']
+        self.assertEqual(index, ['Turinys'] + [f'{t} {k + 4}' for k, t in enumerate(titles)])
+
 
 
 class Paragraphs(unittest.TestCase):

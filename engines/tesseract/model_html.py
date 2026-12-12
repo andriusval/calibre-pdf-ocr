@@ -1,5 +1,6 @@
 # The blocks of the book from the book model; the limits are multiples of the body text size, so they fit any type size.
 
+import collections
 import re
 from calibre_plugins.pdf_ocr.engines.tesseract.model_geometry import (
     BODY_WORDS, HEAD_MAX_WORDS, HEAD_SIZE, NOTE_START, PAGE_BODY_LINES, PAGE_NUMBER, REPEAT_SPAN, _edges, _quantile, _letters, _Line, _median, _page_parts, _stats)
@@ -27,8 +28,10 @@ WORD = re.compile(r'[^\W\d_]+(?:-[^\W\d_]+)*')
 VERSE_MIN_LINES = 4
 # Verse has no indents, so a smaller gap than in prose starts a new stanza.
 STANZA_GAP = 1.3
-# A page where this many lines name headings of later pages is a printed table of contents.
+# A page where this many lines name headings of other pages is a printed table of contents.
 CONTENTS_LINES = 2
+# A contents found by its page numbers needs this many titles that agree on one page offset.
+CONTENTS_OFFSET_LINES = 3
 # Body type of one book changes less than this factor from page to page, so a larger type is a page of other type.
 TYPE_CHANGE = 1.25
 # A book has fewer chapters than half its pages; more headings than that are subheadings, unless they are this much larger than most.
@@ -188,20 +191,42 @@ def _verse(lines, left, height):
 
 
 def _contents_pages(pages, size, head_pages):
-    # A printed table of contents names the headings of later pages, which have large letters or the same text as a running head.
+    # A printed table of contents names the headings of other pages, after it or before it at the end of the book.
     titles = {key: list(numbers) for key, numbers in head_pages.items()}
     for page, lines, _ in pages:
         for ln in lines:
             if ln.size >= HEAD_SIZE * size and ln.words <= HEAD_MAX_WORDS and _letters(ln.text):
                 titles.setdefault(_letters(ln.text), []).append(page.number)
+    # A title in the body type, such as a poem title, is a line of the page that the number of its contents line gives.
+    shown = {}
+    for page, lines, _ in pages:
+        for ln in lines:
+            shown.setdefault(_letters(ln.text), set()).add(page.number)
     found = set()
     for page, lines, _ in pages:
-        named = 0
-        for ln in lines:
-            # A line of the contents can end with its page number, which the title does not have.
-            key = _letters(re.sub(r'[\s.…·]*\d{1,4}\s*$', '', ln.text))
+        entries = []
+        for k, ln in enumerate(lines):
             # The contents name a title in the body type, so a half title in large type is not a contents line.
-            named += ln.size < HEAD_SIZE * size and any(n > page.number for n in titles.get(key, ()))
+            if ln.size >= HEAD_SIZE * size:
+                continue
+            # The page number of a contents line is at its end or its start, or OCR reads it as the next line.
+            end = re.search(r'[\s.…·]*(\d{1,4})\s*$', ln.text) or re.match(r'\s*(\d{1,4})[\s.…·]+(?=[^\W\d_])', ln.text)
+            key = _letters(ln.text[:end.start()] + ln.text[end.end():] if end else ln.text)
+            number = int(end.group(1)) if end else None
+            if number is None and k + 1 < len(lines) and PAGE_NUMBER.fullmatch(lines[k + 1].text.strip()):
+                number = int(re.sub(r'\D', '', lines[k + 1].text))
+            steps = {n - number for n in shown.get(key, ()) if n != page.number} if number is not None and len(key) >= 3 else set()
+            entries.append((key, number, steps, any(n > page.number for n in titles.get(key, ()))))
+        # The printed page numbers differ from the pages of the PDF by one offset, so most entries agree on it.
+        offsets = collections.Counter(s for _, _, steps, _ in entries for s in steps)
+        offset = offsets.most_common(1)[0][0] if offsets else None
+        agree = [(key, number) for key, number, steps, _ in entries if offset is not None and steps & {offset - 1, offset, offset + 1}]
+        # Repeated notes, such as "Ten pat", also agree, but a contents has three or more titles in the order of their pages.
+        numbers = [number for _, number in agree]
+        if len({key for key, _ in agree}) < CONTENTS_OFFSET_LINES or numbers != sorted(numbers):
+            agree = []
+        agreed = {key for key, _ in agree}
+        named = sum(1 for key, _, _, later in entries if later or key in agreed)
         # OCR can read the page numbers of the contents as lines of their own, and they do not count against the titles.
         words = [ln for ln in lines if not PAGE_NUMBER.fullmatch(ln.text.strip())]
         if named >= CONTENTS_LINES and 2 * named >= len(words) - 1:
