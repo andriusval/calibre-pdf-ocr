@@ -446,7 +446,13 @@ def add_toc(opf, index, log, extra=()):
         return 0
 
 
-def add_page_map(opf, index, offset, last, log):
+def _page_names():
+    # calibre 9.20 labels the EPUB 3 page list with the place of each entry, and 9.21 takes the page names.
+    from calibre.constants import numeric_version
+    return numeric_version >= (9, 21, 0)
+
+
+def add_page_map(opf, index, offset, last, log, roman=None):
     # A page list lets a reader go to a printed page, so that a citation of page 214 still works after the reflow.
     if offset is None or last is None:
         return 0
@@ -456,11 +462,19 @@ def add_page_map(opf, index, offset, last, log):
         if not anchors:
             return 0
         name = os.path.basename(index)
+        # A page without an anchor continues the paragraph of an earlier page, or has no text; a page before the PDF goes to its start.
+        pages = [(str(printed), printed + offset) for printed in range(1, last - offset + 1)]
+        note = ''
+        if roman is not None and _page_names():
+            from calibre_plugins.pdf_ocr.engines.tesseract.model_furniture import roman_text
+            front, lower = roman
+            # The roman pages of the front matter come before page 1, from the first PDF page that has a roman number by the offset.
+            names = [(roman_text(k), k + front) for k in range(max(1, 1 - front), offset + 1 - front)]
+            pages = [(text.lower() if lower else text, page) for text, page in names] + pages
+            note = f', {len(names)} roman pages with offset {front}'
         out = []
-        # calibre labels the EPUB 3 page list with the place of each entry, so the list starts at 1 and has no gaps.
-        for printed in range(1, last - offset + 1):
-            # A page without an anchor continues the paragraph of an earlier page, or has no text; a page before the PDF goes to its start.
-            target = next((n for n in reversed(anchors) if n <= printed + offset), anchors[0])
+        for printed, page in pages:
+            target = next((n for n in reversed(anchors) if n <= page), anchors[0])
             out.append(f'<page name="{printed}" href="{name}#page_{target}"/>')
         if not out:
             return 0
@@ -477,7 +491,7 @@ def add_page_map(opf, index, offset, last, log):
             os.remove(os.path.join(folder, 'page-map.xml'))
             return 0
         write(opf, text)
-        log.info(f'PDF OCR: page list of printed pages 1-{len(out)}, offset {offset}')
+        log.info(f'PDF OCR: page list of {len(out)} printed pages, offset {offset}{note}')
         return len(out)
     except Exception as e:
         # The page list only helps the navigation, so an error keeps the book without it.

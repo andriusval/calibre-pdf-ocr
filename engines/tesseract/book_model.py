@@ -91,6 +91,8 @@ class Book:
     version: int = VERSION
     # The route that made the model, so that one route does not load the model of the other route.
     source: str = 'tesseract'
+    # The offset of the roman page numbers of the front matter and True for small letters, or None.
+    page_roman: object = None
 
 
 def _words(text):

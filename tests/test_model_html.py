@@ -1,6 +1,7 @@
 # Unit tests of the rules of model_html on small book models that the tests make, so no PDF is necessary.
 
 import os
+import re
 import sys
 import types
 import unittest
@@ -196,6 +197,47 @@ class PageOffset(unittest.TestCase):
         book = classify(pages)
         self.assertEqual((book.page_offset, book.page_last), (-10, 6))
         self.assertEqual([p.lines[0].role for p in book.pages], ['page_number'] * 6)
+
+    def test_roman_numbers_of_the_front_matter(self):
+        # OCR reads a small i as l, so "ili" is page iii, but a chapter number on a later page is not a page number.
+        pages = [page(n, prose(300, 6)) for n in range(1, 3)]
+        for n, mark in ((3, 'ili'), (4, 'iv'), (5, 'v'), (6, 'vi')):
+            pages.append(page(n, prose(300, 20) + [line(1200, 300 + 21 * PITCH, mark, width=60)]))
+        for n in range(7, 13):
+            p = body_page(n)
+            p.lines.append(line(1200, 300 + 24 * PITCH + 120, str(n - 6), width=60))
+            pages.append(p)
+        pages[8].lines.insert(0, line(1200, 150, 'II', width=60))
+        # A part title page has only its large number, which is a heading.
+        pages[0] = page(1, [line(1000, 1200, 'I', height=90, width=80)])
+        pages[1] = page(2, [line(1000, 1200, 'II', height=90, width=80)])
+        book = classify(pages)
+        self.assertEqual((book.page_offset, book.page_last, book.page_roman), (6, 12, (0, True)))
+        self.assertEqual([p.lines[-1].role for p in book.pages[2:6]], ['page_number'] * 4)
+        self.assertEqual(book.pages[8].lines[0].role, 'text')
+        self.assertEqual([p.lines[0].role for p in book.pages[:2]], ['text', 'text'])
+
+    def test_page_map_with_roman_pages(self):
+        import tempfile
+        from calibre_plugins.pdf_ocr.repair import structure
+        with tempfile.TemporaryDirectory() as folder:
+            index, opf = os.path.join(folder, 'index.html'), os.path.join(folder, 'content.opf')
+            def run(names):
+                with open(index, 'w', encoding='utf-8') as f:
+                    f.write(''.join(f'<p id="page_{n}">x</p>' for n in range(1, 13)))
+                with open(opf, 'w', encoding='utf-8') as f:
+                    f.write('<package><manifest></manifest><spine></spine></package>')
+                structure._page_names = lambda: names
+                structure.add_page_map(opf, index, 6, 12, Log(), (0, True))
+                with open(os.path.join(folder, 'page-map.xml'), encoding='utf-8') as f:
+                    return re.findall(r'name="([^"]+)" href="index.html#page_(\d+)"', f.read())
+            names = structure._page_names
+            try:
+                # calibre 9.20 numbers the EPUB 3 page list by place, so the list starts at page 1 there.
+                self.assertEqual(run(False)[0], ('1', '7'))
+                self.assertEqual(run(True)[:7], [('i', '1'), ('ii', '2'), ('iii', '3'), ('iv', '4'), ('v', '5'), ('vi', '6'), ('1', '7')])
+            finally:
+                structure._page_names = names
 
     def test_dialogue_line_gives_no_page_number(self):
         # A dialogue line starts with a dash, so its number is a word of the text, not a page number.

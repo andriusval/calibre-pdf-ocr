@@ -263,6 +263,11 @@ def _attach_quote(ln, texts, height):
 # A running head with a page number is short, and a book has it on many pages.
 NUMBERED_HEAD_WORDS = 10
 MIN_HEADS = 3
+# A part number or a list mark can repeat on two pages by chance, but this many roman page numbers have one offset.
+MIN_ROMAN_PAGES = 3
+ROMAN = re.compile(r'[^\w\s]*\s*([ivxlcIVXLC]{1,7})\s*[^\w\s]*')
+ROMAN_VALUES = (('M', 1000), ('CM', 900), ('D', 500), ('CD', 400), ('C', 100), ('XC', 90), ('L', 50), ('XL', 40),
+                ('X', 10), ('IX', 9), ('V', 5), ('IV', 4), ('I', 1))
 # A running head without a readable page number has the same gap to the text as the heads with a page number.
 HEAD_GAP = 0.7
 
@@ -284,6 +289,32 @@ def _end_numbers(text):
     tokens = text.split()
     # A superscript digit is a digit for isdigit but not for int, so only plain digits count.
     return {int(d) for d in (re.sub(r'\W', '', t) for t in tokens[:1] + tokens[-1:]) if re.fullmatch(r'[0-9]{1,4}', d)}
+
+
+def roman_text(value):
+    out = ''
+    for letters, step in ROMAN_VALUES:
+        count, value = divmod(value, step)
+        out += letters * count
+    return out
+
+
+def _roman(token):
+    # Only the normal form counts, so that a word of capitals such as "CIVIL" is not a number.
+    value, rest = 0, token.upper()
+    for letters, step in ROMAN_VALUES:
+        while rest.startswith(letters):
+            value, rest = value + step, rest[len(letters):]
+    return value if value and not rest and roman_text(value) == token.upper() else None
+
+
+def roman_values(text):
+    # Returns the values of a line that is only a roman number; OCR often reads a small i as l, so that reading counts too.
+    m = ROMAN.fullmatch(text.strip())
+    if not m:
+        return set()
+    token = m.group(1)
+    return {v for v in (_roman(token), _roman(token.replace('l', 'i'))) if v}
 
 
 def _capitals(text):
@@ -340,7 +371,30 @@ def _numbered_heads(pages):
             out += [line for line in lines if any(line is r for r in row) or line[1] < row[0][1] + HEAD_GAP * gap and not _word_line(line[4])]
     # The page list stops at the last page with a printed number, because the back matter after it often has no numbers.
     numbered = set() if offset is None else sure | {n for n in feet if numbers[n][1] == n - offset} | {n for n, found in ends.items() if n - offset in found}
-    return out, len(heads), len(feet), (offset, max(numbered, default=None))
+    romans, roman = _front_numbers(pages, min(numbered, default=None))
+    return out + [line for line, _ in romans.values()], len(heads), len(feet), (offset, max(numbered, default=None), roman)
+
+
+def _front_numbers(pages, first):
+    # The front matter before the first arabic page number can have roman numbers, alone at the foot or at the top of a page.
+    found = {}
+    for number, (_, _, lines) in pages:
+        # A part title page has few lines, and its large number is a heading, so only a page of text with a small number counts.
+        if first is None or number >= first or len(lines) < MIN_PAGE_LINES:
+            continue
+        height = _upper_median([line[3] for line in lines])
+        for line in (min(lines, key=lambda line: line[1]), max(lines, key=lambda line: line[1] + line[3])):
+            values = roman_values(str(line[4]))
+            if values and line[3] <= height:
+                found[number] = (line, values)
+    offsets = collections.Counter(number - v for number, (_, values) in found.items() for v in values)
+    offset, count = offsets.most_common(1)[0] if offsets else (None, 0)
+    if count < MIN_ROMAN_PAGES:
+        return {}, None
+    found = {number: item for number, item in found.items() if number - offset in item[1]}
+    lower = sum(ROMAN.fullmatch(str(line[4]).strip()).group(1).islower() for line, _ in found.values()) * 2 >= len(found)
+    return found, (offset, lower)
+
 
 def numbered_lines(pages, dpis):
     # Large pages render at a lower DPI, so the search gets the boxes in points, and it gives back the lines of the caller.
@@ -361,9 +415,9 @@ def mark_numbered_heads(book):
             if ln.role in ('running_head', 'page_number'):
                 ln.role = 'text'
     pages = [(page.number, (page.width, page.height, [(*ln.box, ln.text, ln) for ln in page.lines])) for page in book.pages]
-    found, heads, feet, (book.page_offset, book.page_last) = numbered_lines(pages, {page.number: page.dpi for page in book.pages})
+    found, heads, feet, (book.page_offset, book.page_last, book.page_roman) = numbered_lines(pages, {page.number: page.dpi for page in book.pages})
     for line in found:
         ln = line[5]
         if ln.role == 'text':
-            ln.role = 'page_number' if PAGE_NUMBER.fullmatch(ln.text) else 'running_head'
+            ln.role = 'page_number' if PAGE_NUMBER.fullmatch(ln.text) or roman_values(ln.text) else 'running_head'
     return heads + feet
