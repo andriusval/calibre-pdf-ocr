@@ -338,10 +338,34 @@ def add_captions(index, captions, log):
         return 0
 
 
-def clean_titles(folder, source, log):
-    # pdftohtml puts the path of the PDF into the title of each HTML file, and the path can name the user or private folders.
-    from html import escape
-    name = escape(os.path.splitext(os.path.basename(source))[0])
+def book_title(options, opf, source):
+    # The order is the user title, the calibre library title, the PDF title, and last the file name.
+    title = (getattr(options, 'title', None) or '').strip()
+    for path in (getattr(options, 'read_metadata_from_opf', None), opf):
+        if title:
+            break
+        try:
+            with open(path, encoding='utf-8') as f:
+                m = re.search(r'<dc:title[^>]*>([^<]*)</dc:title>', f.read())
+        except Exception:
+            continue
+        found = html.unescape(m.group(1)).strip() if m else ''
+        # calibre writes "Unknown" for a PDF without a title, which is not better than the file name.
+        if found and found not in ('Unknown', _unknown()):
+            title = found
+    return title or os.path.splitext(os.path.basename(source))[0]
+
+
+def _unknown():
+    # calibre puts its translation function into builtins, and a test without calibre has none.
+    import builtins
+    translate = getattr(builtins, '_', None)
+    return translate('Unknown') if translate else 'Unknown'
+
+
+def clean_titles(folder, title, log):
+    # Each HTML file gets the title of the book, because pdftohtml writes the PDF path and the spell check reads the title.
+    name = html.escape(title, quote=False)
     changed = 0
     for root, _, files in os.walk(folder):
         for f in files:
@@ -351,15 +375,15 @@ def clean_titles(folder, source, log):
             try:
                 with open(path, encoding='utf-8') as fh:
                     text = fh.read()
-                text, n = re.subn(r'<title>[^<]*[/\\][^<]*</title>', f'<title>{name}</title>', text, count=1)
-                if n:
-                    write(path, text)
-                    changed += n
+                new, n = re.subn(r'<title>[^<]*</title>', lambda m: f'<title>{name}</title>', text, count=1)
+                if n and new != text:
+                    write(path, new)
+                    changed += 1
             except Exception as e:
                 # A title only names the file for a reader, so an error keeps the file as calibre made it.
-                log.warn(f'PDF OCR: cannot remove the file path from {f}: {e}')
+                log.warn(f'PDF OCR: cannot set the book title in {f}: {e}')
     if changed:
-        log.info(f'PDF OCR: file path removed from the title of {changed} HTML files')
+        log.info(f'PDF OCR: the book title is now the title of {changed} HTML files')
 
 
 def set_language(opf, lang, log):

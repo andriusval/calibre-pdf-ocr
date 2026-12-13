@@ -187,7 +187,8 @@ class PDFOCRPlugin(PDFInput):
             else:
                 result = self._convert(stream, options, file_ext, log, accelerators, report)
             from calibre_plugins.pdf_ocr.repair import structure
-            structure.clean_titles(os.getcwd(), stream.name, log)
+            opf = result if isinstance(result, str) and result.endswith('.opf') else None
+            structure.clean_titles(os.getcwd(), structure.book_title(options, opf, stream.name), log)
             if self.found_language and isinstance(result, str) and result.endswith('.opf'):
                 structure.set_language(result, self.found_language, log)
         except Exception as e:
