@@ -52,6 +52,8 @@ def _edge_row(order, step, scale):
 def mark_furniture(book):
     # Running heads repeat at the top or the foot of near pages, and a page number stands alone there.
     edges, seen, places, steps, heights, firsts, own = [], {}, {}, [], [], {}, {}
+    # The pairs of head rows that stand one below the other, so a next row of a head is known by its place.
+    below = {}
     # The measures are in points, because a large page renders at a lower DPI than the others.
     scales = {page.number: 72 / (page.dpi or 300) for page in book.pages}
     for page in book.pages:
@@ -120,13 +122,15 @@ def mark_furniture(book):
                 for ln in heads_here:
                     seen.setdefault((_letters(ln.text), place), []).append(page.number)
                     places.setdefault((_letters(ln.text), place), []).append(place_of(ln, place, page))
+                    if before is not None:
+                        below.setdefault((_letters(before.text), _letters(ln.text), place), set()).add(page.number)
                 # The next row is a part of the head only after a row of small head lines with letters, so the body text stays out.
                 if not row or not heads_here or len(heads_here) < len(row):
                     break
                 # After a line with a number at its start, such as a footnote or a printer's mark, only a page number can follow.
                 numbers_only = any(NOTE_START.match(ln.text) for ln in row)
                 before = row[0]
-            edges.append((place, rows, page))
+            edges.append((place, rows, page, order))
     # A head stands at the edge where the pages usually start or end, so a chapter label lower on its first page stays text.
     edge = {key: _median(values, 0) for key, values in firsts.items()}
     heads = set()
@@ -136,14 +140,17 @@ def mark_furniture(book):
         if any(numbers[i + REPEAT_PAGES - 1] - numbers[i] <= REPEAT_SPAN for i in range(len(numbers) - REPEAT_PAGES + 1)):
             heads.add(key)
     marked = 0
-    for place, rows, page in edges:
+    def known_of(row, place, page, scale):
+        # OCR gives one head different heights on different pages, so a known head can be taller, but not as tall as a heading.
+        return [ln for ln in row if (_letters(ln.text), place) in heads and ln.box[3] * scale < HEAD_SIZE * height
+                and abs(place_of(ln, place, page) - _median(places[(_letters(ln.text), place)], 0)) <= HEAD_PLACE * step
+                and place_of(ln, place, page) <= edge.get((place, page.number % 2), 0) + HEAD_PLACE * step]
+
+    for place, rows, page, rest in edges:
         scale = scales[page.number]
-        pending = []
+        pending, last = [], None
         for row, apart in rows:
-            # OCR gives one head different heights on different pages, so a known head can be taller, but not as tall as a heading.
-            known = [ln for ln in row if (_letters(ln.text), place) in heads and ln.box[3] * scale < HEAD_SIZE * height
-                     and abs(place_of(ln, place, page) - _median(places[(_letters(ln.text), place)], 0)) <= HEAD_PLACE * step
-                     and place_of(ln, place, page) <= edge.get((place, page.number % 2), 0) + HEAD_PLACE * step]
+            known = known_of(row, place, page, scale)
             found = []
             for ln in row:
                 if ln in known:
@@ -159,13 +166,31 @@ def mark_furniture(book):
                 for ln in pending:
                     ln.role = 'running_head'
                 marked += len(found) + len(pending)
-                pending = []
+                # Only a row that is all head can go on, so a body line beside a head or a footnote stops the head.
+                whole = len(found) == len(row) and not any(NOTE_START.match(ln.text) for ln in row)
+                pending, last = [], known[0] if known and whole else None
             # A printer's mark repeats in the book, so a small line of text below a page number stays.
             elif not pending and row is rows[0][0] and all(small_type(ln, scale) and len(ln.text.split()) <= MARK_WORDS
                                                                   and len(set(seen.get((_letters(ln.text), place), ()))) >= 2 for ln in row):
                 pending += row
+                last = None
             else:
+                last = None
                 break
+        # A name in a few rows at the corner is a known head in each row, also where it has the size of the text.
+        left = EDGE_ROWS - len(rows)
+        while last is not None and rest and left > 0:
+            row, _ = _edge_row(rest, step, scale)
+            # A row goes on the head only where it stood below the same row on other pages, so a title below a head stays text.
+            if (len(known_of(row, place, page, scale)) < len(row) or abs(row[0].box[1] - last.box[1]) * scale >= 1.5 * step
+                    or not all(below.get((_letters(last.text), _letters(ln.text), place), set()) - {page.number} for ln in row)
+                    or any(NOTE_START.match(ln.text) for ln in row)):
+                break
+            for ln in row:
+                ln.role = 'running_head'
+            marked += len(row)
+            band, last, left = rest[0].box[1] * scale, row[0], left - 1
+            rest = [ln for ln in rest if abs(ln.box[1] * scale - band) >= 0.5 * step]
     return marked
 
 

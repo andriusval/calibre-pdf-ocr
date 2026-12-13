@@ -198,6 +198,53 @@ class PageOffset(unittest.TestCase):
         self.assertEqual((book.page_offset, book.page_last), (-10, 6))
         self.assertEqual([p.lines[0].role for p in book.pages], ['page_number'] * 6)
 
+    def test_running_head_of_three_rows_in_the_type_of_the_text(self):
+        # A name in three rows at the corner repeats on each page, so its rows go also where they have the size of the text.
+        pages = []
+        for n in range(1, 9):
+            size = 25 if n <= 4 else LINE
+            p = body_page(n, top=320)
+            p.lines[:0] = [line(40, 120, 'EDGAR', size, 130), line(40, 180, 'ALLAN', size, 130), line(40, 240, 'POE', size, 70)]
+            pages.append(p)
+        book = classify(pages)
+        self.assertEqual([ln.role for p in book.pages for ln in p.lines[:3]], ['running_head'] * 24)
+        self.assertEqual({p.lines[3].role for p in book.pages}, {'text'})
+
+    def test_notes_group_title_below_the_notes_head(self):
+        # A chapter head of other pages can stand below the notes head as the title of a notes group, and it stays text.
+        pages = [body_page(n, top=320) for n in range(1, 25)]
+        for n in (3, 5, 7, 9):
+            pages[n - 1].lines.insert(0, line(900, 120, 'FIRST CHAPTER', 25, 500))
+        for n in range(20, 24):
+            pages[n - 1].lines.insert(0, line(1000, 120, 'NOTES', LINE, 300))
+        pages[20].lines.insert(1, line(900, 180, 'FIRST CHAPTER', LINE, 500))
+        book = classify(pages)
+        self.assertEqual([ln.role for ln in book.pages[20].lines[:2]], ['running_head', 'text'])
+
+    def test_title_below_a_head_of_the_whole_book(self):
+        # A story head of other pages that never stood below the book head is the title of the story here, and it stays text.
+        pages = []
+        for n in range(1, 13):
+            p = body_page(n, top=320)
+            p.lines.insert(0, line(300, 120, 'EDGAR ALLAN POE', 25 if n != 2 else LINE, 500))
+            if n in (3, 5, 7, 9):
+                p.lines.insert(1, line(1500, 120, 'THE RAVEN', 25, 400))
+            pages.append(p)
+        pages[1].lines.insert(1, line(900, 180, 'THE RAVEN', LINE, 400))
+        book = classify(pages)
+        self.assertEqual([ln.role for ln in book.pages[1].lines[:2]], ['running_head', 'text'])
+
+    def test_head_rows_stop_at_a_body_line_beside_a_head(self):
+        # A body line in the band of a head shows that the page text starts there, so the rows below stay text.
+        pages = []
+        for n in range(1, 9):
+            p = body_page(n, top=320)
+            p.lines[:0] = [line(40, 120, 'EDGAR', 25 if n <= 4 else LINE, 130), line(40, 180, 'ALLAN', 25, 130)]
+            pages.append(p)
+        pages[6].lines.insert(1, line(900, 120, 'the river ran past the old mill and the boys', LINE, 1200))
+        book = classify(pages)
+        self.assertEqual(book.pages[6].lines[2].role, 'text')
+
     def test_roman_numbers_of_the_front_matter(self):
         # OCR reads a small i as l, so "ili" is page iii, but a chapter number on a later page is not a page number.
         pages = [page(n, prose(300, 6)) for n in range(1, 3)]
