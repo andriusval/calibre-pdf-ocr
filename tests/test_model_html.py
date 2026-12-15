@@ -210,6 +210,37 @@ class PageOffset(unittest.TestCase):
         self.assertEqual([ln.role for p in book.pages for ln in p.lines[:3]], ['running_head'] * 24)
         self.assertEqual({p.lines[3].role for p in book.pages}, {'text'})
 
+    def test_head_with_ocr_errors_is_the_known_head(self):
+        # OCR reads the small capitals of one head in other ways on a few pages, and a taller misread is still the head.
+        pages = []
+        for n in range(1, 13):
+            p = body_page(n, top=320)
+            text = {5: 'RPRACHEL CUSsK', 9: 'RACHEĖL CUuUsK'}.get(n, 'RACHEL CUSK')
+            p.lines.insert(0, line(900, 120, text, 38 if n in (5, 9) else 25, 500))
+            pages.append(p)
+        book = classify(pages)
+        self.assertEqual([p.lines[0].role for p in book.pages], ['running_head'] * 12)
+
+    def test_title_with_another_word_than_the_head_stays_text(self):
+        # A line on one page with another word than the head, such as the next chapter title, is not a misread of the head.
+        pages = []
+        for n in range(1, 13):
+            p = body_page(n, top=320)
+            p.lines.insert(0, line(900, 120, 'CHAPTER TWO' if n == 12 else 'CHAPTER ONE', 25, 500))
+            pages.append(p)
+        book = classify(pages)
+        self.assertEqual(book.pages[11].lines[0].role, 'text')
+
+    def test_contents_line_with_a_head_title_stays_text(self):
+        # A line with more words around the title of a head, such as a contents line, is not a misread of the head.
+        pages = []
+        for n in range(1, 13):
+            p = body_page(n, top=320)
+            p.lines.insert(0, line(900, 120, 'III KNYGA. RACHEL CUSK' if n == 5 else 'RACHEL CUSK', 25, 500))
+            pages.append(p)
+        book = classify(pages)
+        self.assertEqual(book.pages[4].lines[0].role, 'text')
+
     def test_notes_group_title_below_the_notes_head(self):
         # A chapter head of other pages can stand below the notes head as the title of a notes group, and it stays text.
         pages = [body_page(n, top=320) for n in range(1, 25)]

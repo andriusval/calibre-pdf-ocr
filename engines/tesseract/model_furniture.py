@@ -1,6 +1,7 @@
 # The running heads, the page numbers and the OCR noise of the book model, which do not go into the book.
 
 import collections
+import difflib
 import re
 from calibre_plugins.pdf_ocr.engines.tesseract.common import BODY_MIN, MIN_PAGE_LINES, _word_line
 from calibre_plugins.pdf_ocr.engines.tesseract.common import _median as _upper_median
@@ -39,6 +40,15 @@ QUOTE_TOUCH = 0.25
 HEAD_MAX_SIZE = 1.1
 # A running head in smaller type than the body can stand close to the body.
 HEAD_SMALL = 0.8
+# OCR reads the small capitals of one head in many ways, such as "RPRACHEL CUSsK", and each way is this similar to the usual one.
+HEAD_ALIAS_RATIO = 0.8
+HEAD_ALIAS_LETTERS = 5
+# OCR adds or loses a few letters of a head, but a contents line or a caption has more words around the same title.
+HEAD_ALIAS_EXTRA = 3
+# A head of two pages can be a repeated caption, so only a head of more pages takes the rare ways of its letters.
+HEAD_ALIAS_PAGES = 3
+# Each word of a misread head keeps at least this part of the letters of the true word, as "ččuuskk" for "cusk".
+HEAD_WORD_RATIO = 0.5
 
 
 def _edge_row(order, step, scale):
@@ -49,9 +59,38 @@ def _edge_row(order, step, scale):
     return row, abs(rest[0].box[1] * scale - top) if rest else float('inf')
 
 
+def _head_words(text):
+    return [w.lower() for w in WORD_RE.findall(text)]
+
+
+def _misread(words, head):
+    # A misread keeps each word of the head with a few wrong letters, but a title such as "CHAPTER TWO" has another word.
+    return len(words) == len(head) and all(difflib.SequenceMatcher(None, a, b).ratio() >= HEAD_WORD_RATIO for a, b in zip(words, head))
+
+
+def _head_aliases(seen, heads, texts):
+    # A rare way of a top head joins a similar known head, but a foot head can be a footnote such as "Ibid., p.".
+    usual = [k for k in heads if k[1] == 'top' and len(set(seen[k])) >= HEAD_ALIAS_PAGES]
+    alias = {}
+    for key in sorted(seen):
+        letters, place = key
+        if key in heads or place != 'top' or len(letters) < HEAD_ALIAS_LETTERS:
+            continue
+        found = []
+        for other in usual:
+            ratio = difflib.SequenceMatcher(None, letters, other[0]).ratio()
+            if (abs(len(letters) - len(other[0])) <= HEAD_ALIAS_EXTRA and ratio >= HEAD_ALIAS_RATIO
+                    and _misread(_head_words(texts[key]), _head_words(texts[other]))):
+                found.append((ratio, len(set(seen[other])), other))
+        # The most similar head wins, and its letters decide a tie, so each conversion gives the same result.
+        if found:
+            alias[key] = max(found)[2]
+    return alias
+
+
 def mark_furniture(book):
     # Running heads repeat at the top or the foot of near pages, and a page number stands alone there.
-    edges, seen, places, steps, heights, firsts, own = [], {}, {}, [], [], {}, {}
+    edges, seen, places, steps, heights, firsts, own, texts = [], {}, {}, [], [], {}, {}, {}
     # The pairs of head rows that stand one below the other, so a next row of a head is known by its place.
     below = {}
     # The measures are in points, because a large page renders at a lower DPI than the others.
@@ -94,6 +133,7 @@ def mark_furniture(book):
             for head in ln:
                 if head.role == 'running_head' and _letters(head.text):
                     seen.setdefault((_letters(head.text), place), []).append(page.number)
+                    texts.setdefault((_letters(head.text), place), head.text)
                     places.setdefault((_letters(head.text), place), []).append(place_of(head, place, page))
         lines = sorted((ln for ln in shown if ln.role == 'text'), key=lambda ln: ln.box[1])
         if len(lines) < 2:
@@ -121,6 +161,7 @@ def mark_furniture(book):
                               and (before is None or len(_letters(ln.text)) >= 3)]
                 for ln in heads_here:
                     seen.setdefault((_letters(ln.text), place), []).append(page.number)
+                    texts.setdefault((_letters(ln.text), place), ln.text)
                     places.setdefault((_letters(ln.text), place), []).append(place_of(ln, place, page))
                     if before is not None:
                         below.setdefault((_letters(before.text), _letters(ln.text), place), set()).add(page.number)
@@ -139,11 +180,16 @@ def mark_furniture(book):
         # A section title or a line of dialogue on pages far apart in the book stays text.
         if any(numbers[i + REPEAT_PAGES - 1] - numbers[i] <= REPEAT_SPAN for i in range(len(numbers) - REPEAT_PAGES + 1)):
             heads.add(key)
+    alias = _head_aliases(seen, heads, texts)
+    for key, usual in alias.items():
+        places[usual] = places[usual] + places[key]
     marked = 0
     def known_of(row, place, page, scale):
         # OCR gives one head different heights on different pages, so a known head can be taller, but not as tall as a heading.
-        return [ln for ln in row if (_letters(ln.text), place) in heads and ln.box[3] * scale < HEAD_SIZE * height
-                and abs(place_of(ln, place, page) - _median(places[(_letters(ln.text), place)], 0)) <= HEAD_PLACE * step
+        def key(ln):
+            return alias.get((_letters(ln.text), place), (_letters(ln.text), place))
+        return [ln for ln in row if key(ln) in heads and ln.box[3] * scale < HEAD_SIZE * height
+                and abs(place_of(ln, place, page) - _median(places[key(ln)], 0)) <= HEAD_PLACE * step
                 and place_of(ln, place, page) <= edge.get((place, page.number % 2), 0) + HEAD_PLACE * step]
 
     for place, rows, page, rest in edges:
