@@ -16,6 +16,8 @@ STEM_LETTERS = set('bdfhklt')
 X_LETTERS = set('acemnorsuvwxz')
 # The mark of a capital rises far above the stems, but the mark of a small letter stays near them.
 MARK_RISE = 0.1
+# The rise of the marks needs this many real capitals after a sentence end, so one odd box does not decide.
+MARK_SAMPLES = 5
 # Capitals with a mark that have the shape of their small letter, as "Ž", "Č" and "Š".
 SAME_SHAPE = 'COSVWXZ'
 INNER_WORD_RE = re.compile(r'([^\W\d_]{3,})([.,;:!?…)»“”"]*)')
@@ -147,7 +149,7 @@ class _Rules:
         # A page break ends a paragraph after the end of a sentence, unless the next page goes on in lower case.
         return not SENTENCE_END.search(a.text) or b.text[:1].islower()
 
-    def glue(self, a, b):
+    def glue(self, a, b, known=False):
         # A hyphen at a line end goes, unless the book has the same word with its hyphen more often than without it.
         m = SPLIT_END.search(a.text)
         first = WORD.match(b.text)
@@ -155,6 +157,9 @@ class _Rules:
             return False
         joined = (m.group(1) + first.group(0)).lower()
         hyphened = (m.group(1) + '-' + first.group(0)).lower()
+        # A poet can end a line with a hyphen, so a verse line joins only into a word that the book has elsewhere.
+        if known and not self.vocabulary.get(joined, 0):
+            return False
         return self.vocabulary.get(hyphened, 0) <= self.vocabulary.get(joined, 0) or self.vocabulary.get(hyphened, 0) == 0
 
 
@@ -340,10 +345,17 @@ def _plain(text):
     return unicodedata.normalize('NFD', text) == text
 
 
+def _marked_capital(word):
+    # Only a mark above the letter rises above the stems, so a capital such as "Ş" or "Ç" does not count.
+    parts = unicodedata.normalize('NFD', word[:1])
+    return (word[:1].isupper() and word[1:].islower() and len(parts) > 1 and parts[0] in SAME_SHAPE
+            and all(unicodedata.combining(c) == 230 for c in parts[1:]))
+
+
 def _inner_capitals(book):
     # OCR reads a small "ž", "č" or "š" inside a sentence as a capital of the same shape, and only the height of the mark shows it.
     counts = collections.Counter(t for p in book.pages for ln in p.lines for t in re.findall(r'[^\W\d_]+', ln.text))
-    fixed = 0
+    found, sure = [], []
     for page in book.pages:
         # A line can have no word of small letters only, so the page gives the x-height.
         x = _median([w.box[3] for ln in page.lines for w in ln.words if w.box and w.text.strip('.,;:!?…()«»„“”"').isalpha()
@@ -356,26 +368,35 @@ def _inner_capitals(book):
             if ln.role != 'text' or not tops or not x or any(w.conf < 0 for w in words) or len({w.box[1] for w in words}) == 1:
                 continue
             top = _median(tops, 0)
-            for k, (before, w) in enumerate(zip(words, words[1:]), 1):
+            for before, w in zip(words, words[1:]):
                 m = INNER_WORD_RE.fullmatch(w.text)
-                if not m or not re.search(r'[^\W\d_,;]$|[,;]$', before.text):
+                if not m or not _marked_capital(m.group(1)):
                     continue
-                word, cap = m.group(1), m.group(1)[0]
-                # A book can use a capital on purpose, as "Žmonių" for a people, and then the capital form is more frequent.
-                low = cap.lower() + word[1:]
-                # Only a mark above the letter rises above the stems, so a capital such as "Ş" or "Ç" does not count.
-                parts = unicodedata.normalize('NFD', cap)
-                if (cap.isupper() and word[1:].islower() and len(parts) > 1 and parts[0] in SAME_SHAPE
-                        and all(unicodedata.combining(c) == 230 for c in parts[1:])
-                        and counts[low] > counts[word] and top - w.box[1] < MARK_RISE * x):
-                    # The same word can stand earlier in the line, so the change goes to the match of this word.
-                    pattern = r'(?<![^\W\d_])' + re.escape(word) + r'(?![^\W\d_])'
-                    found = list(re.finditer(pattern, ln.text))
-                    n = len(re.findall(pattern, ' '.join(x.text for x in words[:k])))
-                    if n < len(found):
-                        ln.text = ln.text[:found[n].start()] + low + ln.text[found[n].end():]
-                    w.text = low + m.group(2)
-                    fixed += 1
+                rise = (top - w.box[1]) / x
+                # A capital after the end of a sentence is a real capital, so it shows how high the marks of this book rise.
+                if re.search(r'[.!?…]["»”)]*$', before.text):
+                    sure.append(rise)
+                elif re.search(r'[^\W\d_,;]$|[,;]$', before.text):
+                    found.append((ln, w, m, rise))
+    # OCR can leave a mark out of the word box, and then a real capital does not rise either.
+    if len(sure) < MARK_SAMPLES or _median(sure, 0) < 2 * MARK_RISE:
+        return 0
+    fixed = 0
+    for ln, w, m, rise in found:
+        word = m.group(1)
+        # A book can use a capital on purpose, as "Žmonių" for a people, and then the capital form is more frequent.
+        low = word[0].lower() + word[1:]
+        if counts[low] <= counts[word] or rise >= MARK_RISE:
+            continue
+        # The same word can stand earlier in the line, so the change goes to the match of this word.
+        pattern = r'(?<![^\W\d_])' + re.escape(word) + r'(?![^\W\d_])'
+        places = list(re.finditer(pattern, ln.text))
+        n = len(re.findall(pattern, ' '.join(x.text for x in ln.words[:ln.words.index(w)])))
+        # The line text and the words must stay the same, so a word without its place in the line stays.
+        if n < len(places):
+            ln.text = ln.text[:places[n].start()] + low + ln.text[places[n].end():]
+            w.text = low + m.group(2)
+            fixed += 1
     return fixed
 
 
@@ -680,8 +701,9 @@ class _Classifier:
             stanza = last is not None and self.last_verse and (last.part is not ln.part or ln.top - last.top <= STANZA_GAP * rules.pitch)
             if not stanza:
                 w.close()
-            # A word split at a line end, as in a colophon on a verse page, joins by the rule of the prose.
-            glue = stanza and rules.glue(last, ln)
+            wide = stanza and self.left is not None and self.right is not None and last.width >= WIDE_LINE * (self.right - self.left)
+            # A wide line had no room for the next word, as in a colophon, but a short verse line needs a word of the book.
+            glue = stanza and last.part is ln.part and rules.glue(last, ln, known=not wide)
             self.glued += glue
             w.text(ln, 'verse', join='glue' if glue else 'br')
             self.last, self.last_verse = ln, True

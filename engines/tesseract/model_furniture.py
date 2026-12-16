@@ -61,6 +61,9 @@ NUMBER_PLACE = 1.5
 NUMBER_SIZE = 1.5
 # The middle of a page number moves this part of the page width with the count of its digits.
 NUMBER_ACROSS = 0.05
+# An offset of the page numbers has this many pages and this part of the pages of the most frequent offset.
+OFFSET_PAGES = 3
+OFFSET_SHARE = 0.2
 # A page number in plain digits, because a superscript digit such as "²" is a digit for Python too.
 PAGE_DIGITS = re.compile(r'\d{1,4}', re.ASCII)
 # A note number or mark before a word, but not a page number that OCR read with a letter such as "3I".
@@ -110,7 +113,7 @@ def _lead(text, number):
     return None if not m else 'note' if not m.group(1).isdigit() else int(m.group(1)) - number
 
 
-def _footnote(leads, offsets):
+def _footnote(leads, offsets, strong):
     # A footnote with "Ibid" can repeat on near pages, but its note number does not follow the page numbers near it.
     found = [lead for _, lead in leads if lead is not None]
     if not found or 2 * len(found) < len(leads):
@@ -121,7 +124,7 @@ def _footnote(leads, offsets):
         return 2 * found.count('note') > len(found)
     # Pages without a printed number, such as plates, change the offset, so only the page numbers near the head count.
     pages = [number for number, _ in leads]
-    near = {d for number, diffs in offsets.items() if min(pages) - REPEAT_SPAN <= number <= max(pages) + REPEAT_SPAN for d in diffs}
+    near = {d for number, diffs in offsets.items() if min(pages) - REPEAT_SPAN <= number <= max(pages) + REPEAT_SPAN for d in diffs if d in strong}
     # Without page numbers near the head, a running head needs one offset on most of its pages.
     if not near:
         return 2 * max(numbers.count(lead) for lead in set(numbers)) <= len(numbers)
@@ -220,12 +223,15 @@ def mark_furniture(book):
             edges.append((place, rows, page, order))
     # A head stands at the edge where the pages usually start or end, so a chapter label lower on its first page stays text.
     edge = {key: _median(values, 0) for key, values in firsts.items()}
+    # The page numbers give one offset on many pages, but a chapter or a picture number gives another offset on each page.
+    counts = collections.Counter(d for diffs in offsets.values() for d in diffs)
+    strong = {d for d, n in counts.items() if n >= max(OFFSET_PAGES, max(counts.values()) * OFFSET_SHARE)}
     heads = set()
     for key, numbers in seen.items():
         numbers = sorted(set(numbers))
         # A section title or a line of dialogue on pages far apart in the book stays text.
         if (any(numbers[i + REPEAT_PAGES - 1] - numbers[i] <= REPEAT_SPAN for i in range(len(numbers) - REPEAT_PAGES + 1))
-                and not _footnote(leads.get(key, ()), offsets)):
+                and not _footnote(leads.get(key, ()), offsets, strong)):
             heads.add(key)
     alias = _head_aliases(seen, heads, texts)
     for key, usual in alias.items():

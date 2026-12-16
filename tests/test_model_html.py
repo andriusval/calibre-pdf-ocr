@@ -312,6 +312,18 @@ class PageNumbers(unittest.TestCase):
         book = classify(pages)
         self.assertEqual([p.lines[0].role for p in book.pages], ['running_head'] * 6)
 
+    def test_running_foot_beside_a_chapter_number_goes(self):
+        # A chapter number alone at the top of one page is no page number, so it does not change the offset.
+        pages = []
+        for n in range(1, 7):
+            p = body_page(n)
+            if n == 2:
+                p.lines.insert(0, line(1200, 150, '3', height=40, width=40))
+            p.lines.append(line(LEFT, 300 + 24 * PITCH + 120, f'{20 + n} The Old Mill', height=30, width=500))
+            pages.append(p)
+        book = classify(pages)
+        self.assertEqual([p.lines[-1].role for p in book.pages], ['running_head'] * 6)
+
     def test_running_foot_with_misread_numbers_goes(self):
         book = self.foot_book(lambda n: f'{20 + n if n % 3 else 77} The Old Mill')
         self.assertEqual([p.lines[-1].role for p in book.pages], ['running_head'] * 6)
@@ -426,10 +438,11 @@ class Dashes(unittest.TestCase):
         small = row(300, [('mano', -10), ('tik', 0), ('dabar', 0), ('Žmonės', 0), ('ir', 0)])
         capital = row(400, [('mano', -10), ('tik', 0), ('dabar', 0), ('Žmonės', 12), ('ir', 0)])
         start = row(500, [('Žmonės', 0), ('tik', 0), ('dabar', 0), ('žmonės', 0), ('ir', 0)])
-        common = row(600, [('žmonės', 0)] * 8)
+        common = row(600, [('žmonės', 0)] * 16)
+        sure = [row(900 + 100 * k, [('tik.', 0), ('Šalia', 12), ('dabar', 0)]) for k in range(5)]
         twice = row(700, [('Žmonės', 12), ('tik', 0), ('dabar', 0), ('Žmonės', 0), ('ir', 0)])
         below = row(800, [('mano', -10), ('tik', 0), ('dabar', 0), ('Şimdi', 0), ('ir', 0), ('şimdi', 0), ('şimdi', 0)])
-        book = book_model.Book('lt', pages=[page(1, [small, capital, start, common, twice, below])])
+        book = book_model.Book('lt', pages=[page(1, [small, capital, start, common, twice, below] + sure)])
         self.assertEqual(model_html._inner_capitals(book), 2)
         self.assertEqual(twice.text, 'Žmonės tik dabar žmonės ir')
         self.assertEqual(below.words[3].text, 'Şimdi')
@@ -787,7 +800,7 @@ class Paragraphs(unittest.TestCase):
     def test_split_word_on_a_verse_page_joins(self):
         # The colophon of a verse page keeps its lines, but a word split at a line end is one word.
         verse = ['The River ran past the Mill', 'And the Boys watched it,', 'While the Sun went down', 'Behind the Hills of the siste-',
-                 'mos of the Wind,', 'And the Wind came cold', 'Over the Water and the Mill', 'When the Boys went home,', 'And the Sun went down']
+                 'mos of the Wind,', 'And the Wind came cold', 'Over the sistemos and the Mill,', 'The Crow-', 'black Water,', 'When the Boys went home,', 'And the Sun went down']
         lines = [line(LEFT, 300 + k * PITCH, t, width=40 * len(t)) for k, t in enumerate(verse)]
         book = classify([body_page(1), page(2, lines), body_page(3)])
         texts = [text for kind, _, text in blocks(book) if kind == 'verse']
@@ -795,6 +808,8 @@ class Paragraphs(unittest.TestCase):
         out = model_writer.write_html(book)
         self.assertIn('sistemos of the Wind', out)
         self.assertIn('<br/> And the Wind', out)
+        # A poet can end a line with a hyphen, and the joined word is not a word of the book.
+        self.assertIn('Crow- <br/> black', out)
 
     def test_centered_verse_keeps_its_lines(self):
         # Each line of a centered poem has the same middle, and the poet ended each line.
