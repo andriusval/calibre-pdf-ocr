@@ -28,6 +28,11 @@ def words(raw):
 
 
 class Lines(unittest.TestCase):
+    def test_space_of_its_own_separates_two_words(self):
+        # A born-digital PDF can give the space between two words as a narrow element of its own.
+        found = words(xml((50, 100, 160, 18, 'he lives in Iowa,', 0), (210, 99, 2, 18, '<b> </b>', 0), (212, 100, 80, 18, 'has three', 0)))
+        self.assertEqual(found, [['he', 'lives', 'in', 'Iowa,', 'has', 'three']])
+
     def test_soft_hyphen_ends_a_split_word(self):
         found = words(xml((50, 100, 300, 18, 'the old auto\xadmo\xad', 0), (50, 122, 300, 18, 'bile went on', 0)))
         self.assertEqual(found, [['the', 'old', 'automo-'], ['bile', 'went', 'on']])

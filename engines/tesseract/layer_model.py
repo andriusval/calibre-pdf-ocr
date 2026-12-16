@@ -121,8 +121,24 @@ def _items(page_xml, fonts):
     return items
 
 
+def _spaces(items):
+    # A born-digital PDF can give a space as an element of its own, so the next part of the row starts with that space.
+    out, space = [], None
+    for left, top, w, h, runs in items:
+        text = ''.join(t for t, _ in runs)
+        if text and not text.strip():
+            space = (left, top)
+            continue
+        # The space element can stand a pixel higher or lower than the words of its row.
+        if space and abs(top - space[1]) <= h / 2 and 0 <= left - space[0] <= h and not text[:1].isspace():
+            w, left, runs = w + left - space[0], space[0], [(' ', runs[0][1] if runs else '')] + list(runs)
+        space = None
+        out.append((left, top, w, h, runs))
+    return out
+
+
 def _page_lines(items):
-    items = [item for item in items if ''.join(t for t, _ in item[4]).strip() and item[2] > 0]
+    items = [item for item in _spaces(items) if ''.join(t for t, _ in item[4]).strip() and item[2] > 0]
     # Parts close together are one line of a column, and the gutters between them stop the wider joins.
     near = _rows(items, WORD_GAP_MAX)
     height = model_geometry._median(r[3] - r[1] for r in near) if near else 0
