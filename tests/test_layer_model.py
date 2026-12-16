@@ -33,6 +33,43 @@ class Lines(unittest.TestCase):
         found = words(xml((50, 100, 160, 18, 'he lives in Iowa,', 0), (210, 99, 2, 18, '<b> </b>', 0), (212, 100, 80, 18, 'has three', 0)))
         self.assertEqual(found, [['he', 'lives', 'in', 'Iowa,', 'has', 'three']])
 
+    def test_large_initial_starts_its_word_and_keeps_the_line_order(self):
+        # A large initial covers the lines beside it, so a join with all of them would mix their words.
+        found = words(xml((50, 100, 40, 60, 'A', 0), (95, 104, 250, 18, 'lice was tired of sitting', 0), (95, 124, 250, 18, 'by her sister on the bank', 0),
+                          (95, 144, 250, 18, 'and of having nothing to do', 0), (50, 164, 300, 18, 'Then Alice saw the rabbit go', 0),
+                          (50, 184, 300, 18, 'by, and Alice ran after it', 0), (50, 204, 300, 18, 'Alice was not a bit hurt', 0)))
+        self.assertEqual(found[0][:2], ['Alice', 'was'])
+        self.assertEqual(found[1][:3], ['by', 'her', 'sister'])
+
+    def test_letter_that_is_a_word_stays_before_a_rare_word(self):
+        # "A" is a word of the book, so it joins only a word that the book has elsewhere.
+        rows = [(50, 100, 40, 60, 'A', 0), (95, 104, 250, 18, 'sumptuous feast was laid out', 0)]
+        rows += [(50, 124 + 20 * k, 300, 18, 'a cat and a dog and a bird', 0) for k in range(3)]
+        found = words(xml(*rows))
+        self.assertEqual(found[0][:2], ['A', 'sumptuous'])
+
+    def test_letter_that_is_a_word_stays_before_a_more_frequent_word(self):
+        # "A long" stays two words, because the book has "long" more often than "along".
+        rows = [(50, 100, 40, 60, 'A', 0), (95, 104, 250, 18, 'long time ago there was', 0)]
+        rows += [(50, 124 + 20 * k, 300, 18, 'a long way and a long day along', 0) for k in range(3)]
+        found = words(xml(*rows))
+        self.assertEqual(found[0][:2], ['A', 'long'])
+
+    def test_letter_that_is_no_word_starts_a_frequent_word(self):
+        # "T" is no word of the book, so "T" and "his" make "This" even with "his" more frequent.
+        rows = [(50, 100, 40, 60, 'T', 0), (95, 104, 250, 18, 'his was the day of his', 0)]
+        rows += [(50, 124 + 20 * k, 300, 18, 'his dog and his cat and this', 0) for k in range(3)]
+        found = words(xml(*rows))
+        self.assertEqual(found[0][:2], ['This', 'was'])
+
+    def test_footnote_over_the_gutter_stays_one_line(self):
+        # A footnote in two elements goes over the gutter of the columns above it, and the gutter does not cut it.
+        rows = [(50, 100 + 20 * k, 200, 18, f'left column line {k} with words', 0) for k in range(12)]
+        rows += [(270, 100 + 20 * k, 200, 18, f'right column line {k} with words', 0) for k in range(12)]
+        rows += [(50, 360, 120, 14, '1 See the long', 0), (175, 360, 280, 14, 'history of the whole matter in the book', 0)]
+        found = words(xml(*rows))
+        self.assertIn(['1', 'See', 'the', 'long', 'history', 'of', 'the', 'whole', 'matter', 'in', 'the', 'book'], found)
+
     def test_soft_hyphen_ends_a_split_word(self):
         found = words(xml((50, 100, 300, 18, 'the old auto\xadmo\xad', 0), (50, 122, 300, 18, 'bile went on', 0)))
         self.assertEqual(found, [['the', 'old', 'automo-'], ['bile', 'went', 'on']])

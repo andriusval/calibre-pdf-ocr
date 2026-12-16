@@ -1,5 +1,6 @@
 # The book model from the text layer of a PDF, so that a PDF with text gets the same blocks as an OCR book.
 
+import collections
 import html
 import os
 import re
@@ -26,6 +27,11 @@ TWIN_GAP = 8
 TALL_PART = 1.5
 # The gutter search of the elements looks at bands of this many letter heights, so that a table above the columns hides no gutter.
 WALL_BAND = 10
+# A letter that the book has this many times as a word can stand alone before the next word.
+INITIAL_WORD = 5
+# A large initial is one letter, maybe with quotes, and its line starts within this many line heights of it.
+INITIAL = re.compile(r'\W*[^\W\d_]\W*')
+INITIAL_GAP = 2
 # A gap this part of the height between two parts is a space between words.
 WORD_GAP = 0.15
 
@@ -57,7 +63,7 @@ class _Box:
         self.top, self.bottom = top, bottom
 
 
-def _rows(items, gap, gutters=None, twins=False, walls=()):
+def _rows(items, gap, gutters=None, twins=False, walls=None):
     rows = []
     for left, top, w, h, runs in items:
         for row in rows:
@@ -66,6 +72,12 @@ def _rows(items, gap, gutters=None, twins=False, walls=()):
             # Most rows of a page are above or below the part, and the cheap test skips the gap measures for them.
             if over < SAME_ROW * min(h, row[3] - row[1]):
                 continue
+            # A large initial covers some lines beside it, but only the first of them starts at its top.
+            low = min(h, row[3] - row[1])
+            if walls is not None and max(h, row[3] - row[1]) > TALL_PART * low and abs(top - row[1]) > low:
+                tall = ''.join(t for t, _ in runs) if h > row[3] - row[1] else ''.join(t for p in row[4] if p[2] > TALL_PART * low for t, _ in p[3])
+                if INITIAL.fullmatch(tall.strip()):
+                    continue
             # A row of a few parts can be higher than one line, so only the coarse join uses the higher of the two.
             limit = gap * (max if gutters is not None else min)(h, row[3] - row[1])
             # An OCR program gives all words of its line the same top and height, so wide gaps from scan dirt do not split the line.
@@ -73,8 +85,8 @@ def _rows(items, gap, gutters=None, twins=False, walls=()):
             near = left - row[2] <= limit and row[0] - (left + w) <= limit
             far = max(left - row[2], row[0] - (left + w)) > TWIN_GAP * max(h, row[3] - row[1])
             twin = twin and not far
-            crossed = any(min(row[0], left) < g < max(row[2], left + w) for g in gutters or ())
-            crossed = crossed or any(min(row[0], left) < x < max(row[2], left + w) and y0 <= top < y1 for x, y0, y1 in walls)
+            # A gutter stops a join only beside the columns, so a footnote over the whole page stays one line.
+            crossed = any(min(row[0], left) < x < max(row[2], left + w) and y0 <= top < y1 for x, y0, y1 in (*(gutters or ()), *(walls or ())))
             if (near or twin) and not crossed:
                 row[0], row[1], row[2], row[3] = min(row[0], left), min(row[1], top), max(row[2], left + w), max(row[3], top + h)
                 row[4].append((left, w, h, runs, top))
@@ -96,7 +108,8 @@ def _walls(items):
     for y0 in range(int(start), int(end), int(band)):
         y1 = y0 + int(band)
         boxes = [_Box(x, y, x + w, y + h, len(''.join(t for t, _ in runs).split())) for x, y, w, h, runs in items if y0 <= y < y1]
-        walls += [(x, y0, y1) for x in model_geometry._gutters(boxes, height)]
+        found, top, bottom = model_geometry._gutter_span(boxes, height)
+        walls += [(x, max(y0, top), min(y1, bottom)) for x in found]
     return tuple(walls)
 
 
@@ -160,7 +173,8 @@ def _page_lines(items):
     items = [item for item in _spaces(items) if ''.join(t for t, _ in item[4]).strip() and item[2] > 0]
     # A layer with an element for each word comes from an OCR program, which gives the words of a line the same top and height.
     twins = model_geometry._median(len(''.join(t for t, _ in item[4]).split()) for item in items) <= 1
-    walls = () if twins else _walls(items)
+    # Only a layer of whole lines has walls, and only there a large initial stands beside its lines.
+    walls = None if twins else _walls(items)
     # Parts close together are one line of a column, and the gutters between them stop the wider joins.
     near = _rows(items, WORD_GAP_MAX, walls=walls)
     height = model_geometry._median(r[3] - r[1] for r in near) if near else 0
@@ -168,7 +182,8 @@ def _page_lines(items):
     # pdftohtml joins the words of a normal line, so the word gaps of the page set how far the wider join goes.
     gaps = sorted(_part_gaps(near))
     reach = min(COLUMN_GAP, GAP_REACH * gaps[int(0.9 * (len(gaps) - 1))]) if gaps else 0
-    gutters = model_geometry._gutters(boxes, height) if height else []
+    found, top, bottom = model_geometry._gutter_span(boxes, height) if height else ([], 0, 0)
+    gutters = [(x, top, bottom) for x in found]
     rows = _absorb(_rows(items, max(reach, WORD_GAP_MAX), gutters, twins, walls) if reach > WORD_GAP_MAX or twins else near)
     lines = [(x0, y0, x1 - x0, y1 - y0, _words(parts)) for x0, y0, x1, y1, parts, _ in rows]
     return [ln for ln in lines if ln[4]]
@@ -186,7 +201,47 @@ def _pages(raw, inside=False):
 
 def parse(raw):
     # Gives {page number: (width, height, lines)}; each line is (left, top, width, height, words) and each word (text, box, style).
-    return {number: (width, height, _page_lines(items)) for number, width, height, items in _pages(raw)}
+    pages = [(number, width, height, _page_lines(items)) for number, width, height, items in _pages(raw)]
+    _initials(pages)
+    return {number: (width, height, lines) for number, width, height, lines in pages}
+
+
+def _starts(letter, rest, counts):
+    joined, rest = (letter + rest).lower(), rest.lower()
+    # A letter that is not a word of the book cannot stand alone, so it starts the next word.
+    if counts[letter.lower()] < INITIAL_WORD:
+        return True
+    # A letter that is a word, such as "A", joins only into a more frequent word; the rest counts its own place too.
+    return counts[joined] > counts[rest] - 1
+
+
+def _initials(pages):
+    # A large initial is a line of one letter beside its paragraph, and the words of the book tell if it starts the first word.
+    counts = collections.Counter(t for _, _, _, lines in pages for ln in lines for w in ln[4] for t in re.findall(r'[^\W\d_]+', w[0].lower()))
+    for _, _, _, lines in pages:
+        height = model_geometry._median([ln[3] for ln in lines], 0)
+        for k, ln in enumerate(lines):
+            words = ln[4]
+            # A large initial close to its line is the first word of that line, with a gap after it.
+            if len(words) > 1 and re.fullmatch(r'[^\W\d_]', words[0][0]) and words[0][1][1] > TALL_PART * model_geometry._median([w[1][1] for w in words[1:]], 0):
+                rest = re.match(r'[^\W\d_]+', words[1][0])
+                if rest and (rest.group(0).islower() or rest.group(0).isupper()) and _starts(words[0][0], rest.group(0), counts):
+                    joined = (words[0][0] + words[1][0], (words[0][1][0], words[1][1][1]), words[1][1][0] + words[1][2] - words[0][1][0]) + tuple(words[1][3:])
+                    lines[k] = ln[:4] + ([joined] + list(words[2:]),)
+        for cap in [ln for ln in lines if len(ln[4]) == 1 and re.fullmatch(r'[^\W\d_]', ln[4][0][0]) and ln[3] > TALL_PART * height]:
+            right = cap[0] + cap[2]
+            # The text of a large initial starts close to it, and a line of the next column is farther away.
+            beside = [ln for ln in lines if ln is not cap and ln[4] and 0 <= ln[0] - right < INITIAL_GAP * height and cap[1] - height / 2 <= ln[1] < cap[1] + cap[3]]
+            if not beside:
+                continue
+            line = min(beside, key=lambda ln: ln[1])
+            first = line[4][0]
+            word = re.match(r'[^\W\d_]+', first[0])
+            if not word or not (word.group(0).islower() or word.group(0).isupper()) or not _starts(cap[4][0][0], word.group(0), counts):
+                continue
+            joined = (cap[4][0][0] + first[0], (cap[0], first[1][1]), first[1][0] + first[2] - cap[0]) + tuple(first[3:])
+            lines[lines.index(line)] = (cap[0], line[1], line[0] + line[2] - cap[0], line[3], [joined] + list(line[4][1:]))
+            lines.remove(cap)
 
 
 def _kept(text):
@@ -289,6 +344,7 @@ def layer_book(pdf_path, lang, log, picture_dir=None, born_digital=False):
         common._run(cmd, cwd=tmp)
         with open(os.path.join(tmp, 'layer.xml'), encoding='utf-8', errors='replace') as f:
             pages = [(number, width, height, _page_lines(items)) for number, width, height, items in _pages(f.read(), born_digital)]
+        _initials(pages)
         found, errors = {}, []
         if picture_dir is not None:
             workers = max(1, min(common.MAX_WORKERS, (os.cpu_count() or 2) - 1))
