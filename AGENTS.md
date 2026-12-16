@@ -12,6 +12,7 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) completely before you change code, open 
 - Do not add AI attribution lines to commits or PRs.
 - Give only the results of tests that ran. Do not guess a test result.
 - Do not change the version in `__init__.py`.
+- Do not tune a rule or a limit to one book, and do not put book names into the code. See "Rules must be general" in CONTRIBUTING.md.
 
 ## Before an issue
 
