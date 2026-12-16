@@ -211,6 +211,40 @@ class ChapterStarts(unittest.TestCase):
         self.assertEqual(structure._opening('<b>Lėktuve</b> mano kaimynas buvo toks aukštas, kad niekaip'), 'Lėktuve mano kaimynas buvo toks aukštas…')
 
 
+def marked_book(reads):
+    # Each chapter page has a large mark above its text, as the second read of the band above the text gives it.
+    pages = []
+    for k, text in enumerate(reads):
+        p = body_page(10 * k + 1, top=1000)
+        mark = line(1200, 700, text, 150, 80)
+        mark.role = 'chapter_mark'
+        p.lines.insert(0, mark)
+        pages.append(p)
+    return pages
+
+
+class ChapterNumbers(unittest.TestCase):
+    def test_reads_that_agree_with_the_order_give_all_numbers(self):
+        pages = marked_book(['|', '2', 'J', '4)', 'G'])
+        model_furniture.mark_chapter_numbers(book_model.Book('lt', pages=pages))
+        self.assertEqual([(p.lines[0].text, p.lines[0].role) for p in pages], [(str(n), 'text') for n in range(1, 6)])
+
+    def test_one_read_keeps_only_the_numbers(self):
+        pages = marked_book(['|', '2', 'J'])
+        model_furniture.mark_chapter_numbers(book_model.Book('lt', pages=pages))
+        self.assertEqual([(p.lines[0].text, p.lines[0].role) for p in pages], [('|', 'marks'), ('2', 'text'), ('J', 'marks')])
+
+    def test_reads_out_of_order_change_no_text(self):
+        pages = marked_book(['2', '5', 'J', '7'])
+        model_furniture.mark_chapter_numbers(book_model.Book('lt', pages=pages))
+        self.assertEqual([p.lines[0].text for p in pages], ['2', '5', 'J', '7'])
+        self.assertEqual(pages[2].lines[0].role, 'marks')
+
+    def test_number_above_a_lowered_start_is_a_chapter_title(self):
+        book = classify(marked_book(['1', '2', '3']))
+        self.assertEqual([(kind, text) for kind, level, text in blocks(book) if kind == 'section_header'], [('section_header', str(n)) for n in (1, 2, 3)])
+
+
 class PageNumbers(unittest.TestCase):
     def test_page_number_at_the_foot_goes(self):
         pages = []

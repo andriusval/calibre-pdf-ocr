@@ -30,7 +30,7 @@ class Line:
     box: tuple
     text: str
     words: list
-    # 'text', 'running_head', 'page_number', or 'marks' for OCR marks of a raised footnote mark.
+    # 'text', 'running_head', 'page_number', 'marks' for OCR marks of a raised footnote mark, or 'chapter_mark' for a large mark above a chapter start.
     role: str = 'text'
 
 
@@ -121,7 +121,9 @@ def build(lang, pages, dpis, states, placed, captions, tables, replace=None, jun
     for number, (width, height, lines) in pages:
         page = Page(number, width, height, dpis.get(number, 0), state_of.get(number, ''))
         for line in lines:
-            page.lines.append(_line((replace or {}).get(id(line), line), 'marks' if id(line) in junk else 'text'))
+            # A mark above a lowered chapter start waits for the order of all chapters, which gives its number.
+            role = 'chapter_mark' if getattr(line[4], 'chapter_mark', False) else 'marks' if id(line) in junk else 'text'
+            page.lines.append(_line((replace or {}).get(id(line), line), role))
         for x, y, w, h, name in placed.get(number, []):
             rows, ruled = tables.get(name, ([], False))
             kind = 'table' if name in tables else 'picture'

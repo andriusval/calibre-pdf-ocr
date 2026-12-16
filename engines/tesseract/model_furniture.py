@@ -49,6 +49,8 @@ HEAD_ALIAS_EXTRA = 3
 HEAD_ALIAS_PAGES = 3
 # Each word of a misread head keeps at least this part of the letters of the true word, as "ččuuskk" for "cusk".
 HEAD_WORD_RATIO = 0.5
+# Two reads of a chapter number that agree with their place in the order of the chapters are no chance.
+CHAPTER_VOTES = 2
 
 
 def _edge_row(order, step, scale):
@@ -238,6 +240,28 @@ def mark_furniture(book):
             band, last, left = rest[0].box[1] * scale, row[0], left - 1
             rest = [ln for ln in rest if abs(ln.box[1] * scale - band) >= 0.5 * step]
     return marked
+
+
+def _chapter_number(text):
+    m = re.fullmatch(r'\W*(\d{1,3})\W*', text.strip())
+    return int(m.group(1)) if m else None
+
+
+def mark_chapter_numbers(book):
+    # The numbers of the chapters go up by one, so reads that agree with their place give the numbers that OCR misread.
+    marks = [ln for page in book.pages for ln in page.lines if ln.role == 'chapter_mark']
+    reads = [_chapter_number(ln.text) for ln in marks]
+    steps = collections.Counter(n - k for k, n in enumerate(reads) if n is not None)
+    step, votes = steps.most_common(1)[0] if steps else (0, 0)
+    # A read out of order shows a gap, such as a chapter with a title line, so the order gives no numbers then.
+    order = votes >= CHAPTER_VOTES and votes == sum(steps.values())
+    for k, (ln, n) in enumerate(zip(marks, reads)):
+        if order:
+            ln.text = str(k + step)
+            ln.words = [Word(ln.text, ln.box, ln.words[0].style if ln.words else '', ln.words[0].conf if ln.words else -1.0)]
+        # A mark without a number, such as "J" for a large 3, is no text of the book.
+        ln.role = 'text' if order or n is not None else 'marks'
+    return len(marks) if order else sum(n is not None for n in reads)
 
 
 def _confidence(line):

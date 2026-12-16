@@ -31,6 +31,13 @@ DROP_INDENT = 1.0
 DROP_LINES = 3
 # Tesseract reads a drop cap alone as one letter, also an italic one, but an empty place gives marks with a low confidence.
 DROP_MIN_CONF = 50
+# A chapter without a title line starts its text this far down the page, as a part of the page height.
+NUMBER_START = 0.2
+# A chapter page has this many full lines below its number, unlike a title page or a short end page.
+NUMBER_LINES = 8
+# Tesseract often skips or misreads a chapter number in large type, so a second read of the band above the text takes a short mark.
+NUMBER_CHARS = 4
+NUMBER_SIZE = 1.25
 
 
 def _drop_cap_places(lines):
@@ -119,6 +126,45 @@ def _drop_caps(pdftoppm, tess, tessdata, lang, page, tmp, dpi, base, lines, area
         new.drop_cap = True
         lines[i] = (x, y, w, h, new)
     return lines
+
+
+def _chapter_mark(pdftoppm, tess, tessdata, lang, page, tmp, dpi, base, lines, height, areas=()):
+    # Reads the band above a lowered text start again as one line, because the page read often skips a large number alone.
+    full = max((line[2] for line in lines), default=0)
+    body = [line for line in lines if line[2] >= FULL_LINE * full]
+    if len(body) < NUMBER_LINES:
+        return lines
+    size = _median(line[3] for line in body)
+    first = min(line[1] for line in body)
+    above = [line for line in lines if line[1] + line[3] <= first]
+    # A title or a running head above the text was read already, but a misread number is a short mark.
+    if first < NUMBER_START * height or any(len(str(line[4]).replace(' ', '')) > NUMBER_CHARS for line in above):
+        return lines
+    left, right = min(line[0] for line in body), max(line[0] + line[2] for line in body)
+    box = (left, 0, right - left, round(first - size / 2))
+    if any(a[1] < box[3] and a[0] < right and left < a[0] + a[2] for a in areas):
+        return lines
+    image = None
+    try:
+        image = _render(pdftoppm, page, tmp, f'{base}n', box, dpi)
+        # Mode 7 reads the band as one line, which reads a large digit that mode 3 skips.
+        _, _, band, _ = _tesseract_tsv(tess, tessdata, lang, image, 7, tmp, with_words=True)
+    except Exception:
+        return lines
+    finally:
+        if image and os.path.exists(os.path.join(tmp, image)):
+            os.remove(os.path.join(tmp, image))
+    # An empty band gives one mark over the whole band, but a number is narrow and has white space around it.
+    marks = [line for line in band if str(line[4]).strip() and 0 < line[1] and line[1] + line[3] < box[3] and line[2] < box[2] / 2]
+    if len(marks) != 1 or marks[0][3] < NUMBER_SIZE * size or len(str(marks[0][4]).replace(' ', '')) > NUMBER_CHARS:
+        return lines
+    x, y, w, h, text = marks[0]
+    if getattr(text, 'boxes', None):
+        text.boxes = [(bx + box[0], by + box[1], bw, bh) for bx, by, bw, bh in text.boxes]
+    # The model reads the number of each mark from the order of the chapters, because the read of one large digit is often wrong.
+    text.chapter_mark = True
+    kept = [line for line in lines if line not in above]
+    return sorted(kept + [(x + box[0], y + box[1], w, h, text)], key=lambda line: (line[1], line[0]))
 
 
 def with_first_letter(text, letter, left=None):
@@ -503,6 +549,7 @@ def _ocr_page(job):
     if found:
         lines = sorted(lines + found, key=lambda line: (line[1], line[0]))
     if not state:
+        lines = _chapter_mark(pdftoppm, tess, tessdata, lang, page, tmp, dpi, base, lines, height, [pic[6] for pic in pictures] + [t[:4] for t in tables])
         lines = _drop_caps(pdftoppm, tess, tessdata, lang, page, tmp, dpi, base, lines, [pic[6] for pic in pictures] + [t[:4] for t in tables])
     marks = []
     if upright and upright[0]:
