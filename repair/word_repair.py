@@ -19,6 +19,15 @@ MIN_WORD_LENGTH = 3
 MIN_LAYER_WORDS = 50
 # A merged word splits only if the book has its two words as a pair this often, as in "Ar jis" for "Arjis".
 MIN_PAIR_COUNT = 2
+# The most frequent words of the book with at most this many letters can stick to the next word.
+FREQUENT_WORDS = 150
+FREQUENT_LENGTH = 4
+# Above this share of known words with a known rest, the first part is a prefix of the language and not a word.
+PREFIX_SHARE = 0.125
+# OCR glues two words only by chance, so a glued word occurs at most this often in the book.
+MAX_GLUED_COUNT = 2
+# A one-letter word that sticks to the next word is one of this many most frequent words of the book.
+LETTER_WORDS = 30
 WORD_RE = re.compile(r"[^\W\d_]+(?:['’-][^\W\d_]+)*", re.UNICODE)
 LETTERS_RE = re.compile(r'[^\W\d_]+', re.UNICODE)
 
@@ -163,6 +172,56 @@ def split_repairs(ocr, texts, layer_text, recognized):
         # A merged word that the text layer has as one word is a real word, such as a name.
         if len(splits) == 1 and not layer_words[low]:
             repairs[n] = ' '.join(splits[0])
+    return repairs
+
+
+
+def frequent_splits(ocr, texts, layer, recognized, suggest):
+    # OCR can glue a frequent short word to the next word, as in "irjausdama", and the pair can be too rare for split_repairs.
+    counts = collections.Counter(w.lower() for w in ocr)
+    common = [w for w, _ in counts.most_common(FREQUENT_WORDS)]
+    firsts = {w for w in common if len(w) <= FREQUENT_LENGTH}
+    known = [w for w in counts if len(w) >= 4 and recognized(w)]
+    layer_words = {w.lower() for w in layer}
+    shares = {}
+    plain = ' '.join(texts)
+    # A one-letter word, such as "o" or "į", is very frequent and stands without a period, unlike the initial of an abbreviation.
+    letters = set()
+    for w in common[:LETTER_WORDS]:
+        if len(w) == 1:
+            # The capital initial of a name counts too, because the word counts of the book are in lower case.
+            bare = len(re.findall(r'(?<![\w.])' + re.escape(w) + r'(?=\s)', plain, re.I))
+            if bare and bare >= 2 * len(re.findall(r'(?<![\w.])' + re.escape(w) + r'\.', plain, re.I)):
+                letters.add(w)
+
+    def prefix(part):
+        # A first part that starts many known words of the book before a known rest is a prefix, such as "iš" in "išeiti".
+        if part not in shares:
+            starts = [w for w in known if w.startswith(part) and len(w) - len(part) >= 2]
+            shares[part] = sum(recognized(w[len(part):]) for w in starts) / max(1, len(starts))
+        return shares[part] >= PREFIX_SHARE
+    repairs = {}
+    for n, w in enumerate(ocr):
+        low = w.lower()
+        # A capital can start a name, and a word that the book repeats or that the text layer has is a real word.
+        if (len(w) == 3 and w[0].islower() and counts[low] <= MAX_GLUED_COUNT and low[0] in letters and low[1:] in common
+                and low not in layer_words and not recognized(w) and recognized(w[0]) and recognized(w[1:])):
+            # Hunspell offers no split for a short word, so two frequent words of the book decide alone.
+            repairs[n] = f'{w[0]} {w[1:]}'
+            continue
+        if (len(w) < 4 or not w[0].islower() or '-' in w or counts[low] > MAX_GLUED_COUNT or low in layer_words
+                or recognized(w)):
+            continue
+        splits = [i for i in range(1, min(FREQUENT_LENGTH, len(w) - 2) + 1) if low[:i] in firsts and recognized(w[i:])]
+        if len(splits) != 1:
+            continue
+        a, b = w[:splits[0]], w[splits[0]:]
+        # The rest must stand alone in the book, and a one-letter first part goes only before a frequent word.
+        if not counts[b.lower()] or len(a) < 2 and (b.lower() not in common or a.lower() not in letters) or prefix(a.lower()):
+            continue
+        # A real word that the dictionary does not know gets a word of one piece as its first suggestion.
+        if list(suggest(w))[:1] == [f'{a} {b}']:
+            repairs[n] = f'{a} {b}'
     return repairs
 
 
@@ -443,7 +502,8 @@ def repair_html(index, pdf_path, lang_code, log, download=False, join_paragraphs
             if join_paragraphs:
                 _join_only(index, html, None, log)
             return
-        recognized = _recognizer(SpellFixer(d, log))
+        fixer = SpellFixer(d, log)
+        recognized = _recognizer(fixer)
         # The book model already made the paragraphs and joined the split words, so its route skips these joins.
         html, joins = join_splits(html, recognized) if join_paragraphs else (html, {'paragraphs': 0, 'hyphens': 0})
         html, capitals = join_capital_splits(html, recognized, line_splits)
@@ -456,6 +516,8 @@ def repair_html(index, pdf_path, lang_code, log, download=False, join_paragraphs
         # Without capital letters, nothing marks a name, so the repairs that can change a name do not run.
         from_layer = layer_repairs(ocr, layer, recognized) if cased and len(layer) >= MIN_LAYER_WORDS else {}
         merged = split_repairs(ocr, [parts[i] for i in texts], layer_text, recognized) if cased else {}
+        if cased:
+            merged = {**frequent_splits(ocr, [parts[i] for i in texts], layer, recognized, fixer.suggest), **merged}
         if not cased:
             log.info('PDF OCR: the script has no capital letters, so the text layer repairs and word splits do not run')
         repairs = {**merged, **from_layer}

@@ -339,6 +339,31 @@ class Dashes(unittest.TestCase):
         book = classify([page(1, lines)])
         self.assertIn('pama-Čiau', book.line_splits)
 
+    def test_frequent_word_glued_to_a_rare_word_splits(self):
+        from calibre_plugins.pdf_ocr.repair import word_repair
+        known = {'ir', 'jausdama', 'iš', 'eiti', 'išeiti', 'svirduliavęs', 'kur', 'šių'}
+        ocr = ['ir'] * 5 + ['iš'] * 5 + ['kur'] * 5 + ['jausdama', 'eiti', 'išeiti', 'svirduliavęs', 'šių',
+                                                           'irjausdama', 'išsvirduliavęs', 'kuršių', 'Irjausdama']
+        suggest = {'irjausdama': ['ir jausdama'], 'išsvirduliavęs': ['iš svirduliavęs'], 'kuršių': ['Kuršių', 'kur šių']}
+        repairs = word_repair.frequent_splits(ocr, [' '.join(ocr)], [], known.__contains__, lambda w: suggest.get(w, []))
+        self.assertEqual(repairs, {ocr.index('irjausdama'): 'ir jausdama'})
+
+    def test_one_letter_word_glued_to_a_frequent_word_splits(self):
+        from calibre_plugins.pdf_ocr.repair import word_repair
+        known = {'o', 'aš', 'p', 'ar', 'jis'}
+        ocr = ['o'] * 5 + ['aš'] * 5 + ['ar'] * 5 + ['p'] * 5 + ['jis'] * 5 + ['oaš', 'par']
+        text = 'o aš ar p. jis ' * 5 + 'oaš par'
+        repairs = word_repair.frequent_splits(ocr, [text], [], known.__contains__, lambda w: [])
+        self.assertEqual(repairs, {ocr.index('oaš'): 'o aš'})
+
+    def test_initial_of_a_name_does_not_split(self):
+        from calibre_plugins.pdf_ocr.repair import word_repair
+        known = {'j', 'jis', 'ar'}
+        ocr = ['j'] * 5 + ['ar'] * 5 + ['jis'] * 5 + ['jar', 'jjis']
+        text = 'J. Jonaitis ar jis ' * 5 + 'jar jjis'
+        repairs = word_repair.frequent_splits(ocr, [text], [], known.__contains__, lambda w: ['j jis'])
+        self.assertEqual(repairs, {})
+
     def test_russian_gets_the_em_dash(self):
         from calibre_plugins.pdf_ocr.repair import word_repair
         self.assertEqual(word_repair.dash_mark('rus'), '—')
