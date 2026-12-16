@@ -62,6 +62,8 @@ class Block:
     level: int = 0
     # False for a chapter title right after another title, so that the book gets no file with only a title.
     page_break: bool = True
+    # True for the first paragraph of a chapter without a title, which starts a file and gets its first words in the contents.
+    chapter: bool = False
 
 
 @dataclasses.dataclass

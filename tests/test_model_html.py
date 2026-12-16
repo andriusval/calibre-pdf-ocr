@@ -153,6 +153,64 @@ class ChapterLabels(unittest.TestCase):
         self.assertIsNotNone(model_html.CHAPTER_LABEL.fullmatch('4 skyrius.'))
 
 
+def lowered_page(number, lower=False):
+    # A chapter without a title starts lower on its page, with a capital letter unless the test wants a sentence that goes on.
+    p = body_page(number, top=1000)
+    if not lower:
+        first = p.lines[0]
+        first.text = first.text[:1].upper() + first.text[1:]
+        first.words[0].text = first.words[0].text[:1].upper() + first.words[0].text[1:]
+    return p
+
+
+def chapter_pages(book):
+    return [b.lines[0][0] for b in book.blocks if b.chapter]
+
+
+class ChapterStarts(unittest.TestCase):
+    def test_lowered_starts_of_one_drop_start_chapters(self):
+        book = classify([lowered_page(n) if n in (4, 7, 10) else body_page(n) for n in range(1, 13)])
+        self.assertEqual(chapter_pages(book), [4, 7, 10])
+        self.assertIn('<p id="page_4" class="chapter">', model_writer.write_html(book))
+
+    def test_two_lowered_pages_are_no_chapters(self):
+        # A front page and an end page can have the same drop by chance.
+        book = classify([lowered_page(n) if n in (2, 12) else body_page(n) for n in range(1, 13)])
+        self.assertEqual(chapter_pages(book), [])
+
+    def test_sentence_that_goes_on_is_no_chapter(self):
+        book = classify([lowered_page(n, lower=n == 9) if n in (4, 7, 9) else body_page(n) for n in range(1, 13)])
+        self.assertEqual(chapter_pages(book), [4, 7])
+
+    def test_full_line_without_a_sentence_end_goes_on(self):
+        pages = [lowered_page(n) if n in (4, 7, 10) else body_page(n) for n in range(1, 13)]
+        last = pages[5].lines[-1]
+        last.text = last.text.rstrip('.')
+        last.box = (LEFT, last.box[1], RIGHT - LEFT, last.box[3])
+        self.assertEqual(chapter_pages(classify(pages)), [4, 10])
+
+    def test_title_on_the_page_before_starts_the_chapter(self):
+        # A part title alone on its page already starts the chapter, so the lowered text after it gets no second break.
+        title = page(6, [line(900, 1500, 'Second Part', 90, 700)])
+        pages = [title if n == 6 else lowered_page(n) if n in (4, 7, 10) else body_page(n) for n in range(1, 13)]
+        self.assertEqual(chapter_pages(classify(pages)), [4, 10])
+
+    def test_second_column_of_a_chapter_page_is_no_chapter(self):
+        # The first line of each column starts a part, but only the first part of the page starts the chapter.
+        pages = [lowered_page(n) if n in (4, 7, 10) else body_page(n) for n in range(1, 13)]
+        mid = (LEFT + RIGHT) // 2
+        for ln in pages[3].lines:
+            ln.box = (ln.box[0], ln.box[1], mid - 60 - LEFT, ln.box[3])
+        right = [line(mid + 60, ln.box[1], ('The ' if k == 0 else '') + ln.text, width=RIGHT - mid - 60) for k, ln in enumerate(pages[3].lines)]
+        pages[3].lines[-1].text += '.'
+        pages[3].lines += right
+        self.assertEqual(chapter_pages(classify(pages)), [4, 7, 10])
+
+    def test_contents_entry_has_the_first_words(self):
+        from calibre_plugins.pdf_ocr.repair import structure
+        self.assertEqual(structure._opening('<b>Lėktuve</b> mano kaimynas buvo toks aukštas, kad niekaip'), 'Lėktuve mano kaimynas buvo toks aukštas…')
+
+
 class PageNumbers(unittest.TestCase):
     def test_page_number_at_the_foot_goes(self):
         pages = []

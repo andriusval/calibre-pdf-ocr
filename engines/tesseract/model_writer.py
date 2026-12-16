@@ -383,7 +383,8 @@ def write_html(book):
         elif b.kind == 'footnote':
             out.append(f'<p{page_id} class="ocr-footnote" style="font-size:0.8em">{_footnote(b, lines, notes.get(id(b)))}</p>')
         else:
-            attrs = ' class="verse"' if b.kind == 'verse' else ' style="text-align:center"' if b.align == 'center' else ''
+            # calibre breaks the page before each block of the class "chapter", and the contents give its first words.
+            attrs = ' class="verse"' if b.kind == 'verse' else ' class="chapter"' if b.chapter else ' style="text-align:center"' if b.align == 'center' else ''
             out.append(f'<p{page_id}{attrs}>{_paragraph(b, lines, refs)}</p>')
     if in_list:
         out.append('</ol>')

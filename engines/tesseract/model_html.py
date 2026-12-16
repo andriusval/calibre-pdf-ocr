@@ -59,6 +59,13 @@ FIT_ROOM = 5
 CENTER_MIN = 2
 # Centered verse has most of its lines on one middle, right of the left edge of the page.
 CENTER_SHARE = 0.6
+# A chapter without a title starts lower on a new page, by this part of the page height below the text start of most pages.
+LOWERED_START = 0.12
+# The chapter starts of a book have one drop, so a start needs two other pages with a near drop, in line pitches.
+START_MATCH = 2
+START_PAGES = 3
+# Title pages and short end pages have few lines, but a chapter page has this many lines of the body.
+START_LINES = 8
 
 
 def _vocabulary(lines):
@@ -335,7 +342,8 @@ def classify(book, log, outline=()):
             left, right = _edges(lines, height)
             # Only body lines make a list, so a footnote or a heading with a number does not complete a run.
             body += [ln for ln in _notes(lines, height, pitch)[0] if not rules.heading(ln, left, right)]
-    c = _Classifier(book, rules, head_pages, _list_items(body), scales)
+    starts = _lowered_starts(pages, scales, pitch)
+    c = _Classifier(book, rules, head_pages, _list_items(body), scales, starts)
     for page, lines, pictures in pages:
         # The parts beside a part are the other columns, so a column is a part of the page width.
         columns = sum(1 for p, other, _ in pages if p is page and other and lines and other[0].top < lines[-1].bottom and lines[0].top < other[-1].bottom
@@ -350,7 +358,7 @@ def classify(book, log, outline=()):
     _runs(book.blocks)
     log.info(f'PDF OCR: own HTML: {demoted} frequent small headings are subheadings')
     log.info(f'PDF OCR: own HTML: {c.heads} headings, {c.notes} footnote lines, {c.joins} paragraphs joined across a page break, '
-             f'{c.glued} words joined at a line end, {c.verses} verse pages')
+             f'{c.glued} words joined at a line end, {c.verses} verse pages, {c.starts} chapters without a title')
 
 
 def _span(lines):
@@ -386,6 +394,31 @@ def _book_parts(book):
     return [part for page, lines, pictures in pages for part in _page_parts(page, lines, pictures, height, scales[page.number])], scales
 
 
+def _lowered_starts(pages, scales, pitch):
+    # Gives the pages whose text starts much lower than on most pages, with no picture above it.
+    found = {}
+    for page, lines, pictures in pages:
+        if not lines or page.number in found:
+            continue
+        found[page.number] = None
+        every = [ln for p, other, _ in pages if p is page for ln in other]
+        full = page.height * scales[page.number]
+        first = min(ln.top for ln in every)
+        if sum(ln.words >= BODY_WORDS for ln in every) >= START_LINES and not any(top < first for top, _ in pictures):
+            found[page.number] = first / full, pitch / full
+    # The last page of a book with text is its colophon, not a chapter.
+    found.pop(max(found, default=None), None)
+    tops = [v[0] for v in found.values() if v]
+    usual = _median(tops)
+    low = sorted((v[0], n, v[1]) for n, v in found.items() if v and v[0] - usual >= LOWERED_START)
+    starts = set()
+    for top, n, step in low:
+        near = [m for t, m, _ in low if abs(t - top) <= START_MATCH * step]
+        if len(near) >= START_PAGES:
+            starts.add(n)
+    return starts
+
+
 def _head_pages(book):
     # Gives the pages of each head text, because a chapter title with the same text starts a chapter.
     head_pages = {}
@@ -399,10 +432,10 @@ def _head_pages(book):
 
 class _Classifier:
     # Goes through the parts of the pages in reading order, and gives each line to a heading, a paragraph, verse, a list or a footnote.
-    def __init__(self, book, rules, head_pages, items, scales):
-        self.w, self.scales = _Builder(book), scales
+    def __init__(self, book, rules, head_pages, items, scales, starts=frozenset()):
+        self.w, self.scales, self.starts_at = _Builder(book), scales, starts
         self.rules, self.head_pages, self.items = rules, head_pages, items
-        self.heads = self.notes = self.joins = self.glued = self.verses = 0
+        self.heads = self.notes = self.joins = self.glued = self.verses = self.starts = 0
         self.last, self.last_verse, self.item_left, self.shown = None, False, None, None
 
     def part(self, page, lines, pictures, contents, columns=1):
@@ -416,7 +449,8 @@ class _Classifier:
         self.span = page.width * self.scales[page.number] / columns
         wide = self.left is not None and self.right - self.left >= PROSE_FULL * self.span
         self.prose = wide and sum(rules.full(ln, self.right) for ln in body) >= PROSE_FULL * len(body)
-        # A page with columns comes as several parts, and only its first part starts the page.
+        # A page with columns comes as several parts, and only its first part starts the page or a chapter.
+        self.first_part = page is not self.shown
         if page is not self.shown:
             w.page(page.number)
             self.shown = page
@@ -437,7 +471,16 @@ class _Classifier:
             if self._heading(ln):
                 continue
             self._flush()
+            # A lowered start without a title starts a chapter, but a sentence that goes on from the page before does not.
+            start = (self.first_part and ln is self.text_lines[0] and page.number in self.starts_at and not self.verse and not ln.text[:1].islower()
+                     and not self._sentence_goes_on() and not self._after_title())
+            if start:
+                w.close()
+                self.last = None
             self._body(ln, skip)
+            if start and w.kind() == 'text':
+                w.para.chapter = True
+                self.starts += 1
         self._flush()
         while self.pic < len(pictures):
             w.picture(pictures[self.pic][1], wait=self.last is not None)
@@ -446,6 +489,22 @@ class _Classifier:
         # The edges of the page decide whether its last line goes on, so they stay with that line.
         if self.last is not None and lines and self.last.part is lines[0].part:
             self.last.edges = (self.left, self.right)
+
+    def _sentence_goes_on(self):
+        # A sentence that fills the last line and has no end goes on, so the lower text of the next page starts no chapter.
+        last = self.last
+        # Only a paragraph of prose goes on, and a verse line, such as an epigraph, can reach the right edge.
+        if last is None or self.w.kind() != 'text':
+            return False
+        edges = getattr(last, 'edges', None)
+        return bool(SPLIT_END.search(last.text)) or (not SENTENCE_END.search(last.text) and edges is not None and self.rules.full(last, edges[1]))
+
+    def _after_title(self):
+        # A title before the lowered text starts its chapter already, so a second break would leave a file with only the title.
+        if self.w.para is not None:
+            return False
+        last = next((b for b in reversed(self.w.blocks) if b.kind not in ('page_anchor', 'picture', 'table', 'footnote')), None)
+        return last is not None and last.kind == 'section_header'
 
     def _contents(self, lines):
         # The lines of a printed table of contents stay lines, and its titles are not chapters.

@@ -24,6 +24,8 @@ MAX_HEAD_GAP = 10
 SAME_SIZE = 0.05
 # A chapter has text after its title; a half title, a copyright page or a dedication has only a few words.
 MIN_CHAPTER_WORDS = 12
+# A chapter without a title gets this many of its first words in the contents, as an edited book of this kind does.
+OPENING_WORDS = 6
 # A contents page has many lines that end with a page number after a leader, or that give the titles of the chapters.
 MIN_ENTRIES = 3
 # OCR can read the digits 1 and 0 as I, l or O, but a page number keeps at least one digit.
@@ -406,6 +408,11 @@ def set_language(opf, lang, log):
         return False
 
 
+def _opening(inner):
+    words = html.unescape(re.sub(r'<[^>]*>', '', inner)).split()
+    return ' '.join(words[:OPENING_WORDS]).rstrip(',;:–—-') + ('…' if len(words) > OPENING_WORDS else '')
+
+
 def add_toc(opf, index, log, extra=()):
     # A table of contents of two levels: chapters (h2) start a file, and subheadings (h3) go below their chapter without a break.
     try:
@@ -413,6 +420,7 @@ def add_toc(opf, index, log, extra=()):
         with open(index, encoding='utf-8') as f:
             text = f.read()
         heads = [(m.start(), 0, m) for m in re.finditer(r'<(h[23])\b([^>]*)>(.*?)</\1>', text, re.S)]
+        heads += [(m.start(), 0, m) for m in re.finditer(r'<(p)\b([^>]*\sclass="chapter"[^>]*)>(.*?)</p>', text, re.S)]
         anchors = [(int(m.group(1)), m.start()) for m in re.finditer(r'\sid="page_(\d+)"', text)]
         for page, title, top in extra:
             # A PDF bookmark without a heading points to the start of its page, or of the next page with an anchor.
@@ -420,6 +428,7 @@ def add_toc(opf, index, log, extra=()):
             if at is not None:
                 heads.append((at[1], 1, (f'page_{at[0]}', title, top)))
         heads.sort(key=lambda h: h[:2])
+        marked = {m[0] for _, bookmark, m in heads if bookmark}
         if not heads:
             return 0
         name = os.path.basename(index)
@@ -431,17 +440,20 @@ def add_toc(opf, index, log, extra=()):
                 (chapter if not top and chapter is not None else toc).add_item(name, anchor, title)
                 count += 1
                 continue
-            title = html.unescape(re.sub(r'<[^>]*>', '', m.group(3))).strip()
+            title = _opening(m.group(3)) if m.group(1) == 'p' else html.unescape(re.sub(r'<[^>]*>', '', m.group(3))).strip()
             if not title:
                 continue
             found = re.search(r'\sid="([^"]+)"', m.group(2))
+            if m.group(1) == 'p' and found and found.group(1) in marked:
+                # A bookmark of the PDF names this chapter already, so its first words would be a second entry for one place.
+                continue
             anchor = found.group(1) if found else f'pdf_ocr_toc_{count}'
             if not found:
                 # A heading without an id gets one, so that the contents can point to it.
                 out.append(text[pos:m.start()] + f'<{m.group(1)} id="{anchor}"{m.group(2)}>{m.group(3)}</{m.group(1)}>')
                 pos = m.end()
             # A book without chapters has its subheadings on the first level of the contents.
-            top = m.group(1) == 'h2' or 'ocr-title' in m.group(2)
+            top = m.group(1) in ('h2', 'p') or 'ocr-title' in m.group(2)
             parent = chapter if not top and chapter is not None else toc
             entry = parent.add_item(name, anchor, title)
             chapter = entry if top else chapter
