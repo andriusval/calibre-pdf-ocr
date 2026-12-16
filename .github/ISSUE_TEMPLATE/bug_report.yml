@@ -96,6 +96,17 @@ body:
     validations:
       required: true
   - type: textarea
+    id: where
+    attributes:
+      label: Where in the book
+      description: For a wrong result in the book, give the page, the chapter or some words of the text near the problem.
+  - type: input
+    id: reader
+    attributes:
+      label: Reading app or device
+      description: Where you read the book, if the problem shows only there.
+      placeholder: "calibre viewer, KOReader 2025.10, Kobo Clara"
+  - type: textarea
     id: log
     attributes:
       label: Conversion log
