@@ -12,6 +12,10 @@ PAGE_NUMBER = re.compile(r'\W*\d{1,4}\W*')
 NOTE_START = re.compile(r'^(\d{1,3}|[*†‡§])[ .)]*[^\W\d_]')
 # A page with this many body lines has enough text to show its own type size.
 PAGE_BODY_LINES = 5
+# The lines over a gutter at the foot or the top of a page are at most this part of its body lines.
+EDGE_RUN_PART = 4
+# The type of those lines differs from the body type by at least this part of it.
+BAND_SIZE = 0.06
 # The ends of an OCR line box can go this part of the line height into a narrow gutter.
 EDGE_SHARE = 0.75
 # At least this part of the lines of the shorter column stand beside a line of the other column.
@@ -64,6 +68,57 @@ def _stats(lines):
 
 
 def _gutters(lines, height):
+    return _gutter_span(lines, height)[0]
+
+
+def _gutter_span(lines, height):
+    # Gives the gutters and the top and bottom of the lines between them, because a band over the columns has no gutter.
+    found = _gutter_search(lines, height)
+    if found:
+        # A few lines over the gutter at the top or the foot, such as a title or a footnote, are outside the columns.
+        body = sorted((ln for ln in lines if ln.words >= BODY_WORDS), key=lambda ln: ln.top)
+        inside = [any(ln.left < g < ln.right for g in found) for ln in body]
+        top = next((k for k, c in enumerate(inside) if not c), len(body))
+        foot = len(body) - next((k for k, c in enumerate(reversed(inside)) if not c), len(body))
+        if top >= foot:
+            return found, float('-inf'), float('inf')
+        return (found, body[top].top if top else float('-inf'),
+                max(ln.bottom for ln in body[top:foot]) if foot < len(body) else float('inf'))
+    none = ([], float('-inf'), float('inf'))
+    # Footnotes or a title across the whole page cross the gutter, but only as a run of lines at the foot or the top.
+    body = sorted((ln for ln in lines if ln.words >= BODY_WORDS and ln.left + EDGE_SHARE * height < ln.right - EDGE_SHARE * height), key=lambda ln: ln.top)
+    if len(body) < 2 * PAGE_BODY_LINES:
+        return none
+    start, end, edge = min(ln.left for ln in body), max(ln.right for ln in body), EDGE_SHARE * height
+    cover = [0] * (int(end - start) + 1)
+    for ln in body:
+        for x in range(int(ln.left + edge - start), int(ln.right - edge - start)):
+            cover[x] += 1
+    inner = range(len(cover) // 5, len(cover) - len(cover) // 5)
+    if not inner:
+        return none
+    low = min(cover[k] for k in inner)
+    first = next(k for k in inner if cover[k] == low)
+    last = next((k for k in range(first, inner.stop) if cover[k] != low), inner.stop)
+    # The middle of the lowest run is clear of the line ends at both sides of the gutter.
+    x = start + (first + last) / 2
+    crossed = [k for k, ln in enumerate(body) if ln.left + edge < x < ln.right - edge]
+    half = len(body) / 2
+    # A short footnote among the long ones does not cross, so the whole band from the first crossed line to the edge goes.
+    top = max((k + 1 for k in crossed if k < half), default=0)
+    foot = min((k for k in crossed if k >= half), default=len(body))
+    if not crossed or top + len(body) - foot > len(body) // EDGE_RUN_PART:
+        return none
+    band, rest = body[:top] + body[foot:], body[top:foot]
+    # Footnotes have smaller type and a title larger type, but text below a picture has the type of the body.
+    size = lambda lines: _median([getattr(ln, 'size', ln.bottom - ln.top) for ln in lines], 0)
+    if not rest or abs(size(band) - size(rest)) < BAND_SIZE * size(rest):
+        return none
+    edges = {id(ln) for ln in band}
+    return _gutter_search([ln for ln in lines if id(ln) not in edges], height), rest[0].top, max(ln.bottom for ln in rest)
+
+
+def _gutter_search(lines, height):
     # A gutter is a gap between columns that no body line crosses, and each column beside it has body lines of its own.
     body = [ln for ln in lines if ln.words >= BODY_WORDS]
     if len(body) < 2 * PAGE_BODY_LINES:

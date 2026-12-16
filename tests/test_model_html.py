@@ -117,6 +117,15 @@ class Columns(unittest.TestCase):
         boxes = [model_geometry._Line(None, ln, 72 / DPI) for ln in lines]
         self.assertEqual(len(model_geometry._gutters(boxes, 10)), 1)
 
+    def test_footnotes_over_the_gutter_leave_two_columns(self):
+        # Footnotes in small type go over the gutter at the foot, but the columns above them are still two.
+        left = prose(400, 20, left=200, right=1180, last_full=True)
+        right = prose(400, 20, first=3, left=1300, right=2280)
+        foot = [line(200, 400 + 21 * PITCH + k * 60, f'{k + 1} a long note about the text that goes over the whole page', height=LINE * 0.8, width=1500)
+                for k in range(8)]
+        boxes = [model_geometry._Line(None, ln, 72 / DPI) for ln in left + right + foot]
+        self.assertEqual(len(model_geometry._gutters(boxes, 10)), 1)
+
     def test_contents_with_numbers_is_not_two_columns(self):
         lines = []
         for k in range(12):
