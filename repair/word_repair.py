@@ -190,6 +190,10 @@ SPACED_HYPHEN_RE = re.compile(r'(?<=\s)[-–—](?=\s|$)')
 START_HYPHEN_RE = re.compile(r'(<(?:p|li|div|h[1-6]|br)\b[^>]*>(?:\s|<(?:[bi]|span)\b[^>]*>)*)[-–—](?=\s)')
 # These languages set the em dash, and most other languages, such as Lithuanian, German and Polish, set the en dash.
 EM_DASH_LANGS = {'ru', 'rus', 'uk', 'ukr', 'be', 'bel', 'bg', 'bul', 'sr', 'srp', 'mk', 'mkd', 'es', 'spa', 'pt', 'por'}
+CAPITAL_SPLIT_RE = re.compile(r'(?<![\w-])([^\W\d_]+)-([^\W\d_])([^\W\d_]+)(?![\w-])', re.UNICODE)
+# These capitals have the shape of their small letter in Latin script, also with any accent, such as Č, Ś, Ç, Ö or Ż.
+SAME_SHAPE = 'COSVWXZ'
+SAME_SHAPE_OTHER = 'ØŒ'
 # A stretch between two anchors this large gets difflib's quick heuristic, so that a book without anchors takes seconds.
 MAX_EXACT_STRETCH = 2000 * 2000
 INNER_HYPHEN_RE = re.compile(r'(?<![\w-])([^\W\d_]+)-([^\W\d_]+)(?![\w-])', re.UNICODE)
@@ -355,6 +359,26 @@ def repair_dashes(index, lang_code, log, model=None):
         return 0
 
 
+def join_capital_splits(html, recognized, line_splits):
+    # OCR reads a small letter of the same shape as a capital at a line start, so a split word keeps its hyphen.
+    count = 0
+
+    def join(m):
+        nonlocal count
+        a, cap, rest = m.groups()
+        b = cap.lower() + rest
+        # A hyphen inside a line belongs to a compound, such as "Schiller-Straße", so only a split at a line end can join.
+        if (m.group(0) not in line_splits or not cap.isupper() or unicodedata.normalize('NFD', cap)[0] not in SAME_SHAPE and cap not in SAME_SHAPE_OTHER
+                or not a[-1].islower() or not rest.islower() or not recognized(a + b) or recognized(m.group(0))
+                or recognized(a) and recognized(b)):
+            return m.group(0)
+        count += 1
+        return a + b
+    parts = re.split(r'(<body\b[^>]*>)', html, maxsplit=1)
+    body = ''.join(p if p.startswith('<') else CAPITAL_SPLIT_RE.sub(join, p) for p in re.split(r'(<[^>]*>)', parts[-1]))
+    return ''.join(parts[:-1]) + body, count
+
+
 def write(index, text):
     # A write to a temporary file keeps the old book if the disk is full.
     tmp = index + '.tmp'
@@ -403,7 +427,7 @@ def join_paragraphs(index, lang_code, log, download=False):
         return False, None
 
 
-def repair_html(index, pdf_path, lang_code, log, download=False, join_paragraphs=True):
+def repair_html(index, pdf_path, lang_code, log, download=False, join_paragraphs=True, line_splits=frozenset()):
     try:
         with open(index, encoding='utf-8') as f:
             html = f.read()
@@ -422,6 +446,8 @@ def repair_html(index, pdf_path, lang_code, log, download=False, join_paragraphs
         recognized = _recognizer(SpellFixer(d, log))
         # The book model already made the paragraphs and joined the split words, so its route skips these joins.
         html, joins = join_splits(html, recognized) if join_paragraphs else (html, {'paragraphs': 0, 'hyphens': 0})
+        html, capitals = join_capital_splits(html, recognized, line_splits)
+        joins['hyphens'] += capitals
         parts, texts = body_parts(html)
         places = [(i, m) for i in texts for m in WORD_RE.finditer(parts[i])]
         ocr = [m.group(0) for _, m in places]

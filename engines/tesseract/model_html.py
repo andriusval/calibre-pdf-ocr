@@ -358,6 +358,8 @@ def classify(book, log, outline=()):
         c.part(page, lines, pictures, page.number in contents, max(1, columns))
     c.w.close()
     c.w.page(None)
+    # The word repair joins a word with a capital after its hyphen only where the hyphen was at a line end.
+    book.line_splits = c.line_splits
     demoted = _levels(book.blocks, len({p[0].number for p in pages if p[1]}))
     if outline:
         found, made, extra = model_outline.apply(book, outline)
@@ -462,6 +464,7 @@ class _Classifier:
         self.w, self.scales, self.starts_at = _Builder(book), scales, starts
         self.rules, self.head_pages, self.items = rules, head_pages, items
         self.heads = self.notes = self.joins = self.glued = self.verses = self.starts = 0
+        self.line_splits = set()
         self.last, self.last_verse, self.item_left, self.shown = None, False, None, None
 
     def part(self, page, lines, pictures, contents, columns=1):
@@ -650,8 +653,14 @@ class _Classifier:
             self.joins += last.page is not ln.page
             # A compound split at its hyphen, such as "Aušvice-Birkenau", keeps the hyphen and gets no space.
             join = 'glue' if glue else 'hyphen' if SPLIT_END.search(last.text) else 'space'
+            self._split(last, ln, join)
         w.text(ln, 'text', rules.align(ln, left, right), join)
         self.last, self.last_verse = ln, False
+
+    def _split(self, a, b, join):
+        first = WORD.match(b.text)
+        if join == 'hyphen' and first and first.group(0)[:1].isupper():
+            self.line_splits.add(SPLIT_END.search(a.text).group(1) + '-' + first.group(0).split('-')[0])
 
     def _goes_on(self, a, b, skip=0.0, length=0):
         # OCR can cut one row into two lines, so a line just right of the end of the line before goes on with it.
@@ -740,6 +749,7 @@ class _Classifier:
             if found and not NOTE_START.match(ln.text):
                 # A hyphen at the line end goes only by the vocabulary rule of the body text, and a compound keeps it.
                 join = 'glue' if self.rules.glue(before, ln) else 'hyphen' if SPLIT_END.search(before.text) else 'space'
+                self._split(before, ln, join)
                 found[-1][0].append(ln)
                 found[-1][1].append(join)
             else:

@@ -319,6 +319,26 @@ class Dashes(unittest.TestCase):
         self.assertEqual(word_repair.set_dashes(html, '–', measured=True), '<body><p>– Taip – tarė.</p>')
         self.assertEqual(word_repair.set_dashes(html, '–'), html)
 
+    def test_split_word_with_a_capital_of_the_same_shape_is_joined(self):
+        from calibre_plugins.pdf_ocr.repair import word_repair
+        known = {'pamačiau', 'anti', 'semitic', 'różne'}.__contains__
+        html = '<body><p>Aš pama-Čiau, ró-Żne, anti-Semitic, Scamell-Katz ir pama-Kiau.</p>'
+        splits = {'pama-Čiau', 'ró-Żne', 'anti-Semitic', 'Scamell-Katz', 'pama-Kiau'}
+        self.assertEqual(word_repair.join_capital_splits(html, lambda w: known(w.lower()) or known(w), splits),
+                         ('<body><p>Aš pamačiau, różne, anti-Semitic, Scamell-Katz ir pama-Kiau.</p>', 2))
+
+    def test_compound_inside_a_line_keeps_its_hyphen(self):
+        from calibre_plugins.pdf_ocr.repair import word_repair
+        html = '<body><p>Die Schiller-Straße.</p>'
+        self.assertEqual(word_repair.join_capital_splits(html, lambda w: w.lower() == 'schillerstraße', set()), (html, 0))
+
+    def test_split_at_a_line_end_with_a_capital_is_noted(self):
+        lines = prose(300, 8)
+        lines[2].text = lines[2].text.rsplit(' ', 1)[0] + ' pama-'
+        lines[3].text = 'Čiau ' + lines[3].text
+        book = classify([page(1, lines)])
+        self.assertIn('pama-Čiau', book.line_splits)
+
     def test_russian_gets_the_em_dash(self):
         from calibre_plugins.pdf_ocr.repair import word_repair
         self.assertEqual(word_repair.dash_mark('rus'), '—')

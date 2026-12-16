@@ -238,7 +238,8 @@ class PDFOCRPlugin(PDFInput):
         # The model has no chapter words, so the heading repair finds the chapters that the type size does not show.
         structure.repair_html(index, log, move=False, heads=False)
         # This repair splits merged words and repairs words from the text layer with the dictionary, so it downloads it.
-        word_repair.repair_html(index, stream.name, lang, log, download=True, join_paragraphs=False)
+        word_repair.repair_html(index, stream.name, lang, log, download=True, join_paragraphs=False,
+                                line_splits=getattr(model, 'line_splits', frozenset()))
         # A text layer can hold both dashes right, so only the dashes of Tesseract get the measured mark.
         word_repair.repair_dashes(index, lang, log, model if source == 'tesseract' else None)
         if spell:
