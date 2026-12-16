@@ -171,7 +171,7 @@ class ChapterStarts(unittest.TestCase):
     def test_lowered_starts_of_one_drop_start_chapters(self):
         book = classify([lowered_page(n) if n in (4, 7, 10) else body_page(n) for n in range(1, 13)])
         self.assertEqual(chapter_pages(book), [4, 7, 10])
-        self.assertIn('<p id="page_4" class="chapter">', model_writer.write_html(book))
+        self.assertIn('<p id="page_4" class="chapter"', model_writer.write_html(book))
 
     def test_two_lowered_pages_are_no_chapters(self):
         # A front page and an end page can have the same drop by chance.

@@ -19,6 +19,10 @@ CONTENTS_END = re.compile(r'[\s.…·_-]*\d{1,4}\s*$')
 NOTE_MARK = re.compile(r'(.*[^\W\d_][.,;:!?…"\'`“”„‘’‚«»)\]]*?)(\d{1,3}|[*†‡§])([.,;:!?…"\'`“”„‘’‚«»)\]]*)', re.S)
 
 
+# calibre gives one class to all paragraphs of one style, so verse and a chapter start need a style that prose does not have.
+VERSE_STYLE = 'text-align:left'
+CHAPTER_STYLE = 'page-break-before:always'
+
 def _wrap(text, style):
     # Takes plain text and gives HTML; the marks around a styled run stay outside the tag, because a mark has no style.
     if not style:
@@ -384,7 +388,8 @@ def write_html(book):
             out.append(f'<p{page_id} class="ocr-footnote" style="font-size:0.8em">{_footnote(b, lines, notes.get(id(b)))}</p>')
         else:
             # calibre breaks the page before each block of the class "chapter", and the contents give its first words.
-            attrs = ' class="verse"' if b.kind == 'verse' else ' class="chapter"' if b.chapter else ' style="text-align:center"' if b.align == 'center' else ''
+            attrs = (f' class="verse" style="{VERSE_STYLE}"' if b.kind == 'verse' else f' class="chapter" style="{CHAPTER_STYLE}"' if b.chapter
+                     else ' style="text-align:center"' if b.align == 'center' else '')
             out.append(f'<p{page_id}{attrs}>{_paragraph(b, lines, refs)}</p>')
     if in_list:
         out.append('</ol>')
