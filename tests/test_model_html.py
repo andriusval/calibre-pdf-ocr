@@ -267,6 +267,31 @@ class PageNumbers(unittest.TestCase):
         self.assertEqual(book.pages[-1].lines[-1].role, 'page_number')
 
 
+    def misread_book(self, text, at=None):
+        pages = []
+        for n in range(1, 9):
+            p = body_page(n)
+            foot = 300 + 24 * PITCH + 120
+            p.lines.append(line(1200, (at or foot) if n == 5 else foot, text if n == 5 else str(20 + n), width=60))
+            pages.append(p)
+        return classify(pages)
+
+    def test_misread_page_number_at_the_foot_goes(self):
+        book = self.misread_book('2S')
+        self.assertEqual(book.page_offset, -20)
+        self.assertEqual(book.pages[4].lines[-1].role, 'page_number')
+
+    def test_spaced_page_number_goes(self):
+        self.assertEqual(self.misread_book('2 5').pages[4].lines[-1].role, 'page_number')
+
+    def test_short_line_above_the_page_number_place_stays(self):
+        # A short last line of the text, such as the reply "So" on page 50, stands above the place of the page numbers.
+        self.assertEqual(self.misread_book('2S', at=300 + 24 * PITCH).pages[4].lines[-1].role, 'text')
+
+    def test_word_at_the_foot_that_is_no_page_number_stays(self):
+        self.assertEqual(self.misread_book('Is').pages[4].lines[-1].role, 'text')
+
+
 class PageOffset(unittest.TestCase):
     def test_heads_with_page_numbers_give_the_offset(self):
         pages = []

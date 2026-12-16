@@ -51,6 +51,16 @@ HEAD_ALIAS_PAGES = 3
 HEAD_WORD_RATIO = 0.5
 # Two reads of a chapter number that agree with their place in the order of the chapters are no chance.
 CHAPTER_VOTES = 2
+# OCR reads the digits of a page number as letters of a similar shape, such as "9l" for 91 or "H" for 11.
+DIGIT_LOOKS = {'l': '1', 'I': '1', '|': '1', 'i': '1', '!': '1', 'O': '0', 'o': '0', 'D': '0', 'S': '5', 's': '5', 'A': '4', 'B': '8',
+               'Z': '2', 'z': '2', 'G': '6', 'T': '7', 'H': '11', 'U': '11', 'm': '111'}
+# A misread page number has at most this many characters more than the number, such as a mark of the scan edge.
+MISREAD_EXTRA = 1
+# A misread page number stands this many number heights from the height of the other page numbers, and it is at most this much larger.
+NUMBER_PLACE = 1.5
+NUMBER_SIZE = 1.5
+# The middle of a page number moves this part of the page width with the count of its digits.
+NUMBER_ACROSS = 0.05
 
 
 def _edge_row(order, step, scale):
@@ -239,6 +249,45 @@ def mark_furniture(book):
             marked += len(row)
             band, last, left = rest[0].box[1] * scale, row[0], left - 1
             rest = [ln for ln in rest if abs(ln.box[1] * scale - band) >= 0.5 * step]
+    return marked
+
+
+def _as_digits(text):
+    return ''.join(DIGIT_LOOKS.get(c, c) for c in re.sub(r'[^\w|!]', '', text))
+
+
+def mark_misread_numbers(book):
+    # A short line at the place of the page numbers that reads as the expected number after the shape changes is that page number.
+    if book.page_offset is None:
+        return 0
+    numbers = [(page, ln) for page in book.pages for ln in page.lines if ln.role == 'page_number']
+    if len(numbers) < MIN_HEADS:
+        return 0
+    foot = 2 * sum(ln.box[1] > page.height / 2 for page, ln in numbers) > len(numbers)
+    numbers = [(page, ln) for page, ln in numbers if (ln.box[1] > page.height / 2) == foot]
+    # The page numbers of a book stand at one height, and at one place across the page for the odd and for the even pages.
+    middle = _median([(ln.box[1] + ln.box[3] / 2) / page.height for page, ln in numbers])
+    size = _median([ln.box[3] / page.height for page, ln in numbers])
+    middles = {side: [(ln.box[0] + ln.box[2] / 2) / page.width for page, ln in numbers if page.number % 2 == side] for side in (0, 1)}
+    # A book with numbers only on one side of the spread gives that place to the other side too.
+    across = {side: _median(middles[side] or middles[1 - side]) for side in (0, 1)}
+    marked = 0
+    for page in book.pages:
+        want = str(page.number - book.page_offset)
+        text = [ln for ln in page.lines if ln.role == 'text' and ln.text.strip()]
+        # The back matter after the last numbered page has no page numbers.
+        if (page.number - book.page_offset < 1 or not text or any(ln.role == 'page_number' for ln in page.lines)
+                or book.page_last is not None and page.number > book.page_last):
+            continue
+        # Only the edge where the book prints its page numbers counts, so a chapter number at the other edge stays.
+        ln = text[-1] if foot else text[0]
+        alone = not any(o is not ln and o.box[1] < ln.box[1] + ln.box[3] and ln.box[1] < o.box[1] + o.box[3] for o in text)
+        # A short line of the text or a chapter title stands at another place or is larger than the page numbers.
+        there = (abs((ln.box[1] + ln.box[3] / 2) / page.height - middle) <= NUMBER_PLACE * size and ln.box[3] / page.height <= NUMBER_SIZE * size
+                 and abs((ln.box[0] + ln.box[2] / 2) / page.width - across[page.number % 2]) <= NUMBER_ACROSS)
+        if alone and there and len(re.sub(r'\s', '', ln.text)) <= len(want) + MISREAD_EXTRA and _as_digits(ln.text) == want:
+            ln.role = 'page_number'
+            marked += 1
     return marked
 
 
