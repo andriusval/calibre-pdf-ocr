@@ -382,6 +382,13 @@ class Dashes(unittest.TestCase):
             '<p>6 Urban W. Kryžiaus karas, Vilnius, 2005, p. 179.</p><p>O man 45-eri, 2004.</p>' + '<p>Tekstas.</p>' * 6
             + '<p>O tėvyne mano, 1918</p><p>6 Jonas Jonaitis. Raštai, Vilnius, 2005</p>', 3))
 
+    def test_lone_letter_that_ocr_misread_is_repaired(self):
+        from calibre_plugins.pdf_ocr.repair import word_repair
+        known = {'į', 'namus', 'x', 'eina'}
+        html = '<body><p>' + 'Jis eina į namus. ' * 20 + 'Jis eina j namus, o x eina, J. Jonaitis.</p>' + '<p>ir x eina</p>' * 5
+        out, count = word_repair.fix_lone_letters(html, known.__contains__, lambda c: {'j': ['į', 'ĵ'], 'x': ['į']}.get(c, []))
+        self.assertEqual((out[-44 - 5 * len('<p>ir x eina</p>'):-5 * len('<p>ir x eina</p>')], count), ('Jis eina į namus, o x eina, J. Jonaitis.</p>', 1))
+
     def test_russian_gets_the_em_dash(self):
         from calibre_plugins.pdf_ocr.repair import word_repair
         self.assertEqual(word_repair.dash_mark('rus'), '—')

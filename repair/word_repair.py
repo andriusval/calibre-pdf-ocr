@@ -268,6 +268,10 @@ COPYRIGHT_NEAR = 5
 # A copyright line starts a paragraph, a line or the text after a year, and it has a name and ends with a year.
 COPYRIGHT_LINE_RE = re.compile(r'((?:<p\b[^>]*>|<br\b[^>]*>)(?:\s*<span\b[^>]*></span>)*\s*|\d\s+)' + COPYRIGHT_LOOKS + r' (?=[^\W\d_„"«][^<©]{0,120}?,\s*(?:1[89]|20)\d\d(?:\s*<|\s+ISBN|\s+'
                                + COPYRIGHT_LOOKS + r'\s))')
+# A small letter alone between two words, so that an initial, a list mark or letter-spaced text stays.
+LONE_LETTER_RE = re.compile(r'(?<=[^\W\d_]{2} )([^\W\d_])(?= [^\W\d_]{2})', re.UNICODE)
+LONE_LETTER_COUNT = 20
+LONE_LETTER_SHARE = 5
 # A stretch between two anchors this large gets difflib's quick heuristic, so that a book without anchors takes seconds.
 MAX_EXACT_STRETCH = 2000 * 2000
 INNER_HYPHEN_RE = re.compile(r'(?<![\w-])([^\W\d_]+)-([^\W\d_]+)(?![\w-])', re.UNICODE)
@@ -508,6 +512,32 @@ def join_layer_splits(html, recognized):
     return ''.join(parts[:-1]) + body, joined
 
 
+def fix_lone_letters(html, recognized, alternatives):
+    # OCR reads a one-letter word with a mark as a plain letter, as "j" for the Lithuanian "į", and the dictionary shows it.
+    parts = re.split(r'(<body\b[^>]*>)', html, maxsplit=1)
+    counts = collections.Counter(LETTERS_RE.findall(body_text(html)))
+    fixes = {}
+    for letter in {m.group(1) for m in LONE_LETTER_RE.finditer(parts[-1])}:
+        if not letter.islower() or recognized(letter):
+            continue
+        known = [o for o in alternatives(letter) if recognized(o)]
+        # The other letter must be a frequent word of the book and much more frequent than the letter, so that a variable stays.
+        if len(known) == 1 and counts[known[0]] >= max(LONE_LETTER_COUNT, LONE_LETTER_SHARE * counts[letter]):
+            fixes[letter] = known[0]
+    if not fixes:
+        return html, 0
+    count = 0
+
+    def fix(m):
+        nonlocal count
+        if m.group(1) not in fixes:
+            return m.group(0)
+        count += 1
+        return fixes[m.group(1)]
+    body = ''.join(p if p.startswith('<') else LONE_LETTER_RE.sub(fix, p) for p in re.split(r'(<[^>]*>)', parts[-1]))
+    return ''.join(parts[:-1]) + body, count
+
+
 def write(index, text):
     # A write to a temporary file keeps the old book if the disk is full.
     tmp = index + '.tmp'
@@ -580,6 +610,10 @@ def repair_html(index, pdf_path, lang_code, log, download=False, join_paragraphs
         joins['hyphens'] += capitals
         # Only a text layer puts spaces inside words, and OCR text can have a real pair of a fragment and a word.
         html, joins['spaces'] = join_layer_splits(html, recognized) if layer_route else (html, 0)
+        # Only a lost mark counts, because a plain letter, such as the Polish "i" or a variable "c", can be a word.
+        from calibre_plugins.pdf_ocr.repair.spelling import VISUAL, _has_mark
+        marks = {c: o for c, o in VISUAL.items() if _has_mark(o)}
+        html, joins['letters'] = fix_lone_letters(html, recognized, lambda c: [marks[c]] if c in marks else [])
         parts, texts = body_parts(html)
         places = [(i, m) for i in texts for m in WORD_RE.finditer(parts[i])]
         ocr = [m.group(0) for _, m in places]
@@ -613,8 +647,8 @@ def repair_html(index, pdf_path, lang_code, log, download=False, join_paragraphs
     from calibre_plugins.pdf_ocr import report
     report.note('OCR word repairs', f"{len(from_layer)} from the text layer, {len(merged)} merged words split, "
                 f"{joins['paragraphs']} paragraphs joined inside a sentence, {joins['hyphens']} hyphens removed, "
-                f"{joins.get('spaces', 0)} words with a space joined")
+                f"{joins.get('spaces', 0)} words with a space joined, {joins.get('letters', 0)} one-letter words repaired")
     # A log goes into public bug reports, so it gives the counts, not words of the book.
     log.info(f"PDF OCR: {joins['paragraphs']} paragraphs joined inside a sentence, {joins['hyphens']} hyphens removed, "
              f"{len(merged)} merged words split, {len(from_layer)} OCR words repaired from the text layer, "
-             f"{joins.get('spaces', 0)} words with a space joined")
+             f"{joins.get('spaces', 0)} words with a space joined, {joins.get('letters', 0)} one-letter words repaired")
