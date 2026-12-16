@@ -199,11 +199,75 @@ def _pages(raw, inside=False):
     return [(n, w, h, [it for it in items if it[0] < w and it[0] + it[2] > 0 and it[1] < h and it[1] + it[3] > 0]) for n, w, h, items in pages]
 
 
-def parse(raw):
+def parse(raw, texts=None):
     # Gives {page number: (width, height, lines)}; each line is (left, top, width, height, words) and each word (text, box, style).
     pages = [(number, width, height, _page_lines(items)) for number, width, height, items in _pages(raw)]
+    if texts:
+        _soft_joins(pages, texts)
     _initials(pages)
     return {number: (width, height, lines) for number, width, height, lines in pages}
+
+
+def _soft_words(text):
+    # Gives each word with a soft hyphen inside and the places of its soft hyphens, because pdftotext keeps them where pdftohtml can put a space.
+    found = {}
+    for w in text.split():
+        if '\xad' not in w.rstrip('\xad' + SOFT_TAIL):
+            continue
+        parts = w.rstrip('\xad').split('\xad')
+        cuts = {sum(len(p) for p in parts[:k]) for k in range(1, len(parts))}
+        found.setdefault(''.join(parts), set()).update(cuts)
+    return found
+
+
+# A soft hyphen before the end marks of a word is a line end, not a place inside the word.
+SOFT_TAIL = '.,;:!?…"“”»)]’\''
+
+
+def _soft_joins(pages, texts):
+    # Joins the parts of a word that pdftohtml split at its soft hyphens, only where pdftotext gives the same parts as one word.
+    count = 0
+    for number, _, _, lines in pages:
+        known = _soft_words(texts[number - 1]) if 0 < number <= len(texts) else set()
+        if not known:
+            continue
+        longest = max(len(cuts) for cuts in known.values()) + 1
+
+        def fits(parts, first, last):
+            # pdftohtml can keep some soft hyphens of a word and put a space at others, so each space must be at a soft hyphen.
+            joined = ''.join(w[0] for w in parts)
+            ends = {sum(len(w[0]) for w in parts[:k]) for k in range(1, len(parts))}
+            if joined in known:
+                return ends <= known[joined]
+            # pdftotext joins a word over a line end, so the line has only the start or the end of that word.
+            if last and joined.endswith('-'):
+                head = joined[:-1]
+                return any(word.startswith(head) and ends <= cuts for word, cuts in known.items())
+            if first:
+                return any(word.endswith(joined) and {len(word) - len(joined) + e for e in ends} <= cuts for word, cuts in known.items())
+            return False
+        for k, ln in enumerate(lines):
+            words, out, i = ln[4], [], 0
+            while i < len(words):
+                size = next((n for n in range(min(longest, len(words) - i), 1, -1)
+                             if fits(words[i:i + n], i == 0, i + n == len(words))), 0)
+                if not size:
+                    out.append(words[i])
+                    i += 1
+                    continue
+                parts = words[i:i + size]
+                first, last = parts[0], parts[-1]
+                styles = [set(w[3]) for w in parts]
+                style = ''.join(s for s in 'bi' if all(s in st for st in styles))
+                top = min(w[4][0] for w in parts)
+                bottom = max(w[4][0] + w[4][1] for w in parts)
+                out.append((''.join(w[0] for w in parts), (first[1][0], max(w[1][1] for w in parts)),
+                            last[1][0] + last[2] - first[1][0], style, (top, bottom - top)))
+                count += size - 1
+                i += size
+            if len(out) != len(words):
+                lines[k] = ln[:4] + (out,)
+    return count
 
 
 def _starts(letter, rest, counts):
@@ -328,6 +392,18 @@ def _pictures(job):
         return (number, [], [], {}), f'{type(e).__name__}: {e}'
 
 
+def _plain_pages(tmp, log):
+    # The plain text of each page; a failed run only leaves the words that pdftohtml split at a soft hyphen.
+    from calibre.ebooks.pdf.pdftohtml import PDFTOTEXT
+    from calibre_plugins.pdf_ocr.engines.tesseract import common
+    try:
+        out = common._run([PDFTOTEXT, '-q', '-enc', 'UTF-8', 'src.pdf', '-'], cwd=tmp)
+    except Exception as e:
+        log.warn(f'PDF OCR: pdftotext failed, so the words with a soft hyphen can stay split: {e}')
+        return []
+    return out.decode('utf-8', 'replace').split('\f')
+
+
 def layer_book(pdf_path, lang, log, picture_dir=None, born_digital=False):
     # Returns the book model of a PDF with an OCR text layer, with the pictures from the page images, without OCR.
     from calibre.constants import isbsd
@@ -344,6 +420,9 @@ def layer_book(pdf_path, lang, log, picture_dir=None, born_digital=False):
         common._run(cmd, cwd=tmp)
         with open(os.path.join(tmp, 'layer.xml'), encoding='utf-8', errors='replace') as f:
             pages = [(number, width, height, _page_lines(items)) for number, width, height, items in _pages(f.read(), born_digital)]
+        joins = _soft_joins(pages, _plain_pages(tmp, log))
+        if joins:
+            log.info(f'PDF OCR: {joins} word parts joined at a soft hyphen of the text layer')
         _initials(pages)
         found, errors = {}, []
         if picture_dir is not None:

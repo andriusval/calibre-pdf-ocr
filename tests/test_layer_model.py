@@ -28,6 +28,33 @@ def words(raw):
 
 
 class Lines(unittest.TestCase):
+    def test_soft_hyphen_parts_join_only_as_the_plain_text_gives_them(self):
+        # pdftohtml gives a space at a soft hyphen, but pdftotext keeps the word whole, so only its parts join.
+        raw = xml((50, 100, 400, 18, 'todėl mo kyk los ir mo kyk la', 0))
+        found = [[w[0] for w in ln[4]] for ln in layer_model.parse(raw, ['todėl mo\xadkyk\xadlos ir mo kyk la'])[1][2]]
+        self.assertEqual(found, [['todėl', 'mokyklos', 'ir', 'mo', 'kyk', 'la']])
+
+    def test_soft_hyphen_join_when_pdftohtml_kept_some_of_them(self):
+        raw = xml((50, 100, 400, 18, 'reikia pa rodyti', 0))
+        found = [[w[0] for w in ln[4]] for ln in layer_model.parse(raw, ['reikia pa\xadro\xaddyti'])[1][2]]
+        self.assertEqual(found, [['reikia', 'parodyti']])
+
+    def test_soft_hyphen_parts_before_a_line_end_keep_the_end_hyphen(self):
+        raw = xml((50, 100, 400, 18, 'tiesų ste buk\xad', 0))
+        found = [[w[0] for w in ln[4]] for ln in layer_model.parse(raw, ['tiesų ste\xadbuk\xad'])[1][2]]
+        self.assertEqual(found, [['tiesų', 'stebuk-']])
+
+    def test_soft_hyphen_parts_of_a_word_over_two_lines(self):
+        # pdftotext joins the two lines into one word, so each line has a part of it.
+        raw = xml((50, 100, 400, 18, 'tiesų ste buk\xad', 0), (50, 120, 400, 18, 'lin gas reginys', 0))
+        found = [[w[0] for w in ln[4]] for ln in layer_model.parse(raw, ['tiesų ste\xadbuklin\xadgas reginys'])[1][2]]
+        self.assertEqual(found, [['tiesų', 'stebuk-'], ['lingas', 'reginys']])
+
+    def test_soft_hyphen_at_a_line_end_joins_nothing(self):
+        raw = xml((50, 100, 400, 18, 'plokš tel ės', 0))
+        found = [[w[0] for w in ln[4]] for ln in layer_model.parse(raw, ['plokš\xad'])[1][2]]
+        self.assertEqual(found, [['plokš', 'tel', 'ės']])
+
     def test_space_of_its_own_separates_two_words(self):
         # A born-digital PDF can give the space between two words as a narrow element of its own.
         found = words(xml((50, 100, 160, 18, 'he lives in Iowa,', 0), (210, 99, 2, 18, '<b> </b>', 0), (212, 100, 80, 18, 'has three', 0)))
