@@ -211,14 +211,14 @@ class PDFOCRPlugin(PDFInput):
         except Exception as e:
             log.warn(f'PDF OCR: the text layer check failed ({e}), so calibre converts the text layer')
             return None
-        if not ocr_layer:
-            return None
+        # A born-digital PDF has the words right, but the book model still joins its split words and finds its page numbers.
+        source = 'text layer' if ocr_layer else 'born-digital'
         from calibre_plugins.pdf_ocr.engines.tesseract import book
         before = set(os.listdir(os.getcwd()))
         try:
-            result, model = book.convert(self, stream, options, log, None, lang, layer=True)
-            result = self._finish_model(stream, options, log, lang, result, model, 'text layer')
-            report.note('route', 'OCR text layer, then the book model')
+            result, model = book.convert(self, stream, options, log, None, lang, layer=True, born_digital=not ocr_layer)
+            result = self._finish_model(stream, options, log, lang, result, model, source)
+            report.note('route', ('OCR' if ocr_layer else 'born-digital') + ' text layer, then the book model')
             return result
         except Exception as e:
             log.error(f'PDF OCR: the book model of the text layer failed ({e}), so Tesseract reads the pages, or calibre without Tesseract')
@@ -232,16 +232,19 @@ class PDFOCRPlugin(PDFInput):
 
     def _finish_model(self, stream, options, log, lang, result, model, source):
         from calibre_plugins.pdf_ocr.route import spell_on
-        spell = spell_on(options, source)
+        # Only OCR text has OCR errors, so the words of a born-digital PDF stay as they are.
+        ocr = source != 'born-digital'
+        spell = ocr and spell_on(options, source)
         index = os.path.join(os.getcwd(), 'index.html')
         from calibre_plugins.pdf_ocr.repair import structure, word_repair
         # The model has no chapter words, so the heading repair finds the chapters that the type size does not show.
         structure.repair_html(index, log, move=False, heads=False)
-        # This repair splits merged words and repairs words from the text layer with the dictionary, so it downloads it.
-        word_repair.repair_html(index, stream.name, lang, log, download=True, join_paragraphs=False,
-                                line_splits=getattr(model, 'line_splits', frozenset()), layer_route=source != 'tesseract')
-        # A text layer can hold both dashes right, so only the dashes of Tesseract get the measured mark.
-        word_repair.repair_dashes(index, lang, log, model if source == 'tesseract' else None)
+        if ocr:
+            # This repair splits merged words and repairs words from the text layer with the dictionary, so it downloads it.
+            word_repair.repair_html(index, stream.name, lang, log, download=True, join_paragraphs=False,
+                                    line_splits=getattr(model, 'line_splits', frozenset()), layer_route=source != 'tesseract')
+            # A text layer can hold both dashes right, so only the dashes of Tesseract get the measured mark.
+            word_repair.repair_dashes(index, lang, log, model if source == 'tesseract' else None)
         if spell:
             from calibre_plugins.pdf_ocr.repair.spelling import correct_html
             correct_html(index, lang, log)
@@ -252,7 +255,7 @@ class PDFOCRPlugin(PDFInput):
         if not any(getattr(options, name, None) for name in ('level1_toc', 'level2_toc', 'level3_toc', 'use_auto_toc')):
             structure.add_toc(result, index, log, getattr(model, 'toc_extra', ()))
         from calibre_plugins.pdf_ocr import quality
-        quality.check(index, lang, log, stream.name, ocr=True,
+        quality.check(index, lang, log, stream.name, ocr=ocr,
                       autocorrect=bool(getattr(options, 'pdf_ocr_autocorrect', False)))
         return result
 
