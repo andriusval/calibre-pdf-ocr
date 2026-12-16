@@ -458,6 +458,14 @@ def convert(plugin, stream, options, log, tess, lang_code, use_layer=False, laye
             model = loaded
         elif layer:
             model = layer_model.layer_book(stream.name, tess_lang(lang_code), log, pictures, born_digital)
+            # Only OCR text can lose marks, so the words of a born-digital PDF stay as they are.
+            if not born_digital and not preview:
+                from calibre_plugins.pdf_ocr.searchable import mark_vote
+                try:
+                    mark_vote.vote(model, plugin.plugin_path, stream.name, lang_code, options, log)
+                except Exception as e:
+                    # The layer words are still a book, so a failed check keeps them.
+                    log.warn(f'PDF OCR: the mark check of the text layer failed, so the layer words stay: {e}')
         else:
             model = ocr_model(plugin.plugin_path, tess, stream.name, lang_code, log, use_layer=use_layer, variant=variant,
                               picture_dir=pictures)
