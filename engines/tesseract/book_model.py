@@ -64,6 +64,8 @@ class Block:
     page_break: bool = True
     # True for the first paragraph of a chapter without a title, which starts a file and gets its first words in the contents.
     chapter: bool = False
+    # True for the first paragraph after a scene break, a wide empty band or an ornament between paragraphs of one page.
+    scene: bool = False
 
 
 @dataclasses.dataclass

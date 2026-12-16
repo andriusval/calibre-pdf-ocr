@@ -147,6 +147,27 @@ class Ornaments(unittest.TestCase):
         self.assertIn('2002 12 25', text_of(book))
 
 
+class SceneBreaks(unittest.TestCase):
+    def scenes(self, second):
+        lines = prose(300, 8) + second
+        book = classify([body_page(1), page(2, lines), body_page(3)])
+        return sum(b.scene for b in book.blocks)
+
+    def test_empty_lines_between_paragraphs_are_a_scene_break(self):
+        self.assertEqual(self.scenes(prose(300 + 11 * PITCH, 8, first=5)), 1)
+
+    def test_paragraphs_without_a_gap_have_no_scene_break(self):
+        self.assertEqual(self.scenes(prose(300 + 8 * PITCH, 8, first=5)), 0)
+
+    def test_a_numbered_line_after_a_gap_is_no_scene(self):
+        self.assertEqual(self.scenes([line(LEFT, 300 + 11 * PITCH, '12 the river ran past the old mill.', width=900)] + prose(300 + 12 * PITCH, 6, first=5)), 0)
+
+    def test_scene_break_becomes_a_rule(self):
+        lines = prose(300, 8) + prose(300 + 11 * PITCH, 8, first=5)
+        book = classify([body_page(1), page(2, lines), body_page(3)])
+        self.assertEqual(model_writer.write_html(book).count('<hr class="ocr-scene"/>'), 1)
+
+
 class ChapterLabels(unittest.TestCase):
     def test_label_and_title_make_one_heading(self):
         lines = [line(1000, 600, '1 SKYRIUS', height=30, width=300), line(700, 720, 'Kodėl mes einame', height=80, width=1000)]

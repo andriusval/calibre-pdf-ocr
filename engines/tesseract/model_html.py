@@ -37,6 +37,13 @@ SENTENCE_END = re.compile(r'[.!?…:]["»”’)\]]*$')
 SPLIT_END = re.compile(r'([^\W\d_]+)-$')
 WORD = re.compile(r'[^\W\d_]+(?:-[^\W\d_]+)*')
 VERSE_MIN_LINES = 4
+# Two or more empty lines between paragraphs mark a new scene, but a larger gap is the layout of a title page.
+SCENE_GAP = 2.8
+SCENE_MAX = 6
+# A scene can end with a quote, and some languages close a quote with the high left mark; a colon comes before a quote block.
+SCENE_END = re.compile(r'[.!?…]["»”’“)\]]*$')
+# A new scene starts with a word, a quote or a dialogue dash, but a footnote or a numbered section starts with its mark.
+SCENE_START = re.compile(r'[^\W\d_]|[„"«“‘(—–-]')
 # Verse has no indents, so a smaller gap than in prose starts a new stanza.
 STANZA_GAP = 1.3
 # A page where this many lines name headings of other pages is a printed table of contents.
@@ -442,7 +449,7 @@ def classify(book, log, outline=()):
     _runs(book.blocks)
     log.info(f'PDF OCR: own HTML: {demoted} frequent small headings are subheadings')
     log.info(f'PDF OCR: own HTML: {c.heads} headings, {c.notes} footnote lines, {c.joins} paragraphs joined across a page break, '
-             f'{c.glued} words joined at a line end, {c.verses} verse pages, {c.starts} chapters without a title')
+             f'{c.glued} words joined at a line end, {c.verses} verse pages, {c.starts} chapters without a title, {c.scenes} scene breaks')
 
 
 def dash_mark(book):
@@ -538,7 +545,7 @@ class _Classifier:
     def __init__(self, book, rules, head_pages, items, scales, starts=frozenset()):
         self.w, self.scales, self.starts_at = _Builder(book), scales, starts
         self.rules, self.head_pages, self.items = rules, head_pages, items
-        self.heads = self.notes = self.joins = self.glued = self.verses = self.starts = 0
+        self.heads = self.notes = self.joins = self.glued = self.verses = self.starts = self.scenes = 0
         self.line_splits = set()
         self.last, self.last_verse, self.item_left, self.shown = None, False, None, None
 
@@ -726,6 +733,9 @@ class _Classifier:
             ln.left > self.item_left + 0.5 * rules.height or ln.text[:1].islower() and not re.search(r'[.;!?]["»”)]*$', last.text))
         if last is not None and not item_goes_on and (self.last_verse or not self._goes_on(last, ln, skip, w.length())):
             w.close()
+            if self._scene(last, ln, skip) and not self._after_heading():
+                w.scene()
+                self.scenes += 1
         elif last is not None:
             glue = rules.glue(last, ln)
             self.glued += glue
@@ -735,6 +745,19 @@ class _Classifier:
             self._split(last, ln, join)
         w.text(ln, 'text', rules.align(ln, left, right), join)
         self.last, self.last_verse = ln, False
+
+    def _scene(self, a, b, skip):
+        # Only body text with a sentence end before the gap has a scene break, and the gap can cut the page into two parts.
+        rules = self.rules
+        return (skip == 0 and not self.last_verse and a.page is b.page and len(self.text_lines) >= PAGE_BODY_LINES
+                and SCENE_GAP * rules.pitch <= b.top - a.top <= SCENE_MAX * rules.pitch and bool(SCENE_END.search(a.text))
+                and bool(SCENE_START.match(b.text)) and not _bold(b)
+                and 'center' not in (rules.align(a, self.left, self.right), rules.align(b, self.left, self.right)))
+
+    def _after_heading(self):
+        # The line right below a title, such as the years of a person, closes no scene, so its gap is the layout of the title.
+        blocks = [b for b in self.w.blocks if b.kind not in ('page_anchor', 'picture', 'table', 'footnote')]
+        return len(blocks) >= 2 and blocks[-2].kind == 'section_header'
 
     def _split(self, a, b, join):
         first = WORD.match(b.text)

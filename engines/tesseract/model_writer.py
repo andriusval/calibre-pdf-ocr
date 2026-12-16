@@ -167,6 +167,10 @@ class _Builder:
         self.pending = None
         # The rules ask for the paragraph length at each line, so the builder keeps the parts and their visible length.
         self.parts, self.visible = [], 0
+        self.scene_next = False
+
+    def scene(self):
+        self.scene_next = True
 
     def _take(self):
         number, self.pending = self.pending, None
@@ -181,7 +185,8 @@ class _Builder:
     def text(self, line, kind='text', align='', join='space'):
         ref = self.index[id(line.line)]
         if self.para is None:
-            self.para = book_model.Block(kind, self._take(), [ref + ['start', None]], align=align)
+            self.para = book_model.Block(kind, self._take(), [ref + ['start', None]], align=align, scene=self.scene_next)
+            self.scene_next = False
             self.parts, self.visible = [], 0
             join = 'start'
         else:
@@ -390,6 +395,8 @@ def write_html(book):
             # calibre breaks the page before each block of the class "chapter", and the contents give its first words.
             attrs = (f' class="verse" style="{VERSE_STYLE}"' if b.kind == 'verse' else f' class="chapter" style="{CHAPTER_STYLE}"' if b.chapter
                      else ' style="text-align:center"' if b.align == 'center' else '')
+            if b.scene:
+                out.append('<hr class="ocr-scene"/>')
             out.append(f'<p{page_id}{attrs}>{_paragraph(b, lines, refs)}</p>')
     if in_list:
         out.append('</ol>')
