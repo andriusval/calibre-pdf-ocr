@@ -965,6 +965,27 @@ class SplitRows(unittest.TestCase):
         self.assertEqual([model_furniture._picture_mark(ln, [pic], 40, words) for ln in marks], [True, True, True] + [False] * 6)
 
 
+class FootOfPage(unittest.TestCase):
+    def note_lines(self, body, notes):
+        return [ln.text for ln in model_html._notes(body + notes, LINE, PITCH)[1]]
+
+    def lines(self, heights):
+        return [model_geometry._Line(None, line(LEFT, 2000 + k * 40, f'{k + 1} note text', height=h), 1.0) for k, h in enumerate(heights)]
+
+    def test_a_note_before_the_last_body_lines_is_found_by_its_place(self):
+        body = [model_geometry._Line(None, ln, 1.0) for ln in prose(300, 10)]
+        notes = self.lines([30, 30])
+        self.assertEqual([ln.text for ln in model_html._notes(body[:5] + notes + body[5:], LINE, PITCH)[1]], ['1 note text', '2 note text'])
+
+    def test_a_higher_note_line_in_the_small_line_step_stays_a_note(self):
+        body = [model_geometry._Line(None, ln, 1.0) for ln in prose(300, 10)]
+        self.assertEqual(self.note_lines(body, self.lines([30, 36, 30])), ['1 note text', '2 note text', '3 note text'])
+
+    def test_body_lines_in_the_body_step_are_no_notes(self):
+        body = [model_geometry._Line(None, ln, 1.0) for ln in prose(300, 10)]
+        self.assertEqual(self.note_lines(body, []), [])
+
+
 class Notes(unittest.TestCase):
     def test_note_mark_before_a_quote_mark(self):
         # A raised quote mark can come after the note mark, and the word keeps its note.

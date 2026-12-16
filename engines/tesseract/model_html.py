@@ -314,14 +314,20 @@ def _runs(blocks):
 
 def _notes(lines, height, pitch):
     # The footnotes are the small lines at the foot of the page, below a gap; returns the text lines and the note lines.
-    notes_from = len(lines)
-    for i in range(len(lines) - 1, 0, -1):
+    order = sorted(lines, key=lambda ln: ln.top)
+    # The foot of the page comes from the line places, because a text layer can give a footnote before the last body lines.
+    notes_from = len(order)
+    for i in range(len(order) - 1, 0, -1):
         # The line height, not the word height, shows the smaller type, because short words without tall letters are low in any type.
-        if lines[i].height >= NOTE_SIZE * height:
+        small = order[i].height < NOTE_SIZE * height
+        # A quote mark makes a note line higher, but the small line step of the notes keeps the line in them.
+        close = notes_from == i + 1 and notes_from < len(order) and order[i].height < height and order[notes_from].top - order[i].top < NOTE_SIZE * pitch
+        if not (small or close):
             break
         notes_from = i
-    if notes_from < len(lines) and lines[notes_from].top - lines[notes_from - 1].bottom > 0.5 * pitch:
-        return lines[:notes_from], lines[notes_from:]
+    if notes_from < len(order) and order[notes_from].top - order[notes_from - 1].bottom > 0.5 * pitch:
+        notes = set(map(id, order[notes_from:]))
+        return [ln for ln in lines if id(ln) not in notes], order[notes_from:]
     return lines, []
 
 
