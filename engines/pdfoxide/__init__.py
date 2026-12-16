@@ -33,5 +33,6 @@ def convert(plugin, stream, options, log, lang):
     # The text layer can repair the words of any OCR engine, so PDFOxide text gets the same check.
     index = os.path.join(os.getcwd(), 'index.html')
     word_repair.repair_html(index, stream.name, lang, log)
+    word_repair.repair_dashes(index, lang, log)
     quality.check(index, lang, log, stream.name, ocr=True, autocorrect=bool(getattr(options, 'pdf_ocr_autocorrect', False)))
     return result

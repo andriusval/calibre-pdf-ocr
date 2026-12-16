@@ -59,6 +59,11 @@ FIT_ROOM = 5
 CENTER_MIN = 2
 # Centered verse has most of its lines on one middle, right of the left edge of the page.
 CENTER_SHARE = 0.6
+# An en dash is about as wide as a small letter, and an em dash about twice as wide.
+EM_DASH_WIDTH = 1.5
+DASHES = ('-', '–', '—')
+# A few dashes can be marks of a table or a list, so the width of the book needs this many.
+DASH_SAMPLES = 20
 # A chapter without a title starts lower on a new page, by this part of the page height below the text start of most pages.
 LOWERED_START = 0.12
 # The chapter starts of a book have one drop, so a start needs two other pages with a near drop, in line pitches.
@@ -361,6 +366,25 @@ def classify(book, log, outline=()):
     log.info(f'PDF OCR: own HTML: {demoted} frequent small headings are subheadings')
     log.info(f'PDF OCR: own HTML: {c.heads} headings, {c.notes} footnote lines, {c.joins} paragraphs joined across a page break, '
              f'{c.glued} words joined at a line end, {c.verses} verse pages, {c.starts} chapters without a title')
+
+
+def dash_mark(book):
+    # The printed dash is as wide as the book measures it, because OCR reads both dashes as any of the three marks.
+    widths, letters = [], []
+    for page in book.pages:
+        for ln in page.lines:
+            if ln.role != 'text':
+                continue
+            for w in ln.words:
+                if not w.box:
+                    continue
+                if w.text in DASHES:
+                    widths.append(w.box[2])
+                elif len(w.text) >= 4 and w.text.isalpha() and w.text.islower():
+                    letters.append(w.box[2] / len(w.text))
+    if len(widths) < DASH_SAMPLES or not letters:
+        return None
+    return '—' if _median(widths) >= EM_DASH_WIDTH * _median(letters) else '–'
 
 
 def _span(lines):

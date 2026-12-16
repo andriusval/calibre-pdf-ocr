@@ -185,6 +185,11 @@ PARA_SPLIT_RE = re.compile('(' + WORD + ')\xad?' + SEPARATOR + r'((?:</(?:[bi]|s
 # calibre joins a line that ends with a dash after a space, or the next line that starts with a dash, without a space.
 SPACED_DASH_RE = re.compile(r'(\s[-–—])((?:<[^>]*>)*)(?=' + WORD + ')', re.UNICODE)
 GLUED_DASH_RE = re.compile(r'([.!?…])((?:<[^>]*>)*)([-–—])(?=\s)')
+# A hyphen between spaces, or before a space at the start of a paragraph or a line, is a dash in the printed book.
+SPACED_HYPHEN_RE = re.compile(r'(?<=\s)[-–—](?=\s|$)')
+START_HYPHEN_RE = re.compile(r'(<(?:p|li|div|h[1-6]|br)\b[^>]*>(?:\s|<(?:[bi]|span)\b[^>]*>)*)[-–—](?=\s)')
+# These languages set the em dash, and most other languages, such as Lithuanian, German and Polish, set the en dash.
+EM_DASH_LANGS = {'ru', 'rus', 'uk', 'ukr', 'be', 'bel', 'bg', 'bul', 'sr', 'srp', 'mk', 'mkd', 'es', 'spa', 'pt', 'por'}
 # A stretch between two anchors this large gets difflib's quick heuristic, so that a book without anchors takes seconds.
 MAX_EXACT_STRETCH = 2000 * 2000
 INNER_HYPHEN_RE = re.compile(r'(?<![\w-])([^\W\d_]+)-([^\W\d_]+)(?![\w-])', re.UNICODE)
@@ -311,6 +316,43 @@ def join_splits(html, recognized, inner_hyphens=True):
     # Only text between tags changes, so that no attribute value loses a hyphen.
     body = ''.join(p if p.startswith('<') else INNER_HYPHEN_RE.sub(inner, p) for p in re.split(r'(<[^>]*>)', body))
     return ''.join(parts[:-1]) + body, counts
+
+
+def dash_mark(lang_code):
+    primary = re.split(r'[+_-]', (lang_code or '').lower())[0]
+    return '—' if primary in EM_DASH_LANGS else '–'
+
+
+def set_dashes(html, mark, measured=False):
+    # Only the text between tags changes, so that no attribute value or URL loses its hyphen.
+    parts = re.split(r'(<body\b[^>]*>)', html, maxsplit=1)
+    # Without a measure of the book, a dash that OCR read stays, and only the hyphens change.
+    def dash(m, start=''):
+        return start + mark if measured or m.group(0)[-1] == '-' else m.group(0)
+    body = START_HYPHEN_RE.sub(lambda m: dash(m, m.group(1)), parts[-1])
+    body = ''.join(p if p.startswith('<') else SPACED_HYPHEN_RE.sub(dash, p) for p in re.split(r'(<[^>]*>)', body))
+    return ''.join(parts[:-1]) + body
+
+
+def repair_dashes(index, lang_code, log, model=None):
+    # A dash only makes the text easier to read, so an error keeps the hyphens.
+    try:
+        with open(index, encoding='utf-8') as f:
+            html = f.read()
+        # The width of the printed dashes decides, and the language decides only for a book without measures.
+        mark = None
+        if model is not None:
+            from calibre_plugins.pdf_ocr.engines.tesseract.model_html import dash_mark as measure
+            mark = measure(model)
+        new = set_dashes(html, mark or dash_mark(lang_code), measured=bool(mark))
+        count = sum(a != b for a, b in zip(html, new))
+        if new != html:
+            write(index, new)
+        log.info(f'PDF OCR: {count} hyphens between spaces are dashes')
+        return count
+    except Exception as e:
+        log.warn(f'PDF OCR: the dash repair failed, so the hyphens stay: {e}')
+        return 0
 
 
 def write(index, text):

@@ -292,6 +292,39 @@ class PageNumbers(unittest.TestCase):
         self.assertEqual(self.misread_book('Is').pages[4].lines[-1].role, 'text')
 
 
+class Dashes(unittest.TestCase):
+    def test_spaced_hyphens_are_dashes_of_the_language(self):
+        from calibre_plugins.pdf_ocr.repair import word_repair
+        html = '<html><body>\n<p id="page_3">- Labas, - tarė jis. Gerai -</p>\n<p><i>- Ne</i> a-b <a href="x - y">x - y</a></p><p>-1 laipsnis</p>'
+        self.assertEqual(word_repair.set_dashes(html, word_repair.dash_mark('lit')),
+                         '<html><body>\n<p id="page_3">– Labas, – tarė jis. Gerai –</p>\n<p><i>– Ne</i> a-b <a href="x - y">x – y</a></p><p>-1 laipsnis</p>')
+
+    def test_wide_hyphens_are_em_dashes(self):
+        pages = [body_page(n) for n in range(1, 4)]
+        letter = model_html._median([w.box[2] / len(w.text) for p in pages for ln in p.lines for w in ln.words
+                                     if len(w.text) >= 4 and w.text.isalpha() and w.text.islower()])
+        for p in pages:
+            for ln in p.lines:
+                ln.words.append(book_model.Word('-', (ln.box[0] + ln.box[2], ln.box[1], round(2 * letter), ln.box[3]), '', 90.0))
+        self.assertEqual(model_html.dash_mark(book_model.Book('en', pages=pages)), '—')
+        for p in pages:
+            for ln in p.lines:
+                ln.words[-1].box = (ln.box[0], ln.box[1], round(letter), ln.box[3])
+        self.assertEqual(model_html.dash_mark(book_model.Book('en', pages=pages)), '–')
+        self.assertIsNone(model_html.dash_mark(book_model.Book('en', pages=pages[:0])))
+
+    def test_measured_dash_also_replaces_dashes_of_ocr(self):
+        from calibre_plugins.pdf_ocr.repair import word_repair
+        html = '<body><p>— Taip — tarė.</p>'
+        self.assertEqual(word_repair.set_dashes(html, '–', measured=True), '<body><p>– Taip – tarė.</p>')
+        self.assertEqual(word_repair.set_dashes(html, '–'), html)
+
+    def test_russian_gets_the_em_dash(self):
+        from calibre_plugins.pdf_ocr.repair import word_repair
+        self.assertEqual(word_repair.dash_mark('rus'), '—')
+        self.assertEqual(word_repair.dash_mark('lit+eng'), '–')
+
+
 class PageOffset(unittest.TestCase):
     def test_heads_with_page_numbers_give_the_offset(self):
         pages = []
