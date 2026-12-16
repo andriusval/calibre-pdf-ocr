@@ -441,7 +441,7 @@ def ocr_model(plugin_path, tess, pdf_path, lang_code, log, workers=None, use_lay
     return model
 
 
-def convert(plugin, stream, options, log, tess, lang_code, use_layer=False, layer=False):
+def convert(plugin, stream, options, log, tess, lang_code, use_layer=False, layer=False, born_digital=False):
     # Returns the OPF path and the book model; with layer, the model comes from the OCR text layer of the PDF without Tesseract.
     from calibre.ebooks.metadata.meta import get_metadata
     from calibre.ebooks.metadata.opf2 import OPFCreator
@@ -457,7 +457,7 @@ def convert(plugin, stream, options, log, tess, lang_code, use_layer=False, laye
         if loaded:
             model = loaded
         elif layer:
-            model = layer_model.layer_book(stream.name, tess_lang(lang_code), log, pictures)
+            model = layer_model.layer_book(stream.name, tess_lang(lang_code), log, pictures, born_digital)
         else:
             model = ocr_model(plugin.plugin_path, tess, stream.name, lang_code, log, use_layer=use_layer, variant=variant,
                               picture_dir=pictures)

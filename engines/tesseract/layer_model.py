@@ -24,6 +24,8 @@ GAP_REACH = 3
 TWIN_GAP = 8
 # A part of a row this many times higher than its usual part is a large initial, not a line.
 TALL_PART = 1.5
+# The gutter search of the elements looks at bands of this many letter heights, so that a table above the columns hides no gutter.
+WALL_BAND = 10
 # A gap this part of the height between two parts is a space between words.
 WORD_GAP = 0.15
 
@@ -55,7 +57,7 @@ class _Box:
         self.top, self.bottom = top, bottom
 
 
-def _rows(items, gap, gutters=None, twins=False):
+def _rows(items, gap, gutters=None, twins=False, walls=()):
     rows = []
     for left, top, w, h, runs in items:
         for row in rows:
@@ -71,7 +73,9 @@ def _rows(items, gap, gutters=None, twins=False):
             near = left - row[2] <= limit and row[0] - (left + w) <= limit
             far = max(left - row[2], row[0] - (left + w)) > TWIN_GAP * max(h, row[3] - row[1])
             twin = twin and not far
-            if (near or twin) and not any(min(row[0], left) < g < max(row[2], left + w) for g in gutters or ()):
+            crossed = any(min(row[0], left) < g < max(row[2], left + w) for g in gutters or ())
+            crossed = crossed or any(min(row[0], left) < x < max(row[2], left + w) and y0 <= top < y1 for x, y0, y1 in walls)
+            if (near or twin) and not crossed:
                 row[0], row[1], row[2], row[3] = min(row[0], left), min(row[1], top), max(row[2], left + w), max(row[3], top + h)
                 row[4].append((left, w, h, runs, top))
                 row[5].add((top, h))
@@ -79,6 +83,21 @@ def _rows(items, gap, gutters=None, twins=False):
         else:
             rows.append([left, top, left + w, top + h, [(left, w, h, runs, top)], {(top, h)}])
     return rows
+
+
+def _walls(items):
+    # Elements of whole lines show the gutters before any join, because a narrow gutter is no wider than a word gap.
+    height = model_geometry._median(item[3] for item in items) if items else 0
+    if not height:
+        return ()
+    # A table or a title over the columns crosses a gutter, so each band of the page looks for its own gutters.
+    band, walls = WALL_BAND * height, []
+    start, end = min(item[1] for item in items), max(item[1] for item in items) + 1
+    for y0 in range(int(start), int(end), int(band)):
+        y1 = y0 + int(band)
+        boxes = [_Box(x, y, x + w, y + h, len(''.join(t for t, _ in runs).split())) for x, y, w, h, runs in items if y0 <= y < y1]
+        walls += [(x, y0, y1) for x in model_geometry._gutters(boxes, height)]
+    return tuple(walls)
 
 
 def _inside_part(row, y):
@@ -139,25 +158,30 @@ def _spaces(items):
 
 def _page_lines(items):
     items = [item for item in _spaces(items) if ''.join(t for t, _ in item[4]).strip() and item[2] > 0]
+    # A layer with an element for each word comes from an OCR program, which gives the words of a line the same top and height.
+    twins = model_geometry._median(len(''.join(t for t, _ in item[4]).split()) for item in items) <= 1
+    walls = () if twins else _walls(items)
     # Parts close together are one line of a column, and the gutters between them stop the wider joins.
-    near = _rows(items, WORD_GAP_MAX)
+    near = _rows(items, WORD_GAP_MAX, walls=walls)
     height = model_geometry._median(r[3] - r[1] for r in near) if near else 0
     boxes = [_Box(r[0], r[1], r[2], r[3], sum(len(''.join(t for t, _ in p[3]).split()) for p in r[4])) for r in near]
     # pdftohtml joins the words of a normal line, so the word gaps of the page set how far the wider join goes.
     gaps = sorted(_part_gaps(near))
     reach = min(COLUMN_GAP, GAP_REACH * gaps[int(0.9 * (len(gaps) - 1))]) if gaps else 0
-    # A layer with an element for each word comes from an OCR program, which gives the words of a line the same top and height.
-    twins = model_geometry._median(len(''.join(t for t, _ in item[4]).split()) for item in items) <= 1
     gutters = model_geometry._gutters(boxes, height) if height else []
-    rows = _absorb(_rows(items, max(reach, WORD_GAP_MAX), gutters, twins) if reach > WORD_GAP_MAX or twins else near)
+    rows = _absorb(_rows(items, max(reach, WORD_GAP_MAX), gutters, twins, walls) if reach > WORD_GAP_MAX or twins else near)
     lines = [(x0, y0, x1 - x0, y1 - y0, _words(parts)) for x0, y0, x1, y1, parts, _ in rows]
     return [ln for ln in lines if ln[4]]
 
 
-def _pages(raw):
+def _pages(raw, inside=False):
     # Gives (number, width, height, items) of each page of the pdftohtml XML.
     fonts = {m.group(1): _font_style(m.group(3)) for m in FONT_RE.finditer(raw)}
-    return [(int(p.group(1)), int(p.group(3)), int(p.group(2)), _items(p.group(4), fonts)) for p in PAGE_RE.finditer(raw)]
+    pages = [(int(p.group(1)), int(p.group(3)), int(p.group(2)), _items(p.group(4), fonts)) for p in PAGE_RE.finditer(raw)]
+    if not inside:
+        return pages
+    # A printer note outside the trim of a born-digital page is not shown, but an OCR layer follows the scan, which can be larger.
+    return [(n, w, h, [it for it in items if it[0] < w and it[0] + it[2] > 0 and it[1] < h and it[1] + it[3] > 0]) for n, w, h, items in pages]
 
 
 def parse(raw):
@@ -249,7 +273,7 @@ def _pictures(job):
         return (number, [], [], {}), f'{type(e).__name__}: {e}'
 
 
-def layer_book(pdf_path, lang, log, picture_dir=None):
+def layer_book(pdf_path, lang, log, picture_dir=None, born_digital=False):
     # Returns the book model of a PDF with an OCR text layer, with the pictures from the page images, without OCR.
     from calibre.constants import isbsd
     from calibre.ebooks.metadata.pdf import get_tools
@@ -264,7 +288,7 @@ def layer_book(pdf_path, lang, log, picture_dir=None):
             cmd.remove('-nodrm')
         common._run(cmd, cwd=tmp)
         with open(os.path.join(tmp, 'layer.xml'), encoding='utf-8', errors='replace') as f:
-            pages = [(number, width, height, _page_lines(items)) for number, width, height, items in _pages(f.read())]
+            pages = [(number, width, height, _page_lines(items)) for number, width, height, items in _pages(f.read(), born_digital)]
         found, errors = {}, []
         if picture_dir is not None:
             workers = max(1, min(common.MAX_WORKERS, (os.cpu_count() or 2) - 1))
