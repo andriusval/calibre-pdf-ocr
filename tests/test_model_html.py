@@ -291,8 +291,6 @@ class PageNumbers(unittest.TestCase):
     def test_word_at_the_foot_that_is_no_page_number_stays(self):
         self.assertEqual(self.misread_book('Is').pages[4].lines[-1].role, 'text')
 
-
-
     def foot_book(self, foot):
         pages = []
         for n in range(1, 7):
@@ -419,6 +417,24 @@ class Dashes(unittest.TestCase):
         html = '<body><p>' + 'Jis eina į namus. ' * 20 + 'Jis eina j namus, o x eina, J. Jonaitis.</p>' + '<p>ir x eina</p>' * 5
         out, count = word_repair.fix_lone_letters(html, known.__contains__, lambda c: {'j': ['į', 'ĵ'], 'x': ['į']}.get(c, []))
         self.assertEqual((out[-44 - 5 * len('<p>ir x eina</p>'):-5 * len('<p>ir x eina</p>')], count), ('Jis eina į namus, o x eina, J. Jonaitis.</p>', 1))
+
+    def test_small_letter_read_as_a_capital_is_repaired(self):
+        # The mark of the small "ž" stays at the top of the stems, but the mark of the capital "Ž" rises above them.
+        def row(y, words):
+            boxes = [book_model.Word(t, (300 + 200 * k, y - rise, 180, 40 + rise), '', 90.0) for k, (t, rise) in enumerate(words)]
+            return book_model.Line((300, y, 200 * len(words), 40), ' '.join(t for t, _ in words), boxes)
+        small = row(300, [('mano', -10), ('tik', 0), ('dabar', 0), ('Žmonės', 0), ('ir', 0)])
+        capital = row(400, [('mano', -10), ('tik', 0), ('dabar', 0), ('Žmonės', 12), ('ir', 0)])
+        start = row(500, [('Žmonės', 0), ('tik', 0), ('dabar', 0), ('žmonės', 0), ('ir', 0)])
+        common = row(600, [('žmonės', 0)] * 8)
+        twice = row(700, [('Žmonės', 12), ('tik', 0), ('dabar', 0), ('Žmonės', 0), ('ir', 0)])
+        below = row(800, [('mano', -10), ('tik', 0), ('dabar', 0), ('Şimdi', 0), ('ir', 0), ('şimdi', 0), ('şimdi', 0)])
+        book = book_model.Book('lt', pages=[page(1, [small, capital, start, common, twice, below])])
+        self.assertEqual(model_html._inner_capitals(book), 2)
+        self.assertEqual(twice.text, 'Žmonės tik dabar žmonės ir')
+        self.assertEqual(below.words[3].text, 'Şimdi')
+        self.assertEqual((small.text, small.words[3].text), ('mano tik dabar žmonės ir', 'žmonės'))
+        self.assertEqual((capital.words[3].text, start.words[0].text), ('Žmonės', 'Žmonės'))
 
     def test_russian_gets_the_em_dash(self):
         from calibre_plugins.pdf_ocr.repair import word_repair

@@ -2,6 +2,7 @@
 
 import collections
 import re
+import unicodedata
 from calibre_plugins.pdf_ocr.engines.tesseract.model_geometry import (
     BODY_WORDS, HEAD_MAX_WORDS, HEAD_SIZE, NOTE_START, PAGE_BODY_LINES, PAGE_NUMBER, REPEAT_SPAN, _edges, _quantile, _letters, _Line, _median, _page_parts, _stats)
 from calibre_plugins.pdf_ocr.engines.tesseract import model_outline
@@ -10,6 +11,14 @@ from calibre_plugins.pdf_ocr.engines.tesseract.model_writer import _Builder, _do
 
 # A heading has a gap of this many line pitches above and below it, unlike the short last line of a paragraph.
 HEAD_GAP = 1.3
+# Small letters with a stem give the top line of the stems, and small letters without a stem or a tail give the x-height.
+STEM_LETTERS = set('bdfhklt')
+X_LETTERS = set('acemnorsuvwxz')
+# The mark of a capital rises far above the stems, but the mark of a small letter stays near them.
+MARK_RISE = 0.1
+# Capitals with a mark that have the shape of their small letter, as "Ž", "Č" and "Š".
+SAME_SHAPE = 'COSVWXZ'
+INNER_WORD_RE = re.compile(r'([^\W\d_]{3,})([.,;:!?…)»“”"]*)')
 # A line this much below the body height at the foot of a page, after a gap, is a footnote.
 NOTE_SIZE = 0.82
 # A start this far right of the margin is an indent; much farther is text in the middle of the line.
@@ -327,6 +336,49 @@ def render(book, title, log, outline=()):
     return _document(title, write_html(book))
 
 
+def _plain(text):
+    return unicodedata.normalize('NFD', text) == text
+
+
+def _inner_capitals(book):
+    # OCR reads a small "ž", "č" or "š" inside a sentence as a capital of the same shape, and only the height of the mark shows it.
+    counts = collections.Counter(t for p in book.pages for ln in p.lines for t in re.findall(r'[^\W\d_]+', ln.text))
+    fixed = 0
+    for page in book.pages:
+        # A line can have no word of small letters only, so the page gives the x-height.
+        x = _median([w.box[3] for ln in page.lines for w in ln.words if w.box and w.text.strip('.,;:!?…()«»„“”"').isalpha()
+                     and set(w.text.strip('.,;:!?…()«»„“”"')) <= X_LETTERS], 0)
+        for ln in page.lines:
+            words = [w for w in ln.words if w.box and w.text]
+            bare = [w.text.strip('.,;:!?…()«»„“”"') for w in words]
+            tops = [w.box[1] for w, t in zip(words, bare) if t.isalpha() and t.islower() and _plain(t) and STEM_LETTERS & set(t)]
+            # A text layer gives each word the box of its line, and then the boxes do not show the marks.
+            if ln.role != 'text' or not tops or not x or any(w.conf < 0 for w in words) or len({w.box[1] for w in words}) == 1:
+                continue
+            top = _median(tops, 0)
+            for k, (before, w) in enumerate(zip(words, words[1:]), 1):
+                m = INNER_WORD_RE.fullmatch(w.text)
+                if not m or not re.search(r'[^\W\d_,;]$|[,;]$', before.text):
+                    continue
+                word, cap = m.group(1), m.group(1)[0]
+                # A book can use a capital on purpose, as "Žmonių" for a people, and then the capital form is more frequent.
+                low = cap.lower() + word[1:]
+                # Only a mark above the letter rises above the stems, so a capital such as "Ş" or "Ç" does not count.
+                parts = unicodedata.normalize('NFD', cap)
+                if (cap.isupper() and word[1:].islower() and len(parts) > 1 and parts[0] in SAME_SHAPE
+                        and all(unicodedata.combining(c) == 230 for c in parts[1:])
+                        and counts[low] > counts[word] and top - w.box[1] < MARK_RISE * x):
+                    # The same word can stand earlier in the line, so the change goes to the match of this word.
+                    pattern = r'(?<![^\W\d_])' + re.escape(word) + r'(?![^\W\d_])'
+                    found = list(re.finditer(pattern, ln.text))
+                    n = len(re.findall(pattern, ' '.join(x.text for x in words[:k])))
+                    if n < len(found):
+                        ln.text = ln.text[:found[n].start()] + low + ln.text[found[n].end():]
+                    w.text = low + m.group(2)
+                    fixed += 1
+    return fixed
+
+
 def classify(book, log, outline=()):
     # Finds the logical blocks of the book: headings, paragraphs, verse, contents, footnotes, pictures and tables.
     book.blocks = []
@@ -335,12 +387,13 @@ def classify(book, log, outline=()):
     noise = mark_noise(book)
     furniture += mark_misread_numbers(book)
     numbers = mark_chapter_numbers(book)
+    capitals = _inner_capitals(book)
     pages, scales = _book_parts(book)
     every = [ln for _, lines, _ in pages for ln in lines]
     height, size, pitch = _stats(every)
     rules = _Rules(height, size, pitch, _vocabulary(every))
     log.info(f'PDF OCR: own HTML: body line height {height:.1f} pt, word height {size:.1f} pt, line pitch {pitch:.1f} pt, '
-             f'{furniture} running heads and page numbers, {noise} noise lines, {numbers} chapter numbers')
+             f'{furniture} running heads and page numbers, {noise} noise lines, {numbers} chapter numbers, {capitals} small letters read as capitals')
     head_pages = _head_pages(book)
     contents = _contents_pages(pages, size, head_pages)
     body = []
