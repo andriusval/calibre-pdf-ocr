@@ -253,6 +253,12 @@ CAPITAL_SPLIT_RE = re.compile(r'(?<![\w-])([^\W\d_]+)-([^\W\d_])([^\W\d_]+)(?![\
 # These capitals have the shape of their small letter in Latin script, also with any accent, such as Č, Ś, Ç, Ö or Ż.
 SAME_SHAPE = 'COSVWXZ'
 SAME_SHAPE_OTHER = 'ØŒ'
+# A word of letters only, so that a part of a split word has no digit or hyphen.
+LAYER_WORD_RE = re.compile(r'(?<![\w-])[^\W\d_]+(?![\w-])', re.UNICODE)
+# A split word that the book has nowhere else joins only with parts and a length that a name or a foreign phrase seldom has.
+LAYER_PART_LETTERS = 3
+LAYER_STEM_LETTERS = 5
+LAYER_WORD_LETTERS = 6
 # A stretch between two anchors this large gets difflib's quick heuristic, so that a book without anchors takes seconds.
 MAX_EXACT_STRETCH = 2000 * 2000
 INNER_HYPHEN_RE = re.compile(r'(?<![\w-])([^\W\d_]+)-([^\W\d_]+)(?![\w-])', re.UNICODE)
@@ -438,6 +444,43 @@ def join_capital_splits(html, recognized, line_splits):
     return ''.join(parts[:-1]) + body, count
 
 
+def join_layer_splits(html, recognized):
+    # A text layer can hold a space inside a word, as in "tu ri", because its letters have their own places on the page.
+    parts = re.split(r'(<body\b[^>]*>)', html, maxsplit=1)
+    counts = collections.Counter(w.lower() for w in LETTERS_RE.findall(body_text(html)))
+    joined = 0
+
+    def unknown_part_is_safe(part, other):
+        # A part with a capital can be a name, and an unknown part beside a real word needs more letters, as in "ber tai".
+        return recognized(part) or part.islower() and len(part) >= (LAYER_STEM_LETTERS if recognized(other) else LAYER_PART_LETTERS)
+
+    def joins(a, b):
+        word = a + b
+        if recognized(a) and recognized(b) or not (recognized(word) or word[0].isupper() and recognized(word.lower())):
+            return False
+        # A word that the book has elsewhere in one piece is safe, and an unknown word only with long small-letter parts.
+        return bool(counts[word.lower()]) or len(word) >= LAYER_WORD_LETTERS and unknown_part_is_safe(a, b) and unknown_part_is_safe(b, a)
+
+    def fix(text):
+        nonlocal joined
+        out, last, words = [], 0, list(LAYER_WORD_RE.finditer(text))
+        k = 0
+        # The pairs overlap, so the walk goes word by word and skips the second part of a joined pair.
+        while k < len(words) - 1:
+            m, n = words[k], words[k + 1]
+            # Letter-spaced text, such as "t u r i", has one-letter words on both sides, and a half join would be worse.
+            spaced = (len(m.group(0)) == 1 and k and len(words[k - 1].group(0)) == 1
+                      or len(n.group(0)) == 1 and k + 2 < len(words) and len(words[k + 2].group(0)) == 1)
+            if text[m.end():n.start()] == ' ' and not spaced and joins(m.group(0), n.group(0)):
+                out += [text[last:m.end()], n.group(0)]
+                last, joined, k = n.end(), joined + 1, k + 2
+            else:
+                k += 1
+        return ''.join(out) + text[last:]
+    body = ''.join(p if p.startswith('<') else fix(p) for p in re.split(r'(<[^>]*>)', parts[-1]))
+    return ''.join(parts[:-1]) + body, joined
+
+
 def write(index, text):
     # A write to a temporary file keeps the old book if the disk is full.
     tmp = index + '.tmp'
@@ -486,7 +529,7 @@ def join_paragraphs(index, lang_code, log, download=False):
         return False, None
 
 
-def repair_html(index, pdf_path, lang_code, log, download=False, join_paragraphs=True, line_splits=frozenset()):
+def repair_html(index, pdf_path, lang_code, log, download=False, join_paragraphs=True, line_splits=frozenset(), layer_route=False):
     try:
         with open(index, encoding='utf-8') as f:
             html = f.read()
@@ -508,6 +551,8 @@ def repair_html(index, pdf_path, lang_code, log, download=False, join_paragraphs
         html, joins = join_splits(html, recognized) if join_paragraphs else (html, {'paragraphs': 0, 'hyphens': 0})
         html, capitals = join_capital_splits(html, recognized, line_splits)
         joins['hyphens'] += capitals
+        # Only a text layer puts spaces inside words, and OCR text can have a real pair of a fragment and a word.
+        html, joins['spaces'] = join_layer_splits(html, recognized) if layer_route else (html, 0)
         parts, texts = body_parts(html)
         places = [(i, m) for i in texts for m in WORD_RE.finditer(parts[i])]
         ocr = [m.group(0) for _, m in places]
@@ -540,7 +585,9 @@ def repair_html(index, pdf_path, lang_code, log, download=False, join_paragraphs
         return
     from calibre_plugins.pdf_ocr import report
     report.note('OCR word repairs', f"{len(from_layer)} from the text layer, {len(merged)} merged words split, "
-                f"{joins['paragraphs']} paragraphs joined inside a sentence, {joins['hyphens']} hyphens removed")
+                f"{joins['paragraphs']} paragraphs joined inside a sentence, {joins['hyphens']} hyphens removed, "
+                f"{joins.get('spaces', 0)} words with a space joined")
     # A log goes into public bug reports, so it gives the counts, not words of the book.
     log.info(f"PDF OCR: {joins['paragraphs']} paragraphs joined inside a sentence, {joins['hyphens']} hyphens removed, "
-             f"{len(merged)} merged words split, {len(from_layer)} OCR words repaired from the text layer")
+             f"{len(merged)} merged words split, {len(from_layer)} OCR words repaired from the text layer, "
+             f"{joins.get('spaces', 0)} words with a space joined")

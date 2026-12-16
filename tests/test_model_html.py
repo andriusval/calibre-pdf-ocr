@@ -364,6 +364,14 @@ class Dashes(unittest.TestCase):
         repairs = word_repair.frequent_splits(ocr, [text], [], known.__contains__, lambda w: ['j jis'])
         self.assertEqual(repairs, {})
 
+    def test_text_layer_word_with_a_space_joins(self):
+        from calibre_plugins.pdf_ocr.repair import word_repair
+        known = {'turi', 'tu', 'nesąmonės', 'dar', 'kai', 'imamą', 'mamą', 'ona', 'tai', 'bertai'}
+        html = '<body><p>Jis tu ri. Tai nesąm onės. Dar es Salamas, i mamą, On a, ber tai.</p><p>Jis turi.</p>'
+        out, joined = word_repair.join_layer_splits(html, known.__contains__)
+        self.assertEqual(word_repair.join_layer_splits('<body><p>Jis t u r i, tu.</p>', known.__contains__)[1], 0)
+        self.assertEqual((out, joined), ('<body><p>Jis turi. Tai nesąmonės. Dar es Salamas, i mamą, On a, ber tai.</p><p>Jis turi.</p>', 2))
+
     def test_russian_gets_the_em_dash(self):
         from calibre_plugins.pdf_ocr.repair import word_repair
         self.assertEqual(word_repair.dash_mark('rus'), '—')
