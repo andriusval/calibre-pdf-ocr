@@ -228,7 +228,7 @@ def _contents_pages(pages, size, head_pages):
     for page, lines, _ in pages:
         for ln in lines:
             shown.setdefault(_letters(ln.text), set()).add(page.number)
-    found = set()
+    named_on, words_on = collections.Counter(), collections.Counter()
     for page, lines, _ in pages:
         entries = []
         for k, ln in enumerate(lines):
@@ -255,9 +255,10 @@ def _contents_pages(pages, size, head_pages):
         named = sum(1 for key, _, _, later in entries if later or key in agreed)
         # OCR can read the page numbers of the contents as lines of their own, and they do not count against the titles.
         words = [ln for ln in lines if not PAGE_NUMBER.fullmatch(ln.text.strip())]
-        if named >= CONTENTS_LINES and 2 * named >= len(words) - 1:
-            found.add(page.number)
-    return found
+        named_on[page.number] += named
+        words_on[page.number] += len(words)
+    # A page with columns comes as several parts, and a part of footnotes alone does not make the whole page a contents page.
+    return {n for n, named in named_on.items() if named >= CONTENTS_LINES and 2 * named >= words_on[n] - 1}
 
 
 def _bold(ln):
