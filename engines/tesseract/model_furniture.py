@@ -61,6 +61,10 @@ NUMBER_PLACE = 1.5
 NUMBER_SIZE = 1.5
 # The middle of a page number moves this part of the page width with the count of its digits.
 NUMBER_ACROSS = 0.05
+# A page number in plain digits, because a superscript digit such as "²" is a digit for Python too.
+PAGE_DIGITS = re.compile(r'\d{1,4}', re.ASCII)
+# A note number or mark before a word, but not a page number that OCR read with a letter such as "3I".
+NOTE_LEAD = re.compile(r'^(\d{1,3}|[*†‡§])[ .)]*[^\W\d_]{2}')
 
 
 def _edge_row(order, step, scale):
@@ -100,9 +104,33 @@ def _head_aliases(seen, heads, texts):
     return alias
 
 
+def _lead(text, number):
+    # A footnote starts with its note number, but a running head starts with the page number, which changes with the page.
+    m = NOTE_LEAD.match(text.strip())
+    return None if not m else 'note' if not m.group(1).isdigit() else int(m.group(1)) - number
+
+
+def _footnote(leads, offsets):
+    # A footnote with "Ibid" can repeat on near pages, but its note number does not follow the page numbers near it.
+    found = [lead for _, lead in leads if lead is not None]
+    if not found or 2 * len(found) < len(leads):
+        return False
+    # OCR can misread a mark or a digit on a few pages, so a footnote needs most of the lines.
+    numbers = [lead for lead in found if lead != 'note']
+    if 2 * found.count('note') > len(found) or not numbers:
+        return 2 * found.count('note') > len(found)
+    # Pages without a printed number, such as plates, change the offset, so only the page numbers near the head count.
+    pages = [number for number, _ in leads]
+    near = {d for number, diffs in offsets.items() if min(pages) - REPEAT_SPAN <= number <= max(pages) + REPEAT_SPAN for d in diffs}
+    # Without page numbers near the head, a running head needs one offset on most of its pages.
+    if not near:
+        return 2 * max(numbers.count(lead) for lead in set(numbers)) <= len(numbers)
+    return 2 * sum(1 for lead in numbers if lead in near) < len(numbers)
+
+
 def mark_furniture(book):
     # Running heads repeat at the top or the foot of near pages, and a page number stands alone there.
-    edges, seen, places, steps, heights, firsts, own, texts = [], {}, {}, [], [], {}, {}, {}
+    edges, seen, places, steps, heights, firsts, own, texts, leads, offsets = [], {}, {}, [], [], {}, {}, {}, {}, {}
     # The pairs of head rows that stand one below the other, so a next row of a head is known by its place.
     below = {}
     # The measures are in points, because a large page renders at a lower DPI than the others.
@@ -137,6 +165,10 @@ def mark_furniture(book):
 
     for page in book.pages:
         scale = scales[page.number]
+        # Only a page number alone at the page edge gives the offset, so a note number or a year in the text does not.
+        shown_lines = [ln for ln in page.lines if ln.role in ('text', 'page_number') and ln.text.strip()]
+        edge_lines = [ln for ln in shown_lines if ln.role == 'page_number'] + sorted(shown_lines, key=lambda ln: ln.box[1])[:1] + sorted(shown_lines, key=lambda ln: ln.box[1])[-1:]
+        offsets[page.number] = {int(ln.text.strip()) - page.number for ln in edge_lines if PAGE_DIGITS.fullmatch(ln.text.strip())}
         shown = sorted((ln for ln in page.lines if ln.role != 'marks' and ln.text.strip()), key=lambda ln: ln.box[1])
         for place, ln in (('top', shown[:1]), ('foot', shown[-1:])):
             # Left and right pages can have other margins, so each side of the book has its own edge.
@@ -173,6 +205,8 @@ def mark_furniture(book):
                               and (before is None or len(_letters(ln.text)) >= 3)]
                 for ln in heads_here:
                     seen.setdefault((_letters(ln.text), place), []).append(page.number)
+                    # Footnotes stand only at the foot, and a top head can start with a fixed chapter number.
+                    leads.setdefault((_letters(ln.text), place), []).append((page.number, _lead(ln.text, page.number) if place == 'foot' else None))
                     texts.setdefault((_letters(ln.text), place), ln.text)
                     places.setdefault((_letters(ln.text), place), []).append(place_of(ln, place, page))
                     if before is not None:
@@ -190,7 +224,8 @@ def mark_furniture(book):
     for key, numbers in seen.items():
         numbers = sorted(set(numbers))
         # A section title or a line of dialogue on pages far apart in the book stays text.
-        if any(numbers[i + REPEAT_PAGES - 1] - numbers[i] <= REPEAT_SPAN for i in range(len(numbers) - REPEAT_PAGES + 1)):
+        if (any(numbers[i + REPEAT_PAGES - 1] - numbers[i] <= REPEAT_SPAN for i in range(len(numbers) - REPEAT_PAGES + 1))
+                and not _footnote(leads.get(key, ()), offsets)):
             heads.add(key)
     alias = _head_aliases(seen, heads, texts)
     for key, usual in alias.items():

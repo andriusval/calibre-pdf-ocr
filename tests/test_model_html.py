@@ -292,6 +292,37 @@ class PageNumbers(unittest.TestCase):
         self.assertEqual(self.misread_book('Is').pages[4].lines[-1].role, 'text')
 
 
+
+    def foot_book(self, foot):
+        pages = []
+        for n in range(1, 7):
+            p = body_page(n)
+            p.lines.append(line(LEFT, 300 + 24 * PITCH + 120, foot(n), height=30, width=500))
+            pages.append(p)
+        return classify(pages)
+
+    def test_repeated_footnote_at_the_foot_stays(self):
+        book = self.foot_book(lambda n: f'{n % 3 + 1} Ibid., p. 84.')
+        self.assertEqual([p.lines[-1].role for p in book.pages], ['text'] * 6)
+
+    def test_running_head_with_a_chapter_number_goes(self):
+        pages = []
+        for n in range(1, 7):
+            p = body_page(n)
+            p.lines.insert(0, line(LEFT, 180, '2 Background', height=30, width=500))
+            pages.append(p)
+        book = classify(pages)
+        self.assertEqual([p.lines[0].role for p in book.pages], ['running_head'] * 6)
+
+    def test_running_foot_with_misread_numbers_goes(self):
+        book = self.foot_book(lambda n: f'{20 + n if n % 3 else 77} The Old Mill')
+        self.assertEqual([p.lines[-1].role for p in book.pages], ['running_head'] * 6)
+
+    def test_running_foot_with_the_page_number_goes(self):
+        book = self.foot_book(lambda n: f'{20 + n} The Old Mill')
+        self.assertEqual([p.lines[-1].role for p in book.pages], ['running_head'] * 6)
+
+
 class Dashes(unittest.TestCase):
     def test_spaced_hyphens_are_dashes_of_the_language(self):
         from calibre_plugins.pdf_ocr.repair import word_repair
