@@ -259,6 +259,15 @@ LAYER_WORD_RE = re.compile(r'(?<![\w-])[^\W\d_]+(?![\w-])', re.UNICODE)
 LAYER_PART_LETTERS = 3
 LAYER_STEM_LETTERS = 5
 LAYER_WORD_LETTERS = 6
+# These characters have the shape of the copyright sign for OCR.
+COPYRIGHT_LOOKS = '[O06EGCQ@]'
+COPYRIGHT_WORD_RE = re.compile(r'\b((?:Copyright|COPYRIGHT)\s+)' + COPYRIGHT_LOOKS + r'(?=\s)')
+COPYRIGHT_SIGNAL_RE = re.compile(r'©|\bISBN\b|\b(?:Copyright|COPYRIGHT)\b')
+# The lines of a copyright page are at most this many paragraphs from a sign, an ISBN or the word Copyright.
+COPYRIGHT_NEAR = 5
+# A copyright line starts a paragraph, a line or the text after a year, and it has a name and ends with a year.
+COPYRIGHT_LINE_RE = re.compile(r'((?:<p\b[^>]*>|<br\b[^>]*>)(?:\s*<span\b[^>]*></span>)*\s*|\d\s+)' + COPYRIGHT_LOOKS + r' (?=[^\W\d_„"«][^<©]{0,120}?,\s*(?:1[89]|20)\d\d(?:\s*<|\s+ISBN|\s+'
+                               + COPYRIGHT_LOOKS + r'\s))')
 # A stretch between two anchors this large gets difflib's quick heuristic, so that a book without anchors takes seconds.
 MAX_EXACT_STRETCH = 2000 * 2000
 INNER_HYPHEN_RE = re.compile(r'(?<![\w-])([^\W\d_]+)-([^\W\d_]+)(?![\w-])', re.UNICODE)
@@ -403,6 +412,23 @@ def set_dashes(html, mark, measured=False):
     return ''.join(parts[:-1]) + body
 
 
+def fix_copyright(html):
+    # OCR reads the sign as a letter or a digit of a similar shape, after "Copyright" or before a name and a year.
+    parts = re.split(r'(<body\b[^>]*>)', html, maxsplit=1)
+    body, count = COPYRIGHT_WORD_RE.subn(lambda m: m.group(1) + '©', parts[-1])
+    paras = list(re.finditer(r'<p\b[^>]*>.*?</p>', body, re.S))
+    signals = [bool(COPYRIGHT_SIGNAL_RE.search(m.group(0))) for m in paras]
+    out, last = [], 0
+    for i, m in enumerate(paras):
+        # Only the copyright page has these lines, so a poem title or a footnote with a year elsewhere stays.
+        if not any(signals[max(0, i - COPYRIGHT_NEAR):i + COPYRIGHT_NEAR + 1]):
+            continue
+        new, n = COPYRIGHT_LINE_RE.subn(lambda x: x.group(1) + '© ', m.group(0))
+        out += [body[last:m.start()], new]
+        last, count = m.end(), count + n
+    return ''.join(parts[:-1]) + ''.join(out) + body[last:], count
+
+
 def repair_dashes(index, lang_code, log, model=None):
     # A dash only makes the text easier to read, so an error keeps the hyphens.
     try:
@@ -415,9 +441,10 @@ def repair_dashes(index, lang_code, log, model=None):
             mark = measure(model)
         new = set_dashes(html, mark or dash_mark(lang_code), measured=bool(mark))
         count = sum(a != b for a, b in zip(html, new))
+        new, signs = fix_copyright(new)
         if new != html:
             write(index, new)
-        log.info(f'PDF OCR: {count} hyphens between spaces are dashes')
+        log.info(f'PDF OCR: {count} hyphens between spaces are dashes, {signs} copyright signs repaired')
         return count
     except Exception as e:
         log.warn(f'PDF OCR: the dash repair failed, so the hyphens stay: {e}')

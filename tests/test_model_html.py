@@ -372,6 +372,16 @@ class Dashes(unittest.TestCase):
         self.assertEqual(word_repair.join_layer_splits('<body><p>Jis t u r i, tu.</p>', known.__contains__)[1], 0)
         self.assertEqual((out, joined), ('<body><p>Jis turi. Tai nesąmonės. Dar es Salamas, i mamą, On a, ber tai.</p><p>Jis turi.</p>', 2))
 
+    def test_copyright_sign_that_ocr_misread_is_repaired(self):
+        from calibre_plugins.pdf_ocr.repair import word_repair
+        html = ('<body><p>Copyright 6 2018, Rachel Cusk</p><p>O Eglė Kirlytė, viršelio dizainas, 2023 G Leidykla „Alma littera“, 2025</p>'
+                '<p>6 Urban W. Kryžiaus karas, Vilnius, 2005, p. 179.</p><p>O man 45-eri, 2004.</p>' + '<p>Tekstas.</p>' * 6
+                + '<p>O tėvyne mano, 1918</p><p>6 Jonas Jonaitis. Raštai, Vilnius, 2005</p>')
+        self.assertEqual(word_repair.fix_copyright(html), (
+            '<body><p>Copyright © 2018, Rachel Cusk</p><p>© Eglė Kirlytė, viršelio dizainas, 2023 © Leidykla „Alma littera“, 2025</p>'
+            '<p>6 Urban W. Kryžiaus karas, Vilnius, 2005, p. 179.</p><p>O man 45-eri, 2004.</p>' + '<p>Tekstas.</p>' * 6
+            + '<p>O tėvyne mano, 1918</p><p>6 Jonas Jonaitis. Raštai, Vilnius, 2005</p>', 3))
+
     def test_russian_gets_the_em_dash(self):
         from calibre_plugins.pdf_ocr.repair import word_repair
         self.assertEqual(word_repair.dash_mark('rus'), '—')
