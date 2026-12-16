@@ -73,7 +73,7 @@ A good bug report has these items:
 - the type of the PDF: a scan without text, a searchable PDF from an OCR program, or a PDF with text;
 - the program that made the PDF, if you know it.
 
-Send security problems through a private security advisory of this repository, not as an issue. Questions about calibre itself go to the calibre forum on MobileRead.
+Send security problems through a private security advisory of this repository, not as an issue. See [SECURITY.md](SECURITY.md). Questions about calibre itself go to the calibre forum on MobileRead.
 
 ## Change the code
 
@@ -94,6 +94,14 @@ Open an issue before you start work on a new feature, a new dependency or a larg
 - Write comments as one line with `#`. A comment has one sentence of 25 words or fewer, and it gives a reason. It does not repeat what the code does.
 - Do not add docstrings and block comments.
 - Do not change the version in `__init__.py`. The maintainers change it for a release.
+
+### Rules must be general
+
+A rule of the book model must work on books that nobody tested. We do not merge a rule that fixes one book and helps no other book.
+
+- Do not put the name of a book, a publisher or a file into the code or the tests.
+- Take a limit from the measures of the book itself, for example the body type size, the line pitch or a share of the lines. Do not tune a fixed number until one PDF passes.
+- Lost text is the worst error. Extra text, such as a running head that stays, is better than a lost paragraph. A rule that removes text must remove only text that repeats, such as running heads and page numbers.
 
 ### Test
 
@@ -117,6 +125,8 @@ python3 tests/run_e2e.py /tmp/pdfs --plugin dist/calibre-pdf-ocr-<version>.zip -
 The test uses its own calibre settings folder, so your calibre settings do not change. It needs Tesseract 5.5 in PATH.
 
 The unit tests in `tests/test_model_html.py` check the rules of the book model of the Tesseract route. They make small book models in the code, so they need no PDF, no calibre and no Tesseract. Add a test for each new rule of `model_html`. The unit tests in `tests/test_layer_model.py` check the lines that `layer_model` reads from the pdftohtml XML of a text layer.
+
+The maintainers also convert each change with private books that we cannot share, and with books that we never use to tune a rule. We give only the totals of these tests. Thus we can reject a change that passes the e2e test.
 
 Before you push, run the same checks as the CI:
 
