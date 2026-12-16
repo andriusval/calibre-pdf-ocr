@@ -627,7 +627,10 @@ class _Classifier:
             stanza = last is not None and self.last_verse and (last.part is not ln.part or ln.top - last.top <= STANZA_GAP * rules.pitch)
             if not stanza:
                 w.close()
-            w.text(ln, 'verse', join='br')
+            # A word split at a line end, as in a colophon on a verse page, joins by the rule of the prose.
+            glue = stanza and rules.glue(last, ln)
+            self.glued += glue
+            w.text(ln, 'verse', join='glue' if glue else 'br')
             self.last, self.last_verse = ln, True
             return
         # A number in a sentence that goes on from the line before is not the start of a list.

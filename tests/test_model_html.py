@@ -768,6 +768,18 @@ class Paragraphs(unittest.TestCase):
         self.assertEqual(len(texts), 1)
         self.assertIn('down behind the hills.', texts[0])
 
+    def test_split_word_on_a_verse_page_joins(self):
+        # The colophon of a verse page keeps its lines, but a word split at a line end is one word.
+        verse = ['The River ran past the Mill', 'And the Boys watched it,', 'While the Sun went down', 'Behind the Hills of the siste-',
+                 'mos of the Wind,', 'And the Wind came cold', 'Over the Water and the Mill', 'When the Boys went home,', 'And the Sun went down']
+        lines = [line(LEFT, 300 + k * PITCH, t, width=40 * len(t)) for k, t in enumerate(verse)]
+        book = classify([body_page(1), page(2, lines), body_page(3)])
+        texts = [text for kind, _, text in blocks(book) if kind == 'verse']
+        self.assertTrue(texts)
+        out = model_writer.write_html(book)
+        self.assertIn('sistemos of the Wind', out)
+        self.assertIn('<br/> And the Wind', out)
+
     def test_centered_verse_keeps_its_lines(self):
         # Each line of a centered poem has the same middle, and the poet ended each line.
         verse = [('Quote the river ran past the old mill', 1400), ('and the boys watched it', 900), ('from the bank while the sun went down', 1500),
