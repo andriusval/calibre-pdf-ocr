@@ -380,6 +380,18 @@ class PageNumbers(unittest.TestCase):
         book = self.foot_book(lambda n: f'{20 + n} The Old Mill')
         self.assertEqual([p.lines[-1].role for p in book.pages], ['running_head'] * 6)
 
+    def test_printers_mark_below_a_page_number_goes(self):
+        # A printer's mark repeats only on distant pages, so it is no head, but the page number above it must still go.
+        pages, marked = [], (2, 18, 34)
+        for n in range(1, 37):
+            p = body_page(n)
+            p.lines.append(line(1150, 300 + 24 * PITCH + 120, f'{n + 10}', height=30, width=60))
+            if n in marked:
+                p.lines.append(line(LEFT, 300 + 24 * PITCH + 200, f'{n // 16 + 1} Zak. 512', height=20, width=200))
+            pages.append(p)
+        book = classify(pages)
+        self.assertEqual([[ln.role for ln in book.pages[n - 1].lines[-2:]] for n in marked], [['page_number', 'running_head']] * 3)
+
 
 class Dashes(unittest.TestCase):
     def test_spaced_hyphens_are_dashes_of_the_language(self):
@@ -781,6 +793,17 @@ class Paragraphs(unittest.TestCase):
         texts = [text for kind, _, text in blocks(book) if 'beside0' in text]
         self.assertEqual(len(texts), 1)
         self.assertIn('beside7 the end.', texts[0])
+
+    def test_text_around_a_picture_of_free_shape_is_one_paragraph(self):
+        # Each row starts at another place around the picture, so only a step to the right is an indent.
+        y = 300 + 6 * PITCH
+        around = [line(x, y + k * PITCH, f'Around{k} the river ran past', width=RIGHT - x) for k, x in enumerate([540, 500, 460, 420, 380, 340])]
+        around.append(line(340, y + 6 * PITCH, 'Around6 the end.', width=500))
+        p = page(2, prose(300, 6) + around + prose(y + 8 * PITCH, 6, first=5))
+        p.pictures.append(book_model.Picture((LEFT - 200, y, 600, 7 * PITCH), 'p.jpg'))
+        texts = [text for kind, _, text in blocks(classify([body_page(1), p, body_page(3)])) if 'Around' in text]
+        self.assertEqual(len(texts), 1)
+        self.assertIn('Around6 the end.', texts[0])
 
     def test_narrow_lines_beside_a_missed_picture_go_on(self):
         # The picture search missed the picture, so these rows end early, and a split word shows that they are prose.
