@@ -1,4 +1,4 @@
-# The marks that an OCR text layer lost, such as "Trise" for "Trisė", from a Tesseract reading of the same pages.
+# The marks and the letters that an OCR text layer lost, such as "Trise" for "Trisė", from a Tesseract reading of the same pages.
 
 import collections
 import difflib
@@ -19,6 +19,9 @@ MIN_PAIR_SHARE = 0.5
 # Pages with fewer layer words are title pages or pictures, which tell little about the text.
 MIN_PAGE_WORDS = 50
 CORE_RE = re.compile(r'^(\W*)(.*?)(\W*)$', re.S)
+# A text layer can join the parts of a date, such as "19421101" for "1942 11 01", so a digit run gets a check.
+DIGIT_RUN = re.compile(r'\d{6,8}')
+DIGIT_PART = re.compile(r'\d+(?:[-–.]\d+)*')
 
 
 def _core(word):
@@ -39,6 +42,16 @@ def added_mark(layer, ocr):
             and _marks(ocr) > _marks(layer))
 
 
+def stem_letter(layer, ocr):
+    # True when the OCR word has an "l" where the layer has an "i", a usual misread of a text layer.
+    return (layer.isalpha() and ocr.isalpha() and len(layer) == len(ocr) and layer != ocr
+            and all(a == b or (a in 'iI' and b == 'l') for a, b in zip(layer, ocr)))
+
+
+def lost_letter(layer, ocr):
+    return added_mark(layer, ocr) or stem_letter(layer, ocr)
+
+
 def pairs(layer_words, ocr_words):
     # Gives (aligned layer words, added-mark pairs) of one page; the words are cores without punctuation.
     a, b = [w.lower() for w in layer_words], [w.lower() for w in ocr_words]
@@ -49,9 +62,33 @@ def pairs(layer_words, ocr_words):
         elif tag == 'replace' and i2 - i1 == j2 - j1:
             for x, y in zip(a[i1:i2], b[j1:j2]):
                 seen.append(x)
-                if added_mark(x, y):
+                if lost_letter(x, y):
                     found.append((x, y))
     return seen, found
+
+
+def digit_splits(layer_words, ocr_words):
+    # Gives (layer word index, new text) where Tesseract reads the same digits of a joined digit run with spaces or a dash.
+    a, b = layer_words, ocr_words
+    out = []
+    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+        if tag != 'replace' or i2 - i1 != 1 or not DIGIT_RUN.fullmatch(a[i1]):
+            continue
+        parts = b[j1:j2]
+        if (all(DIGIT_PART.fullmatch(p) for p in parts) and re.sub(r'\D', '', ''.join(parts)) == a[i1]
+                and (len(parts) > 1 or parts[0] != a[i1])):
+            out.append((i1, ' '.join(parts)))
+    return out
+
+
+def apply_splits(page, splits):
+    refs = [(ln, wd) for ln in page.lines for wd in ln.words if _core(wd.text)]
+    for i, text in splits:
+        ln, wd = refs[i]
+        m = CORE_RE.match(wd.text)
+        wd.text = m.group(1) + text + m.group(3)
+        ln.text = ' '.join(w.text for w in ln.words)
+    return len(splits)
 
 
 def choose(seen, found):
@@ -142,21 +179,30 @@ def vote(model, plugin_path, pdf_path, lang_code, options, log):
         read = _reader(plugin_path, tess, pdf_path, lang_code, log, variant, tmp, max(p.number for p in pages))
 
         def compare(page):
-            return pairs(_layer_words(page), read(page.number))
+            layer, ocr = _layer_words(page), read(page.number)
+            seen, found = pairs(layer, ocr)
+            return seen, found, digit_splits(layer, ocr)
         with ThreadPoolExecutor(min(workers, len(sample))) as ex:
-            found = list(ex.map(compare, sample))
-        words = sum(len(s) for s, _ in found)
-        added = sum(len(f) for _, f in found)
-        if added < MIN_SAMPLE_PAIRS or added < MIN_SAMPLE_SHARE * words:
-            report.note('text layer marks', f'{added} of {words} sample words with a mark that the layer lost, so no change')
-            return 0
-        log.info(f'PDF OCR: the text layer lost marks on {added} of {words} sample words, so Tesseract reads all pages for their marks')
-        rest = [p for p in pages if p not in sample]
+            done = dict(zip((p.number for p in sample), ex.map(compare, sample)))
+        words = sum(len(r[0]) for r in done.values())
+        added = sum(len(r[1]) for r in done.values())
+        full = added >= MIN_SAMPLE_PAIRS and added >= MIN_SAMPLE_SHARE * words
+        if full:
+            log.info(f'PDF OCR: the text layer lost marks on {added} of {words} sample words, so Tesseract reads all pages for their marks')
+        # A page with a joined digit run is rare, so Tesseract reads it also when the sample shows no lost marks.
+        rest = [p for p in pages if p.number not in done and (full or any(DIGIT_RUN.fullmatch(w) for w in _layer_words(p)))]
         with ThreadPoolExecutor(workers) as ex:
-            found += list(ex.map(compare, rest))
-    seen = [w for s, _ in found for w in s]
-    best = choose(seen, [p for _, f in found for p in f])
-    count = apply(model.pages, best)
-    report.note('text layer marks', f'{count} words of {len(best)} forms got the marks that Tesseract read')
-    log.info(f'PDF OCR: {count} words of {len(best)} forms got the marks that Tesseract read and the text layer lost')
-    return count
+            done.update(zip((p.number for p in rest), ex.map(compare, rest)))
+    by_number = {p.number: p for p in pages}
+    splits = sum(apply_splits(by_number[n], r[2]) for n, r in done.items())
+    count = 0
+    if full:
+        best = choose([w for r in done.values() for w in r[0]], [x for r in done.values() for x in r[1]])
+        count = apply(model.pages, best)
+        report.note('text layer marks', f'{count} words of {len(best)} forms got the marks or letters that Tesseract read')
+        log.info(f'PDF OCR: {count} words of {len(best)} forms got the marks or letters that Tesseract read and the text layer lost')
+    else:
+        report.note('text layer marks', f'{added} of {words} sample words with a mark that the layer lost, so no change')
+    if splits:
+        log.info(f'PDF OCR: {splits} joined digit runs of the text layer got the spaces that Tesseract read')
+    return count + splits

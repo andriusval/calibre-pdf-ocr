@@ -25,6 +25,18 @@ class Vote(unittest.TestCase):
         self.assertFalse(mark_vote.added_mark('lada', 'tada'))
         self.assertFalse(mark_vote.added_mark('12', '12'))
 
+    def test_a_joined_date_gets_the_spaces_of_tesseract(self):
+        layer = 'rašė 19421101 ir 19401943 bet 2021 metais 123456'.split()
+        ocr = 'rašė 1942 11 01 ir 1940-1943 bet 2021 metais 123 457'.split()
+        self.assertEqual(mark_vote.digit_splits(layer, ocr), [(1, '1942 11 01'), (3, '1940-1943')])
+
+    def test_stem_letter_is_only_an_l_for_an_i(self):
+        self.assertTrue(mark_vote.stem_letter('vai', 'val'))
+        self.assertTrue(mark_vote.stem_letter('Kari', 'Karl'))
+        self.assertFalse(mark_vote.stem_letter('val', 'vai'))
+        self.assertFalse(mark_vote.stem_letter('vai', 'vat'))
+        self.assertFalse(mark_vote.stem_letter('vai', 'vail'))
+
     def test_a_word_changes_only_when_most_of_its_places_get_the_mark(self):
         layer = 'Trise sakė ji eina . Trise ir ji . Trise ji'.split()
         ocr = 'Trisė sakė jį eina . Trisė ir ji . Trise ji'.split()
