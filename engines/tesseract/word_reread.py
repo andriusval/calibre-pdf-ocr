@@ -70,9 +70,9 @@ def reread(model, plugin_path, tess, pdf_path, lang_code, log, variant='fast'):
     from calibre.ebooks.metadata.pdf import get_tools
     from calibre_plugins.pdf_ocr import report
     from calibre_plugins.pdf_ocr.engines.tesseract.binary import tess_lang, tessdata_dir
-    from calibre_plugins.pdf_ocr.engines.tesseract.book import _work_copy
-    from calibre_plugins.pdf_ocr.engines.tesseract.common import DPI, MAX_WORKERS, _render
-    from calibre_plugins.pdf_ocr.engines.tesseract.page_ocr import _tsv, parse_words
+    from calibre_plugins.pdf_ocr.engines.tesseract.book import work_copy
+    from calibre_plugins.pdf_ocr.engines.tesseract.common import DPI, MAX_WORKERS, render
+    from calibre_plugins.pdf_ocr.engines.tesseract.page_ocr import tsv, parse_words
     found = candidates(model)
     if not found:
         return 0
@@ -83,17 +83,17 @@ def reread(model, plugin_path, tess, pdf_path, lang_code, log, variant='fast'):
         forms[w.lower()][w] += 1
     lang = tess_lang(lang_code)
     with tempfile.TemporaryDirectory(prefix='pdf_ocr_words_') as tmp:
-        tessdata = _work_copy(tmp, pdf_path, tessdata_dir(plugin_path, tess, lang, log, variant), lang)
+        tessdata = work_copy(tmp, pdf_path, tessdata_dir(plugin_path, tess, lang, log, variant), lang)
 
         def read(job):
             n, (page, ln, k) = job
             x, y, w, h = ln.words[k].box
             pad = int(PAD * h)
             box = (max(0, x - pad), max(0, y - pad), w + 2 * pad, h + 2 * pad)
-            image = _render(get_tools()[1], page.number, tmp, f'w{n}', box, DPI)
+            image = render(get_tools()[1], page.number, tmp, f'w{n}', box, DPI)
             try:
                 # Mode 8 reads the image as one word.
-                return ' '.join(wd[5] for wd in parse_words(_tsv(tess, tessdata, lang, image, 8, tmp)))
+                return ' '.join(wd[5] for wd in parse_words(tsv(tess, tessdata, lang, image, 8, tmp)))
             except Exception:
                 return ''
             finally:

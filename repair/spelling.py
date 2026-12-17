@@ -42,7 +42,7 @@ def _base(ch):
     return d[0] if all(unicodedata.combining(m) for m in d[1:]) else ch
 
 
-def _has_mark(ch):
+def has_mark(ch):
     if ch in STROKE:
         return True
     d = unicodedata.normalize('NFD', ch)
@@ -159,9 +159,9 @@ class SpellFixer:
                 for other in group:
                     if other == ch:
                         continue
-                    if _has_mark(ch):
+                    if has_mark(ch):
                         # A wrong mark changes to a correct mark; the plugin never removes a mark that the language has.
-                        if _has_mark(other):
+                        if has_mark(other):
                             alt.setdefault(ch, {})[other] = _mark_cost(ch, other)
                     else:
                         alt.setdefault(ch, {})[other] = COST_ADD_MARK
@@ -173,7 +173,7 @@ class SpellFixer:
     def _foreign(self, ch):
         # A marked letter that the language does not have, for example é in Lithuanian, gets a mark of the language.
         group = self.groups.get(_base(ch), ())
-        marked = {o: _mark_cost(ch, o) for o in group if _has_mark(o)}
+        marked = {o: _mark_cost(ch, o) for o in group if has_mark(o)}
         if marked:
             return marked
         # Only when the language has no marked form of this letter, the mark is certainly wrong and goes.
@@ -183,7 +183,7 @@ class SpellFixer:
         low = ch.lower()
         alt = self.alternatives.get(low)
         if alt is None:
-            alt = self._foreign(low) if _has_mark(low) and low not in self.rank else {}
+            alt = self._foreign(low) if has_mark(low) and low not in self.rank else {}
             self.alternatives[low] = alt
         if ch == low:
             return alt
@@ -279,7 +279,7 @@ class SpellFixer:
         self.cache[word] = ans
         return ans
 
-    def _valid(self, word):
+    def valid(self, word):
         # A word is valid if the dictionary knows it, or if one clear change of marks makes it known.
         if word not in self.valid_cache:
             if self.recognized(word):

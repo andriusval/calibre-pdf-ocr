@@ -65,10 +65,10 @@ def _stats(lines):
 
 
 def _gutters(lines, height):
-    return _gutter_span(lines, height)[0]
+    return gutter_span(lines, height)[0]
 
 
-def _gutter_span(lines, height):
+def gutter_span(lines, height):
     # Gives the gutters and the top and bottom of the lines between them, because a band over the columns has no gutter.
     found = _gutter_search(lines, height)
     if found:

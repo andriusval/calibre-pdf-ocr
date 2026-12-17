@@ -11,7 +11,7 @@ from calibre_plugins.pdf_ocr.engines.tesseract.common import (
     _median,
     _overlap,
     _page_edges,
-    _render,
+    render,
     _word_line,
 )
 from calibre_plugins.pdf_ocr.engines.tesseract.ink_pictures import PICTURE_EDGE
@@ -204,11 +204,11 @@ def _cut_tables(pdftoppm, page, tmp, dpi, tables, lines, rotate=0, cache=None):
 def _render_box(pdftoppm, page, tmp, base, box, dpi, rotate=0, cache=None):
     # The boxes of a turned page are in the turned image, so the colour image of the whole page turns before the crop.
     if not rotate:
-        return _render(pdftoppm, page, tmp, base, box, dpi, jpeg=True)
+        return render(pdftoppm, page, tmp, base, box, dpi, jpeg=True)
     cache = {} if cache is None else cache
     if 'turned' not in cache:
         from PIL import Image
-        full = _render(pdftoppm, page, tmp, f'p{page}colour', None, dpi, jpeg=True)
+        full = render(pdftoppm, page, tmp, f'p{page}colour', None, dpi, jpeg=True)
         try:
             with Image.open(os.path.join(tmp, full)) as img:
                 cache['turned'] = img.rotate(-rotate, expand=True, fillcolor='white')

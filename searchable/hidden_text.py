@@ -212,7 +212,7 @@ def repair_html(path, lang_code, searchable, log, handled=False):
         if joined or hyphenated:
             if joined <= hyphenated:
                 return m.group(0)
-        elif fixer.recognized(a) and fixer.recognized(b) or fixer._valid(a + b) is None:
+        elif fixer.recognized(a) and fixer.recognized(b) or fixer.valid(a + b) is None:
             return m.group(0)
         counts['hyphen'] += 1
         return a + _tags(m.group(2), m.group(3), m.group(4)) + b

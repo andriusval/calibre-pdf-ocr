@@ -612,8 +612,8 @@ def repair_html(index, pdf_path, lang_code, log, download=False, join_paragraphs
         # Only a text layer puts spaces inside words, and OCR text can have a real pair of a fragment and a word.
         html, joins['spaces'] = join_layer_splits(html, recognized) if layer_route else (html, 0)
         # Only a lost mark counts, because a plain letter, such as the Polish "i" or a variable "c", can be a word.
-        from calibre_plugins.pdf_ocr.repair.spelling import VISUAL, _has_mark
-        marks = {c: o for c, o in VISUAL.items() if _has_mark(o)}
+        from calibre_plugins.pdf_ocr.repair.spelling import VISUAL, has_mark
+        marks = {c: o for c, o in VISUAL.items() if has_mark(o)}
         html, joins['letters'] = fix_lone_letters(html, recognized, lambda c: [marks[c]] if c in marks else [])
         parts, texts = body_parts(html)
         places = [(i, m) for i in texts for m in WORD_RE.finditer(parts[i])]

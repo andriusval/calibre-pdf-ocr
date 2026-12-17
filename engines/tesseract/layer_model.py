@@ -108,7 +108,7 @@ def _walls(items):
     for y0 in range(int(start), int(end), int(band)):
         y1 = y0 + int(band)
         boxes = [_Box(x, y, x + w, y + h, len(''.join(t for t, _ in runs).split())) for x, y, w, h, runs in items if y0 <= y < y1]
-        found, top, bottom = model_geometry._gutter_span(boxes, height)
+        found, top, bottom = model_geometry.gutter_span(boxes, height)
         walls += [(x, max(y0, top), min(y1, bottom)) for x in found]
     return tuple(walls)
 
@@ -182,7 +182,7 @@ def _page_lines(items):
     # pdftohtml joins the words of a normal line, so the word gaps of the page set how far the wider join goes.
     gaps = sorted(_part_gaps(near))
     reach = min(COLUMN_GAP, GAP_REACH * gaps[int(0.9 * (len(gaps) - 1))]) if gaps else 0
-    found, top, bottom = model_geometry._gutter_span(boxes, height) if height else ([], 0, 0)
+    found, top, bottom = model_geometry.gutter_span(boxes, height) if height else ([], 0, 0)
     gutters = [(x, top, bottom) for x in found]
     rows = _absorb(_rows(items, max(reach, WORD_GAP_MAX), gutters, twins, walls) if reach > WORD_GAP_MAX or twins else near)
     lines = [(x0, y0, x1 - x0, y1 - y0, _words(parts)) for x0, y0, x1, y1, parts, _ in rows]

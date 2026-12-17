@@ -140,17 +140,17 @@ def _layer_words(page):
 def _reader(plugin_path, tess, pdf_path, lang_code, log, variant, tmp, last):
     from calibre.ebooks.metadata.pdf import get_tools
     from calibre_plugins.pdf_ocr.engines.tesseract.binary import tess_lang, tessdata_dir
-    from calibre_plugins.pdf_ocr.engines.tesseract.book import _work_copy, page_sizes
-    from calibre_plugins.pdf_ocr.engines.tesseract.common import _render, page_dpi
-    from calibre_plugins.pdf_ocr.engines.tesseract.page_ocr import _tsv, parse_words
+    from calibre_plugins.pdf_ocr.engines.tesseract.book import work_copy, page_sizes
+    from calibre_plugins.pdf_ocr.engines.tesseract.common import render, page_dpi
+    from calibre_plugins.pdf_ocr.engines.tesseract.page_ocr import tsv, parse_words
     lang = tess_lang(lang_code)
-    tessdata = _work_copy(tmp, pdf_path, tessdata_dir(plugin_path, tess, lang, log, variant), lang)
+    tessdata = work_copy(tmp, pdf_path, tessdata_dir(plugin_path, tess, lang, log, variant), lang)
     sizes = page_sizes(tmp, last)
 
     def read(n):
-        image = _render(get_tools()[1], n, tmp, f'v{n}', dpi=page_dpi(sizes.get(n)))
+        image = render(get_tools()[1], n, tmp, f'v{n}', dpi=page_dpi(sizes.get(n)))
         try:
-            return [c for c in (_core(w[5]) for w in parse_words(_tsv(tess, tessdata, lang, image, 3, tmp))) if c]
+            return [c for c in (_core(w[5]) for w in parse_words(tsv(tess, tessdata, lang, image, 3, tmp))) if c]
         finally:
             os.remove(os.path.join(tmp, image))
     return read

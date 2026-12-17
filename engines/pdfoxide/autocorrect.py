@@ -77,10 +77,10 @@ class PageFixer(SpellFixer):
             return self._compound(a, b) if hyphen and b[:1].isupper() else None
         if not hyphen and self.recognized(a) and self.recognized(b):
             return None
-        joined = self._valid(a + b)
+        joined = self.valid(a + b)
         if not hyphen:
             # Without a hyphen, two words that are valid alone (after a change of marks) stay two words.
-            if self._valid(a) and self._valid(b):
+            if self.valid(a) and self.valid(b):
                 return None
             return joined
         if joined is not None:
@@ -89,7 +89,7 @@ class PageFixer(SpellFixer):
         without = self.doc_counts.get((a + b).lower(), 0)
         if with_hyphen != without:
             return a + b if without > with_hyphen else self._compound(a, b)
-        if self._valid(a) and self._valid(b):
+        if self.valid(a) and self.valid(b):
             # Two words, as in a suspended hyphen (Vor- und Nachteile), stay as OCR gave them.
             return None
         if self._other_form(a, b) or self._break_allowed(a + b, len(a)):

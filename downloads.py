@@ -78,7 +78,7 @@ def _mark_verified(dest, model):
         f.write(f"{model['sha256']} {st.st_size} {st.st_mtime_ns}\n")
 
 
-def _download(model, dest, log):
+def download(model, dest, log):
     if _verified(dest, model):
         return dest
     if os.path.exists(dest):

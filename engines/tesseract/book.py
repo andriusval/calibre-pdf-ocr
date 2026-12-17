@@ -13,10 +13,10 @@ from calibre_plugins.pdf_ocr import conversion_cache
 from calibre_plugins.pdf_ocr.page import font_style
 from calibre_plugins.pdf_ocr.engines.tesseract import book_model, ocr_cache
 from calibre_plugins.pdf_ocr.engines.tesseract.binary import tess_lang, tessdata_dir
-from calibre_plugins.pdf_ocr.engines.tesseract.common import BODY_MAX, BODY_MIN, DPI, MAX_WORKERS, _median, _render, _run, page_dpi
+from calibre_plugins.pdf_ocr.engines.tesseract.common import BODY_MAX, BODY_MIN, DPI, MAX_WORKERS, _median, render, _run, page_dpi
 from calibre_plugins.pdf_ocr.engines.tesseract.layout import _mark_lines, _note_marks, _strip_marks
 from calibre_plugins.pdf_ocr.engines.tesseract.model_furniture import _footers, numbered_lines
-from calibre_plugins.pdf_ocr.engines.tesseract.page_ocr import MIN_LOST_LINE_LETTERS, UNREADABLE_CONF, _crop_tsv, _ocr_page, _osd, parse_words, with_first_letter
+from calibre_plugins.pdf_ocr.engines.tesseract.page_ocr import MIN_LOST_LINE_LETTERS, UNREADABLE_CONF, _crop_tsv, ocr_page, osd, parse_words, with_first_letter
 from calibre_plugins.pdf_ocr.engines.tesseract.results import (
     PICTURE_ERRORS,
     STYLE_ERRORS,
@@ -144,7 +144,7 @@ def fill_from_text_layer(pages, layer, pictures=None):
     return out, added
 
 
-def _work_copy(tmp, pdf_path, tessdata, lang):
+def work_copy(tmp, pdf_path, tessdata, lang):
     # As calibre does, a copy with a short name avoids problems with non-ASCII paths on Windows.
     conversion_cache.place_pdf(pdf_path, tmp)
     if not tessdata:
@@ -161,7 +161,7 @@ def sample_text(plugin_path, tess, pdf_path, lang_code, numbers, log, variant='f
     lang = tess_lang(lang_code)
     tessdata = tessdata_dir(plugin_path, tess, lang, log, variant)
     with tempfile.TemporaryDirectory(prefix='pdf_ocr_sample_') as tmp:
-        tessdata = _work_copy(tmp, pdf_path, tessdata, lang)
+        tessdata = work_copy(tmp, pdf_path, tessdata, lang)
         sizes = page_sizes(tmp, max(numbers))
 
         def read(n):
@@ -196,10 +196,10 @@ def detect_language(plugin_path, tess, pdf_path, log, variant='fast'):
             from calibre.ebooks.metadata.pdf import get_tools
             # The page with the most marks shows the script best, and a blank page gives OSD nothing.
             fullest = max(range(len(found)), key=lambda i: len(found[i][0]))
-            image = _render(get_tools()[1], numbers[fullest], tmp, 'script')
+            image = render(get_tools()[1], numbers[fullest], tmp, 'script')
             folder = tessdata_dir(plugin_path, tess, 'osd', log, variant)
-            folder = _work_copy(tmp, pdf_path, folder, 'osd')
-            _, _, script, conf = _osd(tess, folder, image, tmp)
+            folder = work_copy(tmp, pdf_path, folder, 'osd')
+            _, _, script, conf = osd(tess, folder, image, tmp)
             if script == 'Cyrillic':
                 code = language.guess('\n'.join(sample_text(plugin_path, tess, pdf_path, 'ru', numbers, log, variant)), language.CYRILLIC)[0] or 'ru'
             else:
@@ -271,7 +271,7 @@ def ocr_model(plugin_path, tess, pdf_path, lang_code, log, use_layer=False, vari
     # calibre can run more than one conversion at a time, so one conversion uses at most MAX_WORKERS processors.
     workers = max(1, min(MAX_WORKERS, (os.cpu_count() or 2) - 1))
     with tempfile.TemporaryDirectory(prefix='pdf_ocr_tess_') as tmp:
-        tessdata = _work_copy(tmp, pdf_path, tessdata, lang)
+        tessdata = work_copy(tmp, pdf_path, tessdata, lang)
         count = page_count(tmp)
         log.info(f'PDF OCR: Tesseract ({lang}) reads {count} pages with {workers} parallel runs')
         sizes = page_sizes(tmp, count)
@@ -310,7 +310,7 @@ def ocr_model(plugin_path, tess, pdf_path, lang_code, log, use_layer=False, vari
         states = {}
         started = time.monotonic()
         with ThreadPoolExecutor(workers) as ex:
-            futures = [ex.submit(_ocr_page, job) for job in jobs]
+            futures = [ex.submit(ocr_page, job) for job in jobs]
             for n in range(1, len(futures) + 1):
                 try:
                     number, page, found, cut, marks, tabs, state = futures[n - 1].result()

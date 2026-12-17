@@ -324,15 +324,15 @@ def _ocr_manifest(plugin_path):
 
 def ocr_model_paths(plugin_path, lang_folder, log):
     # Returns the (det, rec, dict) paths and downloads a missing file.
-    from calibre_plugins.pdf_ocr.downloads import _download, deps_dir
+    from calibre_plugins.pdf_ocr.downloads import download, deps_dir
     manifest = _ocr_manifest(plugin_path)
     lang = manifest['languages'].get(lang_folder)
     if lang is None:
         raise LookupError(f'PDF OCR: ocr_models.json has no OCR model for {lang_folder}')
-    det = _download(manifest['det'], os.path.join(deps_dir('ocr_models'), 'det.onnx'), log)
+    det = download(manifest['det'], os.path.join(deps_dir('ocr_models'), 'det.onnx'), log)
     lang_dir = deps_dir('ocr_models', lang_folder)
-    rec = _download(lang['rec'], os.path.join(lang_dir, 'rec.onnx'), log)
-    dic = _download(lang['dict'], os.path.join(lang_dir, 'dict.txt'), log)
+    rec = download(lang['rec'], os.path.join(lang_dir, 'rec.onnx'), log)
+    dic = download(lang['dict'], os.path.join(lang_dir, 'dict.txt'), log)
     # pdf_oxide >= 0.3.52 appends PaddleOCR's implicit trailing space class itself
     return det, rec, dic
 

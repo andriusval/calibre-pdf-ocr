@@ -5,7 +5,7 @@ import os
 import re
 from calibre_plugins.pdf_ocr.page import font_style
 from calibre_plugins.pdf_ocr.engines.tesseract import ocr_cache
-from calibre_plugins.pdf_ocr.engines.tesseract.common import BODY_MAX, BODY_MIN, DPI, PAGE_TIMEOUT, _median, _render, _run
+from calibre_plugins.pdf_ocr.engines.tesseract.common import BODY_MAX, BODY_MIN, DPI, PAGE_TIMEOUT, _median, render, _run
 from calibre_plugins.pdf_ocr.engines.tesseract.ink_pictures import ink_pictures, parse_pictures
 from calibre_plugins.pdf_ocr.engines.tesseract.picture_cut import _cut_pictures, _cut_tables
 from calibre_plugins.pdf_ocr.engines.tesseract.results import PICTURE_ERRORS, STYLE_ERRORS, TABLE_ERRORS
@@ -226,7 +226,7 @@ def parse_words(raw):
     return out
 
 
-def _tsv(tess, tessdata, lang, image, psm, tmp):
+def tsv(tess, tessdata, lang, image, psm, tmp):
     cmd = [tess, image, 'stdout', '-l', lang, '--psm', str(psm)]
     if tessdata:
         cmd[3:3] = ['--tessdata-dir', tessdata]
@@ -246,8 +246,8 @@ def _crop_tsv(pdftoppm, tess, tessdata, lang, page, tmp, dpi, base, box, psm):
     # The image of a part of the page is only for this read, so it goes at once, also after an error.
     image = None
     try:
-        image = _render(pdftoppm, page, tmp, base, box, dpi)
-        return _tsv(tess, tessdata, lang, image, psm, tmp)
+        image = render(pdftoppm, page, tmp, base, box, dpi)
+        return tsv(tess, tessdata, lang, image, psm, tmp)
     finally:
         if image and os.path.exists(os.path.join(tmp, image)):
             os.remove(os.path.join(tmp, image))
@@ -278,7 +278,7 @@ PageRead = collections.namedtuple('PageRead', 'width height lines pictures ink w
 
 
 def _tesseract_tsv(tess, tessdata, lang, image, tmp, picture_dpi=None):
-    raw = _tsv(tess, tessdata, lang, image, 3, tmp)
+    raw = tsv(tess, tessdata, lang, image, 3, tmp)
     path = os.path.join(tmp, image)
     # The style measure and the picture search share one decoded page, because a page image is large.
     page = _open_page(path)
@@ -335,7 +335,7 @@ def _find_tables(tess, tessdata, lang, image, tmp, words, dpi):
         name = image.rsplit('.', 1)[0] + 't.pgm'
         try:
             clean.save(os.path.join(tmp, name))
-            return parse_words(_tsv(tess, tessdata, lang, name, 6, tmp))
+            return parse_words(tsv(tess, tessdata, lang, name, 6, tmp))
         finally:
             if os.path.exists(os.path.join(tmp, name)):
                 os.remove(os.path.join(tmp, name))
@@ -377,7 +377,7 @@ def _readable(words, boxes=()):
     return count >= UNREADABLE_MIN_WORDS and mean >= UNREADABLE_CONF
 
 
-def _osd(tess, tessdata, image, tmp):
+def osd(tess, tessdata, image, tmp):
     # A page with too little text gives no OSD answer, so the defaults mean no turn and no script.
     cmd = [tess, image, 'stdout', '--psm', '0', '-l', 'osd']
     if tessdata:
@@ -480,18 +480,18 @@ def _add_margins(lines, pictures, tables, margins, size, turned_size):
     return sorted(out, key=lambda line: (line[1], line[0])), pictures, tables, new_height
 
 
-def _ocr_page(job):
+def ocr_page(job):
     from calibre_plugins.pdf_ocr.page import tables as table_module
     pdftoppm, tess, tessdata, lang, page, tmp, dpi, with_pictures, osd_dir = job
     base = f'p{page}'
-    image = _render(pdftoppm, page, tmp, base, dpi=dpi)
+    image = render(pdftoppm, page, tmp, base, dpi=dpi)
     state, upright = '', None
     try:
         # The picture search reads the whole page image, so it runs only when the book gets pictures.
         width, height, lines, boxes, ink, words = _tesseract_tsv(tess, tessdata, lang, image, tmp, picture_dpi=dpi if with_pictures else None)
         if _unreadable(words, boxes or ()):
             folder = osd_dir()
-            rotate, conf, _, _ = _osd(tess, folder, image, tmp) if folder is not False else (0, 0.0, None, 0.0)
+            rotate, conf, _, _ = osd(tess, folder, image, tmp) if folder is not False else (0, 0.0, None, 0.0)
             if rotate and conf >= OSD_MIN_CONF:
                 # A running head on an upside-down page is upside down too, and an upside-down 6 can read as a clear 9.
                 margins = _upright_margins(lines, words, height) if rotate != 180 else []
@@ -513,7 +513,7 @@ def _ocr_page(job):
     colour = {}
     if state == 'picture':
         # The page is not text, so the book shows it as a picture instead of the marks that Tesseract read.
-        name = _render(pdftoppm, page, tmp, f'{base}full', dpi=dpi, jpeg=True)
+        name = render(pdftoppm, page, tmp, f'{base}full', dpi=dpi, jpeg=True)
         try:
             with open(os.path.join(tmp, name), 'rb') as f:
                 pictures = [(0, 0, width, height, f.read(), None, (0, 0, width, height))]

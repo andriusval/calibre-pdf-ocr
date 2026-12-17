@@ -64,7 +64,7 @@ def hidden_xml(pdf_path, tmp=None):
     return conversion_cache.pdf_output('pdftohtml -hidden', pdf_path, make)
 
 
-def _render(pdftoppm, page, tmp, base, box=None, dpi=DPI, jpeg=False):
+def render(pdftoppm, page, tmp, base, box=None, dpi=DPI, jpeg=False):
     # Relative names avoid problems with non-ASCII paths on Windows, and PGM has no slow compression as PNG has.
     cmd = [pdftoppm, '-q', '-r', str(dpi), '-singlefile', '-f', str(page), '-l', str(page)]
     # OCR needs only gray, but a picture of the book keeps its colours.
