@@ -123,7 +123,7 @@ def run_ocr(plugin, stream, options, log, lang_code=None):
     correct = None
     if spell_on(options, 'pdf_oxide'):
         from functools import partial
-        from calibre_plugins.pdf_ocr.repair.spelling import correct_pages
+        from calibre_plugins.pdf_ocr.engines.pdfoxide.autocorrect import correct_pages
         correct = partial(correct_pages, lang_code=lang_code, log=log)
     html_body = _extract_html_ocr(doc, page_count, engine, log, correct)
 

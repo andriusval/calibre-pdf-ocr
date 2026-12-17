@@ -259,6 +259,7 @@ calibre-pdf-ocr-<version>.zip
 ├── engines/
 │   ├── pdfoxide/               # PDFOxide engine, fixes only
 │   │   ├── __init__.py         # The only entry from the other modules: engine choice, conversion, status
+│   │   ├── autocorrect.py      # Autocorrect of the page text, with the joins of words that a line break split
 │   │   ├── deps.py             # Lazy: wheel install, calibre onnxruntime preload, model downloads
 │   │   └── ocr.py              # The OCR engine, the text of each page, the HTML book
 │   └── tesseract/              # Tesseract engine
