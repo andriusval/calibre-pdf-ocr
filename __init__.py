@@ -212,16 +212,19 @@ class PDFOCRPlugin(PDFInput):
             if not ocr_layer:
                 self.layer_checks['ocr'] = ocr_layer = hidden_text.is_ocr_text_layer(stream.name, log)
         except Exception as e:
-            log.warn(f'PDF OCR: the text layer check failed ({e}), so calibre converts the text layer')
-            return None
+            log.warn(f'PDF OCR: the text layer check failed ({e}), so the book model reads the text layer and keeps its words')
+            # The type of the layer is unknown, so the book keeps all its text, and the reflow route gets plain answers instead of the error.
+            self.layer_checks.setdefault('searchable', False)
+            self.layer_checks.setdefault('ocr', False)
+            ocr_layer = None
         # A born-digital PDF has the words right, but the book model still joins its split words and finds its page numbers.
         source = 'text layer' if ocr_layer else 'born-digital'
         from calibre_plugins.pdf_ocr.engines.tesseract import book
         before = set(os.listdir(os.getcwd()))
         try:
-            result, model = book.convert(self, stream, options, log, None, lang, layer=True, born_digital=not ocr_layer)
+            result, model = book.convert(self, stream, options, log, None, lang, layer=True, born_digital=ocr_layer is False)
             result = self._finish_model(stream, options, log, lang, result, model, source)
-            report.note('route', ('OCR' if ocr_layer else 'born-digital') + ' text layer, then the book model')
+            report.note('route', {True: 'OCR', False: 'born-digital', None: 'unknown'}[ocr_layer] + ' text layer, then the book model')
             return result
         except Exception as e:
             log.error(f'PDF OCR: the book model of the text layer failed ({e}), so Tesseract reads the pages, or calibre without Tesseract')
