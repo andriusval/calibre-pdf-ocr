@@ -97,17 +97,12 @@ def _drop_caps(pdftoppm, tess, tessdata, lang, page, tmp, dpi, base, lines, area
         # A picture beside the text is no letter, and a read of it can give a letter with a high confidence.
         if any(a[0] < box[0] + box[2] and box[0] < a[0] + a[2] and a[1] < box[1] + box[3] and box[1] < a[1] + a[3] for a in areas):
             continue
-        image = None
         try:
-            image = _render(pdftoppm, page, tmp, f'{base}d{n}', box, dpi)
             # Mode 10 reads the image as one character.
-            words = parse_words(_tsv(tess, tessdata, lang, image, 10, tmp))
+            words = parse_words(_crop_tsv(pdftoppm, tess, tessdata, lang, page, tmp, dpi, f'{base}d{n}', box, 10))
         except Exception:
             # The line keeps the text of the first read when the read of the letter fails.
             continue
-        finally:
-            if image and os.path.exists(os.path.join(tmp, image)):
-                os.remove(os.path.join(tmp, image))
         # The edge of the next letter can come with the large letter as a mark, such as "D)".
         letter = re.sub(r'[\W\d_]', '', ''.join(w[5] for w in words))
         if len(words) != 1 or len(letter) != 1 or words[0][4] < DROP_MIN_CONF:
@@ -144,16 +139,11 @@ def _chapter_mark(pdftoppm, tess, tessdata, lang, page, tmp, dpi, base, lines, h
     box = (left, 0, right - left, round(first - size / 2))
     if any(a[1] < box[3] and a[0] < right and left < a[0] + a[2] for a in areas):
         return lines
-    image = None
     try:
-        image = _render(pdftoppm, page, tmp, f'{base}n', box, dpi)
         # Mode 7 reads the band as one line, which reads a large digit that mode 3 skips.
-        _, _, band, _ = _tesseract_tsv(tess, tessdata, lang, image, 7, tmp, with_words=True)
+        _, _, band = parse_tsv(_crop_tsv(pdftoppm, tess, tessdata, lang, page, tmp, dpi, f'{base}n', box, 7))
     except Exception:
         return lines
-    finally:
-        if image and os.path.exists(os.path.join(tmp, image)):
-            os.remove(os.path.join(tmp, image))
     # An empty band gives one mark over the whole band, but a number is narrow and has white space around it.
     marks = [line for line in band if str(line[4]).strip() and 0 < line[1] and line[1] + line[3] < box[3] and line[2] < box[2] / 2]
     if len(marks) != 1 or marks[0][3] < NUMBER_SIZE * size or len(str(marks[0][4]).replace(' ', '')) > NUMBER_CHARS:
@@ -249,6 +239,17 @@ def _tsv(tess, tessdata, lang, image, psm, tmp):
         out = _run(cmd, timeout=PAGE_TIMEOUT, env=env, cwd=tmp)
         ocr_cache.put(k, out)
     return out
+
+
+def _crop_tsv(pdftoppm, tess, tessdata, lang, page, tmp, dpi, base, box, psm):
+    # The image of a part of the page is only for this read, so it goes at once, also after an error.
+    image = None
+    try:
+        image = _render(pdftoppm, page, tmp, base, box, dpi)
+        return _tsv(tess, tessdata, lang, image, psm, tmp)
+    finally:
+        if image and os.path.exists(os.path.join(tmp, image)):
+            os.remove(os.path.join(tmp, image))
 
 
 def _styled_tsv(raw, page):
@@ -465,11 +466,10 @@ def _add_margins(lines, pictures, tables, margins, size, turned_size):
     upright = [(line[0] + move, line[1], *line[2:]) for line in top]
     # A footer that repeats is found at the same place on each page, so it keeps its distance from the page bottom.
     upright += [(line[0] + move, max(shift + turned_height + line[1] - start, new_height - height + line[1]), *line[2:]) for line in bottom]
-    marks = [(placed[1], line[0]) for placed, line in zip(upright, top + bottom)]
     out = [(x, y + shift, *rest) for x, y, *rest in lines] + upright
     pictures = [(x, y + shift, w, h, data, caption, (area[0], area[1] + shift, *area[2:])) for x, y, w, h, data, caption, area in pictures]
     tables = [(x, y + shift, *rest) for x, y, *rest in tables]
-    return sorted(out, key=lambda line: (line[1], line[0])), pictures, tables, new_height, marks
+    return sorted(out, key=lambda line: (line[1], line[0])), pictures, tables, new_height
 
 
 def _ocr_page(job):
@@ -527,17 +527,14 @@ def _ocr_page(job):
     # The gap of a cut picture is like a dropped line, but a second read of it gives only marks.
     bands = [b for b in bands if not any(p[1] < b[1] + b[3] and b[1] < p[1] + p[3] for p in [pic[6] for pic in pictures] + tables)]
     for n, box in enumerate(bands):
-        image = None
         try:
-            image = _render(pdftoppm, page, tmp, f'{base}b{n}', box, dpi)
             # Mode 6 reads the band as one block, so it also reads a line that mode 3 did not read.
-            _, _, band, words = _tesseract_tsv(tess, tessdata, lang, image, 6, tmp, with_words=True)
+            raw = _crop_tsv(pdftoppm, tess, tessdata, lang, page, tmp, dpi, f'{base}b{n}', box, 6)
+            _, _, band = parse_tsv(raw)
+            words = parse_words(raw)
         except Exception:
             # The text of the first read stays when the second read of a gap fails.
             continue
-        finally:
-            if image and os.path.exists(os.path.join(tmp, image)):
-                os.remove(os.path.join(tmp, image))
         # A speck in an empty gap has few letters, and a box of another height is not a text line.
         for x, y, w, h, t in band:
             if (len(re.findall(r'\w', t)) >= MIN_LOST_LINE_LETTERS and BODY_MIN * line_height <= h <= BODY_MAX * line_height
@@ -551,9 +548,8 @@ def _ocr_page(job):
     if not state:
         lines = _chapter_mark(pdftoppm, tess, tessdata, lang, page, tmp, dpi, base, lines, height, [pic[6] for pic in pictures] + [t[:4] for t in tables])
         lines = _drop_caps(pdftoppm, tess, tessdata, lang, page, tmp, dpi, base, lines, [pic[6] for pic in pictures] + [t[:4] for t in tables])
-    marks = []
     if upright and upright[0]:
-        lines, pictures, tables, height, marks = _add_margins(lines, pictures, tables, *upright, (width, height))
+        lines, pictures, tables, height = _add_margins(lines, pictures, tables, *upright, (width, height))
     if dpi != DPI:
         # The XML takes pixels at DPI, so the boxes of a page read at a lower DPI grow to that scale.
         f = DPI / dpi
@@ -562,5 +558,4 @@ def _ocr_page(job):
         pictures = [(round(x * f), round(y * f), round(w * f), round(h * f), data, caption, tuple(round(v * f) for v in area))
                     for x, y, w, h, data, caption, area in pictures]
         tables = [(round(x * f), round(y * f), round(w * f), round(h * f), *rest) for x, y, w, h, *rest in tables]
-        marks = [(round(y * f), round(x * f)) for y, x in marks]
-    return page, (width, height, lines), len(found), pictures, removed, tables, (state, marks)
+    return page, (width, height, lines), len(found), pictures, removed, tables, state

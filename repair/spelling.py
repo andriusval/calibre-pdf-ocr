@@ -128,9 +128,8 @@ def _alphabet_from_words(dicpath, encoding, max_lines=300000):
 
 class SpellFixer:
 
-    def __init__(self, dictionary, log):
+    def __init__(self, dictionary):
         from calibre.spell.dictionary import load_dictionary
-        self.log = log
         self.name = dictionary.name or dictionary.dicpath
         self.hyphenator = _hyphenator(dictionary.primary_locale)
         self.doc_counts = {}
@@ -611,7 +610,7 @@ def correct_html(path, lang_code, log, found=(False, None)):
         if d is None:
             log.info("PDF OCR: no spelling dictionary, so the OCR text has no spelling correction")
             return
-        fixer = SpellFixer(d, log)
+        fixer = SpellFixer(d)
         fixer.count_words(texts)
         parts = [p if p.startswith(('<', '&')) else WORD_RE.sub(lambda m: fixer.fix_word(m.group(0)), p) for p in parts]
     except Exception as e:
@@ -638,7 +637,7 @@ def correct_pages(pages, lang_code, log):
         if d is None:
             log.info("PDF OCR: no spelling dictionary, so the OCR text has no spelling correction")
             return pages
-        fixer = SpellFixer(d, log)
+        fixer = SpellFixer(d)
     except Exception as e:
         log.warn(f"PDF OCR: spelling correction is not available: {e}")
         return pages

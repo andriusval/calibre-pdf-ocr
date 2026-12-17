@@ -2,6 +2,8 @@
 
 import re
 
+from calibre_plugins.pdf_ocr.engines.tesseract.common import _median
+
 # A line whose words are this many times as high as the words of the body text, with few words, is a heading.
 HEAD_SIZE = 1.25
 HEAD_MAX_WORDS = 15
@@ -20,11 +22,6 @@ BAND_SIZE = 0.06
 EDGE_SHARE = 0.75
 # At least this part of the lines of the shorter column stand beside a line of the other column.
 SIDE_SHARE = 0.5
-
-
-def _median(values, default=0.0):
-    values = sorted(values)
-    return values[len(values) // 2] if values else default
 
 
 def _quantile(values, q, default=0.0):

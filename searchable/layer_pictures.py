@@ -46,7 +46,7 @@ def _lines(texts, scale):
 
 
 def _page_pictures(job):
-    # Returns (page number, [(box in XML units, JPEG, caption)], [indexes of texts to remove], {text index: (left, width, text) in XML units}, blank).
+    # Returns (page number, [(box in XML units, JPEG, caption)], [indexes of texts to remove], {text index: (left, width, text) in XML units}).
     from calibre_plugins.pdf_ocr.engines.tesseract import common, ink_pictures, picture_cut
     pdftoppm, tmp, texts, number, dpi = job
     scale = dpi / (72 * common.XML_ZOOM)
@@ -64,8 +64,8 @@ def _page_pictures(job):
             options = {'contrast': INK_CONTRAST, 'max_gray': 250} if light else {}
             boxes = ink_pictures.ink_pictures(gray_path, words, dpi, image=gray, **options) or []
         if not boxes:
-            # A light page without pictures is blank, and its scan has nothing for the book.
-            return number, [], [], {}, light
+            # Without pictures, the scan of the page has nothing for the book.
+            return number, [], [], {}
         # A lossless colour image, so that each picture gets only one JPEG compression.
         common._run([pdftoppm, '-q', '-r', str(dpi), '-singlefile', '-f', str(number), '-l', str(number), 'src.pdf', f'l{number}'],
                timeout=common.PAGE_TIMEOUT, cwd=tmp)
@@ -111,7 +111,7 @@ def _page_pictures(job):
                 # The OCR program reads marks in a picture as text, but a line with real words stays.
                 gone += [line[5] for line in lines if not common._word_line(line[4])
                          and box[0] <= line[0] + line[2] / 2 <= box[0] + box[2] and box[1] <= line[1] + line[3] / 2 <= box[1] + box[3]]
-        return number, found, gone, changed, False
+        return number, found, gone, changed
     finally:
         for name in (path, gray_path):
             if os.path.exists(name):

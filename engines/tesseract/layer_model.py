@@ -387,7 +387,7 @@ def _pictures(job):
     # The search measures the text near a picture by its lines, as in the reflow route, so it gets whole lines.
     texts = [(left, top, w, h, ' '.join(word[0] for word in words)) for left, top, w, h, words in lines]
     try:
-        return layer_pictures._page_pictures((pdftoppm, tmp, texts, number, common.page_dpi(size if all(size) else None)))[:4], None
+        return layer_pictures._page_pictures((pdftoppm, tmp, texts, number, common.page_dpi(size if all(size) else None))), None
     except Exception as e:
         return (number, [], [], {}), f'{type(e).__name__}: {e}'
 

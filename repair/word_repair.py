@@ -302,6 +302,17 @@ def body_text(html):
     return unescape(re.sub(r'<[^>]*>', ' ', body))
 
 
+def _split_body(html):
+    # Returns the part up to the body tag and the body, because the repairs must not change the head of the HTML.
+    parts = re.split(r'(<body\b[^>]*>)', html, maxsplit=1)
+    return ''.join(parts[:-1]), parts[-1]
+
+
+def _text_only(body, fix):
+    # Only the text between tags changes, so that no attribute value or URL changes.
+    return ''.join(p if p.startswith('<') else fix(p) for p in re.split(r'(<[^>]*>)', body))
+
+
 def script_traits(text):
     # Names keep their text only by a capital letter, and word repairs need spaces, so both depend on the script.
     letters = [c for c in text if c.isalpha()]
@@ -384,8 +395,7 @@ def join_splits(html, recognized, inner_hyphens=True):
             return m.group(0)
         counts['hyphens'] += 1
         return a + b
-    parts = re.split(r'(<body\b[^>]*>)', html, maxsplit=1)
-    body = parts[-1]
+    head, body = _split_body(html)
     # A match takes the first word of the next paragraph, so a chain of splits needs more than one pass.
     for _ in range(5):
         result = PARA_SPLIT_RE.sub(para, body)
@@ -394,10 +404,8 @@ def join_splits(html, recognized, inner_hyphens=True):
         body = result
     body = _space_dashes(body)
     if not inner_hyphens:
-        return ''.join(parts[:-1]) + body, counts
-    # Only text between tags changes, so that no attribute value loses a hyphen.
-    body = ''.join(p if p.startswith('<') else INNER_HYPHEN_RE.sub(inner, p) for p in re.split(r'(<[^>]*>)', body))
-    return ''.join(parts[:-1]) + body, counts
+        return head + body, counts
+    return head + _text_only(body, lambda p: INNER_HYPHEN_RE.sub(inner, p)), counts
 
 
 def dash_mark(lang_code):
@@ -406,20 +414,18 @@ def dash_mark(lang_code):
 
 
 def set_dashes(html, mark, measured=False):
-    # Only the text between tags changes, so that no attribute value or URL loses its hyphen.
-    parts = re.split(r'(<body\b[^>]*>)', html, maxsplit=1)
+    head, body = _split_body(html)
     # Without a measure of the book, a dash that OCR read stays, and only the hyphens change.
     def dash(m, start=''):
         return start + mark if measured or m.group(0)[-1] == '-' else m.group(0)
-    body = START_HYPHEN_RE.sub(lambda m: dash(m, m.group(1)), parts[-1])
-    body = ''.join(p if p.startswith('<') else SPACED_HYPHEN_RE.sub(dash, p) for p in re.split(r'(<[^>]*>)', body))
-    return ''.join(parts[:-1]) + body
+    body = START_HYPHEN_RE.sub(lambda m: dash(m, m.group(1)), body)
+    return head + _text_only(body, lambda p: SPACED_HYPHEN_RE.sub(dash, p))
 
 
 def fix_copyright(html):
     # OCR reads the sign as a letter or a digit of a similar shape, after "Copyright" or before a name and a year.
-    parts = re.split(r'(<body\b[^>]*>)', html, maxsplit=1)
-    body, count = COPYRIGHT_WORD_RE.subn(lambda m: m.group(1) + '©', parts[-1])
+    head, body = _split_body(html)
+    body, count = COPYRIGHT_WORD_RE.subn(lambda m: m.group(1) + '©', body)
     paras = list(re.finditer(r'<p\b[^>]*>.*?</p>', body, re.S))
     signals = [bool(COPYRIGHT_SIGNAL_RE.search(m.group(0))) for m in paras]
     out, last = [], 0
@@ -430,7 +436,7 @@ def fix_copyright(html):
         new, n = COPYRIGHT_LINE_RE.subn(lambda x: x.group(1) + '© ', m.group(0))
         out += [body[last:m.start()], new]
         last, count = m.end(), count + n
-    return ''.join(parts[:-1]) + ''.join(out) + body[last:], count
+    return head + ''.join(out) + body[last:], count
 
 
 def repair_dashes(index, lang_code, log, model=None):
@@ -470,14 +476,13 @@ def join_capital_splits(html, recognized, line_splits):
             return m.group(0)
         count += 1
         return a + b
-    parts = re.split(r'(<body\b[^>]*>)', html, maxsplit=1)
-    body = ''.join(p if p.startswith('<') else CAPITAL_SPLIT_RE.sub(join, p) for p in re.split(r'(<[^>]*>)', parts[-1]))
-    return ''.join(parts[:-1]) + body, count
+    head, body = _split_body(html)
+    return head + _text_only(body, lambda p: CAPITAL_SPLIT_RE.sub(join, p)), count
 
 
 def join_layer_splits(html, recognized):
     # A text layer can hold a space inside a word, as in "tu ri", because its letters have their own places on the page.
-    parts = re.split(r'(<body\b[^>]*>)', html, maxsplit=1)
+    head, body = _split_body(html)
     counts = collections.Counter(w.lower() for w in LETTERS_RE.findall(body_text(html)))
     joined = 0
 
@@ -508,16 +513,15 @@ def join_layer_splits(html, recognized):
             else:
                 k += 1
         return ''.join(out) + text[last:]
-    body = ''.join(p if p.startswith('<') else fix(p) for p in re.split(r'(<[^>]*>)', parts[-1]))
-    return ''.join(parts[:-1]) + body, joined
+    return head + _text_only(body, fix), joined
 
 
 def fix_lone_letters(html, recognized, alternatives):
     # OCR reads a one-letter word with a mark as a plain letter, as "j" for the Lithuanian "į", and the dictionary shows it.
-    parts = re.split(r'(<body\b[^>]*>)', html, maxsplit=1)
+    head, body = _split_body(html)
     counts = collections.Counter(LETTERS_RE.findall(body_text(html)))
     fixes = {}
-    for letter in {m.group(1) for m in LONE_LETTER_RE.finditer(parts[-1])}:
+    for letter in {m.group(1) for m in LONE_LETTER_RE.finditer(body)}:
         if not letter.islower() or recognized(letter):
             continue
         known = [o for o in alternatives(letter) if recognized(o)]
@@ -534,8 +538,7 @@ def fix_lone_letters(html, recognized, alternatives):
             return m.group(0)
         count += 1
         return fixes[m.group(1)]
-    body = ''.join(p if p.startswith('<') else LONE_LETTER_RE.sub(fix, p) for p in re.split(r'(<[^>]*>)', parts[-1]))
-    return ''.join(parts[:-1]) + body, count
+    return head + _text_only(body, lambda p: LONE_LETTER_RE.sub(fix, p)), count
 
 
 def write(index, text):
@@ -578,7 +581,7 @@ def join_paragraphs(index, lang_code, log, download=False):
         from calibre_plugins.pdf_ocr.repair.spelling import SpellFixer, find_dictionary
         # The joins download the dictionary first, so that a hyphen at a page break can go on the first conversion.
         d = find_dictionary(lang_code, WORD_RE.findall(re.sub(r'<[^>]*>', ' ', html)), log, download)
-        _join_only(index, html, _recognizer(SpellFixer(d, log)) if d is not None else None, log)
+        _join_only(index, html, _recognizer(SpellFixer(d)) if d is not None else None, log)
         return True, d
     except Exception as e:
         # The book keeps the paragraphs of calibre when the join fails.
@@ -602,7 +605,7 @@ def repair_html(index, pdf_path, lang_code, log, download=False, join_paragraphs
             if join_paragraphs:
                 _join_only(index, html, None, log)
             return
-        fixer = SpellFixer(d, log)
+        fixer = SpellFixer(d)
         recognized = _recognizer(fixer)
         # The book model already made the paragraphs and joined the split words, so its route skips these joins.
         html, joins = join_splits(html, recognized) if join_paragraphs else (html, {'paragraphs': 0, 'hyphens': 0})

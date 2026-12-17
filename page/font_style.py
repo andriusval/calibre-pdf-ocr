@@ -2,6 +2,8 @@
 
 import operator
 
+from calibre_plugins.pdf_ocr.engines.tesseract.common import _median
+
 # Italic letters lean by about 12 degrees, so their strokes stand upright after a shear of this size.
 SLANT = 0.22
 # An italic word gives much sharper columns after the shear than before it; an upright word gives softer columns.
@@ -111,11 +113,6 @@ def measure_line(prepared, boxes, wanted):
         lean = _sharpness(sheared[-SLANT][a:b + pad]) / max(1e-6, _sharpness(sheared[SLANT][a:b + pad]))
         out.append((stroke, lean))
     return out
-
-
-def _median(values):
-    values = sorted(values)
-    return values[len(values) // 2] if values else 0
 
 
 def _letters(word):

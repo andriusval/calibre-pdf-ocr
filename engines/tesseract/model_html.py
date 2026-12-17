@@ -10,7 +10,7 @@ from calibre_plugins.pdf_ocr.engines.tesseract.model_furniture import mark_chapt
 from calibre_plugins.pdf_ocr.engines.tesseract.model_writer import _Builder, _document, write_html
 
 # A heading has a gap of this many line pitches above and below it, unlike the short last line of a paragraph.
-HEAD_GAP = 1.3
+HEAD_SPACE = 1.3
 # A chapter number of one to three figures or letters that look like figures, with a full stop or a dash.
 NUMBER_HEAD = re.compile(r'([0-9ilIjoO]{1,3})([.\-–])')
 NUMBER_SHAPES = str.maketrans('ilIoO', '11100')
@@ -31,7 +31,7 @@ MARK_SAMPLES = 5
 SAME_SHAPE = 'COSVWXZ'
 INNER_WORD_RE = re.compile(r'([^\W\d_]{3,})([.,;:!?…)»“”"]*)')
 # A line this much below the body height at the foot of a page, after a gap, is a footnote.
-NOTE_SIZE = 0.82
+NOTE_TYPE_SCALE = 0.82
 # A start this far right of the margin is an indent; much farther is text in the middle of the line.
 INDENT_MIN = 0.8
 INDENT_MAX = 6
@@ -136,18 +136,18 @@ class _Rules:
             return False
         # A title of two lines has a small gap between its lines, so the gap below counts after its last line.
         nxt = ln
-        while nxt.next is not None and abs(nxt.next.size - ln.size) <= 0.2 * ln.size and nxt.below is not None and nxt.below < HEAD_GAP * self.pitch:
+        while nxt.next is not None and abs(nxt.next.size - ln.size) <= 0.2 * ln.size and nxt.below is not None and nxt.below < HEAD_SPACE * self.pitch:
             nxt = nxt.next
-        return all(gap is None or gap >= HEAD_GAP * self.pitch for gap in (ln.above, nxt.below))
+        return all(gap is None or gap >= HEAD_SPACE * self.pitch for gap in (ln.above, nxt.below))
 
     def caps_title(self, ln, right):
         # Gives the lines of a title in capitals, one to three short lines between two wide gaps, or None.
         lines, nxt = [ln], ln
         while (nxt.next is not None and abs(nxt.next.size - ln.size) <= 0.2 * ln.size and nxt.below is not None
-               and nxt.below < HEAD_GAP * self.pitch and len(lines) < CAPS_LINES):
+               and nxt.below < HEAD_SPACE * self.pitch and len(lines) < CAPS_LINES):
             nxt = nxt.next
             lines.append(nxt)
-        if ln.above is not None and ln.above < HEAD_GAP * self.pitch or nxt.below is not None and nxt.below < HEAD_GAP * self.pitch:
+        if ln.above is not None and ln.above < HEAD_SPACE * self.pitch or nxt.below is not None and nxt.below < HEAD_SPACE * self.pitch:
             return None
         for x in lines:
             letters = [c for c in x.text if c.isalpha()]
@@ -387,9 +387,9 @@ def _notes(lines, height, pitch):
     notes_from = len(order)
     for i in range(len(order) - 1, 0, -1):
         # The line height, not the word height, shows the smaller type, because short words without tall letters are low in any type.
-        small = order[i].height < NOTE_SIZE * height
+        small = order[i].height < NOTE_TYPE_SCALE * height
         # A quote mark makes a note line higher, but the small line step of the notes keeps the line in them.
-        close = notes_from == i + 1 and notes_from < len(order) and order[i].height < height and order[notes_from].top - order[i].top < NOTE_SIZE * pitch
+        close = notes_from == i + 1 and notes_from < len(order) and order[i].height < height and order[notes_from].top - order[i].top < NOTE_TYPE_SCALE * pitch
         if not (small or close):
             break
         notes_from = i
@@ -714,7 +714,7 @@ class _Classifier:
             skip += pictures[self.pic][1].box[3] * self.scales[self.page.number]
             self.pic += 1
         # The gap of a picture is not a paragraph break, so a paragraph goes on around the picture.
-        wait = self.last is not None and self._goes_on(self.last, ln, skip)
+        wait = self.pic > start and self.last is not None and self._goes_on(self.last, ln, skip)
         for k in range(start, self.pic):
             self.w.picture(pictures[k][1], wait=wait)
         return skip
@@ -802,7 +802,7 @@ class _Classifier:
             self.last, self.last_verse = ln, True
             return
         # A number in a sentence that goes on from the line before is not the start of a list.
-        in_sentence = (last is not None and w.kind() != 'list_item' and (SPLIT_END.search(last.text) or not SENTENCE_END.search(last.text))
+        in_sentence = (id(ln) in self.items and last is not None and w.kind() != 'list_item' and (SPLIT_END.search(last.text) or not SENTENCE_END.search(last.text))
                        and self._goes_on(last, ln, skip, w.length()))
         if id(ln) in self.items and not in_sentence:
             # Each item of a numbered list is a block of its own, and its next lines go on with it.
@@ -863,7 +863,8 @@ class _Classifier:
                 and self.rules.goes_on(a, b, min(a.left, b.left), self.right if right is None else right, skip, length)):
             return True
         block = self._block(a, b)
-        fits = block is not None and self._fits(a, b, block, right)        # A ragged quote breaks a sentence at a wide line only when the next word has no room, and centered verse keeps its lines.
+        fits = block is not None and self._fits(a, b, block, right)
+        # A ragged quote breaks a sentence at a wide line only when the next word has no room, and centered verse keeps its lines.
         if (block is not None and not fits and b.text[:1].islower() and re.search(r'[^\W\d_]$|,$', a.text) and skip == 0
                 and b.left - min(ln.left for ln in block) < INDENT_MIN * self.rules.height
                 and not self.centered and (self.prose or max(ln.right for ln in block) - min(ln.left for ln in block) >= PROSE_FULL * self.span)
@@ -877,12 +878,12 @@ class _Classifier:
         # Verse lines also end early, but only prose splits a word at a long line end and goes on in lower case, unlike a dash.
         edge = max((ln.right for ln in others), default=0) - SHORT_END * self.rules.height
         ids = {id(ln) for ln in near}
-        split = any(id(x) in ids and id(y) in ids and x.right >= edge and SPLIT_END.search(x.text) and y.text[:1].islower()
-                    for x, y in zip(self.text_lines, self.text_lines[1:]))
         # The gap limit keeps a picture beside the two lines, so a picture between them still ends the paragraph.
-        if (others and split and b.text[:1].islower() and re.search(r'(?:[^\W\d_]|,)(?:\s+\|)?$', a.text)
+        if (others and b.text[:1].islower() and re.search(r'(?:[^\W\d_]|,)(?:\s+\|)?$', a.text)
                 and not self.verse and not self.centered and b.top - a.top <= GAP_BREAK * self.rules.pitch
                 and a.left - self.left <= INDENT_MAX * self.rules.height and b.left - self.left < INDENT_MIN * self.rules.height
+                and any(id(x) in ids and id(y) in ids and x.right >= edge and SPLIT_END.search(x.text) and y.text[:1].islower()
+                        for x, y in zip(self.text_lines, self.text_lines[1:]))
                 and not self._fits(a, b, others, right)):
             return True
         # Only an indented quote gets the fit check, because the lines of the body keep the join rule of a wide line.
@@ -891,30 +892,21 @@ class _Classifier:
 
     def _block(self, a, b):
         # Gives the lines of the indented block of a and b, without the lines after a paragraph gap, or None for body lines.
-        height, pitch = self.rules.height, self.rules.pitch
+        height = self.rules.height
         if self.left is None or min(a.left, b.left) - self.left < INDENT_MIN * height or a not in self.text_lines:
             return None
-        lines = self.text_lines
-        k = lines.index(a)
+        return self._near(a, indented=True)
 
-        def inside(ln, other):
-            return ln.part is a.part and ln.left - self.left >= INDENT_MIN * height and abs(ln.top - other.top) <= GAP_BREAK * pitch
-        block = [a]
-        for step in (-1, 1):
-            j = k
-            while 0 <= j + step < len(lines) and abs(j + step - k) <= FIT_LINES + 1 and inside(lines[j + step], lines[j]):
-                j += step
-                block.append(lines[j])
-        return block
-
-    def _near(self, a):
+    def _near(self, a, indented=False):
         # Gives a and its near lines without a paragraph gap, because their right ends show the text edge in this part of the page.
-        lines, pitch = self.text_lines, self.rules.pitch
+        lines, height, pitch = self.text_lines, self.rules.height, self.rules.pitch
         k = lines.index(a)
         near = [a]
         for step in (-1, 1):
             j = k
-            while 0 <= j + step < len(lines) and abs(j + step - k) <= FIT_LINES + 1 and lines[j + step].part is a.part and abs(lines[j + step].top - lines[j].top) <= GAP_BREAK * pitch:
+            while (0 <= j + step < len(lines) and abs(j + step - k) <= FIT_LINES + 1 and lines[j + step].part is a.part
+                   and (not indented or lines[j + step].left - self.left >= INDENT_MIN * height)
+                   and abs(lines[j + step].top - lines[j].top) <= GAP_BREAK * pitch):
                 j += step
                 near.append(lines[j])
         return near

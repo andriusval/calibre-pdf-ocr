@@ -66,6 +66,8 @@ class Block:
     chapter: bool = False
     # True for the first paragraph after a scene break, a wide empty band or an ornament between paragraphs of one page.
     scene: bool = False
+    # The word height of a heading in points, only for the choice of the heading levels, so the saved model does not have it.
+    size: float = 0.0
 
 
 @dataclasses.dataclass
@@ -97,6 +99,10 @@ class Book:
     source: str = 'tesseract'
     # The offset of the roman page numbers of the front matter and True for small letters, or None.
     page_roman: object = None
+    # The PDF bookmarks without a heading as (page, title, chapter), for the contents only.
+    toc_extra: list = dataclasses.field(default_factory=list)
+    # The words that a hyphen split at a line end before a capital, so that the word repair can join them.
+    line_splits: set = dataclasses.field(default_factory=set)
 
 
 def _words(text):
@@ -147,7 +153,12 @@ def from_dict(data):
 
 
 def to_dict(book):
-    return dataclasses.asdict(book)
+    # The values that model_html finds again in each conversion stay out of the saved model.
+    data = dataclasses.asdict(book)
+    del data['toc_extra'], data['line_splits']
+    for block in data['blocks']:
+        del block['size']
+    return data
 
 
 def _paths(folder, pdf_path):

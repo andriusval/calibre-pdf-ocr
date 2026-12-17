@@ -4,7 +4,6 @@ import collections
 import difflib
 import re
 from calibre_plugins.pdf_ocr.engines.tesseract.common import BODY_MIN, MIN_PAGE_LINES, _word_line
-from calibre_plugins.pdf_ocr.engines.tesseract.common import _median as _upper_median
 from calibre_plugins.pdf_ocr.engines.tesseract.book_model import Word
 from calibre_plugins.pdf_ocr.engines.tesseract.model_geometry import (
     BODY_WORDS, HEAD_SIZE, NOTE_START, PAGE_BODY_LINES, PAGE_NUMBER, REPEAT_SPAN, _letters, _median)
@@ -454,7 +453,7 @@ ROMAN = re.compile(r'[^\w\s]*\s*([ivxlcIVXLC]{1,7})\s*[^\w\s]*')
 ROMAN_VALUES = (('M', 1000), ('CM', 900), ('D', 500), ('CD', 400), ('C', 100), ('XC', 90), ('L', 50), ('XL', 40),
                 ('X', 10), ('IX', 9), ('V', 5), ('IV', 4), ('I', 1))
 # A running head without a readable page number has the same gap to the text as the heads with a page number.
-HEAD_GAP = 0.7
+HEAD_MATCH = 0.7
 
 
 def _footers(pages):
@@ -523,7 +522,7 @@ def _numbered_heads(pages):
         last = max(lines, key=lambda line: line[1] + line[3])
         if re.fullmatch(r'\W*\d{1,4}\W*', str(last[4])):
             # A small number under the text, as the signature mark of the printer, is not text either.
-            small = last[3] < BODY_MIN * _upper_median([line[3] for line in lines])
+            small = last[3] < BODY_MIN * _median([line[3] for line in lines])
             numbers[number] = (last, int(re.sub(r'\D', '', str(last[4]))), small)
         elif number in footers and len(str(last[4]).split()) <= NUMBERED_HEAD_WORDS:
             # A footer that repeats, with the series name and the page number at one end, gives the offset too; a footnote does not repeat.
@@ -538,13 +537,13 @@ def _numbered_heads(pages):
     sure = {number for number, (_, text, _) in tops.items() if offset is not None and number - offset in _end_numbers(text)}
     heads, gap = set(), 0
     if offset is not None and len(sure) >= MIN_HEADS:
-        y = _upper_median([tops[n][0][0][1] for n in sure])
-        height = _upper_median([tops[n][0][0][3] for n in sure])
-        gap = _upper_median([tops[n][2] for n in sure])
-        caps = _upper_median([_capitals(tops[n][1]) for n in sure])
+        y = _median([tops[n][0][0][1] for n in sure])
+        height = _median([tops[n][0][0][3] for n in sure])
+        gap = _median([tops[n][2] for n in sure])
+        caps = _median([_capitals(tops[n][1]) for n in sure])
         # OCR can misread the small page number, so a line at the same place, gap and case as the sure heads is a head too.
         heads = sure | {n for n, (row, text, below) in tops.items()
-                        if abs(row[0][1] - y) <= height and abs(row[0][3] - height) <= HEAD_GAP * height and below >= HEAD_GAP * gap and _capitals(text) == caps}
+                        if abs(row[0][1] - y) <= height and abs(row[0][3] - height) <= HEAD_MATCH * height and below >= HEAD_MATCH * gap and _capitals(text) == caps}
     feet = {number for number, (_, v, small) in numbers.items() if number - v == offset or small}
     out = []
     for number, (_, _, lines) in pages:
@@ -553,7 +552,7 @@ def _numbered_heads(pages):
         if number in heads:
             row = tops[number][0]
             # The marks just under the head, as a rule, go with it, but a short first line of text with many quotes stays.
-            out += [line for line in lines if any(line is r for r in row) or line[1] < row[0][1] + HEAD_GAP * gap and not _word_line(line[4])]
+            out += [line for line in lines if any(line is r for r in row) or line[1] < row[0][1] + HEAD_MATCH * gap and not _word_line(line[4])]
     # The page list stops at the last page with a printed number, because the back matter after it often has no numbers.
     numbered = set() if offset is None else sure | {n for n in feet if numbers[n][1] == n - offset} | {n for n, found in ends.items() if n - offset in found}
     romans, roman = _front_numbers(pages, min(numbered, default=None))
@@ -567,7 +566,7 @@ def _front_numbers(pages, first):
         # A part title page has few lines, and its large number is a heading, so only a page of text with a small number counts.
         if first is None or number >= first or len(lines) < MIN_PAGE_LINES:
             continue
-        height = _upper_median([line[3] for line in lines])
+        height = _median([line[3] for line in lines])
         for line in (min(lines, key=lambda line: line[1]), max(lines, key=lambda line: line[1] + line[3])):
             values = roman_values(str(line[4]))
             if values and line[3] <= height:

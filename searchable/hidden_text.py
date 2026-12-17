@@ -157,26 +157,25 @@ def is_ocr_text_layer(pdf_path, log=None):
     return bool(text_pages) and scans * 2 >= text_pages
 
 
-def repair_html(path, lang_code, searchable, use_dictionary, log, handled=False, download=True):
+def repair_html(path, lang_code, searchable, log, handled=False):
     # OCR programs leave words split at line ends, but calibre 9.20 joins them itself, and a second join could change a compound.
     if handled or not os.path.exists(path):
         return
     with open(path, encoding='utf-8') as f:
         html = f.read()
     # A soft hyphen is only a place to break a word, so its join is safe in any PDF; a hyphen needs a dictionary.
-    use_dictionary = use_dictionary and searchable
-    if '\u00ad' not in html and not (use_dictionary and HYPHEN_SPACE_SPLIT_RE.search(html)):
+    if '\u00ad' not in html and not (searchable and HYPHEN_SPACE_SPLIT_RE.search(html)):
         from calibre_plugins.pdf_ocr import report
         report.note('split word repair', 'nothing to join')
         return
     fixer = None
-    if use_dictionary:
+    if searchable:
         try:
             from calibre_plugins.pdf_ocr.repair.spelling import SpellFixer, WORD_RE, find_dictionary
             texts = re.split(r'<[^>]*>', html)
-            d = find_dictionary(lang_code, [w for t in texts for w in WORD_RE.findall(t)], log, download)
+            d = find_dictionary(lang_code, [w for t in texts for w in WORD_RE.findall(t)], log)
             if d is not None:
-                fixer = SpellFixer(d, log)
+                fixer = SpellFixer(d)
                 fixer.count_words(texts)
         except Exception as e:
             log.warn(f'PDF OCR: no spelling dictionary to decide split words: {e}')

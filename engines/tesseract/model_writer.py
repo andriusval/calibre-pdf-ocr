@@ -6,7 +6,7 @@ from calibre_plugins.pdf_ocr.engines.tesseract import book_model
 from calibre_plugins.pdf_ocr.engines.tesseract.model_geometry import NOTE_START, _letters, _median
 
 # The height of a note mark and the place of its foot as parts of the height of the words of its line.
-NOTE_SIZE = 0.8
+NOTE_MARK_HEIGHT = 0.8
 NOTE_FOOT = 0.7
 # A number after the end of a sentence and before a word can start the next note on the same line.
 NOTE_END = re.compile(r'[.!?…)»“"]$')
@@ -71,7 +71,7 @@ def _raised(word, words):
         return False
     top = _median([b[1] for b in letters], 0)
     height = _median([b[1] + b[3] for b in letters], 0) - top
-    return height > 0 and word.box[3] <= NOTE_SIZE * height and word.box[1] + word.box[3] <= top + NOTE_FOOT * height
+    return height > 0 and word.box[3] <= NOTE_MARK_HEIGHT * height and word.box[1] + word.box[3] <= top + NOTE_FOOT * height
 
 
 def _note_links(book, lines):
@@ -214,7 +214,6 @@ class _Builder:
     def heading(self, lines, level):
         self.close()
         block = book_model.Block('section_header', self._take(), [self.index[id(ln.line)] + ['space', None] for ln in lines], level=level)
-        # The size is only for the choice of the levels, so it is not a field of the saved block.
         block.size = max(ln.size for ln in lines)
         self.blocks.append(block)
 

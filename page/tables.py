@@ -1,8 +1,9 @@
-# calibre's reflow joins the cells of a table into lines, so calibre gets a table picture, and the plugin puts an HTML table there.
+# The tables of a scanned page: the search in the page image, the cells, and the HTML tables in the book.
 
 import html
-import os
 import re
+
+from calibre_plugins.pdf_ocr.engines.tesseract.common import _median
 
 # Text is darker than the gray fill of a shaded table, so this limit keeps the text and removes the fill.
 INK_GRAY = 120
@@ -29,13 +30,6 @@ MAX_INK = 0.12
 FRAME = 0.9
 # A picture that covers this part of a table is a part of the table.
 PICTURE_OVERLAP = 0.2
-NAME_RE = re.compile(r'ocr-table-\d+-\d+\.jpg')
-IMG_RE = re.compile(r'<img\s[^>]*?src="(' + NAME_RE.pattern + r')"[^>]*>')
-
-
-def _median(values, default=0):
-    values = sorted(values)
-    return values[len(values) // 2] if values else default
 
 
 def _runs(img, length):
@@ -314,56 +308,3 @@ def to_html(rows, ruled):
     border = ';border:1px solid' if ruled else ''
     cells = ''.join('<tr>' + ''.join(f'<td style="padding:0.1em 0.5em{border}">{html.escape(c)}</td>' for c in row) + '</tr>' for row in rows)
     return f'<table class="ocr-table" style="border-collapse:collapse;margin:0.5em auto">{cells}</table>'
-
-
-def repair_html(index, tables, log):
-    # Puts the HTML tables in the place of their pictures, and removes the pictures from the book.
-    if not tables:
-        return 0
-    try:
-        with open(index, encoding='utf-8') as f:
-            text = f.read()
-        done = set()
-
-        def table(name):
-            done.add(name)
-            return to_html(*tables[name])
-
-        def para(m):
-            names = [n for n in IMG_RE.findall(m.group(2)) if n in tables]
-            if not names:
-                return m.group(0)
-            # A table cannot stand inside a paragraph, so the tables go after the text of the paragraph, as the pictures that cut a paragraph.
-            rest = IMG_RE.sub(lambda i: ' ' if i.group(1) in tables else i.group(0), m.group(2))
-            # Without text, the page anchor of the paragraph stays, because the page list and the table of contents point to it.
-            anchor = re.search(r'\sid="[^"]*"', m.group(1))
-            keep = f'<p{m.group(1)}>{rest}</p>\n' if rest.strip() else (f'<span{anchor.group(0)}></span>\n' if anchor else '')
-            return keep + '\n'.join(table(n) for n in names)
-        text = re.sub(r'<p\b([^>]*)>(.*?)</p>', para, text, flags=re.S)
-        # calibre can also give a picture outside a paragraph, and a table can stand in its place there.
-        text = IMG_RE.sub(lambda m: table(m.group(1)) if m.group(1) in tables else m.group(0), text)
-        from calibre_plugins.pdf_ocr.repair.word_repair import write
-        write(index, text)
-        folder = os.path.dirname(index)
-        opf = os.path.join(folder, 'metadata.opf')
-        if done and os.path.exists(opf):
-            with open(opf, encoding='utf-8') as f:
-                manifest = f.read()
-            for name in done:
-                manifest = re.sub(r'\s*<item\b[^>]*href="' + re.escape(name) + r'"[^>]*/>', '', manifest)
-            write(opf, manifest)
-        xml = os.path.join(folder, 'index.xml')
-        if done and os.path.exists(xml):
-            # calibre also reads the links of index.xml, which is in the book, so the removed pictures go from it too.
-            with open(xml, encoding='utf-8') as f:
-                raw = f.read()
-            write(xml, re.sub(r'<image\b[^>]*src="(' + NAME_RE.pattern + r')"[^>]*/>', lambda m: '' if m.group(1) in done else m.group(0), raw))
-        for name in done:
-            if os.path.exists(os.path.join(folder, name)):
-                os.remove(os.path.join(folder, name))
-        log.info(f'PDF OCR: {len(done)} tables made from {len(tables)} found')
-        return len(done)
-    except Exception as e:
-        # A table picture is still in the book, so an error keeps the HTML of calibre.
-        log.warn(f'PDF OCR: table repair failed: {e}')
-        return 0

@@ -5,9 +5,3 @@
 PICTURE_ERRORS = []
 TABLE_ERRORS = []
 STYLE_ERRORS = []
-# The tables of the last conversion by picture name: (rows, ruled).
-TABLES = {}
-# The captions of the pictures by picture name; the HTML repair puts each caption after its picture.
-CAPTIONS = {}
-# The PDF pages that Tesseract turned upright or kept as pictures, by state, for the report of the pages to check.
-PAGE_STATES = {}

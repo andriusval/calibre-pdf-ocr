@@ -15,13 +15,10 @@ from calibre_plugins.pdf_ocr.engines.tesseract.binary import tess_lang, tessdata
 from calibre_plugins.pdf_ocr.engines.tesseract.common import BODY_MAX, BODY_MIN, DPI, MAX_WORKERS, _median, _render, _run, page_dpi
 from calibre_plugins.pdf_ocr.engines.tesseract.layout import _mark_lines, _note_marks, _strip_marks
 from calibre_plugins.pdf_ocr.engines.tesseract.model_furniture import _footers, numbered_lines
-from calibre_plugins.pdf_ocr.engines.tesseract.page_ocr import MIN_LOST_LINE_LETTERS, UNREADABLE_CONF, _ocr_page, _osd, _tsv, parse_words, with_first_letter
+from calibre_plugins.pdf_ocr.engines.tesseract.page_ocr import MIN_LOST_LINE_LETTERS, UNREADABLE_CONF, _crop_tsv, _ocr_page, _osd, parse_words, with_first_letter
 from calibre_plugins.pdf_ocr.engines.tesseract.results import (
-    CAPTIONS,
-    PAGE_STATES,
     PICTURE_ERRORS,
     STYLE_ERRORS,
-    TABLES,
     TABLE_ERRORS,
 )
 
@@ -173,15 +170,11 @@ def sample_text(plugin_path, tess, pdf_path, lang_code, numbers, log, variant='f
         sizes = page_sizes(tmp, max(numbers))
 
         def read(n):
-            image = _render(get_tools()[1], n, tmp, f's{n}', dpi=page_dpi(sizes.get(n)))
-            try:
-                lines, confs = {}, []
-                for word in parse_words(_tsv(tess, tessdata, lang, image, 3, tmp)):
-                    lines.setdefault(word[6], []).append(word[5])
-                    confs.append(word[4])
-                return '\n'.join(' '.join(line) for line in lines.values()), confs
-            finally:
-                os.remove(os.path.join(tmp, image))
+            lines, confs = {}, []
+            for word in parse_words(_crop_tsv(get_tools()[1], tess, tessdata, lang, n, tmp, page_dpi(sizes.get(n)), f's{n}', None, 3)):
+                lines.setdefault(word[6], []).append(word[5])
+                confs.append(word[4])
+            return '\n'.join(' '.join(line) for line in lines.values()), confs
 
         with ThreadPoolExecutor(min(len(numbers), MAX_WORKERS)) as ex:
             found = list(ex.map(read, numbers))
@@ -274,14 +267,14 @@ def _clean_lines(pages):
     return replace, junk
 
 
-def ocr_model(plugin_path, tess, pdf_path, lang_code, log, workers=None, use_layer=False, variant='fast', picture_dir=None):
+def ocr_model(plugin_path, tess, pdf_path, lang_code, log, use_layer=False, variant='fast', picture_dir=None):
     # Returns the book model; the pictures that it names go to picture_dir, and with no folder the book gets no pictures.
     pictures = picture_dir is not None
     from calibre.ebooks.metadata.pdf import get_tools
     lang = tess_lang(lang_code)
     tessdata = tessdata_dir(plugin_path, tess, lang, log, variant)
     # calibre can run more than one conversion at a time, so one conversion uses at most MAX_WORKERS processors.
-    workers = workers or max(1, min(MAX_WORKERS, (os.cpu_count() or 2) - 1))
+    workers = max(1, min(MAX_WORKERS, (os.cpu_count() or 2) - 1))
     with tempfile.TemporaryDirectory(prefix='pdf_ocr_tess_') as tmp:
         tessdata = _work_copy(tmp, pdf_path, tessdata, lang)
         count = page_count(tmp)
@@ -316,16 +309,16 @@ def ocr_model(plugin_path, tess, pdf_path, lang_code, log, workers=None, use_lay
         PICTURE_ERRORS.clear()
         TABLE_ERRORS.clear()
         STYLE_ERRORS.clear()
-        TABLES.clear()
-        CAPTIONS.clear()
         pages, failed, recovered, placed, removed, captioned = [], [], 0, {}, 0, {}
+        # The tables by picture name as (rows, ruled), and the captions by picture name, for the book model.
+        tables, captions = {}, {}
         states = {}
         started = time.monotonic()
         with ThreadPoolExecutor(workers) as ex:
             futures = [ex.submit(_ocr_page, job) for job in jobs]
             for n in range(1, len(futures) + 1):
                 try:
-                    number, page, found, cut, marks, tabs, (state, _) = futures[n - 1].result()
+                    number, page, found, cut, marks, tabs, state = futures[n - 1].result()
                 except Exception as e:
                     # One bad page must not discard the OCR text of all other pages.
                     log.error(f'PDF OCR: Tesseract failed on page {n}: {e}')
@@ -355,7 +348,7 @@ def ocr_model(plugin_path, tess, pdf_path, lang_code, log, workers=None, use_lay
                         continue
                     placed.setdefault(number, []).append((x, y, w, h, name))
                     if caption:
-                        CAPTIONS[name] = caption
+                        captions[name] = caption
                         # The text layer must not give the caption a second time where it is no longer an OCR line.
                         captioned.setdefault(number, []).append((*area, name))
                 for i, (x, y, w, h, data, rows, ruled) in enumerate(tabs, 1):
@@ -366,7 +359,7 @@ def ocr_model(plugin_path, tess, pdf_path, lang_code, log, workers=None, use_lay
                     except OSError as e:
                         log.warn(f'PDF OCR: could not save a table of page {number}: {e}')
                         continue
-                    TABLES[name] = (rows, ruled)
+                    tables[name] = (rows, ruled)
                     placed.setdefault(number, []).append((x, y, w, h, name))
                 if tabs and number in placed:
                     # calibre puts each picture before the first text below its top, so the pictures of a page go from top to bottom.
@@ -393,8 +386,6 @@ def ocr_model(plugin_path, tess, pdf_path, lang_code, log, workers=None, use_lay
     report.note('Tesseract pages', f"{count} pages with {workers} parallel runs, {seconds:.1f} s "
                 f"({seconds / max(1, count):.1f} s per page), failed: {', '.join(map(str, failed)) or 'none'}")
     report.note('Tesseract lost lines', f'{recovered} read again from the gaps they left')
-    PAGE_STATES.clear()
-    PAGE_STATES.update(states)
     checks = {'turned': ('was upside down or on its side; the plugin turned it, so make sure that its text, pictures and tables are in the correct order',
                          'were upside down or on their side; the plugin turned them, so make sure that their text, pictures and tables are in the correct order'),
               'picture': ('is not text, for example handwriting or a map, so the book shows it as a picture', 'are not text, for example handwriting or a map, so the book shows them as pictures'),
@@ -408,9 +399,9 @@ def ocr_model(plugin_path, tess, pdf_path, lang_code, log, workers=None, use_lay
             many = len(states[state]) > 1
             report.check(f"PDF page{'s' if many else ''} {numbers} {checks[state][many]}.")
     if pictures:
-        report.note('Tesseract tables', f'{len(TABLES)} found')
-        pages_with = sum(1 for items in placed.values() if any(name not in TABLES for *_, name in items))
-        report.note('Tesseract pictures', f'{sum(map(len, placed.values())) - len(TABLES)} cut from {pages_with} pages, '
+        report.note('Tesseract tables', f'{len(tables)} found')
+        pages_with = sum(1 for items in placed.values() if any(name not in tables for *_, name in items))
+        report.note('Tesseract pictures', f'{sum(map(len, placed.values())) - len(tables)} cut from {pages_with} pages, '
                     f'{removed} lines of marks in them removed')
     pages, added = fill_from_text_layer(pages, layer, {n: placed.get(n, []) + captioned.get(n, []) for n in set(placed) | set(captioned)})
     caps, changed = _drop_cap_words(pages)
@@ -437,7 +428,7 @@ def ocr_model(plugin_path, tess, pdf_path, lang_code, log, workers=None, use_lay
         report.check(f"Tesseract failed on PDF pages {', '.join(str(report.pdf_page(n)) for n in failed)}, so their text is not in the book.")
     replace, junk = _clean_lines(text_pages)
     # The styles are on the line objects, so the model has them too, and the model finds the running heads itself.
-    model = book_model.build(lang, pages, dpis, states, placed, CAPTIONS, TABLES, replace, junk, os.path.getsize(pdf_path))
+    model = book_model.build(lang, pages, dpis, states, placed, captions, tables, replace, junk, os.path.getsize(pdf_path))
     return model
 
 

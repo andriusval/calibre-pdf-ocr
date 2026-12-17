@@ -44,9 +44,8 @@ OCR_ENGINES = (
 # Both Tesseract choices run the same program, so they share the text about it.
 TESSERACT_TIP = ('Tesseract: more accurate for Latin-script languages. In our test of 65 Lithuanian book pages, it had '
                  '4.8 % character errors, against 9.8 % for PDFOxide, and it keeps marks such as ą, ė, į. It gives '
-                 'each line with its position, so calibre makes paragraphs. On Windows, the plugin downloads '
-                 'Tesseract if Tesseract 5.5 or newer is not installed. On macOS and Linux, you install it. '
-                 'Weak point: the book has no images.')
+                 'each line with its position, so the plugin makes paragraphs. On Windows, the plugin downloads '
+                 'Tesseract if Tesseract 5.5 or newer is not installed. On macOS and Linux, you install it.')
 
 # The strong and weak points of each engine, for the option help and the tool tips of the Convert dialog.
 ENGINE_TIPS = {
@@ -238,11 +237,11 @@ class PDFOCRPlugin(PDFInput):
         index = os.path.join(os.getcwd(), 'index.html')
         from calibre_plugins.pdf_ocr.repair import structure, word_repair
         # The model has no chapter words, so the heading repair finds the chapters that the type size does not show.
-        structure.repair_html(index, log, move=False, heads=False)
+        structure.repair_html(index, log, heads=False)
         if ocr:
             # This repair splits merged words and repairs words from the text layer with the dictionary, so it downloads it.
             word_repair.repair_html(index, stream.name, lang, log, download=True, join_paragraphs=False,
-                                    line_splits=getattr(model, 'line_splits', frozenset()), layer_route=source != 'tesseract')
+                                    line_splits=model.line_splits, layer_route=source != 'tesseract')
             # A text layer can hold both dashes right, so only the dashes of Tesseract get the measured mark.
             word_repair.repair_dashes(index, lang, log, model if source == 'tesseract' else None)
         if spell:
@@ -253,7 +252,7 @@ class PDFOCRPlugin(PDFInput):
             structure.add_page_map(result, index, model.page_offset, model.page_last, log, model.page_roman)
         # The contents come last, so that they have the chapters of the heading repair too; own TOC options of the user win.
         if not any(getattr(options, name, None) for name in ('level1_toc', 'level2_toc', 'level3_toc', 'use_auto_toc')):
-            structure.add_toc(result, index, log, getattr(model, 'toc_extra', ()))
+            structure.add_toc(result, index, log, model.toc_extra)
         from calibre_plugins.pdf_ocr import quality
         quality.check(index, lang, log, stream.name, ocr=ocr,
                       autocorrect=bool(getattr(options, 'pdf_ocr_autocorrect', False)))
@@ -390,13 +389,13 @@ class PDFOCRPlugin(PDFInput):
         index = os.path.join(os.getcwd(), 'index.html')
         spell = spell_on(options, 'text layer')
         # A join of a word split with a hyphen changes no letters, so it uses the dictionary also without autocorrect.
-        hidden_text.repair_html(index, lang, searchable, True, log, handled)
+        hidden_text.repair_html(index, lang, searchable, log, handled)
         ocr_layer = searchable or (self.layer_checks['ocr'] if 'ocr' in self.layer_checks else hidden_text.is_ocr_text_layer(stream.name, log))
         found = (False, None)
         if ocr_layer:
             # The text layer of an OCR program has the same headings as an OCR book; a born-digital PDF stays as calibre makes it.
             from calibre_plugins.pdf_ocr.repair import structure, word_repair
-            structure.repair_html(index, log, move=False)
+            structure.repair_html(index, log)
             # calibre ends a paragraph at a page break when the next page starts with an indent.
             found = word_repair.join_paragraphs(index, lang, log, download=True)
         # Only an OCR text layer has OCR errors; the text of a born-digital PDF stays as it is.
