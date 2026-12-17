@@ -89,7 +89,7 @@ The plugin keeps its saved defaults under its own name (`pdf_ocr_input`). Thus d
 
 ### Conversion flow
 
-1. **Plugin load** (`__init__.py`) — only the plugin class and options; no imports of pdf_oxide, Qt or onnxruntime
+1. **Plugin load** (`__init__.py`) — only the plugin class and options; no imports of pdf_oxide, Qt or onnxruntime. The conversion itself is in `convert_flow.py`.
 2. **Check the text layer** (`route.py`) — calibre's `pdftotext` reads the PDF. If at least half of the pages have 50 or more characters, the PDF has a text layer.
    - Without Force OCR and with a Tesseract engine, the plugin counts the lower-case words of the text layer that the spelling dictionary does not know. If calibre has no dictionary for the language, the plugin downloads it once, as autocorrect does.
    - Above 10 %, Tesseract reads three pages from the middle of the book. If the Tesseract text has at most half of the unknown words of the same pages in the text layer, Tesseract reads the book, as with Force OCR (step 7). But the bad text layer fills no lines, because it gave wrong lines, for example from a picture. Otherwise the text layer goes into the book model (step 3). The sample takes a few seconds.
@@ -249,6 +249,7 @@ The plugin downloads a model from HuggingFace (~8 MB per language) when a conver
 ```
 calibre-pdf-ocr-<version>.zip
 ├── __init__.py                 # Plugin class + options (cheap to import)
+├── convert_flow.py             # Conversion of one PDF: the order of the routes and the repairs after each
 ├── pdf_ocr_converter.py        # GUI widget for the Convert dialog (PluginWidget); calibre finds it by this name
 ├── route.py                    # Text layer check, engine choice, OCR language, preview copy
 ├── downloads.py                # Download of a pinned file, download locks

@@ -37,6 +37,7 @@ calibre loads the plugin from a zip. `build.py` puts the files into the zip with
 | File | Content |
 |---|---|
 | `__init__.py` | The plugin class (a subclass of calibre's `PDFInput`) and its options. calibre imports it at each start, so it must stay light. |
+| `convert_flow.py` | The conversion of one PDF: the order of the routes (book model of the text layer, Tesseract, PDFOxide, calibre's reflow) and the repairs after each route. |
 | `pdf_ocr_converter.py` | The OCR group of the Convert dialog. calibre finds the bulk convert widget by this module name, so it stays at the root. |
 | `route.py` | The text layer check, the choice of the route and the OCR engine, the OCR language and the preview copy. |
 | `downloads.py` | The download of a file with a pinned SHA-256, and the download locks. |
