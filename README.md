@@ -252,6 +252,7 @@ calibre-pdf-ocr-<version>.zip
 ├── pdf_ocr_converter.py        # GUI widget for the Convert dialog (PluginWidget); calibre finds it by this name
 ├── route.py                    # Text layer check, engine choice, OCR language, preview copy
 ├── downloads.py                # Download of a pinned file, download locks
+├── conversion_cache.py         # PDF tool output and spelling dictionary of one conversion
 ├── language.py                 # Language of a book without one, from the frequent words of a text
 ├── quality.py                  # Quality check of the finished book for the log; it changes nothing
 ├── report.py                   # Report in the conversion log
