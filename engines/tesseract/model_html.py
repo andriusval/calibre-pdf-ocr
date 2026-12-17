@@ -11,6 +11,11 @@ from calibre_plugins.pdf_ocr.engines.tesseract.model_writer import _Builder, _do
 
 # A heading has a gap of this many line pitches above and below it, unlike the short last line of a paragraph.
 HEAD_GAP = 1.3
+# A chapter number of one to three figures or letters that look like figures, with a full stop or a dash.
+NUMBER_HEAD = re.compile(r'([0-9ilIjoO]{1,3})([.\-–])')
+NUMBER_SHAPES = str.maketrans('ilIoO', '11100')
+# The order of the chapter numbers needs this many numbers read as figures.
+NUMBER_HEADS = 3
 # A title in capitals has at most this many lines.
 CAPS_LINES = 3
 # A title with an end mark is in a type this much larger than the body, such as a chapter title "Pabaiga."
@@ -297,6 +302,46 @@ def _bold(ln):
     return ln.words <= HEAD_MAX_WORDS and bool(words) and all('b' in (w.style or '') for w in words)
 
 
+def _number_order(book):
+    # Old-style figures of chapter numbers can read as letters, so the order of the chapters gives the number.
+    lines = {page.number: page.lines for page in book.pages}
+    found = []
+    for b in book.blocks:
+        if b.kind != 'section_header' or b.level != 1 or not b.lines:
+            continue
+        n, i = b.lines[0][:2]
+        ln = lines[n][i]
+        m = ln.words and NUMBER_HEAD.fullmatch(ln.words[0].text)
+        if m and len(ln.words) > 1:
+            found.append([ln, m.group(1), m.group(2)])
+    numbers = [int(t) for _, t, _ in found if t.isdigit()]
+    if len(numbers) < NUMBER_HEADS:
+        return 0
+    seps = collections.Counter(s for _, t, s in found if t.isdigit())
+    main = seps.most_common(1)[0][0]
+    values = [int(t) if t.isdigit() else None for _, t, _ in found]
+    changed = 0
+    for k, (ln, token, sep) in enumerate(found):
+        value = values[k]
+        if value is None:
+            before = next((v for v in reversed(values[:k]) if v is not None), None)
+            after = next((v for v in values[k + 1:] if v is not None), None)
+            guess = token.translate(NUMBER_SHAPES)
+            guess = int(guess) if guess.isdigit() else None
+            if before is not None and after is not None and after - before == 2:
+                value = before + 1
+            elif guess is not None and (before is None or guess == before + 1) and (after is None or guess < after):
+                value = guess
+            if value is None:
+                continue
+            values[k] = value
+        if str(value) != token or sep != main:
+            ln.words[0].text = f'{value}{main}'
+            ln.text = ' '.join(w.text for w in ln.words)
+            changed += 1
+    return changed
+
+
 def _title(text):
     # A title has three letters, or it is a chapter number, such as "4" or "IV".
     return len(re.findall(r'[^\W\d_]', text)) >= 3 or re.fullmatch(r'\W*(\d{1,3}|[IVXLC]{1,6})\W*', text) is not None
@@ -476,7 +521,8 @@ def classify(book, log, outline=()):
         found, made, extra = model_outline.apply(book, outline)
         log.info(f'PDF OCR: own HTML: of {len(outline)} PDF bookmarks, {found} are headings, {made} made new headings and {extra} go only to the contents')
     _runs(book.blocks)
-    log.info(f'PDF OCR: own HTML: {demoted} frequent small headings are subheadings')
+    numbered = _number_order(book)
+    log.info(f'PDF OCR: own HTML: {demoted} frequent small headings are subheadings, {numbered} chapter numbers repaired by their order')
     log.info(f'PDF OCR: own HTML: {c.heads} headings, {c.notes} footnote lines, {c.joins} paragraphs joined across a page break, '
              f'{c.glued} words joined at a line end, {c.verses} verse pages, {c.starts} chapters without a title, {c.scenes} scene breaks')
 

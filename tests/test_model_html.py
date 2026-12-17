@@ -168,6 +168,24 @@ class SceneBreaks(unittest.TestCase):
         self.assertEqual(model_writer.write_html(book).count('<hr class="ocr-scene"/>'), 1)
 
 
+class ChapterNumberOrder(unittest.TestCase):
+    def heads(self, titles):
+        book = book_model.Book('lt', pages=[page(1, [line(LEFT, 300, t)]) for t in titles])
+        book.blocks = [book_model.Block('section_header', None, [[1 + k, 0, 'start', None]], level=1) for k in range(len(titles))]
+        for p in book.pages:
+            p.number = book.pages.index(p) + 1
+        changed = model_html._number_order(book)
+        return changed, [p.lines[0].text for p in book.pages]
+
+    def test_letters_between_numbers_take_the_number_of_their_place(self):
+        changed, texts = self.heads(['i. KGB', '3. Ray', '4- Ink', '6. Boot', 'j. Flat', '8. Ryan', '9. Koba', 'io. Collins'])
+        self.assertEqual(texts, ['1. KGB', '3. Ray', '4. Ink', '6. Boot', '7. Flat', '8. Ryan', '9. Koba', '10. Collins'])
+        self.assertEqual(changed, 4)
+
+    def test_few_numbers_change_nothing(self):
+        self.assertEqual(self.heads(['i. KGB', 'j. Flat', '3. Ray']), (0, ['i. KGB', 'j. Flat', '3. Ray']))
+
+
 class ChapterLabels(unittest.TestCase):
     def test_label_and_title_make_one_heading(self):
         lines = [line(1000, 600, '1 SKYRIUS', height=30, width=300), line(700, 720, 'Kodėl mes einame', height=80, width=1000)]
