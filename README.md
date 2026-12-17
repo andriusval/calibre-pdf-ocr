@@ -165,7 +165,7 @@ This Tesseract test used the `tessdata_best` models, before the change to `tessd
   - shaded rows: two or more gray bands of one tone and the same width;
   - columns without lines: three or more rows of short cells, with empty gaps between the columns and other text around them.
 
-  The plugin removes the lines and the gray fill from the table area, and Tesseract reads this clean image again. Each word goes into its cell. The book gets an HTML table in its place, without the picture. A table area with much ink, or with words of a low confidence, is a picture and stays a picture. The log line "Tesseract tables" gives the number of tables.
+  The plugin removes the lines and the gray fill from the table area, and Tesseract reads this clean image again. Each word goes into its cell. The book gets an HTML table in its place, also with `--no-images`, because a table is text. A table area with much ink, or with words of a low confidence, is a picture and stays a picture. The log line "Tesseract tables" gives the number of tables.
 - **Bold and italics** (`page/font_style.py`). Tesseract does not give the style of a word, so the plugin measures each word in the page image:
   - Bold: the ink of a word divided by the number of its ink runs across and down gives the stroke width. A word is bold if its strokes are at least 1.3 times as wide as the usual strokes of the page.
   - Italic: the plugin shears the word to the left and to the right. An italic word has sharp vertical strokes after the shear that sets its letters upright.
@@ -275,7 +275,7 @@ calibre-pdf-ocr-<version>.zip
 │       ├── model_writer.py     # HTML of the blocks
 │       ├── layout.py           # Footnote marks and OCR marks
 │       ├── ink_pictures.py     # Picture search in a page image
-│       ├── picture_cut.py      # Pictures and tables cut from the page image, picture captions
+│       ├── picture_cut.py      # Pictures cut from the page image, picture captions
 │       ├── binary.py           # Tesseract program and language models: search and downloads
 │       ├── results.py          # Errors of the page searches of the last conversion, for the log
 │       └── common.py           # Values and small helpers of all parts

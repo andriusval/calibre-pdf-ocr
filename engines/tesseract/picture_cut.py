@@ -182,25 +182,6 @@ def _cut_pictures(pdftoppm, page, tmp, dpi, boxes, lines, ink=False, rotate=0, c
     return lines, pictures, removed
 
 
-def _cut_tables(pdftoppm, page, tmp, dpi, tables, lines, rotate=0, cache=None):
-    # Returns the lines outside the tables, and the tables with the JPEG of their area, which calibre places as a picture.
-    out = []
-    for n, (x, y, w, h, rows, ruled) in enumerate(tables):
-        name = None
-        try:
-            name = _render_box(pdftoppm, page, tmp, f'p{page}t{n}', (x, y, w, h), dpi, rotate, cache)
-            with open(os.path.join(tmp, name), 'rb') as f:
-                out.append((x, y, w, h, f.read(), rows, ruled))
-        except Exception:
-            # Without its picture, the table stays as text lines.
-            continue
-        finally:
-            if name and os.path.exists(os.path.join(tmp, name)):
-                os.remove(os.path.join(tmp, name))
-        lines = [line for line in lines if not (x <= line[0] + line[2] / 2 <= x + w and y <= line[1] + line[3] / 2 <= y + h)]
-    return lines, out
-
-
 def _render_box(pdftoppm, page, tmp, base, box, dpi, rotate=0, cache=None):
     # The boxes of a turned page are in the turned image, so the colour image of the whole page turns before the crop.
     if not rotate:

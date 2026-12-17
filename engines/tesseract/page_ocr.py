@@ -7,7 +7,7 @@ from calibre_plugins.pdf_ocr.page import font_style
 from calibre_plugins.pdf_ocr.engines.tesseract import ocr_cache
 from calibre_plugins.pdf_ocr.engines.tesseract.common import BODY_MAX, BODY_MIN, DPI, PAGE_TIMEOUT, _median, render, _run
 from calibre_plugins.pdf_ocr.engines.tesseract.ink_pictures import ink_pictures, parse_pictures
-from calibre_plugins.pdf_ocr.engines.tesseract.picture_cut import _cut_pictures, _cut_tables
+from calibre_plugins.pdf_ocr.engines.tesseract.picture_cut import _cut_pictures
 from calibre_plugins.pdf_ocr.engines.tesseract.results import PICTURE_ERRORS, STYLE_ERRORS, TABLE_ERRORS
 
 # The top and the bottom share of a page where a running head or a page number can stay upright on a turned page.
@@ -503,8 +503,8 @@ def ocr_page(job):
                     width, height, boxes, ink, words, state = turned_width, turned_height, turned_boxes, turned_ink, turned_words, f'turned {rotate}'
             if not state:
                 state = 'picture' if with_pictures else 'unreadable'
-        # The tables come to calibre as pictures, so a book without pictures keeps the text of its tables.
-        tables = _find_tables(tess, tessdata, lang, image, tmp, words, dpi) if with_pictures and (not state or state.startswith('turned')) else []
+        # A table is HTML in the book, so a book without pictures gets its tables too.
+        tables = _find_tables(tess, tessdata, lang, image, tmp, words, dpi) if not state or state.startswith('turned') else []
     finally:
         os.remove(os.path.join(tmp, image))
     pictures, removed = [], 0
@@ -520,10 +520,10 @@ def ocr_page(job):
         finally:
             os.remove(os.path.join(tmp, name))
         lines, boxes = [], []
-    if tables:
-        lines, tables = _cut_tables(pdftoppm, page, tmp, dpi, tables, lines, turn, colour)
-        # Only a table that has its picture takes the place of a picture box.
-        boxes = table_module.without_pictures(boxes, tables)
+    for x, y, w, h, _, _ in tables:
+        # The table gives its text as cells, so the text lines inside its area go.
+        lines = [line for line in lines if not (x <= line[0] + line[2] / 2 <= x + w and y <= line[1] + line[3] / 2 <= y + h)]
+    boxes = table_module.without_pictures(boxes, tables)
     if with_pictures and boxes:
         lines, pictures, removed = _cut_pictures(pdftoppm, page, tmp, dpi, boxes, lines, ink, turn, colour)
     found = []

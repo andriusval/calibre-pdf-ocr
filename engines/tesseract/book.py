@@ -346,14 +346,9 @@ def ocr_model(plugin_path, tess, pdf_path, lang_code, log, use_layer=False, vari
                         captions[name] = caption
                         # The text layer must not give the caption a second time where it is no longer an OCR line.
                         captioned.setdefault(number, []).append((*area, name))
-                for i, (x, y, w, h, data, rows, ruled) in enumerate(tabs, 1):
+                for i, (x, y, w, h, rows, ruled) in enumerate(tabs, 1):
+                    # The name only identifies the table in the model, because the book shows the table as HTML without a file.
                     name = f'ocr-table-{number}-{i}.jpg'
-                    try:
-                        with open(os.path.join(picture_dir, name), 'wb') as f:
-                            f.write(data)
-                    except OSError as e:
-                        log.warn(f'PDF OCR: could not save a table of page {number}: {e}')
-                        continue
                     tables[name] = (rows, ruled)
                     placed.setdefault(number, []).append((x, y, w, h, name))
                 if tabs and number in placed:
@@ -393,8 +388,8 @@ def ocr_model(plugin_path, tess, pdf_path, lang_code, log, use_layer=False, vari
             report.note(f'Tesseract pages {state}', numbers)
             many = len(states[state]) > 1
             report.check(f"PDF page{'s' if many else ''} {numbers} {checks[state][many]}.")
+    report.note('Tesseract tables', f'{len(tables)} found')
     if pictures:
-        report.note('Tesseract tables', f'{len(tables)} found')
         pages_with = sum(1 for items in placed.values() if any(name not in tables for *_, name in items))
         report.note('Tesseract pictures', f'{sum(map(len, placed.values())) - len(tables)} cut from {pages_with} pages, '
                     f'{removed} lines of marks in them removed')
@@ -489,7 +484,7 @@ def convert(plugin, stream, options, log, tess, lang_code, use_layer=False, laye
         with open(os.path.join(folder, 'index.html'), 'wb') as f:
             f.write(text.encode('utf-8'))
         tables = {p.name for page in model.pages for p in page.pictures if p.kind == 'table' and p.rows}
-        # A table is HTML in the book, so its picture is not a file of the book.
+        # A model of version 1.24.0 and older keeps a picture of each table, but the book shows the table as HTML.
         names = sorted(n for n in os.listdir(picture_dir) if n not in tables)
         for name in names:
             shutil.move(os.path.join(picture_dir, name), os.path.join(folder, name))
