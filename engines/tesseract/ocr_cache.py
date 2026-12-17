@@ -56,23 +56,17 @@ def _model_sha(path):
 
 
 def _version(tess):
-    from calibre_plugins.pdf_ocr.engines.tesseract.common import _run
-
-    def make():
-        out = _run([tess, '--version']).decode('utf-8', 'replace')
-        return out.splitlines()[0].strip() if out.strip() else ''
-    return _memoized(('version', tess), make)
+    from calibre_plugins.pdf_ocr.engines.tesseract.binary import tesseract_output
+    out = tesseract_output(tess, '--version')
+    return out.splitlines()[0].strip() if out.strip() else ''
 
 
 def _system_folder(tess):
-    from calibre_plugins.pdf_ocr.engines.tesseract.common import _run
-
-    def make():
-        out = _run([tess, '--list-langs']).decode('utf-8', 'replace')
-        m = re.search(r'"(.+?)"', out.splitlines()[0] if out else '')
-        # Tesseract 4 does not give the folder in this line, but TESSDATA_PREFIX often names it.
-        return m.group(1) if m else os.environ.get('TESSDATA_PREFIX')
-    return _memoized(('langs', tess), make)
+    from calibre_plugins.pdf_ocr.engines.tesseract.binary import tesseract_output
+    out = tesseract_output(tess, '--list-langs')
+    m = re.search(r'"(.+?)"', out.splitlines()[0] if out else '')
+    # Tesseract 4 does not give the folder in this line, but TESSDATA_PREFIX often names it.
+    return m.group(1) if m else os.environ.get('TESSDATA_PREFIX')
 
 
 def key(tess, tessdata, lang, image, args, tmp):

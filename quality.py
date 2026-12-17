@@ -1,10 +1,10 @@
 # Measures the text of the finished book for the log; it changes nothing, so it can show what the repairs left.
 
 import re
+from calibre_plugins.pdf_ocr.repair.word_repair import LETTERS_RE
 
 # A list item of the own HTML is a paragraph too.
 PARA_RE = re.compile(r'<(p|li)\b[^>]*>(.*?)</\1>', re.S | re.I)
-WORD_RE = re.compile(r'[^\W\d_]+', re.UNICODE)
 # Above these limits, the log suggests another setting; below them, the book is usually good.
 MAX_SPLIT_SHARE = 0.02
 MIN_LAYER_AGREEMENT = 0.75
@@ -89,7 +89,7 @@ def check(index, lang_code, log, pdf_path=None, ocr=False, autocorrect=False):
 
 def unknown_share(text, lang_code, log, dictionary=None):
     # A capital letter can start a name, which the dictionary does not know, so only lower-case words count.
-    words = [w for w in WORD_RE.findall(text) if len(w) > 2 and w[0].islower()]
+    words = [w for w in LETTERS_RE.findall(text) if len(w) > 2 and w[0].islower()]
     if not words:
         return None
     from calibre_plugins.pdf_ocr.repair.spelling import SpellFixer, find_dictionary
@@ -109,7 +109,7 @@ def layer_signals(text):
     import unicodedata
     # A letter with a separate accent or an elision such as "l'homme" is not a 1-letter word.
     text = re.sub(r"(?<=[^\W\d_])['’](?=[^\W\d_])", '', unicodedata.normalize('NFC', text))
-    words = WORD_RE.findall(text)
+    words = LETTERS_RE.findall(text)
     one = sum(1 for w in words if len(w) == 1) / len(words) if words else 0.0
     chars = len(re.sub(r'\s', '', text))
     return one, len(JUNK_RE.findall(text)) / chars if chars else 0.0
@@ -117,9 +117,9 @@ def layer_signals(text):
 
 def layer_agreement(text, pdf_path):
     from calibre_plugins.pdf_ocr.repair.word_repair import MIN_LAYER_WORDS, fold, text_layer
-    layer = [fold(w) for w in WORD_RE.findall(text_layer(pdf_path))]
+    layer = [fold(w) for w in LETTERS_RE.findall(text_layer(pdf_path))]
     if len(layer) < MIN_LAYER_WORDS:
         return None
-    ocr = [fold(w) for w in WORD_RE.findall(text)]
+    ocr = [fold(w) for w in LETTERS_RE.findall(text)]
     from calibre_plugins.pdf_ocr.repair.word_repair import opcodes
     return sum(i2 - i1 for op, i1, i2, _, _ in opcodes(layer, ocr) if op == 'equal') / len(layer)

@@ -152,7 +152,7 @@ def layer_needs_ocr(pdf_path, pages, lang_code, options, log, plugin_path):
         report.note('text layer check', 'none, no book language')
         return None
     whole = _joined(' '.join(texts.values()))
-    from calibre_plugins.pdf_ocr.quality import WORD_RE
+    from calibre_plugins.pdf_ocr.repair.word_repair import LETTERS_RE as WORD_RE
     from calibre_plugins.pdf_ocr.repair.spelling import find_dictionary
     # Without a dictionary, a layer without diacritics looks good, so the check downloads it once, as autocorrect does.
     d = find_dictionary(lang_code, WORD_RE.findall(whole), log, download=True)

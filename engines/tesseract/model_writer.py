@@ -355,7 +355,7 @@ def _contents_links(book, lines):
 
 def write_html(book):
     # Writes the blocks of the book model as the body of the HTML book.
-    lines = {page.number: page.lines for page in book.pages}
+    lines = book.lines_by_page()
     pictures = {page.number: page.pictures for page in book.pages}
     out = []
     in_list = False

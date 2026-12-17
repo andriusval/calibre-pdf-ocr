@@ -4,6 +4,7 @@ import dataclasses
 import json
 import os
 import shutil
+from calibre_plugins.pdf_ocr.engines.tesseract.common import DPI
 
 # With PDF_OCR_DUMP_MODEL set to a folder, each conversion writes its model there as JSON, so that you can examine the OCR result.
 DUMP_ENV = 'PDF_OCR_DUMP_MODEL'
@@ -103,6 +104,17 @@ class Book:
     toc_extra: list = dataclasses.field(default_factory=list)
     # The words that a hyphen split at a line end before a capital, so that the word repair can join them.
     line_splits: set = dataclasses.field(default_factory=set)
+
+    def lines_by_page(self):
+        return {page.number: page.lines for page in self.pages}
+
+    def point_scales(self):
+        # The measures are in points, because a large page renders at a lower DPI than the others.
+        return {page.number: point_scale(page.dpi) for page in self.pages}
+
+
+def point_scale(dpi):
+    return 72 / (dpi or DPI)
 
 
 def _words(text):

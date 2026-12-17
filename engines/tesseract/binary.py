@@ -28,14 +28,22 @@ WINDOWS_DIRS = (r'C:\Program Files\Tesseract-OCR', r'C:\Program Files (x86)\Tess
 MAC_DIRS = ('/opt/homebrew/bin', '/usr/local/bin')
 VERSION_RE = re.compile(r'tesseract\s+v?((\d+)\.(\d+)\S*)', re.I)
 _found = {}
+_outputs = {}
+
+
+def tesseract_output(tess, flag):
+    # The engine choice, the model search and the OCR cache all ask for the version and the models, and the answer stays the same.
+    if (tess, flag) not in _outputs:
+        _outputs[(tess, flag)] = _run([tess, flag]).decode('utf-8', 'replace')
+    return _outputs[(tess, flag)]
 
 
 def _version(path):
     try:
-        out = _run([path, '--version'])
+        out = tesseract_output(path, '--version')
     except (OSError, RuntimeError):
         return None
-    m = VERSION_RE.search(out.decode('utf-8', 'replace'))
+    m = VERSION_RE.search(out)
     # The full version, for example 5.4.0.20240606, goes into the report of the conversion.
     return (int(m.group(2)), int(m.group(3)), m.group(1)) if m else None
 
@@ -195,7 +203,7 @@ def tess_lang(lang_code):
 
 def _system_langs(tess):
     try:
-        out = _run([tess, '--list-langs']).decode('utf-8', 'replace')
+        out = tesseract_output(tess, '--list-langs')
     except (OSError, RuntimeError):
         return set()
     return {line.strip() for line in out.splitlines()[1:] if line.strip()}

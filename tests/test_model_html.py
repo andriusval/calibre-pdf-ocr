@@ -924,7 +924,7 @@ class Outline(unittest.TestCase):
             return page(number, [line(LEFT, 300, title, height=80, width=600)] + prose(500, 8, first=number))
         quiet = page(4, [line(LEFT, 300, 'The mill', width=300)] + prose(500, 8, first=4))
         book = classify([chapter(2, 'The river'), body_page(3), quiet, body_page(5), chapter(6, 'The bank')])
-        lines = {p.number: p.lines for p in book.pages}
+        lines = book.lines_by_page()
         found = model_outline.apply(book, [(0, 'The river', 2), (0, 'The mill', 4), (0, 'Behind the hills', 5), (0, '3', 6)])
         self.assertEqual(found, (2, 1, 1))
         heads = [' '.join(lines[n][i].text for n, i, *_ in b.lines) for b in book.blocks if b.kind == 'section_header']
@@ -945,7 +945,7 @@ class Outline(unittest.TestCase):
         quiet = page(3, [line(LEFT, 300, 'PART TWO', width=300), line(LEFT, 400, 'The mill', width=300)] + prose(500, 8, first=3))
         book = classify([body_page(1), body_page(2), quiet, body_page(4)])
         self.assertEqual(model_outline.apply(book, [(0, 'The mill', 3)]), (0, 1, 0))
-        lines = {p.number: p.lines for p in book.pages}
+        lines = book.lines_by_page()
         heads = [(' '.join(lines[n][i].text for n, i, *_ in b.lines), b.page_break) for b in book.blocks if b.kind == 'section_header']
         self.assertEqual(heads, [('PART TWO The mill', True)])
 

@@ -4,7 +4,7 @@ import collections
 import difflib
 import re
 from calibre_plugins.pdf_ocr.engines.tesseract.common import BODY_MIN, MIN_PAGE_LINES, _word_line
-from calibre_plugins.pdf_ocr.engines.tesseract.book_model import Word
+from calibre_plugins.pdf_ocr.engines.tesseract.book_model import Word, point_scale
 from calibre_plugins.pdf_ocr.engines.tesseract.model_geometry import (
     BODY_WORDS, HEAD_SIZE, NOTE_START, PAGE_BODY_LINES, PAGE_NUMBER, REPEAT_SPAN, _letters, _median)
 
@@ -135,8 +135,7 @@ def mark_furniture(book):
     edges, seen, places, steps, heights, firsts, own, texts, leads, offsets = [], {}, {}, [], [], {}, {}, {}, {}, {}
     # The pairs of head rows that stand one below the other, so a next row of a head is known by its place.
     below = {}
-    # The measures are in points, because a large page renders at a lower DPI than the others.
-    scales = {page.number: 72 / (page.dpi or 300) for page in book.pages}
+    scales = book.point_scales()
     for page in book.pages:
         text = [ln for ln in page.lines if ln.role == 'text' and ln.text.strip()]
         tops = sorted(ln.box[1] * scales[page.number] for ln in text)
@@ -584,7 +583,7 @@ def numbered_lines(pages, dpis):
     # Large pages render at a lower DPI, so the search gets the boxes in points, and it gives back the lines of the caller.
     views = []
     for number, (width, height, lines) in pages:
-        scale = 72 / (dpis.get(number) or 300)
+        scale = point_scale(dpis.get(number))
         # The rounding keeps equal pixel places equal, so the choice of the last line does not change.
         views.append((number, (width * scale, height * scale, [(*(round(v * scale, 3) for v in line[:4]), line[4], line) for line in lines])))
     found, heads, feet, offset = _numbered_heads(views)

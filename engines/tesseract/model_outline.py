@@ -94,7 +94,7 @@ def _numbers(text):
 
 def apply(book, items):
     # Finds the heading of each bookmark, makes a short text block with its title a heading, and gives the rest to the contents.
-    lines = {page.number: page.lines for page in book.pages}
+    lines = book.lines_by_page()
 
     def text(block):
         return ' '.join(lines[n][i].text for n, i, *_ in block.lines)

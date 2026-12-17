@@ -134,19 +134,20 @@ class _Rules:
                 return False
         if self.full(ln, right) and left is not None and ln.left - left < INDENT_MIN * self.height:
             return False
-        # A title of two lines has a small gap between its lines, so the gap below counts after its last line.
-        nxt = ln
-        while nxt.next is not None and abs(nxt.next.size - ln.size) <= 0.2 * ln.size and nxt.below is not None and nxt.below < HEAD_SPACE * self.pitch:
-            nxt = nxt.next
-        return all(gap is None or gap >= HEAD_SPACE * self.pitch for gap in (ln.above, nxt.below))
+        return all(gap is None or gap >= HEAD_SPACE * self.pitch for gap in (ln.above, self._title_lines(ln)[-1].below))
+
+    def _title_lines(self, ln, most=None):
+        # A title of several lines has a small gap between its lines, so the gap below counts after its last line.
+        lines = [ln]
+        while (lines[-1].next is not None and abs(lines[-1].next.size - ln.size) <= 0.2 * ln.size and lines[-1].below is not None
+               and lines[-1].below < HEAD_SPACE * self.pitch and (most is None or len(lines) < most)):
+            lines.append(lines[-1].next)
+        return lines
 
     def caps_title(self, ln, right):
         # Gives the lines of a title in capitals, one to three short lines between two wide gaps, or None.
-        lines, nxt = [ln], ln
-        while (nxt.next is not None and abs(nxt.next.size - ln.size) <= 0.2 * ln.size and nxt.below is not None
-               and nxt.below < HEAD_SPACE * self.pitch and len(lines) < CAPS_LINES):
-            nxt = nxt.next
-            lines.append(nxt)
+        lines = self._title_lines(ln, CAPS_LINES)
+        nxt = lines[-1]
         if ln.above is not None and ln.above < HEAD_SPACE * self.pitch or nxt.below is not None and nxt.below < HEAD_SPACE * self.pitch:
             return None
         for x in lines:
@@ -304,7 +305,7 @@ def _bold(ln):
 
 def _number_order(book):
     # Old-style figures of chapter numbers can read as letters, so the order of the chapters gives the number.
-    lines = {page.number: page.lines for page in book.pages}
+    lines = book.lines_by_page()
     found = []
     for b in book.blocks:
         if b.kind != 'section_header' or b.level != 1 or not b.lines:
@@ -552,7 +553,7 @@ def _span(lines):
 
 def _book_parts(book):
     # A page of other type gets its own scale here, so the parts and the scales go together to the later steps.
-    scales = {page.number: 72 / (page.dpi or 300) for page in book.pages}
+    scales = book.point_scales()
     # Many pages of larger type raise the median, so the size of the book comes again after each scale change.
     for _ in range(3):
         every = [_Line(page, ln, scales[page.number]) for page in book.pages for ln in page.lines if ln.role == 'text' and ln.text.strip()]
