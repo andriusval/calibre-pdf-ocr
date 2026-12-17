@@ -11,6 +11,8 @@ from calibre_plugins.pdf_ocr.engines.tesseract.model_writer import _Builder, _do
 
 # A heading has a gap of this many line pitches above and below it, unlike the short last line of a paragraph.
 HEAD_GAP = 1.3
+# A title in capitals has at most this many lines.
+CAPS_LINES = 3
 # A title with an end mark is in a type this much larger than the body, such as a chapter title "Pabaiga."
 SENTENCE_HEAD_SIZE = 1.5
 # Small letters with a stem give the top line of the stems, and small letters without a stem or a tail give the x-height.
@@ -132,6 +134,21 @@ class _Rules:
         while nxt.next is not None and abs(nxt.next.size - ln.size) <= 0.2 * ln.size and nxt.below is not None and nxt.below < HEAD_GAP * self.pitch:
             nxt = nxt.next
         return all(gap is None or gap >= HEAD_GAP * self.pitch for gap in (ln.above, nxt.below))
+
+    def caps_title(self, ln, right):
+        # Gives the lines of a title in capitals, one to three short lines between two wide gaps, or None.
+        lines, nxt = [ln], ln
+        while (nxt.next is not None and abs(nxt.next.size - ln.size) <= 0.2 * ln.size and nxt.below is not None
+               and nxt.below < HEAD_GAP * self.pitch and len(lines) < CAPS_LINES):
+            nxt = nxt.next
+            lines.append(nxt)
+        if ln.above is not None and ln.above < HEAD_GAP * self.pitch or nxt.below is not None and nxt.below < HEAD_GAP * self.pitch:
+            return None
+        for x in lines:
+            letters = [c for c in x.text if c.isalpha()]
+            if len(letters) < 3 or any(c.islower() for c in letters) or x.words > HEAD_MAX_WORDS or self.full(x, right):
+                return None
+        return lines
 
     def align(self, ln, left, right):
         if left is None or right is None:
@@ -585,6 +602,7 @@ class _Classifier:
         self.verse = _verse([ln for ln in self.text_lines if not rules.heading(ln, self.left, self.right)], self.left, rules.height)
         self.verses += self.verse
         self.group = []
+        self.caps_next = set()
         # 1 for a group of large title lines, 2 for a group of bold lines in the body type.
         self.group_level = 1
         # True while the group starts with a chapter label at the top of the page.
@@ -675,6 +693,15 @@ class _Classifier:
         named = ln.words <= HEAD_MAX_WORDS and _title(ln.text) and not ln.text.rstrip().endswith('.') and (
             self.last is None or bool(SENTENCE_END.search(self.last.text))) and any(
             page < n <= page + REPEAT_SPAN for n in self.head_pages.get(_letters(ln.text), ()))
+        if id(ln) in self.caps_next:
+            return self._join_group(ln)
+        caps = None if named or title_line or ln.size >= HEAD_SIZE * size else rules.caps_title(ln, right)
+        if caps and len(caps) > 1:
+            # The lines of a title in capitals have small gaps between them, so the gap rule sees only the first line.
+            self._flush()
+            self.group_level = 2
+            self.caps_next = {id(x) for x in caps[1:]}
+            return self._join_group(ln)
         if not named and not title_line and ln.size < HEAD_SIZE * size and rules.heading(ln, left, right) and _title(ln.text):
             # A bold line in the body type between gaps is a subheading, which goes into the contents below its chapter.
             if not (group and self.group_level == 2 and ln.top - group[-1].bottom < pitch):

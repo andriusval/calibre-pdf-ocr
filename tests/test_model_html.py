@@ -646,6 +646,13 @@ class TypeSize(unittest.TestCase):
     def test_a_title_in_capitals_with_a_full_stop_stays_a_heading(self):
         self.assertEqual(self.short_line_between_gaps('PREFACE.', 52), ['PREFACE.'])
 
+    def test_a_title_in_capitals_on_two_lines_is_one_heading(self):
+        lines = [line(700, 600, 'PIERRE MENARD,', height=34, width=500), line(680, 660, 'AUTHOR OF THE QUIXOTE', height=36, width=600)]
+        lines += prose(1000, 10)
+        book = classify([body_page(1), page(2, lines), body_page(3), body_page(4)])
+        heads = [b[2] for b in blocks(book) if b[0] == 'section_header']
+        self.assertEqual(heads, ['PIERRE MENARD, AUTHOR OF THE QUIXOTE'])
+
     def test_page_with_larger_type_has_no_headings(self):
         big = prose(300, 6, height=70, pitch=100) + prose(300 + 7 * 100, 6, first=4, height=70, pitch=100)
         book = classify([body_page(n) for n in range(1, 5)] + [page(5, big)] + [body_page(6)])
