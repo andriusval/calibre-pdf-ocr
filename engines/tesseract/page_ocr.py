@@ -1,5 +1,6 @@
 # OCR of one page: Tesseract TSV, a turned or unreadable page, lost lines, tables and pictures.
 
+import collections
 import os
 import re
 from calibre_plugins.pdf_ocr.page import font_style
@@ -272,25 +273,32 @@ def _open_page(path):
         return e
 
 
-def _tesseract_tsv(tess, tessdata, lang, image, psm, tmp, picture_dpi=None, styles=False, with_words=False):
-    raw = _tsv(tess, tessdata, lang, image, psm, tmp)
+# The read of a whole page; ink tells that the picture boxes came from the page image, not from the blocks of Tesseract.
+PageRead = collections.namedtuple('PageRead', 'width height lines pictures ink words')
+
+
+def _tesseract_tsv(tess, tessdata, lang, image, tmp, picture_dpi=None):
+    raw = _tsv(tess, tessdata, lang, image, 3, tmp)
     path = os.path.join(tmp, image)
     # The style measure and the picture search share one decoded page, because a page image is large.
-    page = _open_page(path) if styles or picture_dpi else None
+    page = _open_page(path)
     try:
-        lines = _styled_tsv(raw, page) if styles else parse_tsv(raw)
+        width, height, lines = _styled_tsv(raw, page)
+        words = parse_words(raw)
         if not picture_dpi:
-            return lines + (parse_words(raw),) if with_words else lines
+            return PageRead(width, height, lines, [], False, words)
         # The page image shows the pictures better than the blocks of Tesseract, which cut a line picture into parts.
         try:
-            boxes = ink_pictures(path, parse_words(raw), picture_dpi, image=None if isinstance(page, Exception) else page)
+            boxes = ink_pictures(path, words, picture_dpi, image=None if isinstance(page, Exception) else page)
         except Exception as e:
             # The blocks of Tesseract still give pictures, and the conversion log tells the reason once.
             PICTURE_ERRORS.append(f'{type(e).__name__}: {e}')
             boxes = None
-        return lines + ((parse_pictures(raw, picture_dpi), False) if boxes is None else (boxes, True)) + (parse_words(raw),)
+        if boxes is None:
+            return PageRead(width, height, lines, parse_pictures(raw, picture_dpi), False, words)
+        return PageRead(width, height, lines, boxes, True, words)
     finally:
-        if page is not None and not isinstance(page, Exception):
+        if not isinstance(page, Exception):
             page.close()
 
 
@@ -480,9 +488,7 @@ def _ocr_page(job):
     state, upright = '', None
     try:
         # The picture search reads the whole page image, so it runs only when the book gets pictures.
-        width, height, lines, *found = _tesseract_tsv(tess, tessdata, lang, image, 3, tmp, picture_dpi=dpi if with_pictures else None,
-                                                      styles=True, with_words=True)
-        boxes, ink, words = found if len(found) == 3 else ([], False, found[0])
+        width, height, lines, boxes, ink, words = _tesseract_tsv(tess, tessdata, lang, image, tmp, picture_dpi=dpi if with_pictures else None)
         if _unreadable(words, boxes or ()):
             folder = osd_dir()
             rotate, conf, _, _ = _osd(tess, folder, image, tmp) if folder is not False else (0, 0.0, None, 0.0)
@@ -490,9 +496,8 @@ def _ocr_page(job):
                 # A running head on an upside-down page is upside down too, and an upside-down 6 can read as a clear 9.
                 margins = _upright_margins(lines, words, height) if rotate != 180 else []
                 _turn(tmp, image, rotate)
-                turned_width, turned_height, turned, *more = _tesseract_tsv(tess, tessdata, lang, image, 3, tmp, picture_dpi=dpi if with_pictures else None,
-                                                                            styles=True, with_words=True)
-                turned_boxes, turned_ink, turned_words = more if len(more) == 3 else ([], False, more[0])
+                turned_width, turned_height, turned, turned_boxes, turned_ink, turned_words = _tesseract_tsv(
+                    tess, tessdata, lang, image, tmp, picture_dpi=dpi if with_pictures else None)
                 if _readable(turned_words, turned_boxes or ()):
                     lines, upright = _without_margins(turned, margins, rotate, (width, height)), (margins, (width, height))
                     width, height, boxes, ink, words, state = turned_width, turned_height, turned_boxes, turned_ink, turned_words, f'turned {rotate}'
