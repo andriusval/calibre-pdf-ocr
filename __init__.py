@@ -30,8 +30,8 @@ PREVIEW_HELP = ('Convert only 10 pages from the middle of the PDF, to check the 
 FORCE_HELP = ('Read the page images with OCR also for a searchable PDF, which already has invisible text from an '
               'earlier OCR (for example from ABBYY FineReader or OCRmyPDF). Use it when that text has many errors. '
               'With Tesseract, the text of the PDF fills in the lines that OCR missed, for example an underlined '
-              'heading, and repairs some OCR words. Without this option, the plugin uses Tesseract itself when OCR of a few sample pages is clearly better than the text of the PDF. With PDFOxide, this option has no effect yet: the PDF goes to '
-              'calibre\'s conversion, and the log shows a warning.')
+              'heading, and repairs some OCR words. Without this option, the plugin uses Tesseract itself when OCR of a few sample pages is clearly better than the text of the PDF. With PDFOxide, this option has no effect yet: the text layer goes '
+              'into the book model, as without this option, and the log shows a warning.')
 
 
 # The OCR engines, with the text that the Convert dialog shows for them.
@@ -122,8 +122,8 @@ class PDFOCRPlugin(PDFInput):
     name        = 'PDF OCR Converter'
     author      = 'Andrius'
     version     = (1, 24, 0)
-    description = ('calibre\'s PDF Input with OCR for scanned PDFs. PDFs with a text layer use calibre\'s '
-                   'own conversion; OCR uses Tesseract or PDFOxide.')
+    description = ('calibre\'s PDF Input with OCR for scanned PDFs. A PDF with a text layer goes into the same '
+                   'book model as an OCR book; OCR uses Tesseract or PDFOxide.')
     file_types  = {'pdf'}
     supported_platforms = ['windows', 'osx', 'linux']
     # calibre 7.20 is the first version with the pdf_engine option; PDFOxide checks for calibre 9.0 itself.
@@ -348,7 +348,7 @@ class PDFOCRPlugin(PDFInput):
                 # Only a PDF with a text layer can fill the lines that Tesseract did not read.
                 result, model = book.convert(self, stream, options, log, tess, lang, use_layer=fill)
             except Exception as e:
-                # PDFOxide would give the text layer twice, so a PDF with a text layer goes to calibre's conversion.
+                # PDFOxide would give the text layer twice, so a PDF with a text layer goes back to the book model of its text layer.
                 log.error(f'PDF OCR: Tesseract failed ({e}), so ' +
                           ('the plugin uses the text layer.' if has_layer else
                            'PDFOxide reads the pages.' if pdfoxide.supported() else 'the conversion stops.'))

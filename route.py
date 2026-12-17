@@ -183,7 +183,7 @@ def layer_needs_ocr(pdf_path, pages, lang_code, options, log, plugin_path):
         ocr = unknown_share(ocr_text, lang_code, log, d)
     except Exception as e:
         # The text layer is still a book, so a failed sample keeps the usual route.
-        log.warn(f'PDF OCR: Tesseract could not read the sample pages ({e}), so calibre converts the text layer')
+        log.warn(f'PDF OCR: Tesseract could not read the sample pages ({e}), so the book model reads the text layer')
         return None
     layer_text = _joined('\n'.join(texts[n] for n in numbers))
     sample = unknown_share(layer_text, lang_code, log, d)
@@ -201,7 +201,7 @@ def layer_needs_ocr(pdf_path, pages, lang_code, options, log, plugin_path):
     if better:
         report.check('The text layer of the PDF had many wrong words, so Tesseract read the page images. Force OCR is not needed.')
     log.info(f'PDF OCR: {text}, so ' + ('Tesseract reads the page images'
-                                        if better else 'calibre converts the text layer'))
+                                        if better else 'the book model reads the text layer'))
     return (engine, tess) if better else None
 
 

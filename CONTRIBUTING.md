@@ -107,7 +107,7 @@ A rule of the book model must work on books that nobody tested. We do not merge 
 
 Test each change with real conversions in calibre, and with PDF files that you can use legally. Test the routes that your change touches:
 
-- a PDF with a text layer, which goes to calibre's own conversion;
+- a PDF with a text layer, which goes into the book model without OCR;
 - a scanned PDF without a text layer, with Tesseract and with PDFOxide if your change touches it;
 - a searchable PDF from an OCR program, with and without Force OCR, if your change touches it.
 

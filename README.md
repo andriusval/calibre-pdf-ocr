@@ -92,7 +92,7 @@ The plugin keeps its saved defaults under its own name (`pdf_ocr_input`). Thus d
 1. **Plugin load** (`__init__.py`) — only the plugin class and options; no imports of pdf_oxide, Qt or onnxruntime
 2. **Check the text layer** (`route.py`) — calibre's `pdftotext` reads the PDF. If at least half of the pages have 50 or more characters, the PDF has a text layer.
    - Without Force OCR and with a Tesseract engine, the plugin counts the lower-case words of the text layer that the spelling dictionary does not know. If calibre has no dictionary for the language, the plugin downloads it once, as autocorrect does.
-   - Above 10 %, Tesseract reads three pages from the middle of the book. If the Tesseract text has at most half of the unknown words of the same pages in the text layer, Tesseract reads the book, as with Force OCR (step 7). But the bad text layer fills no lines, because it gave wrong lines, for example from a picture. Otherwise calibre converts the text layer. The sample takes a few seconds.
+   - Above 10 %, Tesseract reads three pages from the middle of the book. If the Tesseract text has at most half of the unknown words of the same pages in the text layer, Tesseract reads the book, as with Force OCR (step 7). But the bad text layer fills no lines, because it gave wrong lines, for example from a picture. Otherwise the text layer goes into the book model (step 3). The sample takes a few seconds.
    - An old language or a dialect also has many unknown words, but the Tesseract text has as many, so the text layer stays. With our test books, a layer without the marks on the letters had 36-55 % unknown words, and Tesseract had 5-9 %. An old text in Lithuanian had 18-21 % in both texts.
    - With PDFOxide, the plugin cannot replace a text layer. It downloads no dictionary for the check, and the log only gives the advice to use Force OCR with Tesseract.
    - Without a book language, the frequent words of the text layer give the language (see "Book without a language"). Without a clear answer, there is no check, because Tesseract would read the pages with the English model.
@@ -189,7 +189,7 @@ calibre 9.19 portable (Windows): OCR runs on `Calibre\app\bin\onnxruntime.dll`.
 
 ABBYY FineReader, OCRmyPDF and other OCR programs make searchable PDFs: each page is one scanned image with invisible OCR text over it. The plugin (`searchable/hidden_text.py`) finds such a PDF with two fast checks without images. With `-hidden`, most pages must have text; without it, fewer than half of them.
 
-The plugin makes the book of a searchable PDF from the book model (step 3 of the conversion flow), with the PDF engines "calibre" and "pdftohtml". In our test of 26 searchable books, this gave fewer text errors, split paragraphs and wrong page breaks than calibre's reflow. If the model step fails, Tesseract reads the page images. Without Tesseract, or if the text layer check fails, calibre converts the text layer.
+The plugin makes the book of a searchable PDF from the book model (step 3 of the conversion flow), with the PDF engines "calibre" and "pdftohtml". In our test of 26 searchable books, this gave fewer text errors, split paragraphs and wrong page breaks than calibre's reflow. If the model step fails, Tesseract reads the page images. Without Tesseract, or if the text layer check fails, calibre's conversion gets the text layer.
 
 Then the plugin joins the parts of words that calibre leaves split:
 

@@ -13,11 +13,11 @@ def no_force_ocr(log):
     # Tells why Force OCR keeps the text layer when Tesseract is not the engine.
     if not supported():
         # choose_engine already gave the warning about the missing Tesseract.
-        log.info('PDF OCR: Force OCR cannot run without Tesseract, so calibre converts the text layer.')
+        log.info('PDF OCR: Force OCR cannot run without Tesseract, so the book model reads the text layer.')
         return
     # pdf_oxide 0.3.78 returns the text layer, or the text layer and the OCR text together, so the book gets the text twice.
-    log.warn("PDF OCR: Force OCR with PDFOxide is not available yet for a PDF with a text layer, so calibre "
-             "converts the text layer. Tesseract can do it, or PDFOxide after extract_text_ocr_only (issue #3335).")
+    log.warn("PDF OCR: Force OCR with PDFOxide is not available yet for a PDF with a text layer, so the book "
+             "model reads the text layer. Tesseract can do it, or PDFOxide after extract_text_ocr_only (issue #3335).")
 
 
 def convert(plugin, stream, options, log, lang):
