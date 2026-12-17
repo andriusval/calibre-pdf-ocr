@@ -1001,6 +1001,16 @@ class SplitRows(unittest.TestCase):
         self.assertEqual([model_furniture._picture_mark(ln, [pic], 40, words) for ln in marks], [True, True, True] + [False] * 6)
 
 
+class NoteMarks(unittest.TestCase):
+    def test_a_note_can_start_with_a_year(self):
+        self.assertEqual(model_geometry.NOTE_START.match('41 1938 m. kovo 11 d.').group(1), '41')
+        self.assertIsNone(model_geometry.NOTE_START.match('1938 m. kovo 11 d.'))
+
+    def test_a_mark_can_follow_a_bracket(self):
+        self.assertEqual(model_writer.NOTE_MARK.fullmatch('31)15.').group(2), '15')
+        self.assertEqual(model_writer.NOTE_MARK.fullmatch('žmonių152.').group(2), '152')
+
+
 class FootOfPage(unittest.TestCase):
     def note_lines(self, body, notes):
         return [ln.text for ln in model_html._notes(body + notes, LINE, PITCH)[1]]

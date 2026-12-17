@@ -16,7 +16,7 @@ NOTE_NEXT = re.compile(r'[^\W\d_]|[„"«(]')
 # A line of the printed contents can end with a leader and the page number, which its heading does not have.
 CONTENTS_END = re.compile(r'[\s.…·_-]*\d{1,4}\s*$')
 # A note mark follows a word and its marks, such as "word1" or "„word“2" or a star after a full stop.
-NOTE_MARK = re.compile(r'(.*[^\W\d_][.,;:!?…"\'`“”„‘’‚«»)\]]*?)(\d{1,3}|[*†‡§])([.,;:!?…"\'`“”„‘’‚«»)\]]*)', re.S)
+NOTE_MARK = re.compile(r'(.*(?:[^\W\d_]|[)\]])[.,;:!?…"\'`“”„‘’‚«»)\]]*?)(\d{1,3}|[*†‡§])([.,;:!?…"\'`“”„‘’‚«»)\]]*)', re.S)
 
 
 # calibre gives one class to all paragraphs of one style, so verse and a chapter start need a style that prose does not have.
