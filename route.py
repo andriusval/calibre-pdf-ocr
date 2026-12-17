@@ -3,6 +3,7 @@
 import os
 import re
 from contextlib import contextmanager
+from calibre_plugins.pdf_ocr import conversion_cache
 
 # A preview converts this many pages from the middle of the PDF.
 PREVIEW_PAGES = 10
@@ -72,7 +73,6 @@ def _text_pages(pdf_path, log):
 
 def _pdftotext(pdf_path, log):
     # calibre ships pdftotext, so the check of the text layer needs no pdf_oxide download.
-    import shutil
     import subprocess
     import tempfile
     from calibre.ebooks.pdf.pdftohtml import PDFTOTEXT, popen
@@ -80,7 +80,7 @@ def _pdftotext(pdf_path, log):
     with tempfile.TemporaryDirectory() as tdir:
         try:
             # poppler on Windows cannot open a non-ASCII path, so it reads a copy with a short name, as calibre does.
-            shutil.copyfile(pdf_path, os.path.join(tdir, 'src.pdf'))
+            conversion_cache.place_pdf(pdf_path, tdir)
             p = popen([PDFTOTEXT, '-q', '-enc', 'UTF-8', 'src.pdf', '-'], cwd=tdir,
                       stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
             try:

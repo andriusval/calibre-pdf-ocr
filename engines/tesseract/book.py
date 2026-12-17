@@ -9,6 +9,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from html import unescape
+from calibre_plugins.pdf_ocr import conversion_cache
 from calibre_plugins.pdf_ocr.page import font_style
 from calibre_plugins.pdf_ocr.engines.tesseract import book_model, ocr_cache
 from calibre_plugins.pdf_ocr.engines.tesseract.binary import tess_lang, tessdata_dir
@@ -145,7 +146,7 @@ def fill_from_text_layer(pages, layer, pictures=None):
 
 def _work_copy(tmp, pdf_path, tessdata, lang):
     # As calibre does, a copy with a short name avoids problems with non-ASCII paths on Windows.
-    shutil.copyfile(pdf_path, os.path.join(tmp, 'src.pdf'))
+    conversion_cache.place_pdf(pdf_path, tmp)
     if not tessdata:
         return None
     # The model folder is in the calibre settings, which can have a non-ASCII path, so Tesseract gets a copy.
@@ -180,7 +181,7 @@ def detect_language(plugin_path, tess, pdf_path, log, variant='fast'):
     # Returns the language of a book without one from the OCR of a few pages, or None, which keeps the English model.
     from calibre_plugins.pdf_ocr import language, report
     with tempfile.TemporaryDirectory(prefix='pdf_ocr_lang_') as tmp:
-        shutil.copyfile(pdf_path, os.path.join(tmp, 'src.pdf'))
+        conversion_cache.place_pdf(pdf_path, tmp)
         count = page_count(tmp)
         # Pages across the middle of the book avoid the title pages, and one blank or turned page does not decide.
         numbers = sorted({min(count, max(1, round(count * f))) for f in LANG_SAMPLE_PLACES})

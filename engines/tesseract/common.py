@@ -56,11 +56,10 @@ def hidden_xml(pdf_path, tmp=None):
     def make():
         if tmp is not None:
             return run(tmp)
-        import shutil
         import tempfile
         with tempfile.TemporaryDirectory() as folder:
             # As calibre does, a copy with a short name avoids problems with non-ASCII paths on Windows.
-            shutil.copyfile(pdf_path, os.path.join(folder, 'src.pdf'))
+            conversion_cache.place_pdf(pdf_path, folder)
             return run(folder)
     return conversion_cache.pdf_output('pdftohtml -hidden', pdf_path, make)
 

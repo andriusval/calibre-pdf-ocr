@@ -4,11 +4,11 @@ import collections
 import html
 import os
 import re
-import shutil
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from calibre_plugins.pdf_ocr.engines.tesseract import book_model, model_geometry
 from calibre_plugins.pdf_ocr.engines.tesseract.common import XML_ZOOM as ZOOM
+from calibre_plugins.pdf_ocr import conversion_cache
 
 FONT_RE = re.compile(r'<fontspec id="(\d+)" size="(-?\d+)" family="([^"]*)"')
 PAGE_RE = re.compile(r'<page number="(\d+)"[^>]*height="(\d+)" width="(\d+)">(.*?)</page>', re.S)
@@ -199,13 +199,17 @@ def _pages(raw, inside=False):
     return [(n, w, h, [it for it in items if it[0] < w and it[0] + it[2] > 0 and it[1] < h and it[1] + it[3] > 0]) for n, w, h, items in pages]
 
 
+def _read(raw, texts, inside=False):
+    # Gives the pages as (number, width, height, lines) and the count of the soft hyphen joins.
+    pages = [(number, width, height, _page_lines(items)) for number, width, height, items in _pages(raw, inside)]
+    joins = _soft_joins(pages, texts) if texts else 0
+    _initials(pages)
+    return pages, joins
+
+
 def parse(raw, texts=None):
     # Gives {page number: (width, height, lines)}; each line is (left, top, width, height, words) and each word (text, box, style).
-    pages = [(number, width, height, _page_lines(items)) for number, width, height, items in _pages(raw)]
-    if texts:
-        _soft_joins(pages, texts)
-    _initials(pages)
-    return {number: (width, height, lines) for number, width, height, lines in pages}
+    return {number: (width, height, lines) for number, width, height, lines in _read(raw, texts)[0]}
 
 
 def _soft_words(text):
@@ -395,7 +399,6 @@ def _pictures(job):
 def _plain_pages(pdf_path, tmp, log):
     # The plain text of each page; a failed run only leaves the words that pdftohtml split at a soft hyphen.
     from calibre.ebooks.pdf.pdftohtml import PDFTOTEXT
-    from calibre_plugins.pdf_ocr import conversion_cache
     from calibre_plugins.pdf_ocr.engines.tesseract import common
     try:
         out = conversion_cache.pdf_output('pdftotext', pdf_path, lambda: common._run([PDFTOTEXT, '-q', '-enc', 'UTF-8', 'src.pdf', '-'], cwd=tmp))
@@ -412,14 +415,11 @@ def layer_book(pdf_path, lang, log, picture_dir=None, born_digital=False):
     from calibre_plugins.pdf_ocr.engines.tesseract import common
     from calibre_plugins.pdf_ocr.searchable import layer_pictures
     with tempfile.TemporaryDirectory(prefix='pdf_ocr_layer_') as tmp:
-        shutil.copyfile(pdf_path, os.path.join(tmp, 'src.pdf'))
-        from calibre_plugins.pdf_ocr import conversion_cache
+        conversion_cache.place_pdf(pdf_path, tmp)
         raw = conversion_cache.text(common.hidden_xml(pdf_path, tmp))
-        pages = [(number, width, height, _page_lines(items)) for number, width, height, items in _pages(raw, born_digital)]
-        joins = _soft_joins(pages, _plain_pages(pdf_path, tmp, log))
+        pages, joins = _read(raw, _plain_pages(pdf_path, tmp, log), born_digital)
         if joins:
             log.info(f'PDF OCR: {joins} word parts joined at a soft hyphen of the text layer')
-        _initials(pages)
         found, errors = {}, []
         if picture_dir is not None:
             workers = max(1, min(common.MAX_WORKERS, (os.cpu_count() or 2) - 1))

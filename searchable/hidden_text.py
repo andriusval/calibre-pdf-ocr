@@ -5,6 +5,7 @@ import re
 import subprocess
 import tempfile
 import time
+from calibre_plugins.pdf_ocr import conversion_cache
 
 # Only inline tags can be between the parts of a split word; a block tag shows a new heading, paragraph or item.
 TAGS = r'((?:\s*</?(?:span|a|b|i|u|em|strong|font|small|sub|sup)\b[^>]*>)*)'
@@ -43,7 +44,6 @@ def text_stats(pdf_path, hidden):
 
 def _text_stats(pdf_path, hidden):
     # Returns (pages, pages with text, letters of text); the probe extracts no images, so it is fast.
-    import shutil
     from calibre.constants import isbsd
     from calibre.ebooks.pdf.pdftohtml import PDFTOHTML, popen
     cmd = [PDFTOHTML, '-enc', 'UTF-8', '-xml', '-i', '-q', '-nodrm', 'src.pdf', 'probe.xml']
@@ -59,7 +59,7 @@ def _text_stats(pdf_path, hidden):
     with tempfile.TemporaryDirectory() as tdir:
         # As calibre does, a copy with a short name avoids problems with non-ASCII paths on Windows.
         try:
-            shutil.copyfile(pdf_path, os.path.join(tdir, 'src.pdf'))
+            conversion_cache.place_pdf(pdf_path, tdir)
             p = popen(cmd, cwd=tdir, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.PIPE)
             from calibre_plugins.pdf_ocr.repair.word_repair import wait
             from calibre_plugins.pdf_ocr.engines.tesseract.common import TOOL_TIMEOUT
@@ -116,7 +116,6 @@ def is_ocr_text_layer(pdf_path, log=None):
         unclear = any(s[2] >= SCAN_MIN_AREA and s[1] <= s[0] for s in sample)
         if not unclear:
             return bool(sample) and scans * 2 >= len(sample)
-    import shutil
     from calibre.constants import isbsd
     from calibre.ebooks.pdf.pdftohtml import PDFTOHTML, popen
     stats = text_stats(pdf_path, True)
@@ -147,7 +146,7 @@ def is_ocr_text_layer(pdf_path, log=None):
 
     with tempfile.TemporaryDirectory() as tdir:
         try:
-            shutil.copyfile(pdf_path, os.path.join(tdir, 'src.pdf'))
+            conversion_cache.place_pdf(pdf_path, tdir)
         except OSError:
             return False
         # pdftohtml writes each page scan as a PNG file, which is slow, so the sample pages run in parallel processes.

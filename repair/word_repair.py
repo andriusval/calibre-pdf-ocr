@@ -4,7 +4,6 @@ import collections
 import difflib
 import os
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -104,7 +103,7 @@ def read_text_layer(pdf_path):
     def run():
         with tempfile.TemporaryDirectory() as tdir:
             # As calibre does, a copy with a short name avoids problems with non-ASCII paths on Windows.
-            shutil.copyfile(pdf_path, os.path.join(tdir, 'src.pdf'))
+            conversion_cache.place_pdf(pdf_path, tdir)
             # pdftotext gives the same bytes on its standard output and in a file, so one run serves the route and this repair.
             try:
                 return _run([PDFTOTEXT, '-q', '-enc', 'UTF-8', 'src.pdf', '-'], cwd=tdir)
