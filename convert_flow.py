@@ -71,10 +71,7 @@ def _layer_model(plugin, stream, options, log, lang):
         return result
     except Exception as e:
         log.error(f'PDF OCR: the book model of the text layer failed ({e}), so Tesseract reads the pages, or calibre without Tesseract')
-        # calibre adds every file of the folder to the book, so the files of the failed run must go.
-        for name in set(os.listdir(os.getcwd())) - before:
-            path = os.path.join(os.getcwd(), name)
-            shutil.rmtree(path) if os.path.isdir(path) else os.remove(path)
+        _remove_new_files(before)
         report.note('text layer model error', str(e))
         plugin.layer_checks['failed'] = True
         return None
@@ -122,104 +119,58 @@ def _pass_through(plugin, pdf_engine, stream, options, file_ext, log, accelerato
     return PDFInput.convert(plugin, stream, options, file_ext, log, accelerators)
 
 
-def _convert(plugin, stream, options, file_ext, log, accelerators, report):
-    # calibre sets these only in PDFInput.convert, and the PDFOxide route skips it, so a reused plugin keeps old values.
-    plugin.is_image_collection, plugin.pages_input = False, None
-    plugin.found_language = None
-    plugin.layer_checks = {}
-    pdf_engine = getattr(options, 'pdf_engine', 'calibre')
-    if pdf_engine not in OCR_PDF_ENGINES:
-        return _pass_through(plugin, pdf_engine, stream, options, file_ext, log, accelerators, report)
+def _remove_new_files(before):
+    # calibre adds every file of the folder to the book, so the files of the failed run must go.
+    for name in set(os.listdir(os.getcwd())) - before:
+        path = os.path.join(os.getcwd(), name)
+        shutil.rmtree(path) if os.path.isdir(path) else os.remove(path)
+
+
+def _layer_language(plugin, log, report, pages):
+    # The repairs and the text layer check need a language, and the text layer shows it without OCR.
+    from calibre_plugins.pdf_ocr import language
+    # Pages from the middle are enough for the guess, and a large book stays fast.
+    middle = pages[max(0, len(pages) // 2 - 10):len(pages) // 2 + 10]
+    lang, share = language.guess('\n'.join(middle))
+    log.info(f"PDF OCR: the book has no language; the frequent words of the text layer give {lang or 'none'} ({share:.0%})")
+    report.note('language found', f"{lang or 'none'} from the frequent words of the text layer")
+    report.check(language.found_text(lang, ocr=False), key='language')
+    plugin.found_language = lang
+    return lang
+
+
+def _tesseract(plugin, stream, options, log, report, tess, lang, fill, has_layer):
+    # Returns the book, or None after a failure, which removed the files of the failed run.
     from calibre_plugins.pdf_ocr.engines import pdfoxide
-    from calibre_plugins.pdf_ocr.route import choose_engine, ocr_decision, ocr_lang
-    # The engine matters only for OCR, so a PDF with a text layer does not look for Tesseract unless Force OCR is on.
-    engine = tess = None
-    if getattr(options, 'pdf_ocr_force_ocr', False):
-        engine, tess = choose_engine(options, log, plugin.plugin_path)
-    use_ocr, has_layer, pages = ocr_decision(stream.name, options, log, can_force=engine == 'tesseract')
-    fill = has_layer
-    lang = ocr_lang(options, log)
-    from calibre_plugins.pdf_ocr.route import book_language
-    if lang and re.fullmatch(r'[a-z]{2}', lang) and not book_language(options):
-        # calibre would write its interface language into a book without one, so the OCR language from the dialog goes there.
-        plugin.found_language = lang
-    if lang is None and has_layer:
-        # The repairs and the text layer check need a language, and the text layer shows it without OCR.
-        from calibre_plugins.pdf_ocr import language
-        # Pages from the middle are enough for the guess, and a large book stays fast.
-        middle = pages[max(0, len(pages) // 2 - 10):len(pages) // 2 + 10]
-        lang, share = language.guess('\n'.join(middle))
-        log.info(f"PDF OCR: the book has no language; the frequent words of the text layer give {lang or 'none'} ({share:.0%})")
-        report.note('language found', f"{lang or 'none'} from the frequent words of the text layer")
-        report.check(language.found_text(lang, ocr=False), key='language')
-        plugin.found_language = lang
-    if has_layer and not use_ocr and engine is None:
-        # A text layer with many errors, for example without diacritics, gives a worse book than OCR of the page images.
-        from calibre_plugins.pdf_ocr.route import layer_needs_ocr
+    from calibre_plugins.pdf_ocr.engines.tesseract import book
+    log.info(f'PDF OCR: engine Tesseract ({tess})')
+    before = set(os.listdir(os.getcwd()))
+    if lang is None:
+        # The English model reads a book in another language badly, so a sample of pages selects the model.
         try:
-            found = layer_needs_ocr(stream.name, pages, lang, options, log, plugin.plugin_path)
+            variant = 'best' if getattr(options, 'pdf_ocr_engine', '') == 'tesseract_best' else 'fast'
+            lang = plugin.found_language = book.detect_language(plugin.plugin_path, tess, stream.name, log, variant)
         except Exception as e:
-            # The check only chooses the route, so an error in it keeps the conversion of the text layer.
-            log.warn(f'PDF OCR: the text layer check failed ({e}), so calibre converts the text layer')
-            found = None
-        if found:
-            engine, tess = found
-            # A bad text layer gives wrong lines where Tesseract found none, such as the OCR marks of a picture.
-            use_ocr, fill = True, False
-    if has_layer and not use_ocr:
-        result = _layer_model(plugin, stream, options, log, lang)
-        if result is not None:
-            return result
-        if plugin.layer_checks.get('failed') and engine is None:
-            # calibre's reflow of an OCR text layer gives a worse book than OCR, so Tesseract reads the page images.
-            try:
-                _test_reflow()
-                engine, tess = choose_engine(options, log, plugin.plugin_path, oxide=False)
-            except Exception as e:
-                log.warn(f'PDF OCR: no Tesseract for the failed text layer model ({e}), so calibre converts the text layer')
-                engine = tess = None
-            use_ocr = engine == 'tesseract'
-    if use_ocr and engine is None:
-        engine, tess = choose_engine(options, log, plugin.plugin_path)
-    if use_ocr and engine == 'tesseract':
-        from calibre_plugins.pdf_ocr.engines.tesseract import book
-        log.info(f'PDF OCR: engine Tesseract ({tess})')
-        before = set(os.listdir(os.getcwd()))
-        if lang is None:
-            # The English model reads a book in another language badly, so a sample of pages selects the model.
-            try:
-                variant = 'best' if getattr(options, 'pdf_ocr_engine', '') == 'tesseract_best' else 'fast'
-                lang = plugin.found_language = book.detect_language(plugin.plugin_path, tess, stream.name, log, variant)
-            except Exception as e:
-                log.warn(f'PDF OCR: the language search failed ({e}), so Tesseract uses the English model')
-                from calibre_plugins.pdf_ocr import language
-                report.check(language.found_text(None, ocr=True), key='language')
-        try:
-            # Only a PDF with a text layer can fill the lines that Tesseract did not read.
-            result, model = book.convert(plugin, stream, options, log, tess, lang, use_layer=fill)
-        except Exception as e:
-            # PDFOxide would give the text layer twice, so a PDF with a text layer goes back to the book model of its text layer.
-            log.error(f'PDF OCR: Tesseract failed ({e}), so ' +
-                      ('the plugin uses the text layer.' if has_layer else
-                       'PDFOxide reads the pages.' if pdfoxide.supported() else 'the conversion stops.'))
-            # calibre adds every file of the folder to the book, so the files of the failed run must go.
-            for name in set(os.listdir(os.getcwd())) - before:
-                path = os.path.join(os.getcwd(), name)
-                shutil.rmtree(path) if os.path.isdir(path) else os.remove(path)
-            report.note('Tesseract error', str(e))
-            use_ocr = not has_layer
-        else:
-            report.note('route', 'Tesseract OCR, then the book model')
-            return _finish_model(plugin, stream, options, log, lang, result, model, 'tesseract')
-    if use_ocr:
-        result = pdfoxide.convert(plugin, stream, options, log, lang)
-        if result is not None:
-            return result
-    if has_layer and 'tried' not in plugin.layer_checks:
-        # Tesseract failed on a PDF with a text layer, and the book model of that layer is still better than calibre's reflow.
-        result = _layer_model(plugin, stream, options, log, lang)
-        if result is not None:
-            return result
+            log.warn(f'PDF OCR: the language search failed ({e}), so Tesseract uses the English model')
+            from calibre_plugins.pdf_ocr import language
+            report.check(language.found_text(None, ocr=True), key='language')
+    try:
+        # Only a PDF with a text layer can fill the lines that Tesseract did not read.
+        result, model = book.convert(plugin, stream, options, log, tess, lang, use_layer=fill)
+    except Exception as e:
+        # PDFOxide would give the text layer twice, so a PDF with a text layer goes back to the book model of its text layer.
+        log.error(f'PDF OCR: Tesseract failed ({e}), so ' +
+                  ('the plugin uses the text layer.' if has_layer else
+                   'PDFOxide reads the pages.' if pdfoxide.supported() else 'the conversion stops.'))
+        _remove_new_files(before)
+        report.note('Tesseract error', str(e))
+        return None
+    report.note('route', 'Tesseract OCR, then the book model')
+    return _finish_model(plugin, stream, options, log, lang, result, model, 'tesseract')
+
+
+def _reflow(plugin, stream, options, file_ext, log, accelerators, report, pdf_engine, lang, has_layer):
+    # The last route: calibre converts the text layer, and the plugin repairs the headings, the paragraphs and the split words.
     from calibre_plugins.pdf_ocr.searchable import hidden_text
     if has_layer and 'searchable' not in plugin.layer_checks:
         plugin.layer_checks['searchable'] = hidden_text.is_searchable(stream.name)
@@ -261,3 +212,72 @@ def _convert(plugin, stream, options, file_ext, log, accelerators, report):
     from calibre_plugins.pdf_ocr import quality
     quality.check(index, lang, log)
     return result
+
+
+def _convert(plugin, stream, options, file_ext, log, accelerators, report):
+    # calibre sets these only in PDFInput.convert, and the PDFOxide route skips it, so a reused plugin keeps old values.
+    plugin.is_image_collection, plugin.pages_input = False, None
+    plugin.found_language = None
+    plugin.layer_checks = {}
+    pdf_engine = getattr(options, 'pdf_engine', 'calibre')
+    if pdf_engine not in OCR_PDF_ENGINES:
+        return _pass_through(plugin, pdf_engine, stream, options, file_ext, log, accelerators, report)
+    from calibre_plugins.pdf_ocr.engines import pdfoxide
+    from calibre_plugins.pdf_ocr.route import book_language, choose_engine, layer_needs_ocr, ocr_decision, ocr_lang
+    # The engine matters only for OCR, so a PDF with a text layer does not look for Tesseract unless Force OCR is on.
+    engine = tess = None
+    if getattr(options, 'pdf_ocr_force_ocr', False):
+        engine, tess = choose_engine(options, log, plugin.plugin_path)
+    use_ocr, has_layer, pages = ocr_decision(stream.name, options, log, can_force=engine == 'tesseract')
+    fill = has_layer
+    lang = ocr_lang(options, log)
+    if lang and re.fullmatch(r'[a-z]{2}', lang) and not book_language(options):
+        # calibre would write its interface language into a book without one, so the OCR language from the dialog goes there.
+        plugin.found_language = lang
+    if lang is None and has_layer:
+        lang = _layer_language(plugin, log, report, pages)
+    if has_layer and not use_ocr and engine is None:
+        # A text layer with many errors, for example without diacritics, gives a worse book than OCR of the page images.
+        try:
+            found = layer_needs_ocr(stream.name, pages, lang, options, log, plugin.plugin_path)
+        except Exception as e:
+            # The check only chooses the route, so an error in it keeps the text layer.
+            log.warn(f'PDF OCR: the text layer check failed ({e}), so the book model reads the text layer')
+            found = None
+        if found:
+            engine, tess = found
+            # A bad text layer gives wrong lines where Tesseract found none, such as the OCR marks of a picture.
+            use_ocr, fill = True, False
+    # The routes in order: the book model of the text layer, Tesseract, PDFOxide, the book model again, calibre's reflow.
+    if has_layer and not use_ocr:
+        result = _layer_model(plugin, stream, options, log, lang)
+        if result is not None:
+            return result
+        if plugin.layer_checks.get('failed') and engine is None:
+            # calibre's reflow of an OCR text layer gives a worse book than OCR, so Tesseract reads the page images.
+            try:
+                _test_reflow()
+                engine, tess = choose_engine(options, log, plugin.plugin_path, oxide=False)
+            except Exception as e:
+                log.warn(f'PDF OCR: no Tesseract for the failed text layer model ({e}), so calibre converts the text layer')
+                engine = tess = None
+            use_ocr = engine == 'tesseract'
+    if use_ocr and engine is None:
+        engine, tess = choose_engine(options, log, plugin.plugin_path)
+    if use_ocr and engine == 'tesseract':
+        result = _tesseract(plugin, stream, options, log, report, tess, lang, fill, has_layer)
+        if result is not None:
+            return result
+        # Tesseract keeps the language that it found, so the next routes use it too.
+        lang = lang or plugin.found_language
+        use_ocr = not has_layer
+    if use_ocr:
+        result = pdfoxide.convert(plugin, stream, options, log, lang)
+        if result is not None:
+            return result
+    if has_layer and 'tried' not in plugin.layer_checks:
+        # Tesseract failed on a PDF with a text layer, and the book model of that layer is still better than calibre's reflow.
+        result = _layer_model(plugin, stream, options, log, lang)
+        if result is not None:
+            return result
+    return _reflow(plugin, stream, options, file_ext, log, accelerators, report, pdf_engine, lang, has_layer)
