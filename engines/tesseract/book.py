@@ -469,6 +469,12 @@ def convert(plugin, stream, options, log, tess, lang_code, use_layer=False, laye
         else:
             model = ocr_model(plugin.plugin_path, tess, stream.name, lang_code, log, use_layer=use_layer, variant=variant,
                               picture_dir=pictures)
+            from calibre_plugins.pdf_ocr.engines.tesseract import word_reread
+            try:
+                word_reread.reread(model, plugin.plugin_path, tess, stream.name, lang_code, log, variant)
+            except Exception as e:
+                # The words of the page read are still a book, so a failed second read keeps them.
+                log.warn(f'PDF OCR: the second read of the words with digits failed, so they stay as read: {e}')
         # The HTML step changes roles and moves quote marks, but the saved model keeps the OCR result, so that new rules can use it.
         roles = [[(ln.role, ln.text, list(ln.words), [wd.text for wd in ln.words]) for ln in page.lines] for page in model.pages]
         title = os.path.splitext(os.path.basename(stream.name))[0]
