@@ -11,6 +11,8 @@ from calibre_plugins.pdf_ocr.engines.tesseract.model_writer import _Builder, _do
 
 # A heading has a gap of this many line pitches above and below it, unlike the short last line of a paragraph.
 HEAD_GAP = 1.3
+# A title with an end mark is in a type this much larger than the body, such as a chapter title "Pabaiga."
+SENTENCE_HEAD_SIZE = 1.5
 # Small letters with a stem give the top line of the stems, and small letters without a stem or a tail give the x-height.
 STEM_LETTERS = set('bdfhklt')
 X_LETTERS = set('acemnorsuvwxz')
@@ -112,6 +114,10 @@ class _Rules:
     def heading(self, ln, left, right):
         # A full line of the body is never a heading, even with tall letters.
         if ln.words > HEAD_MAX_WORDS:
+            return False
+        # The word height of a short line is unsure, so a sentence in lower case and a type near the body size is text.
+        if (ln.size < SENTENCE_HEAD_SIZE * self.size and SENTENCE_END.search(ln.text) and not ln.text.rstrip().endswith(':')
+                and any(c.islower() for c in ln.text) and not _bold(ln)):
             return False
         if ln.size < HEAD_SIZE * self.size:
             # A title in bold type of the body size is a heading too, when it is alone between gaps and ends without a mark.

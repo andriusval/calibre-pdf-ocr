@@ -635,6 +635,17 @@ class PageOffset(unittest.TestCase):
 
 
 class TypeSize(unittest.TestCase):
+    def short_line_between_gaps(self, text, height):
+        lines = prose(300, 8) + [line(LEFT, 300 + 11 * PITCH, text, height=height, width=400)] + prose(300 + 14 * PITCH, 8, first=5)
+        book = classify([body_page(1), page(2, lines), body_page(3), body_page(4)])
+        return [b[2] for b in blocks(book) if b[0] == 'section_header']
+
+    def test_a_short_sentence_near_the_body_size_is_no_heading(self):
+        self.assertEqual(self.short_line_between_gaps('Poor William.', 52), [])
+
+    def test_a_title_in_capitals_with_a_full_stop_stays_a_heading(self):
+        self.assertEqual(self.short_line_between_gaps('PREFACE.', 52), ['PREFACE.'])
+
     def test_page_with_larger_type_has_no_headings(self):
         big = prose(300, 6, height=70, pitch=100) + prose(300 + 7 * 100, 6, first=4, height=70, pitch=100)
         book = classify([body_page(n) for n in range(1, 5)] + [page(5, big)] + [body_page(6)])
