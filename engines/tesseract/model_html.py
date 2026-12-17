@@ -1,13 +1,15 @@
 # The blocks of the book from the book model; the limits are multiples of the body text size, so they fit any type size.
 
 import collections
+import html
 import re
 import unicodedata
 from calibre_plugins.pdf_ocr.engines.tesseract.model_geometry import (
     BODY_WORDS, HEAD_MAX_WORDS, HEAD_SIZE, NOTE_START, PAGE_BODY_LINES, PAGE_NUMBER, REPEAT_SPAN, _edges, _quantile, _letters, _Line, _median, _page_parts, _stats)
 from calibre_plugins.pdf_ocr.engines.tesseract import model_outline
 from calibre_plugins.pdf_ocr.engines.tesseract.model_furniture import mark_chapter_numbers, mark_furniture, mark_misread_numbers, mark_noise, mark_numbered_heads
-from calibre_plugins.pdf_ocr.engines.tesseract.model_writer import _Builder, _document, write_html
+from calibre_plugins.pdf_ocr.engines.tesseract import book_model
+from calibre_plugins.pdf_ocr.engines.tesseract.model_writer import _document, write_html
 
 # A heading has a gap of this many line pitches above and below it, unlike the short last line of a paragraph.
 HEAD_SPACE = 1.3
@@ -614,6 +616,87 @@ def _head_pages(book):
             if ln.role == 'running_head' and _letters(ln.text) and not NOTE_START.match(ln.text) and ln.box[1] < page.height / 2:
                 head_pages.setdefault(_letters(ln.text), []).append(page.number)
     return head_pages
+
+
+class _Builder:
+    # Puts the lines into the blocks of the book model in reading order; it decides the structure but writes no HTML.
+    def __init__(self, book):
+        self.blocks = book.blocks
+        self.index = {id(ln): [page.number, i] for page in book.pages for i, ln in enumerate(page.lines)}
+        self.pictures = {id(p): [page.number, i] for page in book.pages for i, p in enumerate(page.pictures)}
+        self.para = None
+        self.waiting = []
+        self.pending = None
+        # The rules ask for the paragraph length at each line, and a glue join drops the hyphen at the end of the line before.
+        self.visible, self.hyphen_end = 0, False
+        self.scene_next = False
+
+    def scene(self):
+        self.scene_next = True
+
+    def _take(self):
+        number, self.pending = self.pending, None
+        return number
+
+    def page(self, number):
+        if self.pending is not None:
+            # A page without text keeps its anchor too, so that the page list can point to it.
+            self.blocks.append(book_model.Block('page_anchor', self.pending))
+        self.pending = number
+
+    def text(self, line, kind='text', align='', join='space'):
+        ref = self.index[id(line.line)]
+        if self.para is None:
+            self.para = book_model.Block(kind, self._take(), [ref + ['start', None]], align=align, scene=self.scene_next)
+            self.scene_next = False
+            self.visible = 0
+            join = 'start'
+        else:
+            self.para.lines.append(ref + [join, self._take()])
+        # The long paragraph limit uses the length of the escaped text, as the writer gives it, so the count stays the same.
+        text = html.escape(' '.join(w.text for w in line.line.words) if line.line.words else line.text)
+        self.visible += len(text) - (join == 'glue' and self.hyphen_end)
+        self.hyphen_end = text.endswith('-')
+
+    def length(self):
+        return self.visible if self.para else 0
+
+    def kind(self):
+        return self.para.kind if self.para else None
+
+    def close(self):
+        if self.para is not None:
+            self.blocks.append(self.para)
+            self.para = None
+        # Pictures and footnotes that a paragraph cut wait for its end, so that they stand between paragraphs.
+        self.blocks.extend(self.waiting)
+        self.waiting = []
+
+    def heading(self, lines, level):
+        self.close()
+        block = book_model.Block('section_header', self._take(), [self.index[id(ln.line)] + ['space', None] for ln in lines], level=level)
+        block.size = max(ln.size for ln in lines)
+        self.blocks.append(block)
+
+    def after_chapter(self, number):
+        # True when the last block is a chapter title on this page, so that nothing stands between it and the next title.
+        last = self.blocks[-1] if self.blocks and self.para is None and not self.waiting else None
+        return last is not None and last.kind == 'section_header' and last.level == 1 and last.lines[0][0] == number
+
+    def picture(self, p, wait):
+        block = book_model.Block('table' if p.kind == 'table' and p.rows else 'picture', picture=self.pictures[id(p)])
+        self._add(block, wait)
+
+    def footnote(self, lines, joins, wait):
+        self._add(book_model.Block('footnote', lines=[self.index[id(ln.line)] + [j, None] for ln, j in zip(lines, joins)]), wait)
+
+    def _add(self, block, wait):
+        if wait and self.para is not None:
+            self.waiting.append(block)
+        else:
+            self.close()
+            block.anchor = self._take()
+            self.blocks.append(block)
 
 
 class _Classifier:

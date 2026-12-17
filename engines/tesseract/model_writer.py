@@ -2,7 +2,6 @@
 
 import html
 import re
-from calibre_plugins.pdf_ocr.engines.tesseract import book_model
 from calibre_plugins.pdf_ocr.engines.tesseract.model_geometry import NOTE_START, _letters, _median
 
 # The height of a note mark and the place of its foot as parts of the height of the words of its line.
@@ -155,100 +154,12 @@ def _picture(p):
     return out
 
 
-class _Builder:
-    # Puts the lines into the blocks of the book model in reading order; it decides the structure but writes no HTML.
-    def __init__(self, book):
-        self.blocks = book.blocks
-        self.index = {id(ln): [page.number, i] for page in book.pages for i, ln in enumerate(page.lines)}
-        self.pictures = {id(p): [page.number, i] for page in book.pages for i, p in enumerate(page.pictures)}
-        self.lines = {page.number: page.lines for page in book.pages}
-        self.para = None
-        self.waiting = []
-        self.pending = None
-        # The rules ask for the paragraph length at each line, so the builder keeps the parts and their visible length.
-        self.parts, self.visible = [], 0
-        self.scene_next = False
-
-    def scene(self):
-        self.scene_next = True
-
-    def _take(self):
-        number, self.pending = self.pending, None
-        return number
-
-    def page(self, number):
-        if self.pending is not None:
-            # A page without text keeps its anchor too, so that the page list can point to it.
-            self.blocks.append(book_model.Block('page_anchor', self.pending))
-        self.pending = number
-
-    def text(self, line, kind='text', align='', join='space'):
-        ref = self.index[id(line.line)]
-        if self.para is None:
-            self.para = book_model.Block(kind, self._take(), [ref + ['start', None]], align=align, scene=self.scene_next)
-            self.scene_next = False
-            self.parts, self.visible = [], 0
-            join = 'start'
-        else:
-            self.para.lines.append(ref + [join, self._take()])
-        number, i, join, anchor = self.para.lines[-1]
-        n = len(self.parts)
-        before = _visible(self.parts[-1]) if self.parts else 0
-        _add_part(self.parts, _styled(line.line.words, line.text), join, anchor)
-        self.visible += sum(_visible(p) for p in self.parts[max(0, n - 1):]) - before
-
-    def length(self):
-        return self.visible if self.para else 0
-
-    def kind(self):
-        return self.para.kind if self.para else None
-
-    def close(self):
-        if self.para is not None:
-            self.blocks.append(self.para)
-            self.para = None
-        # Pictures and footnotes that a paragraph cut wait for its end, so that they stand between paragraphs.
-        self.blocks.extend(self.waiting)
-        self.waiting = []
-
-    def heading(self, lines, level):
-        self.close()
-        block = book_model.Block('section_header', self._take(), [self.index[id(ln.line)] + ['space', None] for ln in lines], level=level)
-        block.size = max(ln.size for ln in lines)
-        self.blocks.append(block)
-
-    def after_chapter(self, number):
-        # True when the last block is a chapter title on this page, so that nothing stands between it and the next title.
-        last = self.blocks[-1] if self.blocks and self.para is None and not self.waiting else None
-        return last is not None and last.kind == 'section_header' and last.level == 1 and last.lines[0][0] == number
-
-    def picture(self, p, wait):
-        block = book_model.Block('table' if p.kind == 'table' and p.rows else 'picture', picture=self.pictures[id(p)])
-        self._add(block, wait)
-
-    def footnote(self, lines, joins, wait):
-        self._add(book_model.Block('footnote', lines=[self.index[id(ln.line)] + [j, None] for ln, j in zip(lines, joins)]), wait)
-
-    def _add(self, block, wait):
-        if wait and self.para is not None:
-            self.waiting.append(block)
-        else:
-            self.close()
-            block.anchor = self._take()
-            self.blocks.append(block)
-
-
 def _anchor(number):
     return f'<span id="page_{number}"></span>' if number is not None else ''
 
 
 def _paragraph(block, lines, refs=None):
     return re.sub(r'</([bi])> <\1>', ' ', ' '.join(_parts(block, lines, refs)))
-
-
-def _visible(part):
-    # The tags are not text, so only the visible characters count.
-    return len(re.sub(r'<[^>]*>', '', part))
 
 
 def _add_part(parts, part, join, anchor):
