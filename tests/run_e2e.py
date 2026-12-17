@@ -38,6 +38,8 @@ CASES = (
     ('mixed', 'tesseract', []),
     # Without a language, the plugin must find Lithuanian from a sample of pages.
     ('scan', 'tesseract', ['nolang']),
+    # The book model and Tesseract fail on purpose, so calibre's reflow and its repairs convert the text layer.
+    ('searchable', 'tesseract', ['reflow']),
 )
 
 
@@ -451,13 +453,13 @@ def main():
             # make_pdfs.py writes a PDF with a layer without diacritics only for the book.
             if variant in ('nodiac', 'mixed') and not os.path.exists(pdf) or extra == ['nolang'] and expected['kind'] != 'book':
                 continue
-            label = {'--pdf-ocr-force-ocr': ' force', 'nolang': ' nolang'}.get(extra[0], '') if extra else ''
+            label = {'--pdf-ocr-force-ocr': ' force', 'nolang': ' nolang', 'reflow': ' reflow'}.get(extra[0], '') if extra else ''
             case = '%s %s %s%s' % (name, variant, engine, label)
             out = os.path.join(args.work, case.replace(' ', '_') + '.epub')
             lang = [] if extra == ['nolang'] else ['--pdf-ocr-language', 'lt']
-            cmd = [tool('ebook-convert'), pdf, out, '--pdf-ocr-engine', engine] + lang + [x for x in extra if x != 'nolang']
+            cmd = [tool('ebook-convert'), pdf, out, '--pdf-ocr-engine', engine] + lang + [x for x in extra if x not in ('nolang', 'reflow')]
             started = time.monotonic()
-            r = subprocess.run(cmd, env=env, capture_output=True, text=True)
+            r = subprocess.run(cmd, env=dict(env, PDF_OCR_TEST_REFLOW='1') if 'reflow' in extra else env, capture_output=True, text=True)
             seconds = time.monotonic() - started
             with open(out[:-5] + '.log', 'w', encoding='utf-8') as f:
                 f.write(r.stdout + r.stderr)

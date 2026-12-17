@@ -111,7 +111,7 @@ Test each change with real conversions in calibre, and with PDF files that you c
 - a scanned PDF without a text layer, with Tesseract and with PDFOxide if your change touches it;
 - a searchable PDF from an OCR program, with and without Force OCR, if your change touches it.
 
-The `e2e` workflow does an automatic test of these routes. `tests/make_pdfs.py` makes book pages from the public domain Markdown texts in `tests/corpus/`, with small scan defects. Then `tests/run_e2e.py` converts the PDF files to EPUB with calibre and compares the books with the texts. It measures the character and word error rates, the paragraphs, the verse lines, the split words and the page headers.
+The `e2e` workflow does an automatic test of these routes. `tests/make_pdfs.py` makes book pages from the public domain Markdown texts in `tests/corpus/`, with small scan defects. Then `tests/run_e2e.py` converts the PDF files to EPUB with calibre and compares the books with the texts. It measures the character and word error rates, the paragraphs, the verse lines, the split words and the page headers. One case sets `PDF_OCR_TEST_REFLOW`, which makes the book model and Tesseract fail, so calibre's reflow converts the text layer. That route runs only after such failures, so only this case tests it.
 
 The test also measures the book structure that a reader sees. These are the headings, the table of contents, the page breaks and the empty pages. The test also measures the pictures, the tables, bold and italics, and the seconds per page. For each book, the test writes a Markdown file that you can compare with the source text. `tests/e2e_limits.json` has the limits. To run the test on your computer:
 

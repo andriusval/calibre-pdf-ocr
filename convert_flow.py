@@ -9,6 +9,12 @@ from calibre.ebooks.conversion.plugins.pdf_input import PDFInput
 from calibre_plugins.pdf_ocr import OCR_PDF_ENGINES
 
 
+def _test_reflow():
+    # The e2e test reaches calibre's reflow with this switch, because the route runs only when the book model and Tesseract both fail.
+    if os.environ.get('PDF_OCR_TEST_REFLOW'):
+        raise RuntimeError('the test switch PDF_OCR_TEST_REFLOW is on')
+
+
 def convert(plugin, stream, options, file_ext, log, accelerators):
     # Each conversion logs its setup and a summary, so that a user can send a log that explains a problem.
     from calibre_plugins.pdf_ocr import report
@@ -58,6 +64,7 @@ def _layer_model(plugin, stream, options, log, lang):
     from calibre_plugins.pdf_ocr.engines.tesseract import book
     before = set(os.listdir(os.getcwd()))
     try:
+        _test_reflow()
         result, model = book.convert(plugin, stream, options, log, None, lang, layer=True, born_digital=ocr_layer is False)
         result = _finish_model(plugin, stream, options, log, lang, result, model, source)
         report.note('route', {True: 'OCR', False: 'born-digital', None: 'unknown'}[ocr_layer] + ' text layer, then the book model')
@@ -166,6 +173,7 @@ def _convert(plugin, stream, options, file_ext, log, accelerators, report):
         if plugin.layer_checks.get('failed') and engine is None:
             # calibre's reflow of an OCR text layer gives a worse book than OCR, so Tesseract reads the page images.
             try:
+                _test_reflow()
                 engine, tess = choose_engine(options, log, plugin.plugin_path, oxide=False)
             except Exception as e:
                 log.warn(f'PDF OCR: no Tesseract for the failed text layer model ({e}), so calibre converts the text layer')
