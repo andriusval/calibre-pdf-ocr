@@ -392,12 +392,13 @@ def _pictures(job):
         return (number, [], [], {}), f'{type(e).__name__}: {e}'
 
 
-def _plain_pages(tmp, log):
+def _plain_pages(pdf_path, tmp, log):
     # The plain text of each page; a failed run only leaves the words that pdftohtml split at a soft hyphen.
     from calibre.ebooks.pdf.pdftohtml import PDFTOTEXT
+    from calibre_plugins.pdf_ocr import conversion_cache
     from calibre_plugins.pdf_ocr.engines.tesseract import common
     try:
-        out = common._run([PDFTOTEXT, '-q', '-enc', 'UTF-8', 'src.pdf', '-'], cwd=tmp)
+        out = conversion_cache.pdf_output('pdftotext', pdf_path, lambda: common._run([PDFTOTEXT, '-q', '-enc', 'UTF-8', 'src.pdf', '-'], cwd=tmp))
     except Exception as e:
         log.warn(f'PDF OCR: pdftotext failed, so the words with a soft hyphen can stay split: {e}')
         return []
@@ -406,21 +407,16 @@ def _plain_pages(tmp, log):
 
 def layer_book(pdf_path, lang, log, picture_dir=None, born_digital=False):
     # Returns the book model of a PDF with an OCR text layer, with the pictures from the page images, without OCR.
-    from calibre.constants import isbsd
     from calibre.ebooks.metadata.pdf import get_tools
-    from calibre.ebooks.pdf.pdftohtml import PDFTOHTML
     from calibre_plugins.pdf_ocr import report
     from calibre_plugins.pdf_ocr.engines.tesseract import common
     from calibre_plugins.pdf_ocr.searchable import layer_pictures
     with tempfile.TemporaryDirectory(prefix='pdf_ocr_layer_') as tmp:
         shutil.copyfile(pdf_path, os.path.join(tmp, 'src.pdf'))
-        cmd = [PDFTOHTML, '-hidden', '-enc', 'UTF-8', '-xml', '-i', '-q', '-nodrm', 'src.pdf', 'layer.xml']
-        if isbsd:
-            cmd.remove('-nodrm')
-        common._run(cmd, cwd=tmp)
-        with open(os.path.join(tmp, 'layer.xml'), encoding='utf-8', errors='replace') as f:
-            pages = [(number, width, height, _page_lines(items)) for number, width, height, items in _pages(f.read(), born_digital)]
-        joins = _soft_joins(pages, _plain_pages(tmp, log))
+        from calibre_plugins.pdf_ocr import conversion_cache
+        raw = conversion_cache.text(common.hidden_xml(pdf_path, tmp))
+        pages = [(number, width, height, _page_lines(items)) for number, width, height, items in _pages(raw, born_digital)]
+        joins = _soft_joins(pages, _plain_pages(pdf_path, tmp, log))
         if joins:
             log.info(f'PDF OCR: {joins} word parts joined at a soft hyphen of the text layer')
         _initials(pages)

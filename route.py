@@ -59,6 +59,18 @@ def _get_book_lang(options, log):
 
 
 def _text_pages(pdf_path, log):
+    # The text layer model and the word repairs read the same text again, so one run serves the whole conversion.
+    from calibre_plugins.pdf_ocr import conversion_cache
+    out = conversion_cache.pdf_output('pdftotext', pdf_path, lambda: _pdftotext(pdf_path, log))
+    if out is None:
+        return None
+    pages = out.decode('utf-8', 'replace').split('\f')
+    if pages and not pages[-1].strip():
+        pages.pop()
+    return pages
+
+
+def _pdftotext(pdf_path, log):
     # calibre ships pdftotext, so the check of the text layer needs no pdf_oxide download.
     import shutil
     import subprocess
@@ -84,10 +96,7 @@ def _text_pages(pdf_path, log):
     if p.returncode != 0:
         log.warn(f'PDF OCR: pdftotext failed with code {p.returncode}, so the plugin cannot check the text layer.')
         return None
-    pages = out.decode('utf-8', 'replace').split('\f')
-    if pages and not pages[-1].strip():
-        pages.pop()
-    return pages
+    return out
 
 
 # Returns (use OCR, has a text layer, page texts); with no OCR, calibre's own PDF Input converts the PDF.

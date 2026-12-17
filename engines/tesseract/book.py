@@ -68,18 +68,12 @@ TEXT_RE = re.compile(r'<text top="(-?\d+)" left="(-?\d+)" width="(\d+)" height="
 PAGE_RE = re.compile(r'<page number="(\d+)"[^>]*height="(\d+)" width="(\d+)">(.*?)</page>', re.S)
 
 
-def text_layer_lines(tmp):
+def text_layer_lines(pdf_path, tmp):
     # Returns {page number: (width, height, lines)} of the text layer in pdftohtml units, or {} when pdftohtml fails.
-    from calibre.constants import isbsd
-    from calibre.ebooks.pdf.pdftohtml import PDFTOHTML
-    # OCR programs make the text layer invisible, so pdftohtml needs -hidden to give it.
-    cmd = [PDFTOHTML, '-hidden', '-enc', 'UTF-8', '-xml', '-i', '-q', '-nodrm', 'src.pdf', 'layer.xml']
-    if isbsd:
-        cmd.remove('-nodrm')
+    from calibre_plugins.pdf_ocr import conversion_cache
+    from calibre_plugins.pdf_ocr.engines.tesseract.common import hidden_xml
     try:
-        _run(cmd, cwd=tmp)
-        with open(os.path.join(tmp, 'layer.xml'), encoding='utf-8', errors='replace') as f:
-            raw = f.read()
+        raw = conversion_cache.text(hidden_xml(pdf_path, tmp))
     except Exception:
         return {}
     pages = {}
@@ -378,7 +372,7 @@ def ocr_model(plugin_path, tess, pdf_path, lang_code, log, use_layer=False, vari
         if PICTURE_ERRORS:
             log.warn(f'PDF OCR: the picture search failed on {len(PICTURE_ERRORS)} pages, so they use the blocks of Tesseract: '
                      f'{PICTURE_ERRORS[0]}')
-        layer = text_layer_lines(tmp) if use_layer else {}
+        layer = text_layer_lines(pdf_path, tmp) if use_layer else {}
         # The text layer of a turned page has the coordinates of the page as it is in the PDF.
         for number in states.get('turned', []):
             layer.pop(number, None)

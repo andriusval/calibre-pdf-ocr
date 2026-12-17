@@ -89,32 +89,31 @@ def wait(p, timeout):
         return -1
 
 
-_layer_cache = {}
-
-
 def text_layer(pdf_path):
-    # The word repairs and the quality check both need the text layer, so it is read once for each PDF.
-    st = os.stat(pdf_path)
-    key = (os.path.abspath(pdf_path), st.st_size, st.st_mtime_ns)
-    if key not in _layer_cache:
-        _layer_cache.clear()
-        _layer_cache[key] = read_text_layer(pdf_path)
-    return _layer_cache[key]
+    # The word repairs and the quality check both need the text layer, so one conversion reads it only once.
+    from calibre_plugins.pdf_ocr import conversion_cache
+    return conversion_cache.pdf_output('text layer', pdf_path, lambda: read_text_layer(pdf_path))
 
 
 def read_text_layer(pdf_path):
     # pdftotext also gives invisible text, which is the usual form of an OCR text layer.
-    from calibre.ebooks.pdf.pdftohtml import PDFTOTEXT, popen
-    with tempfile.TemporaryDirectory() as tdir:
-        # As calibre does, a copy with a short name avoids problems with non-ASCII paths on Windows.
-        shutil.copyfile(pdf_path, os.path.join(tdir, 'src.pdf'))
-        p = popen([PDFTOTEXT, '-q', '-enc', 'UTF-8', 'src.pdf', 'layer.txt'], cwd=tdir,
-                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
-        from calibre_plugins.pdf_ocr.engines.tesseract.common import TOOL_TIMEOUT
-        if wait(p, TOOL_TIMEOUT) != 0:
-            return ''
-        with open(os.path.join(tdir, 'layer.txt'), encoding='utf-8', errors='replace') as f:
-            text = f.read()
+    from calibre.ebooks.pdf.pdftohtml import PDFTOTEXT
+    from calibre_plugins.pdf_ocr import conversion_cache
+    from calibre_plugins.pdf_ocr.engines.tesseract.common import _run
+
+    def run():
+        with tempfile.TemporaryDirectory() as tdir:
+            # As calibre does, a copy with a short name avoids problems with non-ASCII paths on Windows.
+            shutil.copyfile(pdf_path, os.path.join(tdir, 'src.pdf'))
+            # pdftotext gives the same bytes on its standard output and in a file, so one run serves the route and this repair.
+            try:
+                return _run([PDFTOTEXT, '-q', '-enc', 'UTF-8', 'src.pdf', '-'], cwd=tdir)
+            except RuntimeError:
+                return None
+    raw = conversion_cache.pdf_output('pdftotext', pdf_path, run)
+    if raw is None:
+        return ''
+    text = conversion_cache.text(raw)
     # Some PDFs give a letter and its mark as two characters, which a word pattern takes as two words.
     text = re.sub('­\\s*\n\\s*', '', unicodedata.normalize('NFC', text))
     # The reflowed OCR text joins a word split at a line end, so the text layer must too; a capital starts a compound name.
@@ -551,7 +550,7 @@ def write(index, text):
 
 def _recognizer(fixer):
     # A book asks for the same words many times, and each dictionary lookup is slow.
-    known = {}
+    known = fixer.known
 
     def recognized(word):
         if word not in known:

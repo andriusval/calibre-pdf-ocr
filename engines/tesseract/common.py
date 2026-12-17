@@ -38,6 +38,33 @@ def _run(cmd, timeout=TOOL_TIMEOUT, **kw):
     return out
 
 
+def hidden_xml(pdf_path, tmp=None):
+    # Returns the pdftohtml XML with the invisible text; the probe, the text layer model and the Tesseract route all read it.
+    from calibre.constants import isbsd
+    from calibre.ebooks.pdf.pdftohtml import PDFTOHTML
+    from calibre_plugins.pdf_ocr import conversion_cache
+    # OCR programs make the text layer invisible, so pdftohtml needs -hidden to give it.
+    cmd = [PDFTOHTML, '-hidden', '-enc', 'UTF-8', '-xml', '-i', '-q', '-nodrm', 'src.pdf', 'layer.xml']
+    if isbsd:
+        cmd.remove('-nodrm')
+
+    def run(folder):
+        _run(cmd, cwd=folder)
+        with open(os.path.join(folder, 'layer.xml'), 'rb') as f:
+            return f.read()
+
+    def make():
+        if tmp is not None:
+            return run(tmp)
+        import shutil
+        import tempfile
+        with tempfile.TemporaryDirectory() as folder:
+            # As calibre does, a copy with a short name avoids problems with non-ASCII paths on Windows.
+            shutil.copyfile(pdf_path, os.path.join(folder, 'src.pdf'))
+            return run(folder)
+    return conversion_cache.pdf_output('pdftohtml -hidden', pdf_path, make)
+
+
 def _render(pdftoppm, page, tmp, base, box=None, dpi=DPI, jpeg=False):
     # Relative names avoid problems with non-ASCII paths on Windows, and PGM has no slow compression as PNG has.
     cmd = [pdftoppm, '-q', '-r', str(dpi), '-singlefile', '-f', str(page), '-l', str(page)]
