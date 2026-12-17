@@ -179,6 +179,8 @@ class PDFOCRPlugin(PDFInput):
         # Each conversion logs its setup and a summary, so that a user can send a log that explains a problem.
         from calibre_plugins.pdf_ocr import report
         report.start(self, options, stream.name, log)
+        from calibre_plugins.pdf_ocr import conversion_cache
+        conversion_cache.start()
         try:
             if getattr(options, 'pdf_ocr_preview', False):
                 from calibre_plugins.pdf_ocr.route import preview_copy
@@ -194,6 +196,8 @@ class PDFOCRPlugin(PDFInput):
         except Exception as e:
             report.finish(log, e)
             raise
+        finally:
+            conversion_cache.finish()
         report.finish(log)
         return result
 

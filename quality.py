@@ -96,7 +96,8 @@ def unknown_share(text, lang_code, log, dictionary=None):
     d = dictionary or find_dictionary(lang_code, words, log, download=False)
     if d is None:
         return None
-    fixer, known = SpellFixer(d, log), {}
+    fixer = SpellFixer(d, log)
+    known = fixer.known
     for w in words:
         if w not in known:
             known[w] = fixer.recognized(w)

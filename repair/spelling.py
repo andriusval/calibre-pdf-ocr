@@ -136,11 +136,13 @@ class SpellFixer:
         self.doc_counts = {}
         self.doc_words = []
         self.breaks_cache = {}
-        obj = load_dictionary(dictionary).obj
+        obj = _shared(dictionary, 'hunspell', lambda: load_dictionary(dictionary).obj)
         self._recognized = obj.recognized
         self._suggest = obj.suggest
+        # The answers of the dictionary do not change, so all fixers of one dictionary share the words that they looked up.
+        self.known = _shared(dictionary, 'known words', dict)
         self.valid_cache = {}
-        letters = _alphabet(dictionary.affpath, dictionary.dicpath)
+        letters = _shared(dictionary, 'alphabet', lambda: _alphabet(dictionary.affpath, dictionary.dicpath))
         self.rank = {ch: i for i, ch in enumerate(dict.fromkeys(letters))}
         self.alternatives = self._alternatives(letters)
         self.cache = {}
@@ -419,9 +421,20 @@ def _locale(lang_code):
         return None
 
 
+def _shared(d, name, make):
+    # calibre's load_dictionary reads the whole word list at each call, and one conversion uses the same dictionary many times.
+    from calibre_plugins.pdf_ocr import conversion_cache
+    try:
+        files = tuple((st.st_size, st.st_mtime_ns) for st in map(os.stat, (d.dicpath, d.affpath)))
+    except OSError:
+        return make()
+    return conversion_cache.get((name, d, files), make)
+
+
 def _known_count(d, sample, log):
     from calibre.spell.dictionary import load_dictionary
     try:
+        # The search tries each installed dictionary without a book language, so only the chosen one stays in the cache.
         recognized = load_dictionary(d).obj.recognized
         count = 0
         for w in sample:

@@ -50,7 +50,12 @@ def _text_stats(pdf_path, hidden):
     if isbsd:
         cmd.remove('-nodrm')
     if hidden:
-        cmd.insert(1, '-hidden')
+        # The book model of the text layer reads the same XML, so the two share one pdftohtml run.
+        from calibre_plugins.pdf_ocr.engines.tesseract.common import hidden_xml
+        try:
+            return _counts(hidden_xml(pdf_path))
+        except (OSError, RuntimeError):
+            return None
     with tempfile.TemporaryDirectory() as tdir:
         # As calibre does, a copy with a short name avoids problems with non-ASCII paths on Windows.
         try:
@@ -64,6 +69,10 @@ def _text_stats(pdf_path, hidden):
                 raw = f.read()
         except OSError:
             return None
+    return _counts(raw)
+
+
+def _counts(raw):
     pages = re.split(rb'<page\b', raw)[1:]
     letters = [sum(len(re.sub(rb'<[^>]*>|\s', b'', t)) for t in TEXT_RE.findall(page)) for page in pages]
     return len(pages), sum(1 for n in letters if n), sum(letters)
