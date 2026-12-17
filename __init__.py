@@ -259,7 +259,7 @@ class PDFOCRPlugin(PDFInput):
             structure.add_toc(result, index, log, model.toc_extra)
         from calibre_plugins.pdf_ocr import quality
         quality.check(index, lang, log, stream.name, ocr=ocr,
-                      autocorrect=bool(getattr(options, 'pdf_ocr_autocorrect', False)))
+                      autocorrect=bool(getattr(options, 'pdf_ocr_autocorrect', False)), layer_route=source != 'tesseract')
         return result
 
     def _pass_through(self, pdf_engine, stream, options, file_ext, log, accelerators, report):

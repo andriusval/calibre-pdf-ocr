@@ -26,7 +26,7 @@ def plain(fragment):
     return unicodedata.normalize('NFC', ' '.join(unescape(re.sub(r'<[^>]*>', '', fragment)).split()))
 
 
-def check(index, lang_code, log, pdf_path=None, ocr=False, autocorrect=False):
+def check(index, lang_code, log, pdf_path=None, ocr=False, autocorrect=False, layer_route=False):
     try:
         with open(index, encoding='utf-8') as f:
             html = f.read()
@@ -60,8 +60,10 @@ def check(index, lang_code, log, pdf_path=None, ocr=False, autocorrect=False):
             # Without capitals, only a comma or a hyphen at the end shows a split, so the count can be too low.
             notes.append('the split count has only paragraphs that end with a comma or a hyphen, as the script has no capitals')
         agreement = layer_agreement(text, pdf_path) if ocr and pdf_path and spaced else None
+        # On the text layer route, the book text comes from the text layer, so a low agreement shows text that the model lost.
+        name = 'book text' if layer_route else 'OCR text'
         if agreement is not None:
-            notes.append(f'{agreement:.1%} of the text layer words are also in the OCR text')
+            notes.append(f'{agreement:.1%} of the text layer words are also in the {name}')
         advice = []
         if unknown is not None and unknown > MAX_UNKNOWN:
             # The advice names only the settings that the conversion did not use yet.
@@ -73,7 +75,7 @@ def check(index, lang_code, log, pdf_path=None, ocr=False, autocorrect=False):
         if len(splits) >= MIN_SPLITS_FOR_ADVICE and len(splits) > MAX_SPLIT_SHARE * len(paras):
             advice.append('many paragraphs end inside a sentence: check the paragraphs of the book')
         if agreement is not None and agreement < MIN_LAYER_AGREEMENT:
-            advice.append('the OCR text and the text layer differ much: one of them can be of another edition or bad')
+            advice.append(f'the {name} and the text layer differ much: one of them can be of another edition or bad')
     except Exception as e:
         # The check only reports, so an error in it must not stop the conversion.
         log.warn(f'PDF OCR: the quality check failed: {e}')

@@ -372,7 +372,7 @@ Each conversion writes a report into the conversion log (Jobs > Show job details
   - the number of paragraphs that end inside a sentence, with up to three examples;
   - the number of words that a hyphen still splits;
   - the share of lower-case words that the installed dictionary does not know (names do not count);
-  - after OCR of a PDF with a text layer, the share of the text layer words that are also in the OCR text;
+  - after OCR of a PDF with a text layer, the share of the text layer words that are also in the OCR text, and for a text layer book, in the book text;
   - advice when a number is bad, for example to check the OCR language or to try Tesseract best.
 - last, after "PDF OCR: check in the book", a short list of what to check, with the PDF page numbers: a preview, the language that the plugin found, a text layer that Tesseract replaced, turned pages, pages that stay pictures, failed pages and the advice of the quality check. calibre then writes the steps of the output format.
 
