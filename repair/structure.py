@@ -7,8 +7,8 @@ import re
 
 from calibre_plugins.pdf_ocr.repair.word_repair import write
 
-# The first text of each page in calibre's HTML: its id names the page, and calibre centres a title or a running head.
-FIRST_RE = re.compile(r'<(p|h[1-6])( id="page_(\d+)"[^>]*)>(.*?)</\1>', re.S)
+# The first text of each page in calibre's HTML; since calibre 9.21, a reflow heading has the class "chapter" before its page id.
+FIRST_RE = re.compile(r'<(p|h[1-6])((?: class="chapter")? id="page_(\d+)"[^>]*)>(.*?)</\1>', re.S)
 # A title or a running head has only letters, spaces and hyphens, as calibre's own test for English words.
 TITLE_RE = re.compile(r'^[^\W\d_]+(?:[ -][^\W\d_]+)*$')
 SIZE_RE = re.compile(r'font-size:([\d.]+)em')
@@ -28,6 +28,8 @@ MIN_ENTRIES = 3
 # OCR can read the digits 1 and 0 as I, l or O, but a page number keeps at least one digit.
 ENTRY_RE = re.compile(r'(\.{3,}|…).*\s(?=[IlO]*\d)[\dIlO]{1,4}$')
 PAGE_RE = re.compile(r'<[^>]*\sid="page_(\d+)"')
+# calibre makes a chapter of each element of this class, also of an empty span.
+CHAPTER_RE = re.compile(r'\s*class="chapter"')
 HEAD_RE = re.compile(r'<(h[1-6])\b([^>]*)>(.*?)</\1>', re.S)
 BLANK = r'<p\b[^>]*>(?:\s|&#160;|&nbsp;|\xa0)*</p>\s*'
 # In prose, the first paragraph of a chapter can follow its title without a blank line, and calibre indents it.
@@ -121,7 +123,7 @@ def _paragraph(m):
     after = _blocks(m.string[m.end():])
     if sum(len(b.split()) for b in after) >= MIN_CHAPTER_WORDS and not any(ENTRY_RE.search(b) for b in after):
         return m.group(0)
-    attrs = re.sub(r'\s*class="chapter"', '', m.group(2))
+    attrs = CHAPTER_RE.sub('', m.group(2))
     return f'<p{attrs}>{m.group(3)}</p>'
 
 
@@ -215,7 +217,7 @@ def repair_html(index, log, heads=True):
             pos = m.end()
             if m.start() in heads_at:
                 # The id stays, because the table of contents and the links of calibre can point to the page.
-                out.append(f'<span{m.group(2)}></span>')
+                out.append(f'<span{CHAPTER_RE.sub("", m.group(2))}></span>')
                 heads += 1
             elif int(m.group(3)) in skip:
                 out.append(m.group(0))
