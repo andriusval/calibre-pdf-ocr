@@ -24,6 +24,8 @@ class Word:
     style: str = ''
     # The Tesseract confidence from 0 to 100; -1 for a word without one, such as a word of the text layer.
     conf: float = -1.0
+    # One sign for each letter: '^' raised, '_' lowered, ' ' on the line; empty when the word has no raised or lowered letters.
+    script: str = ''
 
 
 @dataclasses.dataclass
@@ -156,7 +158,7 @@ def from_dict(data):
     # The JSON of dump() gives the model again, so that a change of model_html can run without the OCR.
     pages = []
     for p in data['pages']:
-        lines = [Line(tuple(ln['box']), ln['text'], [Word(w['text'], tuple(w['box']) if w['box'] else None, w['style'], w['conf'])
+        lines = [Line(tuple(ln['box']), ln['text'], [Word(w['text'], tuple(w['box']) if w['box'] else None, w['style'], w['conf'], w.get('script', ''))
                                                      for w in ln['words']], ln['role']) for ln in p['lines']]
         pictures = [Picture(tuple(x['box']), x['name'], x['kind'], x['caption'], x.get('rows', []), x.get('ruled', False)) for x in p['pictures']]
         pages.append(Page(p['number'], p['width'], p['height'], p['dpi'], p['state'], lines, pictures))

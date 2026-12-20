@@ -418,6 +418,88 @@ def _plain_pages(pdf_path, tmp, log):
     return out.decode('utf-8', 'replace').split('\f')
 
 
+# A raised or lowered sign is smaller than the word before it, and it follows that word without a space.
+SCRIPT_SIZE = 0.8
+SCRIPT_GAP = 0.15
+# The foot of a raised sign is this share of the word height above the word foot, and a lowered foot is below it.
+SCRIPT_RISE = 0.2
+SCRIPT_DROP = 0.1
+# A drop cap is much higher than the other words, so the small letters after it are no raised signs.
+SCRIPT_WORD_MAX = 1.3
+# A raised or lowered sign is a short number, letter or mark, as in "m2", "10–15", "x′" or a note star.
+SCRIPT_SIGN = re.compile(r'[\w+\-−–′″*†‡§]{1,3}')
+BBOX_WORD = re.compile(r'<word xMin="([\d.]+)" yMin="([\d.]+)" xMax="([\d.]+)" yMax="([\d.]+)">(.*?)</word>')
+
+
+def _script_signs(raw):
+    # Gives {page number: [(word before, sign, '^' or '_')]} from the word boxes of pdftotext, because pdftohtml joins the sign to its word.
+    out = {}
+    for number, page in enumerate(raw.split('<page ')[1:], 1):
+        words = [(float(a), float(b), float(c), float(d), html.unescape(t)) for a, b, c, d, t in BBOX_WORD.findall(page)]
+        usual = model_geometry._median([w[3] - w[1] for w in words], 0)
+        k = 0
+        while k < len(words) - 1:
+            (_, y0, x1, y1, before), (u0, v0, u1, v1, sign) = words[k], words[k + 1]
+            k += 1
+            h = y1 - y0
+            if not before or h <= 0 or h > SCRIPT_WORD_MAX * usual or v1 - v0 > SCRIPT_SIZE * h or not 0 <= u0 - x1 <= SCRIPT_GAP * h:
+                continue
+            kind = '^' if v1 <= y1 - SCRIPT_RISE * h else '_' if v1 >= y1 + SCRIPT_DROP * h else ''
+            # The next small word at the same foot goes on with the sign, as the "1" after the minus of "10–1".
+            while k < len(words) - 1 and 0 <= words[k + 1][0] - u1 <= SCRIPT_GAP * h and abs(words[k + 1][3] - v1) <= SCRIPT_DROP * h and words[k + 1][3] - words[k + 1][1] <= SCRIPT_SIZE * h:
+                sign, u1 = sign + words[k + 1][4], words[k + 1][2]
+                k += 1
+            # A lone minus or plus is a part of an exponent whose number stands on the line, so it gets no tag.
+            if kind and SCRIPT_SIGN.fullmatch(sign) and not re.fullmatch(r'[+\-−–]+', sign):
+                out.setdefault(number, []).append((before, sign, kind))
+    return out
+
+
+def _sign_place(text, key, whole):
+    # Gives the place of key in the word, where a short word starts the key and the sign ends its number or word.
+    for m in re.finditer(re.escape(key), text):
+        at, end = m.start(), m.end()
+        if whole and at and text[at - 1].isalnum():
+            continue
+        if end < len(text) and (text[end].isdigit() and key[-1].isdigit() or text[end].isalpha() and key[-1].isalpha()):
+            continue
+        return at
+    return -1
+
+
+def _mark_scripts(book, signs):
+    # Marks the letters of each sign in the model word that holds the end of the word before it and the sign.
+    count = 0
+    for page in book.pages:
+        used = set()
+        words = [w for ln in page.lines for w in ln.words]
+        for before, sign, kind in signs.get(page.number, ()):
+            key = _accents(before[-3:] + sign)
+            start = len(_accents(before[-3:]))
+            for w in words:
+                at = _sign_place(w.text, key, len(before) <= 3)
+                if at < 0 or (id(w), at) in used:
+                    continue
+                used.add((id(w), at))
+                marks = list(w.script or ' ' * len(w.text))
+                marks[at + start:at + len(key)] = kind * (len(key) - start)
+                w.script = ''.join(marks)
+                count += 1
+                break
+    return count
+
+
+def _bbox_signs(pdf_path, tmp, log):
+    from calibre.ebooks.pdf.pdftohtml import PDFTOTEXT
+    from calibre_plugins.pdf_ocr.engines.tesseract import common
+    try:
+        out = conversion_cache.pdf_output('pdftotext-bbox', pdf_path, lambda: common._run([PDFTOTEXT, '-q', '-bbox', '-enc', 'UTF-8', 'src.pdf', '-'], cwd=tmp))
+    except Exception as e:
+        log.warn(f'PDF OCR: pdftotext -bbox failed, so the raised and lowered signs stay on the line: {e}')
+        return {}
+    return _script_signs(out.decode('utf-8', 'replace'))
+
+
 def layer_book(pdf_path, lang, log, picture_dir=None, born_digital=False):
     # Returns the book model of a PDF with an OCR text layer, with the pictures from the page images, without OCR.
     from calibre.ebooks.metadata.pdf import get_tools
@@ -428,6 +510,7 @@ def layer_book(pdf_path, lang, log, picture_dir=None, born_digital=False):
         conversion_cache.place_pdf(pdf_path, tmp)
         raw = conversion_cache.text(common.hidden_xml(pdf_path, tmp))
         pages, joins = _read(raw, _plain_pages(pdf_path, tmp, log), born_digital)
+        signs = _bbox_signs(pdf_path, tmp, log)
         if joins:
             log.info(f'PDF OCR: {joins} word parts joined at a soft hyphen of the text layer')
         found, errors = {}, []
@@ -476,5 +559,8 @@ def layer_book(pdf_path, lang, log, picture_dir=None, born_digital=False):
     book.source = 'text layer'
     for page, (_, (_, _, lines)) in zip(book.pages, out):
         page.lines = to_lines(lines, scale, scale)
+    scripts = _mark_scripts(book, signs)
+    if scripts:
+        log.info(f'PDF OCR: {scripts} raised or lowered signs of the text layer')
     report.note('text layer pictures', f'{count} cut from the page images')
     return book

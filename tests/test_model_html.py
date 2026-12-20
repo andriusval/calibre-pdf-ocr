@@ -199,6 +199,15 @@ class SceneBreaks(unittest.TestCase):
         self.assertEqual(model_writer.write_html(book).count('<hr class="ocr-scene"/>'), 1)
 
 
+class ScriptTags(unittest.TestCase):
+    def test_raised_and_lowered_letters_get_their_tags(self):
+        words = [book_model.Word('area', None), book_model.Word('m2', None, '', -1.0, ' ^'), book_model.Word('H2O', None, 'i', -1.0, ' _ ')]
+        self.assertEqual(model_writer._styled(words, ''), 'area m<sup>2</sup> <i>H<sub>2</sub>O</i>')
+
+    def test_signs_of_another_length_are_left_out(self):
+        self.assertEqual(model_writer._styled([book_model.Word('m2x', None, '', -1.0, ' ^')], ''), 'm2x')
+
+
 class RaisedNoteMarks(unittest.TestCase):
     def test_a_note_with_a_raised_mark_is_a_footnote(self):
         body = prose(300, 10)

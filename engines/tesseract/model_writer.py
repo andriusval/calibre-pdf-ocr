@@ -1,6 +1,7 @@
 # The blocks of the book model as HTML: the paragraphs with their styles, the footnotes, the pictures and the page anchors.
 
 import html
+import itertools
 import re
 from calibre_plugins.pdf_ocr.engines.tesseract.model_geometry import NOTE_START, _letters, _median
 
@@ -40,6 +41,20 @@ def _wrap_tags(text, style):
     return text
 
 
+def _scripted(word):
+    script = getattr(word, 'script', '')
+    # A repair that changed the letters of the word leaves signs for other letters, so they count only at the same length.
+    return bool(script.strip()) and len(script) == len(word.text)
+
+
+def _script_html(word):
+    out = []
+    for kind, pairs in itertools.groupby(zip(word.script, word.text), key=lambda p: p[0]):
+        text = html.escape(''.join(c for _, c in pairs))
+        out.append(f'<sup>{text}</sup>' if kind == '^' else f'<sub>{text}</sub>' if kind == '_' else text)
+    return ''.join(out)
+
+
 def _styled(words, fallback, refs=None):
     # Words keep their bold and italic style; a run of words with one style gets one tag.
     if not words:
@@ -56,6 +71,13 @@ def _styled(words, fallback, refs=None):
             before, mark, after, name = ref
             link = f'<a class="ocr-noteref" role="doc-noteref" href="#{name}" id="ref_{name}"><sup>{html.escape(mark)}</sup></a>'
             out.append(_wrap(before, s) + link + html.escape(after) if before else link + html.escape(after))
+            continue
+        # A word with raised or lowered letters, such as "m2" or "H2O", stands alone, because its tags go inside the word.
+        if _scripted(w):
+            if run:
+                out.append(_wrap(' '.join(run), style))
+                run = []
+            out.append(_wrap_tags(_script_html(w), s))
             continue
         run.append(w.text)
     if run:

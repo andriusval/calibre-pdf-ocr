@@ -13,7 +13,7 @@ if 'calibre_plugins.pdf_ocr' not in sys.modules:
     sys.modules['calibre_plugins.pdf_ocr'] = types.ModuleType('calibre_plugins.pdf_ocr')
     sys.modules['calibre_plugins.pdf_ocr'].__path__ = [ROOT]
 
-from calibre_plugins.pdf_ocr.engines.tesseract import layer_model  # noqa: E402
+from calibre_plugins.pdf_ocr.engines.tesseract import book_model, layer_model  # noqa: E402
 
 FONTS = '<fontspec id="0" size="12" family="Times" color="#000000"/><fontspec id="1" size="12" family="Times-Italic" color="#000000"/>'
 
@@ -25,6 +25,39 @@ def xml(*texts, width=600, height=800):
 
 def words(raw):
     return [[w[0] for w in ln[4]] for ln in layer_model.parse(raw)[1][2]]
+
+
+class ScriptSigns(unittest.TestCase):
+    def test_raised_and_lowered_signs_after_a_word(self):
+        raw = ('<page width="100" height="100">'
+               '<word xMin="10.0" yMin="10.0" xMax="20.0" yMax="20.0">m</word>'
+               '<word xMin="20.0" yMin="9.0" xMax="23.0" yMax="15.0">2</word>'
+               '<word xMin="30.0" yMin="10.0" xMax="40.0" yMax="20.0">H</word>'
+               '<word xMin="40.0" yMin="16.0" xMax="43.0" yMax="22.0">2</word>'
+               '<word xMin="50.0" yMin="10.0" xMax="60.0" yMax="20.0">word</word>'
+               '<word xMin="61.0" yMin="16.0" xMax="64.0" yMax="22.0">|</word>'
+               '<word xMin="70.0" yMin="10.0" xMax="80.0" yMax="20.0">next</word></page>')
+        self.assertEqual(layer_model._script_signs(raw), {1: [('m', '2', '^'), ('H', '2', '_')]})
+
+    def test_a_raised_minus_and_its_number_are_one_sign(self):
+        raw = ('<page width="100" height="100">'
+               '<word xMin="10.0" yMin="10.0" xMax="20.0" yMax="20.0">10</word>'
+               '<word xMin="20.0" yMin="9.0" xMax="23.0" yMax="15.0">–</word>'
+               '<word xMin="23.0" yMin="9.0" xMax="26.0" yMax="15.0">1</word>'
+               '<word xMin="30.0" yMin="10.0" xMax="40.0" yMax="20.0">deci</word></page>')
+        self.assertEqual(layer_model._script_signs(raw), {1: [('10', '–1', '^')]})
+        self.assertEqual(layer_model._script_signs(raw.replace('yMin="9.0" xMax="26.0" yMax="15.0"', 'yMin="10.0" xMax="26.0" yMax="20.0"')), {})
+
+    def test_a_sign_is_not_found_inside_a_longer_number(self):
+        self.assertEqual(layer_model._sign_place('1066', '106', True), -1)
+        self.assertEqual(layer_model._sign_place('H2O', 'H2', True), 0)
+        self.assertEqual(layer_model._sign_place('Hm2', 'm2', True), -1)
+
+    def test_signs_mark_the_letters_of_the_model_word(self):
+        word = book_model.Word('m2,', (0, 0, 10, 10))
+        book = book_model.Book('lt', pages=[book_model.Page(1, 100, 100, 300, '', [book_model.Line((0, 0, 10, 10), 'm2,', [word])], [])])
+        self.assertEqual(layer_model._mark_scripts(book, {1: [('m', '2', '^')]}), 1)
+        self.assertEqual(word.script, ' ^ ')
 
 
 class Lines(unittest.TestCase):
