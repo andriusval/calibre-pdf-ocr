@@ -71,6 +71,10 @@ CONTENTS_OFFSET_LINES = 3
 TYPE_CHANGE = 1.25
 # A book has fewer chapters than half its pages; more headings than that are subheadings, unless they are this much larger than most.
 HEAD_RATE = 0.5
+# A title page has at most this many lines besides its display lines, such as a publisher name or a city.
+TITLE_LINES = 3
+# English and other languages put the label word before the chapter number.
+LABEL_FIRST = re.compile(r'\W*(?:chapter|part|book|kapitel|teil|chapitre|partie)\s+(?:\d{1,3}|[IVXLC]{1,6})\b', re.I)
 SUBHEAD_STEP = 1.25
 # A list item starts with its number, and the next item comes within this many lines.
 LIST_START = re.compile(r'^\(?(\d{1,2})[.)]\s+\S')
@@ -361,22 +365,29 @@ def _title(text):
 
 def _title_pages(book):
     # Before the first page of body text, a page with several display lines is a title page, so its lines are no chapters.
-    heads, other = collections.defaultdict(int), collections.defaultdict(int)
+    lines = book.lines_by_page()
+    heads, other, labels = collections.defaultdict(int), collections.defaultdict(int), set()
     for b in book.blocks:
         if not b.lines:
             continue
         if b.kind == 'section_header':
             heads[b.lines[0][0]] += 1
+            # A chapter label, such as "CHAPTER I", shows a chapter start, also on a short page.
+            page_lines = lines.get(b.lines[0][0], [])
+            text = page_lines[b.lines[0][1]].text if b.lines[0][1] < len(page_lines) else ''
+            if CHAPTER_LABEL.match(text) or LABEL_FIRST.match(text):
+                labels.add(b.lines[0][0])
         else:
             for ln in b.lines:
                 other[ln[0]] += 1
     body = [n for n in sorted(other) if other[n] >= PAGE_BODY_LINES]
     if not body:
         return 0
-    front = {n for n, k in heads.items() if n < body[0] and (k >= 2 or other[n])}
-    # The largest line of the first title page is the book title, so the first file keeps a heading.
-    first = [b for b in book.blocks if b.kind == 'section_header' and b.lines and front and b.lines[0][0] == min(front)]
-    title = max(first, key=lambda b: b.size, default=None)
+    # A title page has few lines besides its display lines, so a short first page of a chapter or a poem stays.
+    front = {n for n, k in heads.items() if n < body[0] and n not in labels and other[n] <= TITLE_LINES and (k >= 2 or other[n])}
+    # The largest line of the page with the most display lines is the book title, so the first file keeps a heading.
+    main = max(sorted(front), key=lambda n: heads[n], default=None)
+    title = max((b for b in book.blocks if b.kind == 'section_header' and b.lines and b.lines[0][0] == main), key=lambda b: b.size, default=None)
     changed = 0
     for b in book.blocks:
         if b.kind == 'section_header' and b.lines and b.lines[0][0] in front and b is not title:

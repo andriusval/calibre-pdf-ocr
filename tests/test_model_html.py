@@ -209,6 +209,24 @@ class TitlePages(unittest.TestCase):
         self.assertEqual(model_html._title_pages(book), 1)
         self.assertEqual([b.kind for b in book.blocks], ['text', 'section_header', 'text', 'section_header'])
 
+    def test_short_chapter_page_before_the_body_stays(self):
+        book = book_model.Book('en', pages=[book_model.Page(1, 100, 100, 300, '', [line(LEFT, 300, 'CHAPTER I'), line(LEFT, 400, 'The Arrival')], [])])
+        label, name = (book_model.Block('section_header', None, [[1, k, 'start', None]], level=1) for k in (0, 1))
+        text = book_model.Block('text', None, [[1, 2, 'space', None]])
+        body = book_model.Block('text', None, [[2, k, 'space', None] for k in range(model_html.PAGE_BODY_LINES)])
+        book.blocks = [label, name, text, body]
+        self.assertEqual(model_html._title_pages(book), 0)
+
+    def test_title_comes_from_the_page_with_the_most_display_lines(self):
+        book = book_model.Book('en', pages=[])
+        praise, author, title = (book_model.Block('section_header', None, [[n, 0, 'start', None]], level=1) for n in (1, 3, 3))
+        praise.size, author.size, title.size = 30, 20, 40
+        quote = book_model.Block('text', None, [[1, 1, 'space', None]])
+        body = book_model.Block('text', None, [[5, k, 'space', None] for k in range(model_html.PAGE_BODY_LINES)])
+        book.blocks = [praise, quote, author, title, body]
+        model_html._title_pages(book)
+        self.assertEqual([b.kind for b in (praise, author, title)], ['text', 'text', 'section_header'])
+
     def test_one_title_alone_before_the_body_stays(self):
         book = book_model.Book('en', pages=[])
         part = book_model.Block('section_header', None, [[1, 0, 'start', None]], level=1)
