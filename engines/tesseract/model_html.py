@@ -71,6 +71,10 @@ CONTENTS_OFFSET_LINES = 3
 TYPE_CHANGE = 1.25
 # A book has fewer chapters than half its pages; more headings than that are subheadings, unless they are this much larger than most.
 HEAD_RATE = 0.5
+# A line this many line heights tall holds a drop cap of two or more lines.
+CAP_LINES = 2
+# A line at the right edge is a date or an address only when it is shorter than this share of the text width.
+RIGHT_SHARE = 0.5
 # English and other languages put the label word before the chapter number.
 LABEL_FIRST = re.compile(r'\W*(?:chapter|part|book|kapitel|teil|chapitre|partie)\s+(?:\d{1,3}|[IVXLC]{1,6})\b', re.I)
 SUBHEAD_STEP = 1.25
@@ -173,6 +177,11 @@ class _Rules:
         if ln.left - left > INDENT_MAX * self.height and abs(middle - (left + right) / 2) < 2 * self.height:
             return 'center'
         return ''
+
+    def right_line(self, ln, left, right):
+        # A short line at the right edge, such as the date or the address of a letter, is a paragraph of its own.
+        return (left is not None and right is not None and ln.left - left > INDENT_MAX * self.height and right - ln.right < SHORT_END * self.height
+                and ln.width <= RIGHT_SHARE * (right - left) and len(re.findall(r'[^\W\d_]{2,}', ln.text)) >= 2 and re.search(r'[.,]$', ln.text.rstrip()))
 
     def goes_on(self, a, b, left, right, skip=0.0, length=0, prose=False):
         # True when line b goes on with the paragraph of line a; skip is the height of the pictures between them.
@@ -754,6 +763,8 @@ class _Classifier:
         self.w, self.scales, self.starts_at = _Builder(book), scales, starts
         self.rules, self.head_pages, self.items = rules, head_pages, items
         self.heads = self.notes = self.joins = self.glued = self.verses = self.starts = self.scenes = 0
+        # The last line with a drop cap, because the lines beside the cap stand below its top.
+        self.cap = None
         self.line_splits = set()
         self.last, self.last_verse, self.item_left, self.shown = None, False, None, None
 
@@ -989,6 +1000,19 @@ class _Classifier:
             self.line_splits.add(SPLIT_END.search(a.text).group(1) + '-' + first.group(0).split('-')[0])
 
     def _goes_on(self, a, b, skip=0.0, length=0):
+        rules = self.rules
+        # A drop cap is a tall letter at the left edge, and the lines beside it start further right but go on with its paragraph.
+        if (a.height >= CAP_LINES * rules.height and self.left is not None and a.left - self.left < INDENT_MIN * rules.height
+                and len(a.text.split()[0]) <= 2 and not rules.heading(a, self.left, self.right)):
+            self.cap = a
+        cap = self.cap
+        if (cap is not None and not self.verse and not self.centered and cap.part is a.part is b.part and cap.top <= a.top
+                and b.top < cap.bottom and b.left - cap.left >= INDENT_MIN * rules.height):
+            return True
+        # The lines beside a picture have their own edges, so the check for a line at the right edge uses only body lines.
+        if (a.part is b.part and not {id(a), id(b)} & (set(self.side) | self.wrapped)
+                and not b.text[:1].islower() and (rules.right_line(a, self.left, self.right) or rules.right_line(b, self.left, self.right))):
+            return False
         # OCR can cut one row into two lines, so a line just right of the end of the line before goes on with it.
         if (a.part is b.part and not self.verse and not self.centered and b.text[:1].islower()
                 and not SENTENCE_END.search(a.text) and not a.text.rstrip()[-1:].isdigit() and min(a.bottom, b.bottom) - max(a.top, b.top) >= ROW_SHARE * min(a.height, b.height)

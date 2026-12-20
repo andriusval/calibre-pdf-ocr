@@ -199,6 +199,31 @@ class SceneBreaks(unittest.TestCase):
         self.assertEqual(model_writer.write_html(book).count('<hr class="ocr-scene"/>'), 1)
 
 
+class DropCapsAndRightLines(unittest.TestCase):
+    def test_lines_beside_a_drop_cap_go_on_with_its_paragraph(self):
+        cap = [line(LEFT, 300, 'I t was the river that ran past the old mill and the boys watched it', height=136, width=RIGHT - LEFT)]
+        beside = [line(LEFT + 75, 300 + k * PITCH, 'and the line beside the cap goes on with the old mill;', width=RIGHT - LEFT - 75) for k in (1, 2)]
+        lines = cap + beside + prose(300 + 3 * PITCH, 6, first=5, last_full=True)[:1] + prose(300 + 4 * PITCH, 6, first=3)
+        book = classify([body_page(1), page(2, lines), body_page(3)])
+        texts = [text for kind, _, text in blocks(book) if 'I t was' in text]
+        self.assertEqual(len(texts), 1)
+        self.assertEqual(texts[0].count('beside the cap'), 2)
+
+    def test_deep_quote_lines_at_the_right_edge_stay_one_paragraph(self):
+        quote = prose(300 + 9 * PITCH, 5, first=2, left=LEFT + 8 * LINE)
+        book = classify([body_page(1), page(2, prose(300, 8) + quote + prose(300 + 15 * PITCH, 8, first=5)), body_page(3)])
+        starts = [b for b in book.blocks if b.lines and b.lines[0][0] == 2 and 8 <= b.lines[0][1] <= 12]
+        self.assertEqual(len(starts), 1)
+
+    def test_lines_at_the_right_edge_are_paragraphs_of_their_own(self):
+        head = [line(RIGHT - 600, 300, 'To Mrs. Saville, England.', width=600), line(RIGHT - 700, 300 + PITCH, 'St. Petersburgh, Dec. 11th.', width=700)]
+        body = prose(300 + 2 * PITCH, 8, first=5)
+        body[0].text = 'You ' + body[0].text
+        book = classify([body_page(1), page(2, head + body), body_page(3)])
+        texts = [text for kind, _, text in blocks(book) if kind == 'text' and ('Saville' in text or 'Petersburgh' in text)]
+        self.assertEqual(texts, ['To Mrs. Saville, England.', 'St. Petersburgh, Dec. 11th.'])
+
+
 class TitlePages(unittest.TestCase):
     def test_title_page_lines_before_the_body_are_text_but_the_title(self):
         book = book_model.Book('en', pages=[])
