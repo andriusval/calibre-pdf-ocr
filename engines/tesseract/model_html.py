@@ -359,6 +359,32 @@ def _title(text):
     return len(re.findall(r'[^\W\d_]', text)) >= 3 or re.fullmatch(r'\W*(\d{1,3}|[IVXLC]{1,6})\W*', text) is not None
 
 
+def _title_pages(book):
+    # Before the first page of body text, a page with several display lines is a title page, so its lines are no chapters.
+    heads, other = collections.defaultdict(int), collections.defaultdict(int)
+    for b in book.blocks:
+        if not b.lines:
+            continue
+        if b.kind == 'section_header':
+            heads[b.lines[0][0]] += 1
+        else:
+            for ln in b.lines:
+                other[ln[0]] += 1
+    body = [n for n in sorted(other) if other[n] >= PAGE_BODY_LINES]
+    if not body:
+        return 0
+    front = {n for n, k in heads.items() if n < body[0] and (k >= 2 or other[n])}
+    # The largest line of the first title page is the book title, so the first file keeps a heading.
+    first = [b for b in book.blocks if b.kind == 'section_header' and b.lines and front and b.lines[0][0] == min(front)]
+    title = max(first, key=lambda b: b.size, default=None)
+    changed = 0
+    for b in book.blocks:
+        if b.kind == 'section_header' and b.lines and b.lines[0][0] in front and b is not title:
+            b.kind, b.level, b.align = 'text', 0, 'center'
+            changed += 1
+    return changed
+
+
 def _levels(blocks, pages):
     # Chapters are rare, so headings on most pages, such as the dates of a diary, are subheadings below the largest titles.
     chapters = [b for b in blocks if b.kind == 'section_header' and b.level == 1]
@@ -528,13 +554,15 @@ def classify(book, log, outline=()):
     c.w.page(None)
     # The word repair joins a word with a capital after its hyphen only where the hyphen was at a line end.
     book.line_splits = c.line_splits
+    titles = _title_pages(book)
     demoted = _levels(book.blocks, len({p[0].number for p in pages if p[1]}))
     if outline:
         found, made, extra = model_outline.apply(book, outline)
         log.info(f'PDF OCR: own HTML: of {len(outline)} PDF bookmarks, {found} are headings, {made} made new headings and {extra} go only to the contents')
     _runs(book.blocks)
     numbered = _number_order(book)
-    log.info(f'PDF OCR: own HTML: {demoted} frequent small headings are subheadings, {numbered} chapter numbers repaired by their order')
+    log.info(f'PDF OCR: own HTML: {titles} title page lines are text, {demoted} frequent small headings are subheadings, '
+             f'{numbered} chapter numbers repaired by their order')
     log.info(f'PDF OCR: own HTML: {c.heads} headings, {c.notes} footnote lines, {c.joins} paragraphs joined across a page break, '
              f'{c.glued} words joined at a line end, {c.verses} verse pages, {c.starts} chapters without a title, {c.scenes} scene breaks')
 

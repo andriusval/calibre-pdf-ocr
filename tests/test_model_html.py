@@ -199,6 +199,24 @@ class SceneBreaks(unittest.TestCase):
         self.assertEqual(model_writer.write_html(book).count('<hr class="ocr-scene"/>'), 1)
 
 
+class TitlePages(unittest.TestCase):
+    def test_title_page_lines_before_the_body_are_text_but_the_title(self):
+        book = book_model.Book('en', pages=[])
+        author, title, chapter = (book_model.Block('section_header', None, [[n, 0, 'start', None]], level=1) for n in (1, 1, 3))
+        author.size, title.size, chapter.size = 20, 40, 30
+        body = book_model.Block('text', None, [[2, k, 'space', None] for k in range(model_html.PAGE_BODY_LINES)])
+        book.blocks = [author, title, body, chapter]
+        self.assertEqual(model_html._title_pages(book), 1)
+        self.assertEqual([b.kind for b in book.blocks], ['text', 'section_header', 'text', 'section_header'])
+
+    def test_one_title_alone_before_the_body_stays(self):
+        book = book_model.Book('en', pages=[])
+        part = book_model.Block('section_header', None, [[1, 0, 'start', None]], level=1)
+        body = book_model.Block('text', None, [[2, k, 'space', None] for k in range(model_html.PAGE_BODY_LINES)])
+        book.blocks = [part, body]
+        self.assertEqual(model_html._title_pages(book), 0)
+
+
 class ChapterNumberOrder(unittest.TestCase):
     def heads(self, titles):
         book = book_model.Book('lt', pages=[page(1, [line(LEFT, 300, t)]) for t in titles])
