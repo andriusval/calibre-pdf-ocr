@@ -208,6 +208,21 @@ class ScriptTags(unittest.TestCase):
         self.assertEqual(model_writer._styled([book_model.Word('m2x', None, '', -1.0, ' ^')], ''), 'm2x')
 
 
+class RaggedRightEdge(unittest.TestCase):
+    def test_a_short_line_before_a_capital_goes_on_without_an_indent(self):
+        w = RIGHT - LEFT
+        lines = [line(LEFT + 80, 300, 'The boys went down to the old mill by the river and', width=w - 400),
+                 line(LEFT, 300 + PITCH, 'watched the water there for a long time in the cold of', width=w - 300),
+                 line(LEFT, 300 + 2 * PITCH, 'Petersburgh, and they sat on the bank of the river.', width=w - 250),
+                 line(LEFT, 300 + 3 * PITCH, 'then they went home to their mother and the warm fire.', width=w - 350),
+                 line(LEFT + 80, 300 + 4 * PITCH, 'The next day came with snow and wind over the old mill.', width=w - 230)]
+        book = classify([body_page(1), page(2, lines), body_page(3)])
+        texts = [text for kind, _, text in blocks(book) if kind == 'text' and 'boys went' in text]
+        self.assertEqual(len(texts), 1)
+        self.assertIn('cold of Petersburgh', texts[0])
+        self.assertNotIn('next day', texts[0])
+
+
 class RaisedNoteMarks(unittest.TestCase):
     def test_a_raised_mark_after_a_number_is_found_by_its_place(self):
         word = book_model.Word('1.1,', None, '', -1.0, '  ^ ')

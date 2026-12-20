@@ -80,6 +80,10 @@ TYPE_CHANGE = 1.25
 HEAD_RATE = 0.5
 # A line this many line heights tall holds a drop cap of two or more lines.
 CAP_LINES = 2
+# A page with this many short lines inside its paragraphs has no right alignment.
+RAGGED_LINES = 2
+# A short line inside a paragraph without right alignment still fills this share of the text width, unlike a line of dialogue or verse.
+RAGGED_WIDE = 0.75
 # A line at the right edge is a date or an address only when it is shorter than this share of the text width.
 RIGHT_SHARE = 0.5
 # English and other languages put the label word before the chapter number.
@@ -829,6 +833,7 @@ class _Classifier:
             return
         self.text_lines, note_lines = _notes(lines, rules.height, rules.pitch, NOTE_ZONE * page.height * self.scales[page.number])
         self.centered = _centered(self.text_lines, self.left, rules.height)
+        self.ragged = self._ragged(self.text_lines)
         self.verse = _verse([ln for ln in self.text_lines if not rules.heading(ln, self.left, self.right)], self.left, rules.height)
         # A page with empty lines between all paragraphs uses them as layout, so a one-line scene break needs the only such gap.
         self.line_gaps = sum(SCENE_LINE * rules.pitch <= b.top - a.top <= SCENE_MAX * rules.pitch for a, b in zip(self.text_lines, self.text_lines[1:]))
@@ -1039,6 +1044,16 @@ class _Classifier:
         if join == 'hyphen' and first and first.group(0)[:1].isupper():
             self.line_splits.add(SPLIT_END.search(a.text).group(1) + '-' + first.group(0).split('-')[0])
 
+    def _ragged(self, lines):
+        # A page without right alignment has short lines inside its paragraphs, so lines that go on in lower case after a short line show it.
+        rules = self.rules
+        if self.left is None or self.right is None or not any(rules.indented(ln, self.left) for ln in lines):
+            return False
+        wide = RAGGED_WIDE * (self.right - self.left)
+        short = sum(a.part is b.part and b.text[:1].islower() and not rules.indented(b, self.left) and not rules.full(a, self.right) and a.width >= wide
+                    and not SPLIT_END.search(a.text) and id(a) not in self.side and id(a) not in self.wrapped for a, b in zip(lines, lines[1:]))
+        return short >= RAGGED_LINES
+
     def _goes_on(self, a, b, skip=0.0, length=0):
         rules = self.rules
         # A drop cap is a tall letter at the left edge, and the lines beside it start further right but go on with its paragraph.
@@ -1088,6 +1103,11 @@ class _Classifier:
                 and any(id(x) in ids and id(y) in ids and x.right >= edge and SPLIT_END.search(x.text) and y.text[:1].islower()
                         for x, y in zip(self.text_lines, self.text_lines[1:]))
                 and not self._fits(a, b, others, right)):
+            return True
+        # On a page without right alignment only an indent starts a paragraph, so a short line does not end one.
+        if (self.ragged and left is None and right is None and a.part is b.part and not self.verse and not self.centered and skip == 0
+                and not self.rules.indented(b, self.left) and b.top - a.top <= GAP_BREAK * self.rules.pitch
+                and a.width >= RAGGED_WIDE * (self.right - self.left)):
             return True
         # Only an indented quote gets the fit check, because the lines of the body keep the join rule of a wide line.
         return self.rules.goes_on(a, b, self.left if left is None else left, self.right if right is None else right, skip, length,
