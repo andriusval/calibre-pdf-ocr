@@ -209,6 +209,24 @@ class ScriptTags(unittest.TestCase):
 
 
 class RaisedNoteMarks(unittest.TestCase):
+    def test_a_raised_mark_after_a_number_is_found_by_its_place(self):
+        word = book_model.Word('1.1,', None, '', -1.0, '  ^ ')
+        self.assertEqual(model_writer._raised_mark(word), ('1.', '1', ','))
+        self.assertIsNone(model_writer._raised_mark(book_model.Word('m2x', None, '', -1.0, ' ^ ')))
+
+    def test_a_last_note_line_as_high_as_the_body_stays_in_the_note(self):
+        body = prose(300, 10)
+        body[3].text += ' caprice.1'
+        foot = 300 + 10 * PITCH + PITCH
+        note = [line(LEFT, foot, '1Cf. the review of science and philosophy in the journal', height=LINE),
+                line(LEFT, foot + PITCH - 10, 'of metaphysics and morals in the year of the', height=LINE - 12),
+                line(LEFT, foot + 2 * PITCH - 20, 'review [Tr.]', height=LINE, width=400)]
+        book = classify([body_page(1), page(2, body + note), body_page(3)])
+        notes = [text for kind, _, text in blocks(book) if kind == 'footnote']
+        self.assertEqual(len(notes), 1)
+        self.assertTrue(notes[0].endswith('review [Tr.]'))
+
+
     def test_a_note_with_a_raised_mark_is_a_footnote(self):
         body = prose(300, 10)
         body[3].text += ' caprice.1'

@@ -453,7 +453,10 @@ def _has_mark(lines, note):
     # A body word with the same mark after it, as in "caprice.1", shows that a line such as "3D model" is no note.
     mark = re.match(r'\d{1,3}|[*†‡§]', note).group(0)
     end = re.compile(r'[^\W\d_][.,;:!?…"\'“”’)\]]*' + re.escape(mark) + r'(?![\d])')
-    return any(end.search(ln.text) for ln in lines)
+    raised = '^' * len(mark)
+    # A mark after a number, as in "γ + 1.1", shows only by its raised place.
+    return any(end.search(ln.text) or any(w.text.rstrip('.,;:!?)').endswith(mark) and (w.script or '').rstrip().endswith(raised)
+                                          for w in getattr(ln.line, 'words', ())) for ln in lines)
 
 
 def _notes(lines, height, pitch, foot=None):
@@ -478,7 +481,10 @@ def _notes(lines, height, pitch, foot=None):
         raised = _raised_start(order[i].text) and order[i].top - order[i - 1].bottom > 0.5 * pitch and _has_mark(order[:i], order[i].text)
         # A note of one line can be the last line of the page.
         first = raised and (i == len(order) - 1 or notes_from == i + 1 and order[i].height <= height and order[notes_from].top - order[i].top < pitch)
-        if not (small or close or first or numbered):
+        # Brackets can make the last note line as high as a body line, but it goes on in lower case below a note line.
+        tail = (i == len(order) - 1 and order[i].height <= height and order[i - 1].height < NOTE_TYPE_SCALE * height
+                and order[i].top - order[i - 1].top < pitch and order[i].text[:1].islower())
+        if not (small or close or first or numbered or tail):
             break
         notes_from = i
         if first:

@@ -100,7 +100,7 @@ def _note_links(book, lines):
     refs, notes, used = {}, {}, set()
     text = {}
     for b in book.blocks:
-        if b.kind in ('text', 'list_item', 'verse'):
+        if b.kind in ('text', 'list_item', 'verse', 'section_header'):
             for number, i, _, _ in b.lines:
                 text.setdefault(number, []).append(lines[number][i].words)
     for b in book.blocks:
@@ -136,11 +136,25 @@ def _inner_cuts(block, lines, first):
             expected += 1
     return out
 
+def _raised_mark(word):
+    # Gives (text before, raised letters, text after) of a word with one raised run at its end, before its end marks.
+    if not _scripted(word):
+        return None
+    m = re.fullmatch(r'( *[^^]*?)(\^+)( *)', word.script)
+    if not m or not m.group(1) or not re.fullmatch(r'[^\w]*', word.text[m.end(2):]):
+        return None
+    return word.text[:m.end(1)], word.text[m.start(2):m.end(2)], word.text[m.end(2):]
+
+
 def _note_ref(paragraphs, mark, used):
     for words in paragraphs:
         for k, w in enumerate(words):
             if id(w) in used:
                 continue
+            raised = _raised_mark(w)
+            # The text layer shows a raised mark after any sign, as in "γ + 1.1", so its place decides.
+            if raised and raised[1] == mark:
+                return w, raised
             glued = NOTE_MARK.fullmatch(w.text)
             # A capital before a digit is a name such as "CO2" or "B12", but a lower-case letter or a mark is a note.
             if glued and glued.group(2) == mark and (not glued.group(1)[-1].isupper() or not mark.isdigit()):
@@ -308,7 +322,7 @@ def write_html(book):
         elif b.kind == 'page_anchor':
             out.append(_anchor(b.anchor))
         elif b.kind == 'section_header':
-            text = ' '.join(_styled(lines[n][i].words, lines[n][i].text.strip()) for n, i, _, _ in b.lines)
+            text = ' '.join(_styled(lines[n][i].words, lines[n][i].text.strip(), refs) for n, i, _, _ in b.lines)
             # Only a chapter starts a new file and a contents entry, so a subtitle is an h3 without the chapter class.
             if b.level == 1 and b.page_break:
                 out.append(f'<h2 class="chapter"{page_id}>{text}</h2>')
