@@ -665,6 +665,9 @@ class _Builder:
     def length(self):
         return self.visible if self.para else 0
 
+    def lines(self):
+        return len(self.para.lines) if self.para else 0
+
     def kind(self):
         return self.para.kind if self.para else None
 
@@ -734,6 +737,8 @@ class _Classifier:
         self.text_lines, note_lines = _notes(lines, rules.height, rules.pitch)
         self.centered = _centered(self.text_lines, self.left, rules.height)
         self.verse = _verse([ln for ln in self.text_lines if not rules.heading(ln, self.left, self.right)], self.left, rules.height)
+        # A page with empty lines between all paragraphs uses them as layout, so a one-line scene break needs the only such gap.
+        self.line_gaps = sum(SCENE_LINE * rules.pitch <= b.top - a.top <= SCENE_MAX * rules.pitch for a, b in zip(self.text_lines, self.text_lines[1:]))
         self.verses += self.verse
         self.group = []
         self.caps_next = set()
@@ -905,9 +910,9 @@ class _Classifier:
         item_goes_on = near and w.kind() == 'list_item' and (
             ln.left > self.item_left + 0.5 * rules.height or ln.text[:1].islower() and not re.search(r'[.;!?]["»”)]*$', last.text))
         if last is not None and not item_goes_on and (self.last_verse or not self._goes_on(last, ln, skip, w.length())):
-            length = w.length()
+            lines = w.lines() if w.kind() == 'text' else 0
             w.close()
-            if self._scene(last, ln, skip, length) and not self._after_heading():
+            if self._scene(last, ln, skip, lines) and not self._after_heading():
                 w.scene()
                 self.scenes += 1
         elif last is not None:
@@ -920,11 +925,11 @@ class _Classifier:
         w.text(ln, 'text', rules.align(ln, left, right), join)
         self.last, self.last_verse = ln, False
 
-    def _scene(self, a, b, skip, length=0):
+    def _scene(self, a, b, skip, lines=0):
         # Only body text with a sentence end before the gap has a scene break, and the gap can cut the page into two parts.
         rules = self.rules
         gap = b.top - a.top
-        line = (SCENE_LINE * rules.pitch <= gap and length > len(a.text) + 1
+        line = (SCENE_LINE * rules.pitch <= gap and lines >= 2 and self.line_gaps == 1
                 and self.right is not None and self.right - b.right <= FULL_ROOM * rules.height)
         return (skip == 0 and not self.last_verse and a.page is b.page and len(self.text_lines) >= PAGE_BODY_LINES
                 and (SCENE_GAP * rules.pitch <= gap or line) and gap <= SCENE_MAX * rules.pitch and bool(SCENE_END.search(a.text))

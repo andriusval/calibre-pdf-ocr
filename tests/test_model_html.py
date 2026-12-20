@@ -168,6 +168,17 @@ class SceneBreaks(unittest.TestCase):
         book = classify([body_page(1), page(2, lines), body_page(3)])
         self.assertEqual(sum(b.scene for b in book.blocks), 0)
 
+    def test_one_empty_line_after_a_quoted_line_is_no_scene_break(self):
+        quote = [line(LEFT, 300 + 8 * PITCH, '"Dear David," she wrote & went.', width=700)]
+        lines = prose(300, 8) + quote + prose(300 + 10 * PITCH, 8, first=5)
+        book = classify([body_page(1), page(2, lines), body_page(3)])
+        self.assertEqual(sum(b.scene for b in book.blocks), 0)
+
+    def test_empty_lines_between_all_paragraphs_are_no_scene_breaks(self):
+        lines = prose(300, 4) + prose(300 + 5 * PITCH, 4, first=3) + prose(300 + 10 * PITCH, 4, first=5)
+        book = classify([body_page(1), page(2, lines), body_page(3)])
+        self.assertEqual(sum(b.scene for b in book.blocks), 0)
+
     def test_one_empty_line_before_a_short_line_is_no_scene_break(self):
         self.assertEqual(self.scenes([line(LEFT, 300 + 9 * PITCH, 'Dear David,', width=400)] + prose(300 + 10 * PITCH, 6, first=5)), 0)
 
