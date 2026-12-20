@@ -223,6 +223,15 @@ class RaggedRightEdge(unittest.TestCase):
         self.assertNotIn('next day', texts[0])
 
 
+class StyledBrackets(unittest.TestCase):
+    def test_a_bracket_between_styled_words_stays_upright(self):
+        self.assertEqual(model_writer._wrap('kele), gražia', 'i'), '<i>kele</i>), <i>gražia</i>')
+        self.assertEqual(model_writer._wrap('grožis (gr', 'i'), '<i>grožis</i> (<i>gr</i>')
+        # A bracket inside a word and a comma between words keep the style of the run.
+        self.assertEqual(model_writer._wrap('su(si)grūdo, pa(si)gyrė', 'i'), '<i>su(si)grūdo, pa(si)gyrė</i>')
+        self.assertEqual(model_writer._wrap('573) Pulkas žuvų', 'b'), '<b>573) Pulkas žuvų</b>')
+
+
 class RaisedNoteMarks(unittest.TestCase):
     def test_a_raised_mark_after_a_number_is_found_by_its_place(self):
         word = book_model.Word('1.1,', None, '', -1.0, '  ^ ')

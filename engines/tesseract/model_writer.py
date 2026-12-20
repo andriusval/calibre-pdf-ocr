@@ -23,10 +23,18 @@ NOTE_MARK = re.compile(r'(.*(?:[^\W\d_]|[)\]])[.,;:!?…"\'`“”„‘’‚«
 VERSE_STYLE = 'text-align:left'
 CHAPTER_STYLE = 'page-break-before:always'
 
+# The marks between two words that hold a bracket, as "), " or " (".
+BRACKET_GAP = re.compile(r'([^\w\s]*[()\[\]][^\w\s]* +[^\w\s]*|[^\w\s]* +[^\w\s]*[()\[\]][^\w\s]*)')
+
+
 def _wrap(text, style):
     # Takes plain text and gives HTML; the marks around a styled run stay outside the tag, because a mark has no style.
     if not style:
         return html.escape(text)
+    parts = BRACKET_GAP.split(text) if style == 'i' else [text]
+    if len(parts) > 1:
+        # A bracket between two italic words is upright, as in "kelia (skaitoma kele), gražia", but a bold run keeps its brackets.
+        return ''.join(html.escape(p) if k % 2 else _wrap(p, style) for k, p in enumerate(parts))
     m = re.fullmatch(r'([„“"(\[«]*)(.*?)([.,;:!?…"“”)\]»]*)', text, re.S)
     if m and m.group(2):
         return html.escape(m.group(1)) + _wrap_tags(html.escape(m.group(2)), style) + html.escape(m.group(3))
