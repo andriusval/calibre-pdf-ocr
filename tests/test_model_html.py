@@ -182,6 +182,10 @@ class SceneBreaks(unittest.TestCase):
     def test_one_empty_line_before_a_short_line_is_no_scene_break(self):
         self.assertEqual(self.scenes([line(LEFT, 300 + 9 * PITCH, 'Dear David,', width=400)] + prose(300 + 10 * PITCH, 6, first=5)), 0)
 
+    def test_one_empty_line_before_a_numbered_rule_is_no_scene_break(self):
+        rule = line(LEFT, 300 + 9 * PITCH, 'T 2.1.4. the river ran past the old mill and the boys watched it from the bank.', width=RIGHT - LEFT)
+        self.assertEqual(self.scenes([rule] + prose(300 + 10 * PITCH, 6, first=5)), 0)
+
     def test_a_numbered_line_after_a_gap_is_no_scene(self):
         self.assertEqual(self.scenes([line(LEFT, 300 + 11 * PITCH, '12 the river ran past the old mill.', width=900)] + prose(300 + 12 * PITCH, 6, first=5)), 0)
 
