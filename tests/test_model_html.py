@@ -938,6 +938,12 @@ class Paragraphs(unittest.TestCase):
         self.assertEqual(len(texts), 1)
         self.assertIn('from the bank.', texts[0])
 
+    def test_one_letter_before_a_line_end_hyphen_keeps_the_hyphen(self):
+        rules = model_html._Rules(9.6, 9.6, 14.4, {'laspartil': 3})
+        a = model_geometry._Line(None, line(LEFT, 400, 'the acid L-', width=1400), 72 / DPI)
+        b = model_geometry._Line(None, line(LEFT, 400 + PITCH, 'aspartil of the mill.', width=600), 72 / DPI)
+        self.assertFalse(rules.glue(a, b))
+
     def test_lower_case_after_a_wide_line_goes_on_only_in_prose(self):
         # Free verse has lower-case lines without marks too, so only a page of prose joins them.
         rules = model_html._Rules(9.6, 9.6, 14.4, {})

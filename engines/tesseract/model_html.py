@@ -201,6 +201,9 @@ class _Rules:
             return False
         joined = (m.group(1) + first.group(0)).lower()
         hyphened = (m.group(1) + '-' + first.group(0)).lower()
+        # A split leaves two letters or more on a line, so one letter before the hyphen is a part of a name such as "L-aspartil".
+        if len(m.group(1)) == 1:
+            return False
         # A poet can end a line with a hyphen, so a verse line joins only into a word that the book has elsewhere.
         if known and not self.vocabulary.get(joined, 0):
             return False
