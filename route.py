@@ -172,10 +172,9 @@ def layer_needs_ocr(pdf_path, pages, lang_code, options, log, plugin_path):
     if engine != 'tesseract':
         report.note('text layer check', f'{layer:.1%} unknown words, no Tesseract')
         return None
-    # Pages from the middle of the book avoid the title pages and the contents.
+    # Pages from several parts of the book avoid the title pages, and one bad or good part does not decide for the whole book.
     numbers = sorted(texts)
-    start = max(0, len(numbers) // 2 - LAYER_SAMPLE_PAGES // 2)
-    numbers = numbers[start:start + LAYER_SAMPLE_PAGES]
+    numbers = sorted({numbers[len(numbers) * (k + 1) // (LAYER_SAMPLE_PAGES + 1)] for k in range(LAYER_SAMPLE_PAGES)})
     from calibre_plugins.pdf_ocr.engines.tesseract.book import sample_text
     variant = 'best' if getattr(options, 'pdf_ocr_engine', '') == 'tesseract_best' else 'fast'
     try:
