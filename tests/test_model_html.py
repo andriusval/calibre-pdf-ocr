@@ -657,6 +657,28 @@ class PageOffset(unittest.TestCase):
             finally:
                 structure._page_names = names
 
+    def test_page_map_of_a_pdf_that_starts_at_a_later_page(self):
+        import tempfile
+        from calibre_plugins.pdf_ocr.repair import structure
+        with tempfile.TemporaryDirectory() as folder:
+            index, opf = os.path.join(folder, 'index.html'), os.path.join(folder, 'content.opf')
+            def run(names):
+                with open(index, 'w', encoding='utf-8') as f:
+                    f.write(''.join(f'<p id="page_{n}">x</p>' for n in range(1, 13)))
+                with open(opf, 'w', encoding='utf-8') as f:
+                    f.write('<package><manifest></manifest><spine></spine></package>')
+                structure._page_names = lambda: names
+                structure.add_page_map(opf, index, -49, 12, Log())
+                with open(os.path.join(folder, 'page-map.xml'), encoding='utf-8') as f:
+                    return re.findall(r'name="([^"]+)" href="index.html#page_(\d+)"', f.read())
+            names = structure._page_names
+            try:
+                # The first PDF page has the printed number 50, so pages 1 to 49 are not in the PDF.
+                self.assertEqual(run(False)[:2], [('1', '1'), ('2', '1')])
+                self.assertEqual(run(True), [(str(n), str(n - 49)) for n in range(50, 62)])
+            finally:
+                structure._page_names = names
+
     def test_dialogue_line_gives_no_page_number(self):
         # A dialogue line starts with a dash, so its number is a word of the text, not a page number.
         self.assertEqual(model_furniture._end_numbers('— 45 metai praėjo, — tarė jis.'), set())

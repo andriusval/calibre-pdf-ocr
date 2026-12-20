@@ -398,8 +398,9 @@ def add_page_map(opf, index, offset, last, log, roman=None):
         if not anchors:
             return 0
         name = os.path.basename(index)
-        # A page without an anchor continues the paragraph of an earlier page, or has no text; a page before the PDF goes to its start.
-        pages = [(str(printed), printed + offset) for printed in range(1, last - offset + 1)]
+        # calibre 9.21 labels the list with the page names, so a PDF that starts at a later printed page needs no entries before it.
+        first = max(1, 1 - offset) if _page_names() else 1
+        pages = [(str(printed), printed + offset) for printed in range(first, last - offset + 1)]
         note = ''
         if roman is not None and _page_names():
             from calibre_plugins.pdf_ocr.engines.tesseract.model_furniture import roman_text
