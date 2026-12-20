@@ -217,7 +217,7 @@ class TitlePages(unittest.TestCase):
         book.blocks = [label, name, text, body]
         self.assertEqual(model_html._title_pages(book), 0)
 
-    def test_title_comes_from_the_page_with_the_most_display_lines(self):
+    def test_title_is_the_largest_display_line_of_the_front_pages(self):
         book = book_model.Book('en', pages=[])
         praise, author, title = (book_model.Block('section_header', None, [[n, 0, 'start', None]], level=1) for n in (1, 3, 3))
         praise.size, author.size, title.size = 30, 20, 40
@@ -226,6 +226,17 @@ class TitlePages(unittest.TestCase):
         book.blocks = [praise, quote, author, title, body]
         model_html._title_pages(book)
         self.assertEqual([b.kind for b in (praise, author, title)], ['text', 'text', 'section_header'])
+
+    def test_a_word_that_starts_like_a_roman_number_is_no_chapter_label(self):
+        lines = [line(LEFT, 300, 'Vilniaus erdvės'), line(LEFT, 400, 'Menas'), line(LEFT, 500, 'Leidykla'), line(LEFT, 600, 'Vilnius'), line(LEFT, 700, '2020'), line(LEFT, 800, 'Redaktorė')]
+        book = book_model.Book('en', pages=[book_model.Page(1, 100, 100, 300, '', lines, [])])
+        place, title = (book_model.Block('section_header', None, [[1, k, 'start', None]], level=1) for k in (0, 1))
+        place.size, title.size = 20, 40
+        notes = book_model.Block('text', None, [[1, k, 'space', None] for k in range(2, 6)])
+        body = book_model.Block('text', None, [[2, k, 'space', None] for k in range(model_html.PAGE_BODY_LINES)])
+        book.blocks = [place, title, notes, body]
+        self.assertEqual(model_html._title_pages(book), 1)
+        self.assertEqual([place.kind, title.kind], ['text', 'section_header'])
 
     def test_one_title_alone_before_the_body_stays(self):
         book = book_model.Book('en', pages=[])
