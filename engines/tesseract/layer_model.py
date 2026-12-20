@@ -367,8 +367,8 @@ def _words(parts):
     return words
 
 
-# Some fonts print an accent as its own spacing sign after the letter, but a sign alone, such as in "[`]", stays.
-SPACING_ACCENT = re.compile('(?<=[^\\W\\d_])[`´˜ˋˊ]')
+# Some fonts print an accent as a spacing sign after a vowel, but an apostrophe, as in "don`t" and "O´Brien", stays.
+SPACING_ACCENT = re.compile('(?<=[^\\W\\d_])˜|(?<=[aeiouyąęėįųūAEIOUYĄĘĖĮŲŪ])[`´ˋˊ](?=[a-ząčęėįšųūž]|\\W|$)')
 COMBINING = {'`': '\u0300', 'ˋ': '\u0300', '´': '\u0301', 'ˊ': '\u0301', '˜': '\u0303'}
 
 

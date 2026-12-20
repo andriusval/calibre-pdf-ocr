@@ -182,6 +182,10 @@ class SceneBreaks(unittest.TestCase):
     def test_one_empty_line_before_a_short_line_is_no_scene_break(self):
         self.assertEqual(self.scenes([line(LEFT, 300 + 9 * PITCH, 'Dear David,', width=400)] + prose(300 + 10 * PITCH, 6, first=5)), 0)
 
+    def test_one_empty_line_before_a_year_is_a_scene_break(self):
+        year = line(LEFT, 300 + 9 * PITCH, 'In 1945 the river ran past the old mill and the boys watched it from the bank.', width=RIGHT - LEFT)
+        self.assertEqual(self.scenes([year] + prose(300 + 10 * PITCH, 6, first=5)), 1)
+
     def test_one_empty_line_before_a_numbered_rule_is_no_scene_break(self):
         rule = line(LEFT, 300 + 9 * PITCH, 'T 2.1.4. the river ran past the old mill and the boys watched it from the bank.', width=RIGHT - LEFT)
         self.assertEqual(self.scenes([rule] + prose(300 + 10 * PITCH, 6, first=5)), 0)
@@ -409,7 +413,7 @@ class PageNumbers(unittest.TestCase):
 
     def test_subheading_at_some_page_tops_and_in_the_body_stays_text(self):
         pages = []
-        for n in range(1, 7):
+        for n in range(1, 9):
             if n in (2, 3):
                 p = body_page(n)
                 p.lines.insert(0, line(LEFT, 180, 'Comments and notes', height=30, width=500))
@@ -418,6 +422,20 @@ class PageNumbers(unittest.TestCase):
             pages.append(p)
         book = classify(pages)
         self.assertEqual([book.pages[n].lines[0].role for n in (1, 2)], ['text', 'text'])
+
+    def test_head_of_a_short_chapter_with_its_title_in_the_body_goes(self):
+        pages = []
+        for n in range(1, 7):
+            if n in (2, 3):
+                p = body_page(n)
+                p.lines.insert(0, line(LEFT, 180, 'The Old Mill', height=30, width=500))
+            elif n in (1, 4):
+                p = page(n, prose(300, 8) + [line(LEFT, 300 + 9 * PITCH, 'The Old Mill', height=30, width=500)] + prose(300 + 10 * PITCH, 8, first=5))
+            else:
+                p = body_page(n)
+            pages.append(p)
+        book = classify(pages)
+        self.assertEqual([book.pages[n].lines[0].role for n in (1, 2)], ['running_head', 'running_head'])
 
     def test_running_foot_with_the_page_number_goes(self):
         book = self.foot_book(lambda n: f'{20 + n} The Old Mill')

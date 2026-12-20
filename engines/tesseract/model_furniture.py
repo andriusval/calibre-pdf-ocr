@@ -18,6 +18,8 @@ EDGE_LINES = 2
 EDGE_ROWS = 3
 # A running head stands within this many line steps of its usual place, so a chapter title lower on its first page stays text.
 HEAD_PLACE = 3
+# A contents line and a chapter title repeat a head in the body, so a subheading is far more often in the body.
+INNER_SHARE = 2
 # A printer's mark below a page number is short, such as a sheet number and the name of the author.
 MARK_WORDS = 4
 # Real text lines have a median word confidence above 70, but a frame or a pattern read as text is below 40.
@@ -149,7 +151,8 @@ class _Furniture:
         for page in book.pages:
             scale = self.scales[page.number]
             text = [ln for ln in page.lines if ln.role == 'text' and ln.text.strip()]
-            self.inner.update({_letters(ln.text) for ln in sorted(text, key=lambda ln: ln.box[1])[EDGE_ROWS:-EDGE_ROWS]})
+            edge = EDGE_ROWS * EDGE_LINES
+            self.inner.update({_letters(ln.text) for ln in sorted(text, key=lambda ln: ln.box[1])[edge:-edge]})
             tops = sorted(ln.box[1] * scale for ln in text)
             # Only body lines give the step of the page, so a contents line beside its page number does not make it small.
             body = sorted(ln.box[1] * scale for ln in text if len(ln.text.split()) >= BODY_WORDS)
@@ -175,7 +178,8 @@ class _Furniture:
 
     def candidate(self, ln, scale, page):
         # Only words of two letters or more count, because a separator, a page number and a spaced word add short tokens.
-        return _letters(ln.text) and sum(len(w) >= 2 for w in WORD_RE.findall(ln.text)) <= FURNITURE_MAX_WORDS and self.small(ln, scale, page)
+        return (_letters(ln.text) and sum(len(w) >= 2 for w in WORD_RE.findall(ln.text)) <= FURNITURE_MAX_WORDS
+                and len(ln.text.split()) <= 2 * FURNITURE_MAX_WORDS and self.small(ln, scale, page))
 
     def pages_of(self, ln, place):
         head = self.found.get((_letters(ln.text), place))
@@ -252,7 +256,7 @@ class _Furniture:
             numbers = sorted(set(head.pages))
             # A section title or dialogue on pages far apart stays text, and so does a subheading that is mostly in the body.
             if (any(numbers[i + REPEAT_PAGES - 1] - numbers[i] <= REPEAT_SPAN for i in range(len(numbers) - REPEAT_PAGES + 1))
-                    and not _footnote(head.leads, self.offsets, strong) and self.inner[key[0]] < len(numbers)):
+                    and not _footnote(head.leads, self.offsets, strong) and self.inner[key[0]] <= INNER_SHARE * len(numbers)):
                 self.heads.add(key)
         self.alias = _head_aliases(self.found, self.heads)
         for key, usual in self.alias.items():

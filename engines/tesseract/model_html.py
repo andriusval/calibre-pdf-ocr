@@ -53,6 +53,8 @@ SCENE_GAP = 2.8
 SCENE_MAX = 6
 # One empty line is a scene break only after a paragraph of several lines and before a full line, because letters and dates are short.
 SCENE_LINE = 1.7
+# A section number after a short mark, as in "T 2.1.4.", starts a numbered rule, not a new scene.
+SECTION_NUMBER = re.compile(r'\S{0,2}\s?\d+(?:\.\d+)+\.?\s')
 # A full line ends this many line heights or less before the right edge of the text.
 FULL_ROOM = 2
 # A scene can end with a quote, and some languages close a quote with the high left mark; a colon comes before a quote block.
@@ -929,8 +931,7 @@ class _Classifier:
         # Only body text with a sentence end before the gap has a scene break, and the gap can cut the page into two parts.
         rules = self.rules
         gap = b.top - a.top
-        # A number in the first words after one empty line marks a numbered rule or section, as in "T 2.1.4.", not a new scene.
-        line = (SCENE_LINE * rules.pitch <= gap and lines >= 2 and self.line_gaps == 1 and not any(c.isdigit() for c in ''.join(b.text.split()[:2]))
+        line = (SCENE_LINE * rules.pitch <= gap and lines >= 2 and self.line_gaps == 1 and not SECTION_NUMBER.match(b.text)
                 and self.right is not None and self.right - b.right <= FULL_ROOM * rules.height)
         return (skip == 0 and not self.last_verse and a.page is b.page and len(self.text_lines) >= PAGE_BODY_LINES
                 and (SCENE_GAP * rules.pitch <= gap or line) and gap <= SCENE_MAX * rules.pitch and bool(SCENE_END.search(a.text))

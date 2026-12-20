@@ -31,6 +31,12 @@ class Lines(unittest.TestCase):
     def test_spacing_accent_after_a_letter_becomes_a_combining_accent(self):
         self.assertEqual(layer_model._accents('mi`nuso rai˜dė'), 'mìnuso raĩdė')
 
+    def test_apostrophe_signs_stay(self):
+        self.assertEqual(layer_model._accents("It´s don`t O´Brien"), "It´s don`t O´Brien")
+
+    def test_accent_at_the_word_end_becomes_a_combining_accent(self):
+        self.assertEqual(layer_model._accents('graži` gėlė˜,'), 'gražì gėlė' + chr(0x303) + ',')
+
     def test_spacing_accent_alone_stays(self):
         self.assertEqual(layer_model._accents('[`], [´]'), '[`], [´]')
 
