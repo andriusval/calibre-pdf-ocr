@@ -28,6 +28,12 @@ def words(raw):
 
 
 class Lines(unittest.TestCase):
+    def test_spacing_accent_after_a_letter_becomes_a_combining_accent(self):
+        self.assertEqual(layer_model._accents('mi`nuso rai˜dė'), 'mìnuso raĩdė')
+
+    def test_spacing_accent_alone_stays(self):
+        self.assertEqual(layer_model._accents('[`], [´]'), '[`], [´]')
+
     def test_soft_hyphen_parts_join_only_as_the_plain_text_gives_them(self):
         # pdftohtml gives a space at a soft hyphen, but pdftotext keeps the word whole, so only its parts join.
         raw = xml((50, 100, 400, 18, 'todėl mo kyk los ir mo kyk la', 0))

@@ -5,6 +5,7 @@ import html
 import os
 import re
 import tempfile
+import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from calibre_plugins.pdf_ocr.engines.tesseract import book_model, model_geometry
 from calibre_plugins.pdf_ocr.engines.tesseract.common import XML_ZOOM as ZOOM
@@ -366,6 +367,15 @@ def _words(parts):
     return words
 
 
+# Some fonts print an accent as its own spacing sign after the letter, but a sign alone, such as in "[`]", stays.
+SPACING_ACCENT = re.compile('(?<=[^\\W\\d_])[`´˜ˋˊ]')
+COMBINING = {'`': '\u0300', 'ˋ': '\u0300', '´': '\u0301', 'ˊ': '\u0301', '˜': '\u0303'}
+
+
+def _accents(text):
+    return unicodedata.normalize('NFC', SPACING_ACCENT.sub(lambda m: COMBINING[m.group(0)], text))
+
+
 # A raised note mark has its own place in the line, and the other words keep the line box, so that the type size stays.
 NOTE_ONLY = re.compile(r'[\d*†‡§]{1,3}')
 
@@ -374,7 +384,7 @@ def to_lines(lines, sx, sy):
     # Gives model lines in the pixels of the page image, so the pictures and the lines of OCR pages use one scale.
     out = []
     for x, y, w, h, words in lines:
-        model_words = [book_model.Word(t, (round(x0 * sx), round(own[0] * sy if NOTE_ONLY.fullmatch(t) else y * sy), max(1, round(ww * sx)),
+        model_words = [book_model.Word(_accents(t), (round(x0 * sx), round(own[0] * sy if NOTE_ONLY.fullmatch(t) else y * sy), max(1, round(ww * sx)),
                                            round(own[1] * sy if NOTE_ONLY.fullmatch(t) else h * sy)), style, -1.0)
                        for t, (x0, _), ww, style, own in words]
         text = ' '.join(wd.text for wd in model_words)
