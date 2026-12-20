@@ -51,6 +51,10 @@ VERSE_MIN_LINES = 4
 # Two or more empty lines between paragraphs mark a new scene, but a larger gap is the layout of a title page.
 SCENE_GAP = 2.8
 SCENE_MAX = 6
+# One empty line is a scene break only after a paragraph of several lines and before a full line, because letters and dates are short.
+SCENE_LINE = 1.7
+# A full line ends this many line heights or less before the right edge of the text.
+FULL_ROOM = 2
 # A scene can end with a quote, and some languages close a quote with the high left mark; a colon comes before a quote block.
 SCENE_END = re.compile(r'[.!?…]["»”’“)\]]*$')
 # A new scene starts with a word, a quote or a dialogue dash, but a footnote or a numbered section starts with its mark.
@@ -901,8 +905,9 @@ class _Classifier:
         item_goes_on = near and w.kind() == 'list_item' and (
             ln.left > self.item_left + 0.5 * rules.height or ln.text[:1].islower() and not re.search(r'[.;!?]["»”)]*$', last.text))
         if last is not None and not item_goes_on and (self.last_verse or not self._goes_on(last, ln, skip, w.length())):
+            length = w.length()
             w.close()
-            if self._scene(last, ln, skip) and not self._after_heading():
+            if self._scene(last, ln, skip, length) and not self._after_heading():
                 w.scene()
                 self.scenes += 1
         elif last is not None:
@@ -915,11 +920,14 @@ class _Classifier:
         w.text(ln, 'text', rules.align(ln, left, right), join)
         self.last, self.last_verse = ln, False
 
-    def _scene(self, a, b, skip):
+    def _scene(self, a, b, skip, length=0):
         # Only body text with a sentence end before the gap has a scene break, and the gap can cut the page into two parts.
         rules = self.rules
+        gap = b.top - a.top
+        line = (SCENE_LINE * rules.pitch <= gap and length > len(a.text) + 1
+                and self.right is not None and self.right - b.right <= FULL_ROOM * rules.height)
         return (skip == 0 and not self.last_verse and a.page is b.page and len(self.text_lines) >= PAGE_BODY_LINES
-                and SCENE_GAP * rules.pitch <= b.top - a.top <= SCENE_MAX * rules.pitch and bool(SCENE_END.search(a.text))
+                and (SCENE_GAP * rules.pitch <= gap or line) and gap <= SCENE_MAX * rules.pitch and bool(SCENE_END.search(a.text))
                 and bool(SCENE_START.match(b.text)) and not _bold(b)
                 and 'center' not in (rules.align(a, self.left, self.right), rules.align(b, self.left, self.right)))
 

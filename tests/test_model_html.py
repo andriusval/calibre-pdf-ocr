@@ -159,6 +159,18 @@ class SceneBreaks(unittest.TestCase):
     def test_paragraphs_without_a_gap_have_no_scene_break(self):
         self.assertEqual(self.scenes(prose(300 + 8 * PITCH, 8, first=5)), 0)
 
+    def test_one_empty_line_before_a_full_line_is_a_scene_break(self):
+        self.assertEqual(self.scenes(prose(300 + 9 * PITCH, 8, first=5)), 1)
+
+    def test_one_empty_line_after_a_date_line_is_no_scene_break(self):
+        date = [line(LEFT, 300 + 8 * PITCH, 'the third of May.', width=500)]
+        lines = prose(300, 8) + date + prose(300 + 10 * PITCH, 8, first=5)
+        book = classify([body_page(1), page(2, lines), body_page(3)])
+        self.assertEqual(sum(b.scene for b in book.blocks), 0)
+
+    def test_one_empty_line_before_a_short_line_is_no_scene_break(self):
+        self.assertEqual(self.scenes([line(LEFT, 300 + 9 * PITCH, 'Dear David,', width=400)] + prose(300 + 10 * PITCH, 6, first=5)), 0)
+
     def test_a_numbered_line_after_a_gap_is_no_scene(self):
         self.assertEqual(self.scenes([line(LEFT, 300 + 11 * PITCH, '12 the river ran past the old mill.', width=900)] + prose(300 + 12 * PITCH, 6, first=5)), 0)
 
