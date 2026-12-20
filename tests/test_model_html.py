@@ -399,6 +399,22 @@ class PageNumbers(unittest.TestCase):
         book = self.foot_book(lambda n: f'{20 + n if n % 3 else 77} The Old Mill')
         self.assertEqual([p.lines[-1].role for p in book.pages], ['running_head'] * 6)
 
+    def test_long_running_foot_with_a_separator_and_spaced_letters_goes(self):
+        book = self.foot_book(lambda n: f'| OF THE OLD MILL A N D THE RIVER BY THE WATER {20 + n}')
+        self.assertEqual([p.lines[-1].role for p in book.pages], ['running_head'] * 6)
+
+    def test_subheading_at_some_page_tops_and_in_the_body_stays_text(self):
+        pages = []
+        for n in range(1, 7):
+            if n in (2, 3):
+                p = body_page(n)
+                p.lines.insert(0, line(LEFT, 180, 'Comments and notes', height=30, width=500))
+            else:
+                p = page(n, prose(300, 8) + [line(LEFT, 300 + 9 * PITCH, 'Comments and notes', height=30, width=500)] + prose(300 + 10 * PITCH, 8, first=5))
+            pages.append(p)
+        book = classify(pages)
+        self.assertEqual([book.pages[n].lines[0].role for n in (1, 2)], ['text', 'text'])
+
     def test_running_foot_with_the_page_number_goes(self):
         book = self.foot_book(lambda n: f'{20 + n} The Old Mill')
         self.assertEqual([p.lines[-1].role for p in book.pages], ['running_head'] * 6)

@@ -143,10 +143,13 @@ class _Furniture:
         self.found, self.edges, self.firsts, self.own, self.offsets = {}, [], {}, {}, {}
         # The pairs of head rows that stand one below the other, so a next row of a head is known by its place.
         self.below = {}
+        # The pages where a line stands far from the page edges, because a running head never stands in the body of a page.
+        self.inner = collections.Counter()
         steps, heights = [], []
         for page in book.pages:
             scale = self.scales[page.number]
             text = [ln for ln in page.lines if ln.role == 'text' and ln.text.strip()]
+            self.inner.update({_letters(ln.text) for ln in sorted(text, key=lambda ln: ln.box[1])[EDGE_ROWS:-EDGE_ROWS]})
             tops = sorted(ln.box[1] * scale for ln in text)
             # Only body lines give the step of the page, so a contents line beside its page number does not make it small.
             body = sorted(ln.box[1] * scale for ln in text if len(ln.text.split()) >= BODY_WORDS)
@@ -171,7 +174,8 @@ class _Furniture:
         return (ln.box[1] if place == 'top' else page.height - ln.box[1] - ln.box[3]) * self.scales[page.number]
 
     def candidate(self, ln, scale, page):
-        return _letters(ln.text) and len(ln.text.split()) <= FURNITURE_MAX_WORDS and self.small(ln, scale, page)
+        # Only words of two letters or more count, because a separator, a page number and a spaced word add short tokens.
+        return _letters(ln.text) and sum(len(w) >= 2 for w in WORD_RE.findall(ln.text)) <= FURNITURE_MAX_WORDS and self.small(ln, scale, page)
 
     def pages_of(self, ln, place):
         head = self.found.get((_letters(ln.text), place))
@@ -246,9 +250,9 @@ class _Furniture:
         self.heads = set()
         for key, head in self.found.items():
             numbers = sorted(set(head.pages))
-            # A section title or a line of dialogue on pages far apart in the book stays text.
+            # A section title or dialogue on pages far apart stays text, and so does a subheading that is mostly in the body.
             if (any(numbers[i + REPEAT_PAGES - 1] - numbers[i] <= REPEAT_SPAN for i in range(len(numbers) - REPEAT_PAGES + 1))
-                    and not _footnote(head.leads, self.offsets, strong)):
+                    and not _footnote(head.leads, self.offsets, strong) and self.inner[key[0]] < len(numbers)):
                 self.heads.add(key)
         self.alias = _head_aliases(self.found, self.heads)
         for key, usual in self.alias.items():
