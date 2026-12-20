@@ -8,7 +8,7 @@ import tempfile
 import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from calibre_plugins.pdf_ocr.engines.tesseract import book_model, model_geometry
-from calibre_plugins.pdf_ocr.engines.tesseract.common import XML_ZOOM as ZOOM
+from calibre_plugins.pdf_ocr.engines.tesseract.common import DPI, XML_ZOOM as ZOOM
 from calibre_plugins.pdf_ocr import conversion_cache
 
 FONT_RE = re.compile(r'<fontspec id="(\d+)" size="(-?\d+)" family="([^"]*)"')
@@ -428,6 +428,18 @@ SCRIPT_DROP = 0.1
 SCRIPT_WORD_MAX = 1.3
 # A raised or lowered sign is a short number, letter or mark, as in "m2", "10–15", "x′" or a note star.
 SCRIPT_SIGN = re.compile(r'[\w+\-−–′″*†‡§]{1,3}')
+# A gap this part of the usual word gap of the page is a gap between spaced letters.
+SPACED_GAP = 0.8
+# The gaps inside one spaced word differ by less than this factor.
+SPACED_EVEN = 1.5
+# A gap in points below this is no gap, so the factor does not split a word at a kerned pair.
+SPACED_MIN_GAP = 0.3
+# A short spaced word stands this many usual word gaps from the spaced word beside it.
+SPACED_NEAR = 3
+# A spaced word has this many letters alone, because normal text rarely has three one-letter words in a row.
+SPACED_LETTERS = 3
+# Kerning keeps some pairs of spaced capitals together, as "TA" in "R A Š TA S".
+SPACED_PART = re.compile(r'[^\W\d_]{1,3}')
 BBOX_WORD = re.compile(r'<word xMin="([\d.]+)" yMin="([\d.]+)" xMax="([\d.]+)" yMax="([\d.]+)">(.*?)</word>')
 
 
@@ -489,15 +501,128 @@ def _mark_scripts(book, signs):
     return count
 
 
-def _bbox_signs(pdf_path, tmp, log):
+def _bbox_words(pdf_path, tmp, log):
     from calibre.ebooks.pdf.pdftohtml import PDFTOTEXT
     from calibre_plugins.pdf_ocr.engines.tesseract import common
     try:
         out = conversion_cache.pdf_output('pdftotext-bbox', pdf_path, lambda: common._run([PDFTOTEXT, '-q', '-bbox', '-enc', 'UTF-8', 'src.pdf', '-'], cwd=tmp))
     except Exception as e:
-        log.warn(f'PDF OCR: pdftotext -bbox failed, so the raised and lowered signs stay on the line: {e}')
-        return {}
-    return _script_signs(out.decode('utf-8', 'replace'))
+        log.warn(f'PDF OCR: pdftotext -bbox failed, so the raised and lowered signs stay on the line and spaced letters stay apart: {e}')
+        return ''
+    return out.decode('utf-8', 'replace')
+
+
+def _core(text):
+    # The letters of a word without the marks around it, as "i" in "i," and "a" in "„a".
+    return re.sub(r'^\W+|\W+$', '', text)
+
+
+def _even_parts(chain):
+    # Spaced letters stand at even gaps, but some text layers give a short word close to the letters of the next word, as "į j o".
+    gaps = [b[0] - a[2] for a, b in zip(chain, chain[1:])]
+    if not gaps:
+        return [chain]
+    # A kerned pair has almost no gap, so only real gaps set the even gap.
+    least = min([g for g in gaps if g >= SPACED_MIN_GAP] or [SPACED_MIN_GAP])
+    parts, part = [], [chain[0]]
+    for gap, w in zip(gaps, chain[1:]):
+        if gap > SPACED_EVEN * least:
+            parts.append(part)
+            part = []
+        part.append(w)
+    return parts + [part]
+
+
+def _spaced_words(raw):
+    # Gives {page number: [(letters, box in points)]} of the spaced words, which pdftotext gives as one word for each letter.
+    out = {}
+    for number, page in enumerate(raw.split('<page ')[1:], 1):
+        words = [(float(a), float(b), float(c), float(d), _accents(html.unescape(t))) for a, b, c, d, t in BBOX_WORD.findall(page)]
+        rows, row = [], 0
+        for a, b in zip([None] + words, words):
+            row += a is not None and (abs(a[3] - b[3]) > SAME_ROW * (b[3] - b[1]) or b[0] < a[2])
+            rows.append(row)
+        place = {id(w): r for w, r in zip(words, rows)}
+        # The usual word gap comes from the gaps between real words, so many spaced letters do not lower it.
+        normal = collections.defaultdict(list)
+        for a, b in zip(words, words[1:]):
+            if place[id(a)] == place[id(b)] and len(_core(a[4])) >= 2 and len(_core(b[4])) >= 2:
+                normal[place[id(a)]].append(b[0] - a[2])
+        height = model_geometry._median([w[3] - w[1] for w in words], 0)
+        usual = model_geometry._median([g for gaps in normal.values() for g in gaps], WORD_GAP * height)
+        chains, chain = [], []
+        for a, b in zip(words, words[1:] + [None]):
+            if not chain:
+                chain = [a]
+            # A mark after the letters ends the word, and a mark before them can only start it.
+            close = (b is not None and place[id(a)] == place[id(b)] and 0 <= b[0] - a[2] <= SPACED_GAP * usual
+                     and SPACED_PART.fullmatch(_core(a[4])) and SPACED_PART.fullmatch(_core(b[4]))
+                     and _core(a[4]) == a[4].lstrip('„“"\'«(') and _core(b[4]) == b[4].rstrip('.,;:!?…"“”»)\''))
+            if close:
+                chain.append(b)
+            else:
+                chains += _even_parts(chain)
+                chain = []
+        def spaced(c):
+            ones = sum(len(_core(w[4])) == 1 for w in c)
+            gaps = [b[0] - a[2] for a, b in zip(c, c[1:])]
+            line = normal.get(place[id(c[0])])
+            # The gaps of spaced letters are clearly smaller than the word gaps of the same line, unlike labels such as "A B C".
+            return (ones >= SPACED_LETTERS and 2 * ones >= len(c) and gaps
+                    and (not line or max(gaps) <= SPACED_GAP * model_geometry._median(line, usual)))
+        found = [c for c in chains if spaced(c)]
+        # A short word of a spaced line, such as "I R" in a spaced head, stands close beside a spaced word in the same row.
+        first = {id(c[0]) for c in found}
+        extra = []
+        for k, c in enumerate(chains):
+            if id(c[0]) in first or len(c) < 2 or not all(len(_core(w[4])) == 1 for w in c):
+                continue
+            for j in (k - 1, k + 1):
+                if 0 <= j < len(chains) and id(chains[j][0]) in first and place[id(chains[j][0])] == place[id(c[0])]:
+                    gap = c[0][0] - chains[j][-1][2] if j < k else chains[j][0][0] - c[-1][2]
+                    if 0 <= gap <= SPACED_NEAR * usual:
+                        extra.append(c)
+                        break
+        found += extra
+        letters = collections.Counter()
+        inside = {id(w) for c in found for w in c}
+        for w in words:
+            letters[place[id(w)], id(w) in inside] += len(re.findall(r'[^\W\d_]', w[4]))
+        # Only emphasis in a line of mostly normal words joins, because pdftohtml joins a spaced head, and many words make it no running head.
+        found = [c for c in found if letters[place[id(c[0])], False] > letters[place[id(c[0])], True]]
+        if found:
+            out[number] = [(''.join(_core(w[4]) for w in c), (c[0][0], min(w[1] for w in c), c[-1][2], max(w[3] for w in c))) for c in found]
+    return out
+
+
+def _join_spaced(book, spaced):
+    # Joins the model words that hold the letters of a spaced word at its place on the page.
+    count = 0
+    for page in book.pages:
+        scale = (page.dpi or DPI) / 72
+        for letters, (x0, y0, x1, y1) in spaced.get(page.number, ()):
+            box = (x0 * scale, y0 * scale, x1 * scale, y1 * scale)
+            for line in page.lines:
+                words = line.words
+                inside = [k for k, w in enumerate(words) if w.box and box[0] - 2 <= w.box[0] + w.box[2] / 2 <= box[2] + 2
+                          and box[1] - 2 <= w.box[1] + w.box[3] / 2 <= box[3] + 2]
+                if len(inside) < 2 or inside != list(range(inside[0], inside[-1] + 1)):
+                    continue
+                part = [words[k] for k in inside]
+                # The words between the first and the last are bare letters, so no mark inside the word is lost.
+                if any(_core(w.text) != w.text for w in part[1:-1]) or ''.join(_core(w.text) for w in part) != letters:
+                    continue
+                head = part[0].text[:part[0].text.index(_core(part[0].text))]
+                last = part[-1].text
+                tail = last[last.index(_core(last)) + len(_core(last)):]
+                boxes = [w.box for w in part]
+                left, top = min(b[0] for b in boxes), min(b[1] for b in boxes)
+                joined = (left, top, max(b[0] + b[2] for b in boxes) - left, max(b[1] + b[3] for b in boxes) - top)
+                words[inside[0]:inside[-1] + 1] = [book_model.Word(head + letters + tail, joined, part[0].style, -1.0)]
+                line.text = ' '.join(w.text for w in words)
+                count += 1
+                break
+    return count
 
 
 def layer_book(pdf_path, lang, log, picture_dir=None, born_digital=False):
@@ -510,7 +635,8 @@ def layer_book(pdf_path, lang, log, picture_dir=None, born_digital=False):
         conversion_cache.place_pdf(pdf_path, tmp)
         raw = conversion_cache.text(common.hidden_xml(pdf_path, tmp))
         pages, joins = _read(raw, _plain_pages(pdf_path, tmp, log), born_digital)
-        signs = _bbox_signs(pdf_path, tmp, log)
+        bbox = _bbox_words(pdf_path, tmp, log)
+        signs, spaced = _script_signs(bbox), _spaced_words(bbox)
         if joins:
             log.info(f'PDF OCR: {joins} word parts joined at a soft hyphen of the text layer')
         found, errors = {}, []
@@ -559,6 +685,9 @@ def layer_book(pdf_path, lang, log, picture_dir=None, born_digital=False):
     book.source = 'text layer'
     for page, (_, (_, _, lines)) in zip(book.pages, out):
         page.lines = to_lines(lines, scale, scale)
+    joined = _join_spaced(book, spaced)
+    if joined:
+        log.info(f'PDF OCR: {joined} words with spaced letters joined')
     scripts = _mark_scripts(book, signs)
     if scripts:
         log.info(f'PDF OCR: {scripts} raised or lowered signs of the text layer')

@@ -212,5 +212,47 @@ class Lines(unittest.TestCase):
         self.assertEqual(out[0].words[0].box[0], 100)
 
 
+
+def bbox(*rows):
+    # Each row is a list of (word, width), and each word stands after a gap of its own.
+    out = []
+    for top, words in rows:
+        x = 50.0
+        for text, width, gap in words:
+            out.append(f'<word xMin="{x}" yMin="{top}" xMax="{x + width}" yMax="{top + 14}">{text}</word>')
+            x += width + gap
+    return '<page width="400" height="600">' + ''.join(out) + '</page>'
+
+
+class SpacedLetters(unittest.TestCase):
+    NORMAL = [('Daug', 25, 2.5), ('žodžių', 35, 2.5), ('rašomi', 30, 3)]
+
+    def found(self, *rows):
+        return {n: [letters for letters, _ in v] for n, v in layer_model._spaced_words(bbox(*rows)).items()}
+
+    def test_spaced_emphasis_in_a_line_joins(self):
+        spaced = [(c, 4, 1.6) for c in 'atskira'] + [('i,', 6, 6), ('pvz.', 20, 2.5)]
+        self.assertEqual(self.found((100, self.NORMAL + spaced), (120, self.NORMAL * 3)), {1: ['atskirai']})
+        # A kerned pair with almost no gap keeps the even gap of the other letters.
+        kerned = [(c, 4, 1.6) for c in 'atsk'] + [('i', 4, 0.1)] + [(c, 4, 1.6) for c in 'ra'] + [('i', 4, 6), ('pvz.', 20, 2.5)]
+        self.assertEqual(self.found((100, self.NORMAL + kerned), (120, self.NORMAL * 3)), {1: ['atskirai']})
+        # A letter with a combining mark is one letter of the word.
+        accent = [(c, 4, 1.6) for c in ['t', 'i', 'k', 'a\N{COMBINING OGONEK}', 's', 't', 'a']] + [('i', 4, 6), ('pvz.', 20, 2.5)]
+        self.assertEqual(self.found((100, self.NORMAL + accent), (120, self.NORMAL * 3)), {1: ['tikąstai']})
+
+    def test_spaced_word_joins_at_its_place(self):
+        line = book_model.Line((0, 0, 100, 10), 'a t s k i r a i, pvz.', [book_model.Word(t, (100 + 10 * k, 400, 8, 40)) for k, t in enumerate('a t s k i r a i, pvz.'.split())])
+        other = book_model.Line((0, 0, 100, 10), 'a t s k i r a i', [book_model.Word(t, (100 + 10 * k, 100, 8, 40)) for k, t in enumerate('a t s k i r a i'.split())])
+        book = book_model.Book('lt', pages=[book_model.Page(1, 100, 100, 72, lines=[other, line])])
+        self.assertEqual(layer_model._join_spaced(book, {1: [('atskirai', (100, 400, 178, 440))]}), 1)
+        self.assertEqual((line.text, other.text), ('atskirai, pvz.', 'a t s k i r a i'))
+        self.assertEqual(line.words[0].box, (100, 400, 78, 40))
+
+    def test_labels_and_a_spaced_head_line_stay(self):
+        labels = [('Trikampio', 40, 1.8), ('A', 4, 1.8), ('B', 4, 1.8), ('C', 4, 1.8), ('kampai', 30, 1.8), ('yra', 15, 1.8), ('lygūs', 25, 1.8)]
+        head = [(c, 4, 1.3) for c in 'RAŠTA'] + [('S', 4, 4)] + [('I', 3, 1.3), ('R', 4, 4)] + [(c, 4, 1.3) for c in 'PAGRINDINIAI']
+        self.assertEqual(self.found((100, labels), (120, head), (140, self.NORMAL * 4)), {})
+
+
 if __name__ == '__main__':
     unittest.main()
