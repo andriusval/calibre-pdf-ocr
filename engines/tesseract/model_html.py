@@ -34,6 +34,13 @@ SAME_SHAPE = 'COSVWXZ'
 INNER_WORD_RE = re.compile(r'([^\W\d_]{3,})([.,;:!?…)»“”"]*)')
 # A line this much below the body height at the foot of a page, after a gap, is a footnote.
 NOTE_TYPE_SCALE = 0.82
+# A note in a type a little smaller than the body has lines this much lower, and closer together than the body lines.
+NOTE_LINE_SCALE = 0.95
+NOTE_STEP = 0.9
+# Notes under the columns of a page start below this share of the page height.
+NOTE_ZONE = 0.6
+# The text layer glues a raised note mark to the first word of its note, as in "1Cf" or "8'Naturane".
+RAISED_START = re.compile(r'(?:\d{1,3}|[*†‡§])[\'‘“„"«]?[^\W\d_]')
 # A start this far right of the margin is an indent; much farther is text in the middle of the line.
 INDENT_MIN = 0.8
 INDENT_MAX = 6
@@ -436,9 +443,27 @@ def _runs(blocks):
         run = []
 
 
-def _notes(lines, height, pitch):
+def _raised_start(text):
+    # A capital after the mark shows the start of a note, so a body word such as "2nd" is no note.
+    m = RAISED_START.match(text)
+    return m is not None and text[m.end() - 1].isupper()
+
+
+def _has_mark(lines, note):
+    # A body word with the same mark after it, as in "caprice.1", shows that a line such as "3D model" is no note.
+    mark = re.match(r'\d{1,3}|[*†‡§]', note).group(0)
+    end = re.compile(r'[^\W\d_][.,;:!?…"\'“”’)\]]*' + re.escape(mark) + r'(?![\d])')
+    return any(end.search(ln.text) for ln in lines)
+
+
+def _notes(lines, height, pitch, foot=None):
     # The footnotes are the small lines at the foot of the page, below a gap; returns the text lines and the note lines.
     order = sorted(lines, key=lambda ln: ln.top)
+    # Notes under two columns come as a part of their own, so their numbers and their smaller type show them without a gap above.
+    starts = sum(NOTE_START.match(ln.text) is not None for ln in order)
+    if (foot is not None and order and order[0].top >= foot and NOTE_START.match(order[0].text) and 2 * starts >= len(order)
+            and all(ln.height < NOTE_LINE_SCALE * height for ln in order)):
+        return [], order
     # The foot of the page comes from the line places, because a text layer can give a footnote before the last body lines.
     notes_from = len(order)
     for i in range(len(order) - 1, 0, -1):
@@ -446,9 +471,18 @@ def _notes(lines, height, pitch):
         small = order[i].height < NOTE_TYPE_SCALE * height
         # A quote mark makes a note line higher, but the small line step of the notes keeps the line in them.
         close = notes_from == i + 1 and notes_from < len(order) and order[i].height < height and order[notes_from].top - order[i].top < NOTE_TYPE_SCALE * pitch
-        if not (small or close):
+        # A note in a type a little smaller than the body starts with its number, so the number and the line height decide.
+        numbered = (order[i].height < NOTE_LINE_SCALE * height and NOTE_START.match(order[i].text) is not None
+                    and (i == len(order) - 1 or notes_from == i + 1 and order[notes_from].top - order[i].top < NOTE_STEP * pitch))
+        # A raised mark makes the first note line as high as a body line, but the note lines follow it closely after a gap.
+        raised = _raised_start(order[i].text) and order[i].top - order[i - 1].bottom > 0.5 * pitch and _has_mark(order[:i], order[i].text)
+        # A note of one line can be the last line of the page.
+        first = raised and (i == len(order) - 1 or notes_from == i + 1 and order[i].height <= height and order[notes_from].top - order[i].top < pitch)
+        if not (small or close or first or numbered):
             break
         notes_from = i
+        if first:
+            break
     if notes_from < len(order) and order[notes_from].top - order[notes_from - 1].bottom > 0.5 * pitch:
         notes = set(map(id, order[notes_from:]))
         return [ln for ln in lines if id(ln) not in notes], order[notes_from:]
@@ -787,7 +821,7 @@ class _Classifier:
         if contents:
             self._contents(lines)
             return
-        self.text_lines, note_lines = _notes(lines, rules.height, rules.pitch)
+        self.text_lines, note_lines = _notes(lines, rules.height, rules.pitch, NOTE_ZONE * page.height * self.scales[page.number])
         self.centered = _centered(self.text_lines, self.left, rules.height)
         self.verse = _verse([ln for ln in self.text_lines if not rules.heading(ln, self.left, self.right)], self.left, rules.height)
         # A page with empty lines between all paragraphs uses them as layout, so a one-line scene break needs the only such gap.

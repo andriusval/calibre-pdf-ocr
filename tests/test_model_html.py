@@ -199,6 +199,32 @@ class SceneBreaks(unittest.TestCase):
         self.assertEqual(model_writer.write_html(book).count('<hr class="ocr-scene"/>'), 1)
 
 
+class RaisedNoteMarks(unittest.TestCase):
+    def test_a_note_with_a_raised_mark_is_a_footnote(self):
+        body = prose(300, 10)
+        body[3].text += ' caprice.1'
+        foot = 300 + 10 * PITCH + PITCH
+        note = [line(LEFT, foot, '1Cf. the review of science and philosophy in the journal', height=LINE), line(LEFT, foot + PITCH - 10, 'of metaphysics and morals.', height=LINE - 12, width=600)]
+        book = classify([body_page(1), page(2, body + note), body_page(3)])
+        self.assertIn(('footnote', 0, '1Cf. the review of science and philosophy in the journal of metaphysics and morals.'), blocks(book))
+
+    def test_a_last_line_with_a_number_and_a_capital_needs_its_mark_in_the_body(self):
+        body = prose(300, 10)
+        last = line(LEFT, 300 + 11 * PITCH, '3D models of the old mill were made in the town.', width=900)
+        book = classify([body_page(1), page(2, body + [last]), body_page(3)])
+        self.assertNotIn('footnote', [kind for kind, _, _ in blocks(book)])
+
+    def test_a_body_line_that_starts_with_a_number_word_stays(self):
+        self.assertFalse(model_html._raised_start('2nd edition of the book'))
+        self.assertTrue(model_html._raised_start("8'Naturane nobis"))
+
+    def test_numbered_notes_below_two_columns_are_footnotes(self):
+        notes = [line(LEFT, 300 + k * (LINE - 4), f'{13 + k} The note text of this number goes here.', height=LINE - 4, width=900) for k in range(3)]
+        boxes = [model_geometry._Line(None, ln, 1) for ln in notes]
+        self.assertEqual(model_html._notes(boxes, LINE, PITCH, 0), ([], boxes))
+        self.assertEqual(model_html._notes(boxes, LINE, PITCH, 1000), (boxes, []))
+
+
 class DropCapsAndRightLines(unittest.TestCase):
     def test_lines_beside_a_drop_cap_go_on_with_its_paragraph(self):
         cap = [line(LEFT, 300, 'I t was the river that ran past the old mill and the boys watched it', height=136, width=RIGHT - LEFT)]
