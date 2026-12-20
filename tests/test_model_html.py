@@ -684,6 +684,16 @@ class Dashes(unittest.TestCase):
             '<p>6 Urban W. Kryžiaus karas, Vilnius, 2005, p. 179.</p><p>O man 45-eri, 2004.</p>' + '<p>Tekstas.</p>' * 6
             + '<p>O tėvyne mano, 1918</p><p>6 Jonas Jonaitis. Raštai, Vilnius, 2005</p>', 3))
 
+    def test_unsure_word_with_one_shape_change_is_repaired(self):
+        from calibre_plugins.pdf_ocr.repair import word_repair
+        known = {'mintys', 'tada', 'lolo', 'eina', 'jos', 'ir', 'gema', 'gena'}
+        html = '<body><p>' + 'Jos mintys eina, tada gena. ' * 3 + 'Jos minlys eina, lada gema, Minlys ir lolo.</p>'
+        out, count = word_repair.fix_shapes(html, known.__contains__, {'minlys', 'Minlys', 'lada', 'gema', 'lolo'}, set('abcdefghijlmnoprstuvyz'))
+        # A known word, a capital and a change of the last letter stay, but "lada" goes to "tada".
+        self.assertEqual((out[-47:], count), ('Jos mintys eina, tada gema, Minlys ir lolo.</p>', 2))
+        sure, _ = word_repair.fix_shapes(html, known.__contains__, set(), set('abcdefghijlmnoprstuvyz'))
+        self.assertEqual(sure, html)
+
     def test_lone_letter_that_ocr_misread_is_repaired(self):
         from calibre_plugins.pdf_ocr.repair import word_repair
         known = {'į', 'namus', 'x', 'eina'}

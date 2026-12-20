@@ -270,6 +270,10 @@ COPYRIGHT_LINE_RE = re.compile(r'((?:<p\b[^>]*>|<br\b[^>]*>)(?:\s*<span\b[^>]*><
 LONE_LETTER_RE = re.compile(r'(?<=[^\W\d_]{2} )([^\W\d_])(?= [^\W\d_]{2})', re.UNICODE)
 LONE_LETTER_COUNT = 20
 LONE_LETTER_SHARE = 5
+# Letter pairs that OCR often mixes by their shape, so a change between them can repair a word.
+SHAPE_PAIRS = ('lt', 'li', 'lf', 'ir', 'tf', 'ce', 'co', 'gq', 'gp', 'gy', 'pq', 'vy', 'un', 'nh', 'hb', 'mn')
+# The repaired word must be a word of the book at other places, so that the repair has an example in the book.
+SHAPE_COUNT = 2
 # A stretch between two anchors this large gets difflib's quick heuristic, so that a book without anchors takes seconds.
 MAX_EXACT_STRETCH = 2000 * 2000
 INNER_HYPHEN_RE = re.compile(r'(?<![\w-])([^\W\d_]+)-([^\W\d_]+)(?![\w-])', re.UNICODE)
@@ -539,6 +543,41 @@ def fix_lone_letters(html, recognized, alternatives):
     return head + _text_only(body, lambda p: LONE_LETTER_RE.sub(fix, p)), count
 
 
+def _shapes():
+    out = {}
+    for a, b in SHAPE_PAIRS:
+        out.setdefault(a, set()).add(b)
+        out.setdefault(b, set()).add(a)
+    return out
+
+
+def fix_shapes(html, recognized, unsure, alphabet):
+    # Only a word with a low OCR confidence at each place changes, and the book must have one known word with one other shape.
+    head, body = _split_body(html)
+    counts = collections.Counter(LETTERS_RE.findall(body_text(html)))
+    shapes = _shapes()
+    fixes = {}
+    for word in counts.keys() & unsure:
+        # A capital can start a name, and the last letter is the ending, where a dictionary misses rare forms.
+        if len(word) < 3 or not word.islower() or any(c not in alphabet for c in word) or recognized(word):
+            continue
+        found = {word[:i] + o + word[i + 1:] for i, c in enumerate(word[:-1]) for o in shapes.get(c, ())}
+        found = [w for w in found if counts[w] >= SHAPE_COUNT and counts[w] > counts[word] and recognized(w)]
+        if len(found) == 1:
+            fixes[word] = found[0]
+    if not fixes:
+        return html, 0
+    count = 0
+
+    def fix(m):
+        nonlocal count
+        if m.group(0) not in fixes:
+            return m.group(0)
+        count += 1
+        return fixes[m.group(0)]
+    return head + _text_only(body, lambda p: LETTERS_RE.sub(fix, p)), count
+
+
 def write(index, text):
     # A write to a temporary file keeps the old book if the disk is full.
     tmp = index + '.tmp'
@@ -587,7 +626,8 @@ def join_paragraphs(index, lang_code, log, download=False):
         return False, None
 
 
-def repair_html(index, pdf_path, lang_code, log, download=False, join_paragraphs=True, line_splits=frozenset(), layer_route=False):
+def repair_html(index, pdf_path, lang_code, log, download=False, join_paragraphs=True, line_splits=frozenset(), layer_route=False,
+                unsure=frozenset()):
     try:
         with open(index, encoding='utf-8') as f:
             html = f.read()
@@ -615,6 +655,7 @@ def repair_html(index, pdf_path, lang_code, log, download=False, join_paragraphs
         from calibre_plugins.pdf_ocr.repair.spelling import VISUAL, has_mark
         marks = {c: o for c, o in VISUAL.items() if has_mark(o)}
         html, joins['letters'] = fix_lone_letters(html, recognized, lambda c: [marks[c]] if c in marks else [])
+        html, joins['shapes'] = fix_shapes(html, recognized, unsure, fixer.rank) if unsure else (html, 0)
         parts, texts = body_parts(html)
         places = [(i, m) for i in texts for m in WORD_RE.finditer(parts[i])]
         ocr = [m.group(0) for _, m in places]
@@ -648,8 +689,10 @@ def repair_html(index, pdf_path, lang_code, log, download=False, join_paragraphs
     from calibre_plugins.pdf_ocr import report
     report.note('OCR word repairs', f"{len(from_layer)} from the text layer, {len(merged)} merged words split, "
                 f"{joins['paragraphs']} paragraphs joined inside a sentence, {joins['hyphens']} hyphens removed, "
-                f"{joins.get('spaces', 0)} words with a space joined, {joins.get('letters', 0)} one-letter words repaired")
+                f"{joins.get('spaces', 0)} words with a space joined, {joins.get('letters', 0)} one-letter words repaired, "
+                f"{joins.get('shapes', 0)} unsure OCR words repaired")
     # A log goes into public bug reports, so it gives the counts, not words of the book.
     log.info(f"PDF OCR: {joins['paragraphs']} paragraphs joined inside a sentence, {joins['hyphens']} hyphens removed, "
              f"{len(merged)} merged words split, {len(from_layer)} OCR words repaired from the text layer, "
-             f"{joins.get('spaces', 0)} words with a space joined, {joins.get('letters', 0)} one-letter words repaired")
+             f"{joins.get('spaces', 0)} words with a space joined, {joins.get('letters', 0)} one-letter words repaired, "
+             f"{joins.get('shapes', 0)} unsure OCR words repaired")

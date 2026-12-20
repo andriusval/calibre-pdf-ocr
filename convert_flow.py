@@ -8,6 +8,9 @@ from calibre.ebooks.conversion.plugins.pdf_input import PDFInput
 
 from calibre_plugins.pdf_ocr import OCR_PDF_ENGINES
 
+# Tesseract gives most correct words a confidence above this, and most misread words a confidence below it.
+UNSURE_CONF = 90
+
 
 def _test_reflow():
     # The e2e test reaches calibre's reflow with this switch, because the route runs only when the book model and Tesseract both fail.
@@ -89,7 +92,8 @@ def _finish_model(plugin, stream, options, log, lang, result, model, source):
     if ocr:
         # This repair splits merged words and repairs words from the text layer with the dictionary, so it downloads it.
         word_repair.repair_html(index, stream.name, lang, log, download=True, join_paragraphs=False,
-                                line_splits=model.line_splits, layer_route=source != 'tesseract')
+                                line_splits=model.line_splits, layer_route=source != 'tesseract',
+                                unsure=model.unsure_words(UNSURE_CONF) if source == 'tesseract' else frozenset())
         # A text layer can hold both dashes right, so only the dashes of Tesseract get the measured mark.
         word_repair.repair_dashes(index, lang, log, model if source == 'tesseract' else None)
     if spell:

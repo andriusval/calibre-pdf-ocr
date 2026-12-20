@@ -3,6 +3,7 @@
 import dataclasses
 import json
 import os
+import re
 import shutil
 from calibre_plugins.pdf_ocr.engines.tesseract.common import DPI
 
@@ -109,6 +110,16 @@ class Book:
 
     def lines_by_page(self):
         return {page.number: page.lines for page in self.pages}
+
+    def unsure_words(self, limit):
+        # A word that OCR read well once is a real word of the book, so only words with a low confidence at each place count.
+        best = {}
+        for page in self.pages:
+            for line in page.lines:
+                for w in getattr(line, 'words', ()):
+                    for token in re.findall(r'[^\W\d_]+', w.text):
+                        best[token] = max(best.get(token, -1.0), w.conf)
+        return {token for token, conf in best.items() if 0 <= conf < limit}
 
     def point_scales(self):
         # The measures are in points, because a large page renders at a lower DPI than the others.
