@@ -48,25 +48,45 @@ def _create_ocr_engine(pdf_oxide, plugin_path, log, lang_code=None):
         return None
 
 
-def _lines(spans, box):
-    # Returns (left, top, width, height, words) in XML units, as the text layer route gives them; PDF boxes start at the page foot.
+def _frame(doc, i):
+    # Returns the shown page box and its turn, because pdftoppm and pdftohtml give the shown crop box, and the OCR boxes do not turn.
+    box = doc.page_crop_box(i) or doc.page_media_box(i)
+    return box, doc.page_rotation(i) % 360
+
+
+def _items(spans, box, turn):
+    # Returns (left, top, width, height, runs) in XML units of the shown page; PDF boxes start at the page foot.
     from calibre_plugins.pdf_ocr.engines.tesseract.common import XML_ZOOM
     x0, y0, x1, y1 = box
-    lines = []
+    width, height = (x1 - x0) * XML_ZOOM, (y1 - y0) * XML_ZOOM
+    items = []
     for span in spans:
         text = ' '.join(span.text.split())
         if not text:
             continue
         x, y, w, h = span.bbox
-        left, top, width, height = (x - x0) * XML_ZOOM, (y1 - y - h) * XML_ZOOM, w * XML_ZOOM, h * XML_ZOOM
-        # The OCR gives no word boxes, so each word gets a width from its number of letters, as in the picture search.
-        step, pos, words = width / len(text), left, []
-        for part in text.split(' '):
-            words.append((part, (pos, top), len(part) * step, '', (top, height)))
-            pos += (len(part) + 1) * step
-        lines.append((left, top, width, height, words))
-    lines.sort(key=lambda line: (line[1], line[0]))
-    return lines
+        left, top, w, h = (x - x0) * XML_ZOOM, (y1 - y - h) * XML_ZOOM, w * XML_ZOOM, h * XML_ZOOM
+        # /Rotate turns the shown page clockwise.
+        if turn == 90:
+            left, top, w, h = height - top - h, left, h, w
+        elif turn == 180:
+            left, top = width - left - w, height - top - h
+        elif turn == 270:
+            left, top, w, h = top, width - left - w, h, w
+        items.append((left, top, w, h, [(text, '')]))
+    return items
+
+
+def _lines(layer_model, items):
+    # Each OCR box stays a line, because a row join adds a page number in the margin to the text line beside it.
+    lines = [(left, top, w, h, layer_model._words([(left, w, h, runs, top)])) for left, top, w, h, runs in items]
+    return sorted((ln for ln in lines if ln[4]), key=lambda ln: (ln[1], ln[0]))
+
+
+def _size(box, turn):
+    from calibre_plugins.pdf_ocr.engines.tesseract.common import XML_ZOOM
+    width, height = (box[2] - box[0]) * XML_ZOOM, (box[3] - box[1]) * XML_ZOOM
+    return (height, width) if turn in (90, 270) else (width, height)
 
 
 def _page_count(doc):
@@ -82,7 +102,6 @@ def book(plugin, pdf_path, options, log, lang_code, picture_dir):
     from calibre_plugins.pdf_ocr.engines.pdfoxide import deps
     from calibre_plugins.pdf_ocr.engines.tesseract import layer_model
     from calibre_plugins.pdf_ocr.engines.tesseract.binary import tess_lang
-    from calibre_plugins.pdf_ocr.engines.tesseract.common import XML_ZOOM
 
     if not deps.supported():
         from calibre_plugins.pdf_ocr import tesseract_install_hint
@@ -103,18 +122,26 @@ def book(plugin, pdf_path, options, log, lang_code, picture_dir):
             "PDF OCR: the PDF has no text layer and OCR is not available. "
             "Make sure that the OCR models can download, see the log for the error.")
     started = time.monotonic()
-    pages, failed = [], []
+    pages, failed, native = [], [], []
     for i in range(page_count):
         log.info(f"OCR page {i + 1}/{page_count}...")
-        box = doc.page_media_box(i)
+        box = None
         try:
-            lines = _lines(doc.extract_spans_ocr(i, engine), box)
+            box, turn = _frame(doc, i)
+            spans = doc.extract_spans_ocr(i, engine)
+            # pdf_oxide gives the text layer of a page that has a usable one, and pdftohtml reads that layer better.
+            if any(span.font_name != 'OCR' for span in spans):
+                native.append(i + 1)
+            width, height = _size(box, turn)
+            lines = _lines(layer_model, _items(spans, box, turn))
         except Exception as e:
             # One bad page must not discard the OCR text of all other pages.
             log.error(f"OCR failed on page {i + 1}: {e}")
             failed.append(i + 1)
+            # A page without its own box takes the size of the page before it.
+            width, height = _size(box, turn) if box else pages[-1][1:3] if pages else (0, 0)
             lines = []
-        pages.append((i + 1, (box[2] - box[0]) * XML_ZOOM, (box[3] - box[1]) * XML_ZOOM, lines))
+        pages.append((i + 1, width, height, lines))
     seconds = time.monotonic() - started
     report.note('PDFOxide pages', f"{page_count} pages, {seconds:.1f} s ({seconds / max(1, page_count):.1f} s per page), "
                 f"failed: {', '.join(map(str, failed)) or 'none'}")
@@ -125,4 +152,19 @@ def book(plugin, pdf_path, options, log, lang_code, picture_dir):
         report.check(f"PDFOxide failed on PDF pages {', '.join(str(report.pdf_page(n)) for n in failed)}, so their text is not in the book.")
     with tempfile.TemporaryDirectory(prefix='pdf_ocr_oxide_') as tmp:
         conversion_cache.place_pdf(pdf_path, tmp)
+        if native:
+            pages = _layer_pages(pdf_path, tmp, pages, native, log)
         return layer_model.book_from_lines(pdf_path, tess_lang(lang_code), pages, tmp, log, picture_dir, 'pdfoxide')
+
+
+def _layer_pages(pdf_path, tmp, pages, native, log):
+    # The pages with a text layer get the lines of pdftohtml, as in the text layer route; pdf_oxide gives them as single runs.
+    from calibre_plugins.pdf_ocr import conversion_cache
+    from calibre_plugins.pdf_ocr.engines.tesseract import common, layer_model
+    try:
+        layer = layer_model.parse(conversion_cache.text(common.hidden_xml(pdf_path, tmp)))
+    except Exception as e:
+        log.warn(f'PDF OCR: pdftohtml failed, so the {len(native)} pages with a text layer keep the runs of pdf_oxide: {e}')
+        return pages
+    log.info(f'PDF OCR: {len(native)} pages have a text layer, so the book takes their lines from pdftohtml')
+    return [(n, *layer[n]) if n in native and n in layer else (n, w, h, lines) for n, w, h, lines in pages]
