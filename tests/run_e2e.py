@@ -42,6 +42,13 @@ CASES = (
     ('searchable', 'tesseract', ['reflow']),
 )
 
+# PDFOxide reads the scans, and with Force OCR it reads the page images of a PDF with a text layer.
+OXIDE_CASES = (
+    ('scan', 'pdf_oxide', []),
+    ('searchable', 'pdf_oxide', ['--pdf-ocr-force-ocr']),
+    ('nodiac', 'pdf_oxide', ['--pdf-ocr-force-ocr']),
+)
+
 
 class Book(html.parser.HTMLParser):
     # Turns one XHTML file of the EPUB into blocks: headings, paragraphs with style runs, pictures, tables and page breaks.
@@ -428,9 +435,9 @@ def main():
     ap.add_argument('--limits', default=os.path.join(HERE, 'e2e_limits.json'))
     ap.add_argument('--report', help='append a Markdown report to this file')
     ap.add_argument('--engine', choices=['tesseract', 'pdf_oxide'], default='tesseract',
-                    help='pdf_oxide: only the scan of each text, a test of the second OCR engine')
+                    help='pdf_oxide: the scans, and Force OCR on the PDFs with a text layer')
     args = ap.parse_args()
-    cases = CASES if args.engine == 'tesseract' else (('scan', 'pdf_oxide', []),)
+    cases = CASES if args.engine == 'tesseract' else OXIDE_CASES
     tool = lambda name: os.path.join(args.calibre, name) if args.calibre else name
     env = dict(os.environ, CALIBRE_CONFIG_DIRECTORY=os.path.abspath(os.path.join(args.work, 'config')))
     os.makedirs(args.work, exist_ok=True)

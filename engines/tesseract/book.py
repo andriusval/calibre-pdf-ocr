@@ -440,7 +440,7 @@ def convert(plugin, stream, options, log, tess, lang_code, use_layer=False, laye
             model = loaded
         elif oxide:
             from calibre_plugins.pdf_ocr.engines import pdfoxide
-            model = pdfoxide.book(plugin, stream.name, options, log, lang_code, pictures)
+            model = pdfoxide.book(plugin, stream.name, options, log, lang_code, pictures, force=use_layer)
         elif layer:
             model = layer_model.layer_book(stream.name, tess_lang(lang_code), log, pictures, born_digital)
             # Only OCR text can lose marks, so the words of a born-digital PDF stay as they are.

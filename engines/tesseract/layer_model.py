@@ -646,7 +646,20 @@ def layer_book(pdf_path, lang, log, picture_dir=None, born_digital=False):
     return book
 
 
-def book_from_lines(pdf_path, lang, pages, tmp, log, picture_dir, source):
+def _filled(pages, found, fill):
+    # The fill gets the picture boxes, so that it adds no text layer line in a picture; the kept lines are the same objects.
+    pictures = {n: [(*box, '') for box, _, _ in cut] for n, (cut, _, _) in found.items()}
+    new = fill(pages, pictures)
+    out = {}
+    for (number, _, _, old), (_, _, _, lines) in zip(pages, new):
+        cut, gone, changed = found.get(number, ((), set(), {}))
+        at = {id(line): i for i, line in enumerate(lines)}
+        out[number] = (cut, {at[id(old[i])] for i in gone if id(old[i]) in at},
+                       {at[id(old[i])]: v for i, v in changed.items() if id(old[i]) in at})
+    return new, out
+
+
+def book_from_lines(pdf_path, lang, pages, tmp, log, picture_dir, source, fill=None):
     # Pages are (number, width, height, lines) in XML units, and tmp holds src.pdf for the picture search in the page images.
     from calibre.ebooks.metadata.pdf import get_tools
     from calibre_plugins.pdf_ocr import report
@@ -662,6 +675,8 @@ def book_from_lines(pdf_path, lang, pages, tmp, log, picture_dir, source):
                     errors.append(error)
     if errors:
         log.warn(f'PDF OCR: the picture search failed on {len(errors)} pages, so they have no pictures: {errors[0]}')
+    if fill is not None:
+        pages, found = _filled(pages, found, fill)
     # The model rules use the pixels of a page image, so the XML places get the scale of the OCR route.
     scale = common.DPI / (72 * ZOOM)
     placed, captions, out, count = {}, {}, [], 0

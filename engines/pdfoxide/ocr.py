@@ -1,5 +1,6 @@
 # OCR with PDFOxide: the OCR lines of each page with their boxes, as a book model for the HTML step of the other routes.
 
+import os
 import tempfile
 
 from calibre_plugins.pdf_ocr.route import ocr_lang
@@ -95,10 +96,9 @@ def _page_count(doc):
     return int(pc() if callable(pc) and not hasattr(pc, '__int__') else pc)
 
 
-def book(plugin, pdf_path, options, log, lang_code, picture_dir):
+def book(plugin, pdf_path, options, log, lang_code, picture_dir, force=False):
     # Returns the book model; the pictures that it names go to picture_dir, and with no folder the book gets no pictures.
-    import time
-    from calibre_plugins.pdf_ocr import conversion_cache, report
+    from calibre_plugins.pdf_ocr import conversion_cache
     from calibre_plugins.pdf_ocr.engines.pdfoxide import deps
     from calibre_plugins.pdf_ocr.engines.tesseract import layer_model
     from calibre_plugins.pdf_ocr.engines.tesseract.binary import tess_lang
@@ -121,6 +121,22 @@ def book(plugin, pdf_path, options, log, lang_code, picture_dir):
         raise ValueError(
             "PDF OCR: the PDF has no text layer and OCR is not available. "
             "Make sure that the OCR models can download, see the log for the error.")
+    with tempfile.TemporaryDirectory(prefix='pdf_ocr_oxide_') as tmp:
+        conversion_cache.place_pdf(pdf_path, tmp)
+        pages, native = _read_pages(pdf_oxide, doc, engine, page_count, tmp, log, force)
+        if native:
+            pages = _layer_pages(pdf_path, tmp, pages, native, log)
+        fill = (lambda pages, pictures: _fill(pdf_path, tmp, pages, pictures, log)) if force else None
+        return layer_model.book_from_lines(pdf_path, tess_lang(lang_code), pages, tmp, log, picture_dir, 'pdfoxide', fill)
+
+
+def _read_pages(pdf_oxide, doc, engine, page_count, tmp, log, force):
+    # Returns the pages as (number, width, height, lines) in XML units, and the numbers of the pages with a text layer.
+    import time
+    from calibre.ebooks.metadata.pdf import get_tools
+    from calibre_plugins.pdf_ocr import report
+    from calibre_plugins.pdf_ocr.engines.tesseract import layer_model
+    from calibre_plugins.pdf_ocr.engines.tesseract.common import XML_ZOOM
     started = time.monotonic()
     pages, failed, native = [], [], []
     for i in range(page_count):
@@ -128,12 +144,17 @@ def book(plugin, pdf_path, options, log, lang_code, picture_dir):
         box = None
         try:
             box, turn = _frame(doc, i)
-            spans = doc.extract_spans_ocr(i, engine)
-            # pdf_oxide gives the text layer of a page that has a usable one, and pdftohtml reads that layer better.
-            if any(span.font_name != 'OCR' for span in spans):
-                native.append(i + 1)
             width, height = _size(box, turn)
-            lines = _lines(layer_model, _items(spans, box, turn))
+            if force:
+                spans, image = _image_spans(pdf_oxide, engine, get_tools()[1], tmp, i + 1, (width / XML_ZOOM, height / XML_ZOOM))
+                items = _scaled(_items(spans, image, 0), width / ((image[2] - image[0]) * XML_ZOOM), height / ((image[3] - image[1]) * XML_ZOOM))
+            else:
+                spans = doc.extract_spans_ocr(i, engine)
+                # pdf_oxide gives the text layer of a page that has a usable one, and pdftohtml reads that layer better.
+                if any(span.font_name != 'OCR' for span in spans):
+                    native.append(i + 1)
+                items = _items(spans, box, turn)
+            lines = _lines(layer_model, items)
         except Exception as e:
             # One bad page must not discard the OCR text of all other pages.
             log.error(f"OCR failed on page {i + 1}: {e}")
@@ -150,11 +171,46 @@ def book(plugin, pdf_path, options, log, lang_code, picture_dir):
     if failed:
         log.warn(f"OCR failed on {len(failed)} of {page_count} pages: {', '.join(map(str, failed))}")
         report.check(f"PDFOxide failed on PDF pages {', '.join(str(report.pdf_page(n)) for n in failed)}, so their text is not in the book.")
-    with tempfile.TemporaryDirectory(prefix='pdf_ocr_oxide_') as tmp:
-        conversion_cache.place_pdf(pdf_path, tmp)
-        if native:
-            pages = _layer_pages(pdf_path, tmp, pages, native, log)
-        return layer_model.book_from_lines(pdf_path, tess_lang(lang_code), pages, tmp, log, picture_dir, 'pdfoxide')
+    return pages, native
+
+
+def _image_spans(pdf_oxide, engine, pdftoppm, tmp, number, size):
+    # Returns the OCR spans and the box of the page image; a PDF of the image alone has no text layer to give instead.
+    from calibre_plugins.pdf_ocr.engines.tesseract import common
+    name = f'oxide{number}'
+    common._run([pdftoppm, '-q', '-gray', '-jpeg', '-r', str(common.page_dpi(size)), '-singlefile', '-f', str(number), '-l', str(number),
+                 'src.pdf', name], timeout=common.PAGE_TIMEOUT, cwd=tmp)
+    path = os.path.join(tmp, name + '.jpg')
+    try:
+        with open(path, 'rb') as f:
+            data = f.read()
+    finally:
+        os.remove(path)
+    image = pdf_oxide.PdfDocument.from_bytes(pdf_oxide.Pdf.from_image_bytes(data).to_bytes())
+    x, y, w, h = image.extract_images(0)[0]['bbox']
+    return image.extract_spans_ocr(0, engine), (x, y, x + w, y + h)
+
+
+def _scaled(items, sx, sy):
+    return [(left * sx, top * sy, w * sx, h * sy, runs) for left, top, w, h, runs in items]
+
+
+def _fill(pdf_path, tmp, pages, pictures, log):
+    # The text layer fills the lines that OCR did not read, with the same rules as for Tesseract.
+    from calibre_plugins.pdf_ocr import report
+    from calibre_plugins.pdf_ocr.engines.tesseract import book, layer_model
+
+    def text(words):
+        return ' '.join(word[0] for word in words)
+    plain = [(n, (w, h, [(*ln[:4], text(ln[4])) for ln in lines])) for n, w, h, lines in pages]
+    filled, added = book.fill_from_text_layer(plain, book.text_layer_lines(pdf_path, tmp), pictures)
+    out = []
+    for (n, w, h, lines), (_, (_, _, new)) in zip(pages, filled):
+        own = {(*ln[:4], text(ln[4])): ln for ln in lines}
+        out.append((n, w, h, [own.get(ln) or (*ln[:4], layer_model._words([(ln[0], ln[2], ln[3], [(ln[4], '')], ln[1])])) for ln in new]))
+    log.info(f'PDF OCR: the text layer filled {added} lines that PDFOxide did not read')
+    report.note('PDFOxide text layer lines', f'{added} added')
+    return out
 
 
 def _layer_pages(pdf_path, tmp, pages, native, log):

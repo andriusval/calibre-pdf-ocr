@@ -39,7 +39,7 @@ We use these goals to judge each change. Formulas and the layout of scientific p
 - **Chapter headings** — the plugin finds the chapter titles also for languages other than English, and a printed contents page does not become chapters.
 - **Running heads and captions** — the Tesseract engine removes the running heads also when each page has another head, and the caption of a picture stays text after the picture.
 - **Printed page numbers** — the Tesseract engine removes the page numbers from the text, but the book keeps a page list. Thus the reader can go to a printed page, and a citation of a page still works.
-- **Force OCR** — for a PDF with a bad text layer. With Tesseract, the text layer only fills lines that Tesseract did not read and repairs some OCR words.
+- **Force OCR** — for a PDF with a bad text layer. The text layer only fills lines that OCR did not read and repairs some OCR words.
 - **Text layer check** — the plugin finds a text layer with many errors itself and gives the book to Tesseract, also without Force OCR.
 - **Word repairs after OCR** — paragraphs split inside a sentence; with the spelling dictionary of the language also words split at a line end and merged words. Only clear cases change.
 - **Optional autocorrect** — with the spelling dictionary of the OCR language.
@@ -79,7 +79,7 @@ The plugin has all options of calibre's PDF Input, with the same names and defau
 |--------|---------|-------------|
 | `--pdf-ocr-engine` | `tesseract` | `tesseract`: Tesseract with the `tessdata_fast` models, best accuracy for Latin-script languages. `tesseract_best`: Tesseract with the `tessdata_best` models, about 2.4 times slower in our test. `pdf_oxide`: better accuracy for non-Latin scripts, with PaddleOCR models. If Tesseract is not available, PDFOxide reads the pages (see "Tesseract engine"). PDFOxide needs calibre 9.0 or newer. |
 | `--pdf-ocr-language` | `auto` | The OCR language as an ISO 639-1 code, for example `lt`, `de` or `ru`. `auto`: the language of the book. Tesseract uses the model of this language, PDFOxide the model of its script. The spelling correction uses the same language. |
-| `--pdf-ocr-force-ocr` | `false` | Read the page images also when the PDF has a text layer. With Tesseract, the text layer only fills a line that Tesseract did not read. With PDFOxide it is **not available** for a PDF with a text layer, see below. |
+| `--pdf-ocr-force-ocr` | `false` | Read the page images also when the PDF has a text layer. The text layer only fills a line that OCR did not read. |
 | `--pdf-ocr-preview` | `false` | Convert only 10 pages from the middle of the PDF, to check the OCR settings, the language and the paragraphs quickly. Turn it off for the whole book. |
 | `--pdf-ocr-autocorrect` | `false` | Autocorrect the words with the spelling dictionary of the OCR language (see below). It works also for Tesseract and, without Force OCR, for the text layer of a searchable PDF. If calibre has no dictionary for the language, the plugin downloads it once. |
 
@@ -94,13 +94,13 @@ The plugin keeps its saved defaults under its own name (`pdf_ocr_input`). Thus d
    - Without Force OCR and with a Tesseract engine, the plugin counts the lower-case words of the text layer that the spelling dictionary does not know. If calibre has no dictionary for the language, the plugin downloads it once, as autocorrect does.
    - Above 10 %, Tesseract reads three pages from several parts of the book, at a quarter, a half and three quarters of its text pages. If the Tesseract text has at most half of the unknown words of the same pages in the text layer, Tesseract reads the book, as with Force OCR (step 7). But the bad text layer fills no lines, because it gave wrong lines, for example from a picture. Otherwise the text layer goes into the book model (step 3). The sample takes a few seconds.
    - An old language or a dialect also has many unknown words, but the Tesseract text has as many, so the text layer stays. With our test books, a layer without the marks on the letters had 36-55 % unknown words, and Tesseract had 5-9 %. An old text in Lithuanian had 18-21 % in both texts.
-   - With PDFOxide, the plugin cannot replace a text layer. It downloads no dictionary for the check, and the log only gives the advice to use Force OCR with Tesseract.
+   - With PDFOxide, the plugin does not check the text layer, because the check reads its sample pages with Tesseract. It downloads no dictionary for the check, and the log gives the advice to use Force OCR.
    - Without a book language, the frequent words of the text layer give the language (see "Book without a language"). Without a clear answer, there is no check, because Tesseract would read the pages with the English model.
 3. **Text layer** — the text layer goes into the book model (`engines/tesseract/layer_model.py`). This applies to the text layer of an OCR program and to the text of a born-digital PDF, for example from a word processor. pdftohtml gives the lines with their bold and italic words, and the picture search cuts the pictures from the page images. Tesseract does not run. Then the model makes the paragraphs, the headings, the page list and the contents, as for an OCR book. The OCR word repairs and autocorrect do not change the words of a born-digital PDF. If the check of the text layer type fails, the model keeps the words of the layer as they are. When this step fails, Tesseract reads the page images. Without Tesseract, `PDFInput.convert()` of calibre converts the PDF, and calibre continues as usual. pdf_oxide does not load.
 4. **No text layer, Tesseract** (`engines/tesseract/`) — see "Tesseract engine" below.
 5. **No text layer, PDFOxide** (`engines/pdfoxide/`) — the first OCR downloads the pdf_oxide wheel for this platform from PyPI (`requirements.txt`) and extracts it to `pdf_ocr_deps/<wheel-name>/`. A lock file lets only one process extract the wheel. Then `doc.extract_spans_ocr()` gives the OCR lines of each page with their boxes. The lines go into the book model as the lines of a text layer do (`layer_model.book_from_lines`), and the picture search cuts the pictures from the page images. The log shows each page that OCR cannot read, and the book skips that page.
 6. **OCR not available** — for a PDF without a text layer, the conversion stops with an error instead of an empty book.
-7. **Force OCR and a text layer** — Tesseract reads the page images. The text layer fills the lines that Tesseract did not read and repairs some OCR words (see "Word repairs after OCR"). pdf_oxide gives the lines of the text layer, not OCR lines, for a page with a usable text layer, and `extract_text_ocr_only` gives text without line boxes. Thus, with PDFOxide, a PDF with a text layer goes into the book model of its text layer also with Force OCR, and the log shows a warning.
+7. **Force OCR and a text layer** — Tesseract or PDFOxide reads the page images. The text layer fills the lines that OCR did not read and repairs some OCR words (see "Word repairs after OCR"). pdf_oxide gives the text layer, not OCR lines, for a page with a usable text layer. Thus the PDFOxide route renders each page with `pdftoppm`, makes a PDF of the image alone with `Pdf.from_image_bytes()`, and reads that PDF with OCR. The text layer fills the lines after the picture search, so a line of the layer in a picture does not go into the text.
 8. **Autocorrect** (`repair/spelling.py`) — off by default; `--pdf-ocr-autocorrect` turns it on for OCR text and for the OCR text layer of a searchable PDF, see below.
 9. **Output** -> HTML + OPF manifest -> calibre pipeline -> EPUB/MOBI/AZW3
 
@@ -113,7 +113,7 @@ The plugin keeps its saved defaults under its own name (`pdf_ocr_input`). Thus d
 | Marks such as ą, ė, į | Kept | Mostly kept |
 | Paragraphs, headings, page list | The book model makes them from the line positions | The same book model |
 | Speed | About 0.6 s per page and CPU thread with `tessdata_fast` (1.5 s with `tessdata_best`), in a test with Tesseract 5.5.5 | Not measured again after the change to PP-OCRv6 |
-| Force OCR for a PDF with a text layer | Works | No |
+| Force OCR for a PDF with a text layer | Works | Works |
 | Images in the book | Pictures from the page image, unless `--no-images` is set | The same pictures |
 | Tables, bold and italics | Found in the page image | Not found |
 
@@ -388,7 +388,6 @@ The report does not have the title, the author or the full path of the PDF.
 - **Captions that the plugin does not find** — a caption with more than 8 words, or wider than 80 % of its picture, stays in the text. A caption beside a picture, not above or below it, stays in the text too.
 - **Chapter titles that the plugin does not find** — a title that is a part of a picture, as in some old books, is not text. A title in the middle of a page needs a blank line above it and the look of the other titles.
 - **PDFOxide and word boxes** — PDFOxide gives a box for each line only, so the book model has no word confidence, no raised note marks inside a line and no styles from the stroke widths.
-- **PDFOxide and Force OCR** — PDFOxide cannot do Force OCR on a PDF with a text layer; such a PDF goes into the book model of its text layer.
 - **Word repairs need a dictionary** — the plugin downloads the dictionary of the book language. If the download fails, or the LibreOffice dictionaries have no dictionary for the language, the word repairs after OCR do not run.
 
 ## Contributing

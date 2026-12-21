@@ -177,11 +177,20 @@ def _tesseract(plugin, stream, options, log, report, tess, lang, fill, has_layer
     return _finish_model(plugin, stream, options, log, lang, result, model, 'tesseract')
 
 
-def _pdfoxide(plugin, stream, options, log, report, lang):
-    # PDFOxide is the last OCR engine, so its errors stop the conversion with their message.
+def _pdfoxide(plugin, stream, options, log, report, lang, fill=False):
+    # PDFOxide is the last OCR engine, so its errors stop the conversion, but with Force OCR the text layer is still there.
     from calibre_plugins.pdf_ocr.engines.tesseract import book
     log.info('PDF OCR: engine PDFOxide')
-    result, model = book.convert(plugin, stream, options, log, None, lang, oxide=True)
+    before = set(os.listdir(os.getcwd()))
+    try:
+        result, model = book.convert(plugin, stream, options, log, None, lang, use_layer=fill, oxide=True)
+    except Exception as e:
+        if not fill:
+            raise
+        log.error(f'PDF OCR: PDFOxide failed ({e}), so the plugin uses the text layer.')
+        _remove_new_files(before)
+        report.note('PDFOxide error', str(e))
+        return None
     report.note('route', 'PDFOxide OCR, then the book model')
     return _finish_model(plugin, stream, options, log, lang, result, model, 'pdfoxide')
 
@@ -244,7 +253,7 @@ def _convert(plugin, stream, options, file_ext, log, accelerators, report):
     engine = tess = None
     if getattr(options, 'pdf_ocr_force_ocr', False):
         engine, tess = choose_engine(options, log, plugin.plugin_path)
-    use_ocr, has_layer, pages = ocr_decision(stream.name, options, log, can_force=engine == 'tesseract')
+    use_ocr, has_layer, pages = ocr_decision(stream.name, options, log, engine)
     fill = has_layer
     lang = ocr_lang(options, log)
     if lang and re.fullmatch(r'[a-z]{2}', lang) and not book_language(options):
@@ -288,7 +297,9 @@ def _convert(plugin, stream, options, file_ext, log, accelerators, report):
         lang = lang or plugin.found_language
         use_ocr = not has_layer
     if use_ocr:
-        return _pdfoxide(plugin, stream, options, log, report, lang)
+        result = _pdfoxide(plugin, stream, options, log, report, lang, fill)
+        if result is not None:
+            return result
     if has_layer and 'tried' not in plugin.layer_checks:
         # Tesseract failed on a PDF with a text layer, and the book model of that layer is still better than calibre's reflow.
         result = _layer_model(plugin, stream, options, log, lang)

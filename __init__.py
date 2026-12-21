@@ -25,9 +25,9 @@ PREVIEW_HELP = ('Convert only 10 pages from the middle of the PDF, to check the 
 
 FORCE_HELP = ('Read the page images with OCR also for a searchable PDF, which already has invisible text from an '
               'earlier OCR (for example from ABBYY FineReader or OCRmyPDF). Use it when that text has many errors. '
-              'With Tesseract, the text of the PDF fills in the lines that OCR missed, for example an underlined '
-              'heading, and repairs some OCR words. Without this option, the plugin uses Tesseract itself when OCR of a few sample pages is clearly better than the text of the PDF. With PDFOxide, this option has no effect: the text layer goes '
-              'into the book model, as without this option, and the log shows a warning.')
+              'The text of the PDF fills in the lines that OCR missed, for example an underlined '
+              'heading, and repairs some OCR words. Without this option, the plugin uses Tesseract itself when OCR of a few sample '
+              'pages is clearly better than the text of the PDF. With PDFOxide, the plugin does not make this check, so use this option.')
 
 
 # The OCR engines, with the text that the Convert dialog shows for them.
@@ -54,8 +54,8 @@ ENGINE_TIPS = {
     'pdf_oxide': ('PDFOxide: PaddleOCR models, also for scripts such as Cyrillic, Greek, Arabic, Chinese and Thai. '
                   'The plugin downloads it and uses the ONNX Runtime of calibre. Its lines go into the same book model '
                   'as the lines of Tesseract, so the book gets paragraphs, headings and pictures. Weak points: more '
-                  'word errors for Latin-script languages, no tables, bold or italic words, and Force OCR does not work '
-                  'for a PDF with a text layer. It needs calibre 9.0 or newer.'),
+                  'word errors for Latin-script languages, no tables, bold or italic words, and no automatic check of a '
+                  'bad text layer. It needs calibre 9.0 or newer.'),
 }
 
 

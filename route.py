@@ -100,7 +100,7 @@ def _pdftotext(pdf_path, log):
 
 
 # Returns (use OCR, has a text layer, page texts); with no OCR, calibre's own PDF Input converts the PDF.
-def ocr_decision(pdf_path, options, log, can_force=False):
+def ocr_decision(pdf_path, options, log, engine=None):
     force = getattr(options, 'pdf_ocr_force_ocr', False)
     pages = _text_pages(pdf_path, log)
     if pages is None:
@@ -118,10 +118,11 @@ def ocr_decision(pdf_path, options, log, can_force=False):
     # A scanned book often has a text layer only on the cover or the title page.
     has_layer = with_text * 2 >= len(pages)
     if force and has_layer:
-        if can_force:
-            log.info("PDF OCR: Force OCR is on, so Tesseract reads the page images. The text layer fills the lines that Tesseract does not read and repairs some OCR words.")
-            return True, True, pages
         from calibre_plugins.pdf_ocr.engines import pdfoxide
+        if engine == 'tesseract' or (engine == 'pdf_oxide' and pdfoxide.supported()):
+            name = 'Tesseract' if engine == 'tesseract' else 'PDFOxide'
+            log.info(f"PDF OCR: Force OCR is on, so {name} reads the page images. The text layer fills the lines that {name} does not read and repairs some OCR words.")
+            return True, True, pages
         pdfoxide.no_force_ocr(log)
     return not has_layer, has_layer, pages
 
@@ -135,9 +136,9 @@ def layer_needs_ocr(pdf_path, pages, lang_code, options, log, plugin_path):
     # Returns (engine, path) when Tesseract reads clearly better than the text layer, for example a layer without diacritics.
     from calibre_plugins.pdf_ocr import report
     from calibre_plugins.pdf_ocr.engines import pdfoxide
-    # PDFOxide gives the text layer again for a PDF with a text layer, so only Tesseract can replace a bad layer.
+    # The check reads its sample pages with Tesseract, so the user of PDFOxide decides with Force OCR.
     if pdfoxide.chosen(options) and pdfoxide.supported():
-        log.info('PDF OCR: PDFOxide cannot replace a text layer, so the plugin does not check it; Force OCR with Tesseract can replace a bad layer')
+        log.info('PDF OCR: the check of the text layer reads its sample with Tesseract, so with PDFOxide there is no check; Force OCR can replace a bad layer')
         report.note('text layer check', 'none, engine PDFOxide')
         return None
     from calibre_plugins.pdf_ocr.quality import layer_signals, unknown_share
