@@ -80,6 +80,10 @@ def _layer_model(plugin, stream, options, log, lang):
         return None
 
 
+# The models of these routes come from OCR of the page images, not from a text layer.
+OCR_SOURCES = ('tesseract', 'pdfoxide')
+
+
 def _finish_model(plugin, stream, options, log, lang, result, model, source):
     from calibre_plugins.pdf_ocr.route import spell_on
     # Only OCR text has OCR errors, so the words of a born-digital PDF stay as they are.
@@ -92,7 +96,7 @@ def _finish_model(plugin, stream, options, log, lang, result, model, source):
     if ocr:
         # This repair splits merged words and repairs words from the text layer with the dictionary, so it downloads it.
         word_repair.repair_html(index, stream.name, lang, log, download=True, join_paragraphs=False,
-                                line_splits=model.line_splits, layer_route=source != 'tesseract',
+                                line_splits=model.line_splits, layer_route=source not in OCR_SOURCES,
                                 unsure=model.unsure_words(UNSURE_CONF) if source == 'tesseract' else frozenset())
         # A text layer can hold both dashes right, so only the dashes of Tesseract get the measured mark.
         word_repair.repair_dashes(index, lang, log, model if source == 'tesseract' else None)
@@ -107,7 +111,7 @@ def _finish_model(plugin, stream, options, log, lang, result, model, source):
         structure.add_toc(result, index, log, model.toc_extra)
     from calibre_plugins.pdf_ocr import quality
     quality.check(index, lang, log, stream.name, ocr=ocr,
-                  autocorrect=bool(getattr(options, 'pdf_ocr_autocorrect', False)), layer_route=source != 'tesseract')
+                  autocorrect=bool(getattr(options, 'pdf_ocr_autocorrect', False)), layer_route=source not in OCR_SOURCES)
     return result
 
 
@@ -173,6 +177,15 @@ def _tesseract(plugin, stream, options, log, report, tess, lang, fill, has_layer
     return _finish_model(plugin, stream, options, log, lang, result, model, 'tesseract')
 
 
+def _pdfoxide(plugin, stream, options, log, report, lang):
+    # PDFOxide is the last OCR engine, so its errors stop the conversion with their message.
+    from calibre_plugins.pdf_ocr.engines.tesseract import book
+    log.info('PDF OCR: engine PDFOxide')
+    result, model = book.convert(plugin, stream, options, log, None, lang, oxide=True)
+    report.note('route', 'PDFOxide OCR, then the book model')
+    return _finish_model(plugin, stream, options, log, lang, result, model, 'pdfoxide')
+
+
 def _reflow(plugin, stream, options, file_ext, log, accelerators, report, pdf_engine, lang, has_layer):
     # The last route: calibre converts the text layer, and the plugin repairs the headings, the paragraphs and the split words.
     from calibre_plugins.pdf_ocr.searchable import hidden_text
@@ -226,7 +239,6 @@ def _convert(plugin, stream, options, file_ext, log, accelerators, report):
     pdf_engine = getattr(options, 'pdf_engine', 'calibre')
     if pdf_engine not in OCR_PDF_ENGINES:
         return _pass_through(plugin, pdf_engine, stream, options, file_ext, log, accelerators, report)
-    from calibre_plugins.pdf_ocr.engines import pdfoxide
     from calibre_plugins.pdf_ocr.route import book_language, choose_engine, layer_needs_ocr, ocr_decision, ocr_lang
     # The engine matters only for OCR, so a PDF with a text layer does not look for Tesseract unless Force OCR is on.
     engine = tess = None
@@ -276,9 +288,7 @@ def _convert(plugin, stream, options, file_ext, log, accelerators, report):
         lang = lang or plugin.found_language
         use_ocr = not has_layer
     if use_ocr:
-        result = pdfoxide.convert(plugin, stream, options, log, lang)
-        if result is not None:
-            return result
+        return _pdfoxide(plugin, stream, options, log, report, lang)
     if has_layer and 'tried' not in plugin.layer_checks:
         # Tesseract failed on a PDF with a text layer, and the book model of that layer is still better than calibre's reflow.
         result = _layer_model(plugin, stream, options, log, lang)

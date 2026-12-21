@@ -422,8 +422,8 @@ def ocr_model(plugin_path, tess, pdf_path, lang_code, log, use_layer=False, vari
     return model
 
 
-def convert(plugin, stream, options, log, tess, lang_code, use_layer=False, layer=False, born_digital=False):
-    # Returns the OPF path and the book model; with layer, the model comes from the OCR text layer of the PDF without Tesseract.
+def convert(plugin, stream, options, log, tess, lang_code, use_layer=False, layer=False, born_digital=False, oxide=False):
+    # Returns the OPF path and the book model; with layer, the model comes from the text layer, and with oxide from PDFOxide OCR.
     from calibre.ebooks.metadata.meta import get_metadata
     from calibre.ebooks.metadata.opf2 import OPFCreator
     from calibre_plugins.pdf_ocr.engines.tesseract import layer_model, model_furniture, model_html, model_outline, model_writer
@@ -434,9 +434,13 @@ def convert(plugin, stream, options, log, tess, lang_code, use_layer=False, laye
         pictures = None if options.no_images else picture_dir
         # A preview reads a temporary copy of some pages, so it neither loads nor writes the model of the PDF.
         preview = getattr(options, 'pdf_ocr_preview', False)
-        loaded = None if preview else book_model.load(stream.name, tess_lang(lang_code), log, pictures, 'text layer' if layer else 'tesseract')
+        source = 'text layer' if layer else 'pdfoxide' if oxide else 'tesseract'
+        loaded = None if preview else book_model.load(stream.name, tess_lang(lang_code), log, pictures, source)
         if loaded:
             model = loaded
+        elif oxide:
+            from calibre_plugins.pdf_ocr.engines import pdfoxide
+            model = pdfoxide.book(plugin, stream.name, options, log, lang_code, pictures)
         elif layer:
             model = layer_model.layer_book(stream.name, tess_lang(lang_code), log, pictures, born_digital)
             # Only OCR text can lose marks, so the words of a born-digital PDF stay as they are.

@@ -627,10 +627,7 @@ def _join_spaced(book, spaced):
 
 def layer_book(pdf_path, lang, log, picture_dir=None, born_digital=False):
     # Returns the book model of a PDF with an OCR text layer, with the pictures from the page images, without OCR.
-    from calibre.ebooks.metadata.pdf import get_tools
-    from calibre_plugins.pdf_ocr import report
     from calibre_plugins.pdf_ocr.engines.tesseract import common
-    from calibre_plugins.pdf_ocr.searchable import layer_pictures
     with tempfile.TemporaryDirectory(prefix='pdf_ocr_layer_') as tmp:
         conversion_cache.place_pdf(pdf_path, tmp)
         raw = conversion_cache.text(common.hidden_xml(pdf_path, tmp))
@@ -639,14 +636,30 @@ def layer_book(pdf_path, lang, log, picture_dir=None, born_digital=False):
         signs, spaced = _script_signs(bbox), _spaced_words(bbox)
         if joins:
             log.info(f'PDF OCR: {joins} word parts joined at a soft hyphen of the text layer')
-        found, errors = {}, []
-        if picture_dir is not None:
-            workers = max(1, min(common.MAX_WORKERS, (os.cpu_count() or 2) - 1))
-            with ThreadPoolExecutor(workers) as ex:
-                for (number, cut, gone, changed), error in ex.map(_pictures, [(get_tools()[1], tmp, *page) for page in pages]):
-                    found[number] = (cut, set(gone), changed)
-                    if error:
-                        errors.append(error)
+        book = book_from_lines(pdf_path, lang, pages, tmp, log, picture_dir, 'text layer')
+    joined = _join_spaced(book, spaced)
+    if joined:
+        log.info(f'PDF OCR: {joined} words with spaced letters joined')
+    scripts = _mark_scripts(book, signs)
+    if scripts:
+        log.info(f'PDF OCR: {scripts} raised or lowered signs of the text layer')
+    return book
+
+
+def book_from_lines(pdf_path, lang, pages, tmp, log, picture_dir, source):
+    # Pages are (number, width, height, lines) in XML units, and tmp holds src.pdf for the picture search in the page images.
+    from calibre.ebooks.metadata.pdf import get_tools
+    from calibre_plugins.pdf_ocr import report
+    from calibre_plugins.pdf_ocr.engines.tesseract import common
+    from calibre_plugins.pdf_ocr.searchable import layer_pictures
+    found, errors = {}, []
+    if picture_dir is not None:
+        workers = max(1, min(common.MAX_WORKERS, (os.cpu_count() or 2) - 1))
+        with ThreadPoolExecutor(workers) as ex:
+            for (number, cut, gone, changed), error in ex.map(_pictures, [(get_tools()[1], tmp, *page) for page in pages]):
+                found[number] = (cut, set(gone), changed)
+                if error:
+                    errors.append(error)
     if errors:
         log.warn(f'PDF OCR: the picture search failed on {len(errors)} pages, so they have no pictures: {errors[0]}')
     # The model rules use the pixels of a page image, so the XML places get the scale of the OCR route.
@@ -682,14 +695,8 @@ def layer_book(pdf_path, lang, log, picture_dir=None, born_digital=False):
         out.append((number, (round(width * scale), round(height * scale), kept)))
     book = book_model.build(lang, [(number, (w, h, [])) for number, (w, h, _) in out], {number: common.DPI for number, _ in out},
                             {}, placed, captions, {}, pdf_bytes=os.path.getsize(pdf_path))
-    book.source = 'text layer'
+    book.source = source
     for page, (_, (_, _, lines)) in zip(book.pages, out):
         page.lines = to_lines(lines, scale, scale)
-    joined = _join_spaced(book, spaced)
-    if joined:
-        log.info(f'PDF OCR: {joined} words with spaced letters joined')
-    scripts = _mark_scripts(book, signs)
-    if scripts:
-        log.info(f'PDF OCR: {scripts} raised or lowered signs of the text layer')
-    report.note('text layer pictures', f'{count} cut from the page images')
+    report.note(f'{source} pictures', f'{count} cut from the page images')
     return book

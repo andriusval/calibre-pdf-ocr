@@ -21,7 +21,7 @@ LANG_TO_OCR = {
     'sv': 'latin', 'da': 'latin', 'no': 'latin', 'fi': 'latin',
     'tr': 'latin', 'vi': 'latin', 'id': 'latin', 'ms': 'latin',
     'en': 'english',
-    'ru': 'eslav', 'uk': 'eslav', 'bg': 'eslav', 'sr': 'eslav', 'be': 'eslav',
+    'ru': 'eslav', 'uk': 'eslav', 'be': 'eslav', 'bg': 'cyrillic', 'sr': 'cyrillic',
     'zh': 'chinese', 'ko': 'korean', 'ar': 'arabic',
     'hi': 'hindi', 'ta': 'tamil', 'te': 'telugu',
     'th': 'thai', 'el': 'greek',
@@ -322,6 +322,26 @@ def _ocr_manifest(plugin_path):
         return json.loads(z.read('ocr_models.json').decode('utf-8'))
 
 
+def paddle_dict(yml_text):
+    # Returns the characters of character_dict in a PaddleOCR inference.yml, one for each line as in a dict.txt.
+    lines = yml_text.splitlines()
+    start = next(n for n, line in enumerate(lines) if line.strip() == 'character_dict:') + 1
+    chars = []
+    for line in lines[start:]:
+        if not line.lstrip().startswith('- '):
+            # The list ends at the next key; a blank line is not in the list.
+            if line.strip():
+                break
+            continue
+        value = line.lstrip()[2:]
+        if len(value) >= 2 and value[0] == value[-1] == '"':
+            value = json.loads(value)
+        elif len(value) >= 2 and value[0] == value[-1] == "'":
+            value = value[1:-1].replace("''", "'")
+        chars.append(value)
+    return chars
+
+
 def ocr_model_paths(plugin_path, lang_folder, log):
     # Returns the (det, rec, dict) paths and downloads a missing file.
     from calibre_plugins.pdf_ocr.downloads import download, deps_dir
@@ -332,7 +352,15 @@ def ocr_model_paths(plugin_path, lang_folder, log):
     det = download(manifest['det'], os.path.join(deps_dir('ocr_models'), 'det.onnx'), log)
     lang_dir = deps_dir('ocr_models', lang_folder)
     rec = download(lang['rec'], os.path.join(lang_dir, 'rec.onnx'), log)
-    dic = download(lang['dict'], os.path.join(lang_dir, 'dict.txt'), log)
-    # pdf_oxide >= 0.3.52 appends PaddleOCR's implicit trailing space class itself
+    # PaddlePaddle gives the characters of a model only in its inference.yml, so the plugin writes the dict.txt from it.
+    yml = download(lang['dict'], os.path.join(lang_dir, 'inference.yml'), log)
+    dic = os.path.join(lang_dir, 'dict.txt')
+    if not os.path.exists(dic) or os.path.getmtime(dic) < os.path.getmtime(yml):
+        with open(yml, encoding='utf-8') as f:
+            chars = paddle_dict(f.read())
+        tmp = dic + '.tmp-%d' % os.getpid()
+        with open(tmp, 'w', encoding='utf-8', newline='\n') as f:
+            f.write('\n'.join(chars) + '\n')
+        os.replace(tmp, dic)
     return det, rec, dic
 

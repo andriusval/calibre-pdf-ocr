@@ -428,7 +428,7 @@ def main():
     ap.add_argument('--limits', default=os.path.join(HERE, 'e2e_limits.json'))
     ap.add_argument('--report', help='append a Markdown report to this file')
     ap.add_argument('--engine', choices=['tesseract', 'pdf_oxide'], default='tesseract',
-                    help='pdf_oxide: only the scan of each text, a smoke test of the engine that gets only fixes')
+                    help='pdf_oxide: only the scan of each text, a test of the second OCR engine')
     args = ap.parse_args()
     cases = CASES if args.engine == 'tesseract' else (('scan', 'pdf_oxide', []),)
     tool = lambda name: os.path.join(args.calibre, name) if args.calibre else name

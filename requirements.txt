@@ -1,12 +1,14 @@
 # The pdf_oxide wheels that the plugin downloads from PyPI on the first OCR (engines/pdfoxide/deps.py).
 # Dependabot updates the version and the hashes; deps.py accepts only a wheel with one of these hashes.
-pdf-oxide==0.3.78 \
-    --hash=sha256:0b7e03008ca441e9183ef8f3c5d895424aca8119d5a860a205e1d16649f4f6a8 \
-    --hash=sha256:119c45cc16e1763440e438ab3e2d0a59ff406ed4c5bf6b78716bd2dfb2083b05 \
-    --hash=sha256:18fb43c7b4e390400aab51f546a7b8c6ee471b5cbec88f4cf3dd74f6c43c49f2 \
-    --hash=sha256:3c2800d15e60ce1d2ec5de5ff9a605c167e0c9964bb9f6143862d282ef6b46d0 \
-    --hash=sha256:538a809d35d9dec07e2e7a7568352bcf4114a8fb66d12f7452c802b2304d6946 \
-    --hash=sha256:a0c98d7753ec8593bd7e79ee41ad813b22a55fdd321cae85138e791802eac92b \
-    --hash=sha256:dda4a7fb93f3b68a4b9bf52d0d314891d777c417f41993a0c2d8937325a59f2b \
-    --hash=sha256:e290619267875256d310ea692f2a748ddb9575d3c35ade61db51f3aaade1ddac \
-    --hash=sha256:f05e894c5d984284f56694f03a9351ea18d8c1ea081b4445007dfaa5c11dce85
+pdf-oxide==0.3.79 \
+    --hash=sha256:287f221ca0ab16da020727719604fe24aa945cbbd65269a35db624150c4da107 \
+    --hash=sha256:31e3cd277ad8b20bed690e1ed70f0838c2488648d064d531ff173343d9c77e10 \
+    --hash=sha256:3c796c8f8a328464140eed0ffd2d7109c875f6cb144acaf74ec11a50c767f4b9 \
+    --hash=sha256:620a2234b9673abdda1006a7fae10c5cbb84229fba21c7efd4a8e2c7afd756c6 \
+    --hash=sha256:65769df9f60713a1bdb1b3842087e461dd1e4bbb411ed31ad9c8bfe3ba370457 \
+    --hash=sha256:92ba3ce04533347be993269525070c198ae149f016a80c2a7f29dc1ecd0bace0 \
+    --hash=sha256:b919f75a67bef834e684c954019c0dbaf00dda2a683355352f4a43af9619d96e \
+    --hash=sha256:c73969f7ef4afc5cb21b652370d66ef3e03f656a3b3905346d99d92147ce5689 \
+    --hash=sha256:ce4ef8bea1bf6efee46e7c3b640eee73459368345dbd95ba6561ffd3ceb61151 \
+    --hash=sha256:f82e505b0a9d22bd468ee42c7a37a5e92fa5c778121f56e4af0761c7e9d11215 \
+    --hash=sha256:f9e5b31e0ea2826548171f76b90b0f515e141e8f68a728fc1d62a5da36346fb5
