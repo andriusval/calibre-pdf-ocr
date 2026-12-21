@@ -40,7 +40,7 @@ calibre loads the plugin from a zip. `build.py` puts the files into the zip with
 | `convert_flow.py` | The conversion of one PDF: the order of the routes (book model of the text layer, Tesseract, PDFOxide, calibre's reflow) and the repairs after each route. |
 | `pdf_ocr_converter.py` | The OCR group of the Convert dialog. calibre finds the bulk convert widget by this module name, so it stays at the root. |
 | `route.py` | The text layer check, the choice of the route and the OCR engine, the OCR language and the preview copy. |
-| `downloads.py` | The download of a file with a pinned SHA-256, and the download locks. |
+| `downloads.py` | The download of a file with a pinned SHA-256, the download locks, and the removal of the folders of older versions. |
 | `conversion_cache.py` | The cache of one conversion: the pdftotext and pdftohtml output of the PDF and the loaded spelling dictionary, so that each step does not get them again. |
 | `language.py` | The language of a book without one, from the frequent words of a text. |
 | `engines/pdfoxide/` | The PDFOxide engine. `__init__.py` is the only entry for the other modules. `deps.py` downloads the pdf_oxide wheel and the OCR models, writes the `dict.txt` of a model from its `inference.yml` and loads calibre's onnxruntime. `ocr.py` gives the OCR lines of each page to the book model (`layer_model.book_from_lines`), so the HTML step is the same as for Tesseract. |
@@ -62,5 +62,6 @@ calibre loads the plugin from a zip. `build.py` puts the files into the zip with
 | `tools/check_wheels.py`, `tools/check_models.py`, `tools/check_tessdata.py` | The checks of the pinned downloads (workflow `check-deps`). |
 | `tests/test_model_html.py` | The unit tests of the book model rules, on small models that the tests make. |
 | `tests/test_layer_model.py` | The unit tests of the text layer reader, on small pdftohtml XML texts that the tests make. |
+| `tests/test_downloads.py` | The unit tests of the removal of older download versions, in a temporary folder. |
 | `tests/make_pdfs.py`, `tests/run_e2e.py`, `tests/e2e_limits.json` | The e2e test (workflow `e2e`): PDF files from the Markdown texts in `tests/corpus/`, EPUB conversions, book structure checks and limits. |
 | `tools/check_text.py`, `tools/ste100_check.py`, `tools/similar_issues.py` | The text checks of issues and PRs (workflows `pr-checks` and `issue-check`). |

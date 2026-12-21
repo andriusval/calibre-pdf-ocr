@@ -163,8 +163,13 @@ def bundled_tesseract(plugin_path, log, download=True):
                 return f.read().strip() == info['sha256'] and os.path.isfile(exe)
         except OSError:
             return False
-    if ready() or not download:
-        return exe if ready() else None
+    if ready():
+        # The Convert dialog only asks for the path, so only a conversion removes the old versions.
+        if download:
+            downloads.prune_versions(folder, 'tesseract-ocr-w64-portable-', info['folder'], target, log)
+        return exe
+    if not download:
+        return None
     lock = os.path.join(folder, '.pdf_ocr_download.lock')
     fd = downloads.take_lock(lock, log, 'Tesseract program', wait=TESSERACT_LOCK_WAIT)
     if fd is None:
@@ -185,6 +190,7 @@ def bundled_tesseract(plugin_path, log, download=True):
         os.replace(os.path.join(tmp, info['folder']), target)
         with open(marker, 'w', encoding='ascii') as f:
             f.write(info['sha256'])
+        downloads.prune_versions(folder, 'tesseract-ocr-w64-portable-', info['folder'], target, log)
         return exe
     except Exception as e:
         log.warn(f"PDF OCR: could not download Tesseract {info['version']}: {e}")

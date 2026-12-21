@@ -301,12 +301,12 @@ calibre-pdf-ocr-<version>.zip
 
 | Path | Purpose |
 |------|---------|
-| `{calibre_config}/plugins/pdf_ocr_deps/<wheel-name>/` | Extracted wheel |
+| `{calibre_config}/plugins/pdf_ocr_deps/<wheel-name>/` | Extracted wheel; a conversion removes the folders of older pdf_oxide versions one day after the new version came |
 | `{calibre_config}/plugins/pdf_ocr_deps/downloads/` | Wheel download (deleted after extraction) |
-| `{calibre_config}/plugins/pdf_ocr_deps/ocr_models/det.onnx` | Detection model |
+| `{calibre_config}/plugins/pdf_ocr_deps/ocr_models/det.onnx` | Detection model; a new pinned model replaces it |
 | `{calibre_config}/plugins/pdf_ocr_deps/ocr_models/{lang}/` | Per-language rec.onnx, inference.yml and the dict.txt that the plugin writes from it |
 | `{calibre_config}/plugins/pdf_ocr_deps/tessdata_fast/`, `tessdata_best/` | Tesseract language models (`<lang>.traineddata`) of each engine choice |
-| `{calibre_config}/plugins/pdf_ocr_deps/tesseract/tesseract-<version>-win64/` | The plugin's own Tesseract on Windows |
+| `{calibre_config}/plugins/pdf_ocr_deps/tesseract/tesseract-ocr-w64-portable-<version>/` | The plugin's own Tesseract on Windows; a conversion removes the folders of older versions one day after the new version came |
 | `{calibre_config}/plugins/pdf_ocr_deps/ocr_cache/` | The OCR cache: the Tesseract output of each page, at most 300 MB |
 
 Up to 1.7.0, the name of the plugin was "PDF Oxide Converter", and it used `pdf_oxide_deps/`. You can delete that directory. Copy `ocr_models/` from it first, so that the plugin does not download the models again. `install.sh` moves the old `PDF Oxide Converter.zip` aside.

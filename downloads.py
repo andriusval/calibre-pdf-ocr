@@ -3,15 +3,44 @@
 import hashlib
 import os
 import shutil
+import time
 import urllib.request
 
 STALE_LOCK_SECONDS = 600
+# Linux and macOS delete a folder in use, so an old version stays for a day for a conversion that still uses it.
+PRUNE_AFTER_SECONDS = 24 * 3600
 LOCK_WAIT_SECONDS = 60
+
+
+def prune_versions(folder, prefix, current, installed, log):
+    # Only folders of an older version go; current is the start of the names of this version, for each platform.
+    try:
+        if time.time() - os.path.getmtime(installed) < PRUNE_AFTER_SECONDS:
+            return 0
+        names = os.listdir(folder)
+    except OSError:
+        return 0
+    removed = 0
+    for name in names:
+        path = os.path.join(folder, name)
+        # A lock file can be in use by an older plugin, and it is empty, so it stays.
+        if not name.startswith(prefix) or name.startswith(current) or not os.path.isdir(path):
+            continue
+        trash = path if '.old-' in name else f'{path}.old-{os.getpid()}'
+        try:
+            if trash != path:
+                os.rename(path, trash)
+        except OSError:
+            continue
+        shutil.rmtree(trash, ignore_errors=True)
+        removed += not os.path.exists(trash)
+    if removed:
+        log.info(f'PDF OCR: removed {removed} folders of older {prefix.rstrip("-")} versions')
+    return removed
 
 
 def take_lock(lock, log, what, wait=LOCK_WAIT_SECONDS):
     # Returns the open lock file, or None after wait seconds; a stale lock goes away by an atomic rename.
-    import time
     end = time.monotonic() + wait
     while True:
         try:

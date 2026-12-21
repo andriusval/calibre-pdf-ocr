@@ -295,6 +295,8 @@ def load_pdf_oxide(plugin, log):
                 raise RuntimeError(
                     f"PDF OCR: could not download pdf_oxide from PyPI ({e}). "
                     f"Make sure that this computer can connect to files.pythonhosted.org.") from e
+        from calibre_plugins.pdf_ocr.downloads import prune_versions
+        prune_versions(os.path.dirname(path), 'pdf_oxide-', f"pdf_oxide-{req['version']}-", path, log)
         _preload_calibre_onnxruntime(log)
         if path not in sys.path:
             sys.path.insert(0, path)
