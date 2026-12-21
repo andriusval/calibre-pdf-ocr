@@ -190,7 +190,7 @@ def _install_wheel(wheel, log):
         shutil.rmtree(tmp, ignore_errors=True)
         with zipfile.ZipFile(whl_path) as whl:
             whl.extractall(tmp)
-        with open(os.path.join(tmp, '.installed'), 'w') as f:
+        with open(os.path.join(tmp, '.installed'), 'w', encoding='ascii') as f:
             f.write(wheel['file'])
         # Without the marker, the target is a partial copy from a run that stopped.
         shutil.rmtree(target, ignore_errors=True)

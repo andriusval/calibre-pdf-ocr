@@ -488,7 +488,7 @@ def main():
             pages.append(path)
         imgs = [Image.open(p) for p in pages]
         imgs[0].save(os.path.join(args.out, name + '-scan.pdf'), save_all=True, append_images=imgs[1:], resolution=DPI)
-        with open(os.path.join(work, 'pages.txt'), 'w') as f:
+        with open(os.path.join(work, 'pages.txt'), 'w', encoding='utf-8') as f:
             f.write('\n'.join(pages) + '\n')
         subprocess.run(['tesseract', os.path.join(work, 'pages.txt'), os.path.join(args.out, name + '-searchable'),
                         '--tessdata-dir', tdir, '-l', 'lit', '-c', 'tessedit_create_pdf=1', '-c', 'tessedit_create_txt=0'],
