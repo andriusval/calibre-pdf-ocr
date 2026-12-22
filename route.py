@@ -262,6 +262,12 @@ def ocr_lang(options, log):
     return value
 
 
+def page_engine(options, log, plugin_path):
+    # The engine for a few pages of a PDF with a text layer; only a user who selected PDFOxide gets its large download for them.
+    from calibre_plugins.pdf_ocr.engines import pdfoxide
+    return choose_engine(options, log, plugin_path, oxide=pdfoxide.chosen(options))
+
+
 def choose_engine(options, log, plugin_path=None, oxide=True):
     # Returns an Engine; Tesseract falls back to PDFOxide only if it is not available, and with oxide=False the answer is Tesseract or None.
     from calibre_plugins.pdf_ocr.engines import pdfoxide
@@ -292,7 +298,7 @@ def choose_engine(options, log, plugin_path=None, oxide=True):
     report.note('Tesseract', 'not found')
     from calibre_plugins.pdf_ocr import tesseract_install_hint
     if not oxide:
-        log.warn('PDF OCR: Tesseract 4 or newer is not available, so calibre converts the text layer. ' + tesseract_install_hint())
+        log.warn('PDF OCR: Tesseract 4 or newer is not available, so it reads no pages. ' + tesseract_install_hint())
         return None
     if not pdfoxide.supported():
         # calibre converts a PDF with a text layer, and the PDFOxide route stops a conversion that needs OCR.

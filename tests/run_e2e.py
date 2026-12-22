@@ -36,6 +36,8 @@ CASES = (
     ('nodiac', 'tesseract', []),
     # The upside-down page and the page of handwriting test the OSD turn and a page that stays a picture.
     ('mixed', 'tesseract', []),
+    # Two pages have no text layer, so OCR must read them and the other pages keep their layer.
+    ('partial', 'tesseract', []),
     # Without a language, the plugin must find Lithuanian from a sample of pages.
     ('scan', 'tesseract', ['nolang']),
     # The book model and Tesseract fail on purpose, so calibre's reflow and its repairs convert the text layer.
@@ -458,7 +460,7 @@ def main():
         for variant, engine, extra in cases:
             pdf = os.path.join(args.pdfs, '%s-%s.pdf' % (name, variant))
             # make_pdfs.py writes a PDF with a layer without diacritics only for the book.
-            if variant in ('nodiac', 'mixed') and not os.path.exists(pdf) or extra == ['nolang'] and expected['kind'] != 'book':
+            if variant in ('nodiac', 'mixed', 'partial') and not os.path.exists(pdf) or extra == ['nolang'] and expected['kind'] != 'book':
                 continue
             label = {'--pdf-ocr-force-ocr': ' force', 'nolang': ' nolang', 'reflow': ' reflow'}.get(extra[0], '') if extra else ''
             case = '%s %s %s%s' % (name, variant, engine, label)

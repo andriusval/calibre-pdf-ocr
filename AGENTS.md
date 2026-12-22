@@ -52,6 +52,7 @@ calibre loads the plugin from a zip. `build.py` puts the files into the zip with
 | `page/tables.py` | The tables of a scanned page: the search in the page image, the cells, and the HTML tables in the book. |
 | `page/font_style.py` | The bold and italic words of a scanned page, from the width and the slant of their strokes. |
 | `searchable/hidden_text.py` | The text layer checks of a PDF (searchable, OCR text), and the repair of the words that calibre's reflow leaves split. |
+| `searchable/scan_pages.py` | The pages without text in a PDF with a text layer: OCR of these pages only, and their place in the book model. |
 | `searchable/layer_lines.py` | The lines of the text layer that fill the lines that OCR did not read. |
 | `searchable/layer_pictures.py` | The pictures of a searchable PDF: the picture search in the page images for the book model. |
 | `repair/structure.py` | The chapter headings and the running heads of an OCR book, because calibre finds them only for English words. It also finds the printed contents pages. |
@@ -67,6 +68,7 @@ calibre loads the plugin from a zip. `build.py` puts the files into the zip with
 | `tools/check_wheels.py`, `tools/check_models.py`, `tools/check_tessdata.py` | The checks of the pinned downloads (workflow `check-deps`). |
 | `tests/test_model_html.py` | The unit tests of the book model rules, on small models that the tests make. |
 | `tests/test_layer_model.py` | The unit tests of the text layer reader, on small pdftohtml XML texts that the tests make. |
+| `tests/test_scan_pages.py` | The unit tests of the pages without text in a PDF with a text layer. |
 | `tests/test_engines.py` | The unit tests of the engine interface and of the route after an engine fails. |
 | `tests/test_downloads.py` | The unit tests of the removal of older download versions, in a temporary folder. |
 | `tests/make_pdfs.py`, `tests/run_e2e.py`, `tests/e2e_limits.json` | The e2e test (workflow `e2e`): PDF files from the Markdown texts in `tests/corpus/`, EPUB conversions, book structure checks and limits. |

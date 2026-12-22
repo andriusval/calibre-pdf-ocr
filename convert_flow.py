@@ -65,6 +65,7 @@ def _layer_model(plugin, stream, options, log, lang):
     # A born-digital PDF has the words right, but the book model still joins its split words and finds its page numbers.
     source = 'text layer' if ocr_layer else 'born-digital'
     from calibre_plugins.pdf_ocr.model.convert import convert as convert_model
+    from calibre_plugins.pdf_ocr.route import page_engine
 
     def make(pictures):
         from calibre_plugins.pdf_ocr.model import layer_model
@@ -77,6 +78,13 @@ def _layer_model(plugin, stream, options, log, lang):
             except Exception as e:
                 # The layer words are still a book, so a failed check keeps them.
                 log.warn(f'PDF OCR: the mark check of the text layer failed, so the layer words stay: {e}')
+        from calibre_plugins.pdf_ocr.searchable import scan_pages
+        try:
+            scan_pages.read(model, plugin, stream.name, options, log, lang, pictures, lambda: page_engine(options, log, plugin.plugin_path))
+        except Exception as e:
+            # The pages with a text layer are still a book, but the user must know that some pages have no text.
+            log.warn(f'PDF OCR: OCR of the pages without text failed, so they stay as pictures: {e}')
+            report.check('OCR of the pages without text failed, so make sure that the book has the text of all pages.')
         return model
     before = set(os.listdir(os.getcwd()))
     try:

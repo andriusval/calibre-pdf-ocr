@@ -96,8 +96,8 @@ def _page_count(doc):
     return int(pc() if callable(pc) and not hasattr(pc, '__int__') else pc)
 
 
-def book(plugin, pdf_path, options, log, lang_code, picture_dir, force=False):
-    # Returns the book model; the pictures that it names go to picture_dir, and with no folder the book gets no pictures.
+def book(plugin, pdf_path, options, log, lang_code, picture_dir, force=False, numbers=None):
+    # Returns the book model of all or only these pages; its pictures go to picture_dir, and with no folder the book gets no pictures.
     from calibre_plugins.pdf_ocr import conversion_cache
     from calibre_plugins.pdf_ocr.engines.pdfoxide import deps
     from calibre_plugins.pdf_ocr.model import layer_model
@@ -122,14 +122,14 @@ def book(plugin, pdf_path, options, log, lang_code, picture_dir, force=False):
             "Make sure that the OCR models can download, see the log for the error.")
     with tempfile.TemporaryDirectory(prefix='pdf_ocr_oxide_') as tmp:
         conversion_cache.place_pdf(pdf_path, tmp)
-        pages, native = _read_pages(pdf_oxide, doc, engine, page_count, tmp, log, force)
+        pages, native = _read_pages(pdf_oxide, doc, engine, numbers or list(range(1, page_count + 1)), tmp, log, force, numbers is not None)
         if native:
             pages = _layer_pages(pdf_path, tmp, pages, native, log)
         fill = (lambda pages, pictures: _fill(pdf_path, tmp, pages, pictures, log)) if force else None
         return layer_model.book_from_lines(pdf_path, lang_code, pages, tmp, log, picture_dir, 'pdfoxide', fill)
 
 
-def _read_pages(pdf_oxide, doc, engine, page_count, tmp, log, force):
+def _read_pages(pdf_oxide, doc, engine, numbers, tmp, log, force, textless):
     # Returns the pages as (number, width, height, lines) in XML units, and the numbers of the pages with a text layer.
     import time
     from calibre.ebooks.metadata.pdf import get_tools
@@ -138,17 +138,19 @@ def _read_pages(pdf_oxide, doc, engine, page_count, tmp, log, force):
     from calibre_plugins.pdf_ocr.page.common import XML_ZOOM
     started = time.monotonic()
     pages, failed, native = [], [], []
-    for i in range(page_count):
-        log.info(f"OCR page {i + 1}/{page_count}...")
+    count, last = len(numbers), numbers[-1]
+    for i in (n - 1 for n in numbers):
+        log.info(f"OCR page {i + 1}/{last}...")
         box = None
         try:
             box, turn = _frame(doc, i)
             width, height = _size(box, turn)
-            if force:
+            spans = None if force else doc.extract_spans_ocr(i, engine)
+            # A page that needs OCR can have a few words in its text layer, and then pdf_oxide gives only them.
+            if force or textless and any(span.font_name != 'OCR' for span in spans):
                 spans, image = _image_spans(pdf_oxide, engine, get_tools()[1], tmp, i + 1, (width / XML_ZOOM, height / XML_ZOOM))
                 items = _scaled(_items(spans, image, 0), width / ((image[2] - image[0]) * XML_ZOOM), height / ((image[3] - image[1]) * XML_ZOOM))
             else:
-                spans = doc.extract_spans_ocr(i, engine)
                 # pdf_oxide gives the text layer of a page that has a usable one, and pdftohtml reads that layer better.
                 if any(span.font_name != 'OCR' for span in spans):
                     native.append(i + 1)
@@ -163,12 +165,12 @@ def _read_pages(pdf_oxide, doc, engine, page_count, tmp, log, force):
             lines = []
         pages.append((i + 1, width, height, lines))
     seconds = time.monotonic() - started
-    report.note('PDFOxide pages', f"{page_count} pages, {seconds:.1f} s ({seconds / max(1, page_count):.1f} s per page), "
+    report.note('PDFOxide pages', f"{count} pages, {seconds:.1f} s ({seconds / max(1, count):.1f} s per page), "
                 f"failed: {', '.join(map(str, failed)) or 'none'}")
-    if len(failed) == page_count:
-        raise ValueError(f"PDF OCR: OCR failed on all {page_count} pages, see the log for the errors.")
+    if len(failed) == count:
+        raise ValueError(f"PDF OCR: OCR failed on all {count} pages, see the log for the errors.")
     if failed:
-        log.warn(f"OCR failed on {len(failed)} of {page_count} pages: {', '.join(map(str, failed))}")
+        log.warn(f"OCR failed on {len(failed)} of {count} pages: {', '.join(map(str, failed))}")
         report.check(f"PDFOxide failed on PDF pages {', '.join(str(report.pdf_page(n)) for n in failed)}, so their text is not in the book.")
     return pages, native
 

@@ -123,8 +123,9 @@ class Book:
         return {token for token, conf in best.items() if 0 <= conf < limit}
 
     def measured(self):
-        # Only an engine that measures each word gives a confidence; the other word boxes are estimates from the line box.
-        return any(w.conf >= 0 for page in self.pages for line in page.lines for w in line.words)
+        # An engine that measures each word gives a confidence, and a few such pages in a text layer do not decide for the book.
+        confs = [w.conf >= 0 for page in self.pages for line in page.lines for w in line.words]
+        return sum(confs) * 2 > len(confs)
 
     def point_scales(self):
         # The measures are in points, because a large page renders at a lower DPI than the others.

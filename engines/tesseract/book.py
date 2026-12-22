@@ -155,9 +155,11 @@ def _clean_lines(pages):
     return replace, junk
 
 
-def ocr_model(plugin_path, tess, pdf_path, lang_code, log, use_layer=False, variant='fast', picture_dir=None):
-    # Returns the book model; the pictures that it names go to picture_dir, and with no folder the book gets no pictures.
+def ocr_model(plugin_path, tess, pdf_path, lang_code, log, use_layer=False, variant='fast', picture_dir=None, numbers=None):
+    # Returns the book model of all or only these pages; its pictures go to picture_dir, and with no folder the book gets no pictures.
     pictures = picture_dir is not None
+    # The caller of some pages decides which of them stay in the book, so only a whole book gives the user a list to check.
+    whole = numbers is None
     from calibre.ebooks.metadata.pdf import get_tools
     lang = tess_lang(lang_code)
     tessdata = tessdata_dir(plugin_path, tess, lang, log, variant)
@@ -165,10 +167,12 @@ def ocr_model(plugin_path, tess, pdf_path, lang_code, log, use_layer=False, vari
     workers = max(1, min(MAX_WORKERS, (os.cpu_count() or 2) - 1))
     with tempfile.TemporaryDirectory(prefix='pdf_ocr_tess_') as tmp:
         tessdata = work_copy(tmp, pdf_path, tessdata, lang)
-        count = page_count(tmp)
+        total = page_count(tmp)
+        numbers = list(range(1, total + 1)) if whole else numbers
+        count = len(numbers)
         log.info(f'PDF OCR: Tesseract ({lang}) reads {count} pages with {workers} parallel runs')
-        sizes = page_sizes(tmp, count)
-        dpis = {n: page_dpi(sizes.get(n)) for n in range(1, count + 1)}
+        sizes = page_sizes(tmp, total)
+        dpis = {n: page_dpi(sizes.get(n)) for n in numbers}
         low = [n for n, d in dpis.items() if d < DPI]
         if low:
             log.warn(f"PDF OCR: {len(low)} pages are very large, so they render at less than {DPI} DPI: "
@@ -191,7 +195,7 @@ def ocr_model(plugin_path, tess, pdf_path, lang_code, log, use_layer=False, vari
                         osd['dir'] = False
                 return osd['dir']
 
-        jobs = [(get_tools()[1], tess, tessdata, lang, n, tmp, dpis[n], pictures, osd_dir) for n in range(1, count + 1)]
+        jobs = [(get_tools()[1], tess, tessdata, lang, n, tmp, dpis[n], pictures, osd_dir) for n in numbers]
         ocr_cache.counts.update(hit=0, miss=0)
         ocr_cache.off.clear()
         PICTURE_ERRORS.clear()
@@ -204,9 +208,9 @@ def ocr_model(plugin_path, tess, pdf_path, lang_code, log, use_layer=False, vari
         started = time.monotonic()
         with ThreadPoolExecutor(workers) as ex:
             futures = [ex.submit(ocr_page, job) for job in jobs]
-            for n in range(1, len(futures) + 1):
+            for k, n in enumerate(numbers):
                 try:
-                    number, page, found, cut, marks, tabs, state = futures[n - 1].result()
+                    number, page, found, cut, marks, tabs, state = futures[k].result()
                 except Exception as e:
                     # One bad page must not discard the OCR text of all other pages.
                     log.error(f'PDF OCR: Tesseract failed on page {n}: {e}')
@@ -214,7 +218,7 @@ def ocr_model(plugin_path, tess, pdf_path, lang_code, log, use_layer=False, vari
                     continue
                 finally:
                     # A finished future keeps its result, so the list lets it go and the pictures do not stay in memory.
-                    futures[n - 1] = None
+                    futures[k] = None
                 pages.append((number, page))
                 if state:
                     states.setdefault(state.split()[0], []).append(number)
@@ -280,7 +284,8 @@ def ocr_model(plugin_path, tess, pdf_path, lang_code, log, use_layer=False, vari
             log.info(f'PDF OCR: {len(states[state])} pages {text}: {numbers}')
             report.note(f'Tesseract pages {state}', numbers)
             many = len(states[state]) > 1
-            report.check(f"PDF page{'s' if many else ''} {numbers} {checks[state][many]}.")
+            if whole:
+                report.check(f"PDF page{'s' if many else ''} {numbers} {checks[state][many]}.")
     report.note('Tesseract tables', f'{len(tables)} found')
     if pictures:
         pages_with = sum(1 for items in placed.values() if any(name not in tables for *_, name in items))

@@ -17,6 +17,6 @@ class PDFOxide(Engine):
     def ready(self):
         return supported()
 
-    def book_model(self, plugin, pdf_path, options, log, lang, picture_dir, fill):
+    def book_model(self, plugin, pdf_path, options, log, lang, picture_dir, fill, numbers=None):
         from calibre_plugins.pdf_ocr.engines.pdfoxide.ocr import book
-        return book(plugin, pdf_path, options, log, lang, picture_dir, fill)
+        return book(plugin, pdf_path, options, log, lang, picture_dir, fill, numbers)

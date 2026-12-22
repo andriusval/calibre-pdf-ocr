@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import urllib.request
+import zlib
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
@@ -22,6 +23,8 @@ PAGE = (1748, 2480)  # A5 at 300 DPI
 MIXED_TURNED = 3
 # The page of the mixed PDF with its body on its side, as a wide table has; the head and the page number stay upright.
 MIXED_SIDEWAYS = 8
+# The pages of the book without a text layer in the partial PDF, as when a user adds scans to a searchable PDF.
+PARTIAL_SCANS = (2, 5)
 MARGIN_IN, MARGIN_OUT, MARGIN_TOP, MARGIN_BOTTOM = 230, 180, 260, 290
 PICTURE_H = 560
 NOTE_LINE_H, NOTE_GAP = 44, 50
@@ -439,6 +442,30 @@ def tessdata(lang, cache):
     return cache
 
 
+def without_text(data, pages):
+    # Removes the text layer of these pages of a Tesseract PDF; each stream keeps its length, so the offsets of the file stay right.
+    count = 0
+
+    def page(m):
+        nonlocal count
+        start, size = m.end(), int(m.group(1))
+        try:
+            content = zlib.decompress(data[start:start + size])
+        except zlib.error:
+            return
+        # Each page draws its scan first; an empty page has no text after it.
+        if b'/Im1 Do Q\n' not in content:
+            return
+        count += 1
+        if count in pages and b'\nBT\n' in content:
+            new = zlib.compress(content[:content.index(b'\nBT\n') + 1], 9)
+            out[start:start + size] = new + b'\n' * (size - len(new))
+    out = bytearray(data)
+    for m in re.finditer(rb'/Length (\d+)[^>]*>>\s*stream\n', data):
+        page(m)
+    return bytes(out), count
+
+
 def main():
     ap = argparse.ArgumentParser(description='Make the PDF files of the e2e test.')
     ap.add_argument('out')
@@ -499,6 +526,13 @@ def main():
             mixed = [turns.get(i, lambda img: img)(img) for i, img in enumerate(imgs, 1)]
             mixed.append(scribble_page(rng))
             mixed[0].save(os.path.join(args.out, name + '-mixed.pdf'), save_all=True, append_images=mixed[1:], resolution=DPI)
+            with open(os.path.join(args.out, name + '-searchable.pdf'), 'rb') as f:
+                partial, count = without_text(f.read(), PARTIAL_SCANS)
+            # Another format of the Tesseract PDF would leave the text, and the test would then check nothing.
+            if count != len(pages):
+                sys.exit('%d page scans in the searchable PDF, but the book has %d pages' % (count, len(pages)))
+            with open(os.path.join(args.out, name + '-partial.pdf'), 'wb') as f:
+                f.write(partial)
             # An old library scan often has a text layer from an English OCR model, without the Lithuanian letters.
             subprocess.run(['tesseract', os.path.join(work, 'pages.txt'), os.path.join(args.out, name + '-nodiac'),
                             '--tessdata-dir', tdir, '-l', 'eng', '-c', 'tessedit_create_pdf=1', '-c', 'tessedit_create_txt=0'],

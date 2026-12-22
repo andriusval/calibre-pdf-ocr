@@ -23,6 +23,6 @@ class Engine:
         # Returns the OCR text of the pages with these numbers.
         raise NotImplementedError
 
-    def book_model(self, plugin, pdf_path, options, log, lang, picture_dir, fill):
-        # Returns the book model of the whole PDF; with fill, the text layer gives the lines that OCR did not read.
+    def book_model(self, plugin, pdf_path, options, log, lang, picture_dir, fill, numbers=None):
+        # Returns the book model of all or only these pages; with fill, the text layer gives the lines that OCR did not read.
         raise NotImplementedError

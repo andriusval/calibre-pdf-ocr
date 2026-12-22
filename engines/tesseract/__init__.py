@@ -26,10 +26,10 @@ class Tesseract(Engine):
         from calibre_plugins.pdf_ocr.engines.tesseract import book
         return book.sample_text(plugin_path, self.path, pdf_path, lang, numbers, log, self.variant)
 
-    def book_model(self, plugin, pdf_path, options, log, lang, picture_dir, fill):
+    def book_model(self, plugin, pdf_path, options, log, lang, picture_dir, fill, numbers=None):
         from calibre_plugins.pdf_ocr.engines.tesseract import book, word_reread
         model = book.ocr_model(plugin.plugin_path, self.path, pdf_path, lang, log, use_layer=fill, variant=self.variant,
-                               picture_dir=picture_dir)
+                               picture_dir=picture_dir, numbers=numbers)
         try:
             word_reread.reread(model, plugin.plugin_path, self.path, pdf_path, lang, log, self.variant)
         except Exception as e:
