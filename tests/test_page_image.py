@@ -2,11 +2,13 @@
 import io
 import os
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_engines  # noqa: E402,F401
 from calibre_plugins.pdf_ocr.engines.pdfoxide import ocr  # noqa: E402
+from calibre_plugins.pdf_ocr.page import common  # noqa: E402
 try:
     from PIL import Image, ImageDraw
 except ImportError:
@@ -62,6 +64,16 @@ class PageImageTest(unittest.TestCase):
     def test_a_page_with_no_image_or_two_images(self):
         self.assertFalse(self.uses_pdf_image())
         self.assertFalse(self.uses_pdf_image(page(), page()))
+
+    def test_a_page_file_is_not_mapped(self):
+        # Windows does not delete a mapped file, and then the page has no pictures.
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, 'page.pgm')
+            page().save(path)
+            image = common.open_image(path)
+            image.load()
+            self.assertIsNone(getattr(image, 'map', None))
+            self.assertEqual(image.size, (800, 1200))
 
     def test_a_broken_image(self):
         doc = Doc(page())

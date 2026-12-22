@@ -5,7 +5,7 @@ import os
 import re
 from calibre_plugins.pdf_ocr.page import font_style
 from calibre_plugins.pdf_ocr.engines.tesseract import ocr_cache
-from calibre_plugins.pdf_ocr.page.common import BODY_MAX, BODY_MIN, DPI, MIN_LOST_LINE_LETTERS, PAGE_TIMEOUT, _median, render, _run
+from calibre_plugins.pdf_ocr.page.common import BODY_MAX, BODY_MIN, DPI, MIN_LOST_LINE_LETTERS, PAGE_TIMEOUT, _median, open_image, render, _run
 from calibre_plugins.pdf_ocr.page.ink_pictures import ink_pictures, parse_pictures
 from calibre_plugins.pdf_ocr.page.picture_cut import _cut_pictures
 from calibre_plugins.pdf_ocr.engines.tesseract.results import PICTURE_ERRORS, STYLE_ERRORS, TABLE_ERRORS
@@ -265,8 +265,7 @@ def _styled_tsv(raw, page):
 def _open_page(path):
     # The error of a failed open goes to the style measure, which then keeps the plain text and logs the reason.
     try:
-        from PIL import Image
-        return Image.open(path)
+        return open_image(path)
     except Exception as e:
         return e
 
@@ -338,8 +337,7 @@ def _find_tables(tess, tessdata, lang, image, tmp, words, dpi):
             if os.path.exists(os.path.join(tmp, name)):
                 os.remove(os.path.join(tmp, name))
     try:
-        from PIL import Image
-        with Image.open(os.path.join(tmp, image)) as page:
+        with open_image(os.path.join(tmp, image)) as page:
             return table_module.find(page, words, dpi, read)
     except Exception as e:
         # The table text stays as lines of the page, and the conversion log tells the reason once.
@@ -402,9 +400,8 @@ def osd(tess, tessdata, image, tmp):
 
 def _turn(tmp, image, rotate):
     # OSD gives the clockwise turn that makes the page upright, and Pillow turns counter-clockwise.
-    from PIL import Image
     path = os.path.join(tmp, image)
-    with Image.open(path) as page:
+    with open_image(path) as page:
         turned = page.rotate(-rotate, expand=True, fillcolor=255)
     turned.save(path)
 

@@ -3,7 +3,7 @@
 import contextlib
 import re
 
-from calibre_plugins.pdf_ocr.page.common import DPI
+from calibre_plugins.pdf_ocr.page.common import DPI, open_image
 
 # Tesseract marks a picture as a block without words; a smaller block is a rule, a speck or an ornament, in inches.
 PICTURE_MIN_SIDE = 0.4
@@ -153,7 +153,7 @@ def ink_pictures(image_path, words, dpi=DPI, contrast=INK_CONTRAST, max_gray=INK
     except ImportError:
         return None
     # A caller that has the decoded page gives it, and then the function ignores image_path and does not read the large file again.
-    with (contextlib.nullcontext(image) if image is not None else Image.open(image_path)) as page:
+    with (contextlib.nullcontext(image) if image is not None else open_image(image_path)) as page:
         page = page if page.mode == 'L' else page.convert('L')
         f = max(1, round(dpi * INK_CELL))
         w, h = page.width // f, page.height // f

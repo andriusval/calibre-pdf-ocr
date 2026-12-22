@@ -11,6 +11,7 @@ from calibre_plugins.pdf_ocr.page.common import (
     _median,
     _overlap,
     _page_edges,
+    open_image,
     render,
     _word_line,
 )
@@ -188,10 +189,9 @@ def _render_box(pdftoppm, page, tmp, base, box, dpi, rotate=0, cache=None):
         return render(pdftoppm, page, tmp, base, box, dpi, jpeg=True)
     cache = {} if cache is None else cache
     if 'turned' not in cache:
-        from PIL import Image
         full = render(pdftoppm, page, tmp, f'p{page}colour', None, dpi, jpeg=True)
         try:
-            with Image.open(os.path.join(tmp, full)) as img:
+            with open_image(os.path.join(tmp, full)) as img:
                 cache['turned'] = img.rotate(-rotate, expand=True, fillcolor='white')
         finally:
             os.remove(os.path.join(tmp, full))

@@ -56,8 +56,7 @@ def _page_pictures(job):
     path = os.path.join(tmp, f'l{number}.ppm')
     gray_path = os.path.join(tmp, f'g{number}.pgm')
     try:
-        from PIL import Image
-        with Image.open(gray_path) as gray:
+        with common.open_image(gray_path) as gray:
             gray.load()
             light = ink_pictures.paper_level(gray) >= LIGHT_PAPER
             words = _words(texts, scale)
@@ -73,7 +72,7 @@ def _page_pictures(job):
         found, gone, changed = [], [], {}
         height = common._median([line[3] for line in lines], 1)
         left, right = common._page_edges([line[:5] for line in lines]) if lines else (0, 1)
-        with Image.open(path) as image:
+        with common.open_image(path) as image:
             for box in boxes:
                 plain = [line[:5] for line in lines]
                 text = sum(part[2] * part[3] for line in plain if common._word_line(line[4]) for part in [common._overlap(box, line[:4])] if part)

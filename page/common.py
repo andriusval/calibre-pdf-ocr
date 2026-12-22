@@ -24,6 +24,14 @@ INDENT_ZONE = 0.15
 MIN_PAGE_LINES = 5
 
 
+def open_image(path):
+    # Pillow maps a PGM file into memory, and Windows cannot delete a mapped file, so Pillow gets a copy of the bytes.
+    import io
+    from PIL import Image
+    with open(path, 'rb') as f:
+        return Image.open(io.BytesIO(f.read()))
+
+
 def _run(cmd, timeout=TOOL_TIMEOUT, **kw):
     # calibre's popen hides the console window of a child process on Windows.
     from calibre.ebooks.pdf.pdftohtml import popen
