@@ -1,6 +1,7 @@
 # Finds the language of a text from its most frequent short words, for a book without a language in its metadata.
 
 import re
+import tempfile
 import unicodedata
 
 # The words are without marks, because the English model, which reads the first sample, gives no marks.
@@ -53,10 +54,24 @@ CLOSE = ({'cs', 'sk'}, {'da', 'no'}, {'hr', 'sr'}, {'ru', 'be', 'uk'})
 SPECIAL = str.maketrans({'ł': 'l', 'ß': 'ss', 'ø': 'o', 'æ': 'ae', 'œ': 'oe', 'đ': 'd', 'þ': 'th', 'ð': 'd', 'ı': 'i'})
 
 
-def found_text(code, ocr):
+# OSD script names of the scripts that have one language here; Latin and Cyrillic need the frequent words.
+SCRIPT_LANG = {'Greek': 'el', 'Arabic': 'ar', 'Hebrew': 'he', 'Han': 'zh', 'Japanese': 'ja', 'Hangul': 'ko',
+               'Thai': 'th', 'Devanagari': 'hi', 'Tamil': 'ta', 'Telugu': 'te'}
+# Below this share of frequent words of any Latin language, the sample is likely another script.
+SCRIPT_CHECK_SHARE = 0.05
+# The English model of Tesseract reads a Latin script with a mean confidence above 90, and another script below 60.
+SCRIPT_CHECK_CONF = 75
+# A turned page or a page of handwriting gives marks with a lower confidence, which are not words of any language.
+MIN_CONF = 50
+SAMPLE_PLACES = (0.3, 0.4, 0.5, 0.6, 0.7)
+# Japanese text mixes kana with Han letters, and a Chinese text has no kana.
+KANA_SHARE, HAN_SHARE = 0.1, 0.5
+
+
+def found_text(code, model=None):
     # The user must know that the language is a guess, because a wrong language gives a wrong OCR model and dictionary.
     if not code:
-        return ('The book has no language, and the plugin found none, so ' + ('OCR used English' if ocr else 'the repairs used no dictionary')
+        return ('The book has no language, and the plugin found none, so ' + (f'OCR used {model}' if model else 'the repairs used no dictionary')
                 + '. Set the book language or the OCR language.')
     try:
         from calibre.utils.localization import get_language
@@ -84,3 +99,48 @@ def guess(text, table=None):
     if best >= MIN_SHARE and best >= MIN_LEAD * second:
         return code, best
     return None, best
+
+
+def of_letters(text):
+    # Returns the language that the letters alone show, because one model can read Latin, Han and kana letters.
+    letters = [unicodedata.name(c, '') for c in text if c.isalpha()]
+    if len(letters) < MIN_WORDS:
+        return None
+    kana = sum(name.startswith(('HIRAGANA', 'KATAKANA')) for name in letters) / len(letters)
+    han = sum(name.startswith('CJK') for name in letters) / len(letters)
+    return 'ja' if kana >= KANA_SHARE else 'zh' if han >= HAN_SHARE else None
+
+
+def find(engine, plugin_path, pdf_path, log):
+    # Returns the language of a book without one from the OCR of a few pages, or None, which keeps the default model.
+    from calibre_plugins.pdf_ocr import conversion_cache, report
+    from calibre_plugins.pdf_ocr.page.common import page_count
+    with tempfile.TemporaryDirectory(prefix='pdf_ocr_lang_') as tmp:
+        conversion_cache.place_pdf(pdf_path, tmp)
+        count = page_count(tmp)
+    # Pages across the middle of the book avoid the title pages, and one blank or turned page does not decide.
+    numbers = sorted({min(count, max(1, round(count * f))) for f in SAMPLE_PLACES})
+    # The English model reads the letters of most Latin languages without their marks, and the frequent words need no marks.
+    found = engine.sample(plugin_path, pdf_path, 'en', numbers, log)
+    text = '\n'.join(t for t, c in found if c is None or c >= MIN_CONF)
+    code, share = guess(text)
+    source, script = 'the frequent words', None
+    if code is None and of_letters(text):
+        code, source = of_letters(text), 'the letters'
+    # An engine without a confidence gives no sign of another script, so each failed guess gets the script check.
+    conf = max((c or 0.0 for t, c in found if t.strip()), default=0.0)
+    if code is None and (share < SCRIPT_CHECK_SHARE or conf < SCRIPT_CHECK_CONF):
+        # The page with the most marks shows the script best, and a blank page gives OSD nothing.
+        fullest = max(range(len(found)), key=lambda i: len(found[i][0]))
+        script = engine.script(plugin_path, pdf_path, numbers[fullest], log)
+        if script in ('Cyrillic', None):
+            cyrillic = engine.sample(plugin_path, pdf_path, 'ru', numbers, log)
+            code = guess('\n'.join(t for t, _ in cyrillic), CYRILLIC)[0] or ('ru' if script else None)
+        else:
+            code = SCRIPT_LANG.get(script)
+        source = 'the script ' + script if script else source
+    text = f"{code or 'none'} from {source} of pages {', '.join(str(report.pdf_page(n)) for n in numbers)}"
+    log.info(f'PDF OCR: the book has no language, so the plugin found one: {text}')
+    report.note('language found', text)
+    report.check(found_text(code, engine.default_model), key='language')
+    return code

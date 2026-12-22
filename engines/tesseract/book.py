@@ -16,7 +16,7 @@ from calibre_plugins.pdf_ocr.engines.tesseract.binary import tess_lang, tessdata
 from calibre_plugins.pdf_ocr.page.common import BODY_MAX, BODY_MIN, DPI, MAX_WORKERS, _median, render, page_count, page_dpi, page_sizes
 from calibre_plugins.pdf_ocr.engines.tesseract.layout import _mark_lines, _note_marks, _strip_marks
 from calibre_plugins.pdf_ocr.model.model_furniture import _footers, numbered_lines
-from calibre_plugins.pdf_ocr.engines.tesseract.page_ocr import UNREADABLE_CONF, _crop_tsv, ocr_page, osd, parse_words, with_first_letter
+from calibre_plugins.pdf_ocr.engines.tesseract.page_ocr import _crop_tsv, ocr_page, osd, parse_words, with_first_letter
 from calibre_plugins.pdf_ocr.searchable.layer_lines import fill_from_text_layer, text_layer_lines
 from calibre_plugins.pdf_ocr.engines.tesseract.results import (
     PICTURE_ERRORS,
@@ -24,14 +24,6 @@ from calibre_plugins.pdf_ocr.engines.tesseract.results import (
     TABLE_ERRORS,
 )
 
-# OSD script names of the scripts that have one model in LANG_TO_TESS; Latin and Cyrillic need the frequent words.
-SCRIPT_LANG = {'Greek': 'el', 'Arabic': 'ar', 'Hebrew': 'he', 'Han': 'zh', 'Japanese': 'ja', 'Hangul': 'ko',
-               'Thai': 'th', 'Devanagari': 'hi', 'Tamil': 'ta', 'Telugu': 'te'}
-# Below this share of frequent words of any Latin language, the sample is likely another script.
-SCRIPT_CHECK_SHARE = 0.05
-# The English model reads a Latin script with a mean confidence above 90, and another script below 60.
-SCRIPT_CHECK_CONF = 75
-LANG_SAMPLE_PLACES = (0.3, 0.4, 0.5, 0.6, 0.7)
 WORD_RE = re.compile(r'[^\W\d_]+')
 # A word that the book has twice or more is a word, but one use can be the OCR error itself.
 DROP_SWAP_MIN = 2
@@ -48,60 +40,27 @@ def work_copy(tmp, pdf_path, tessdata, lang):
     return 'tessdata'
 
 
-def sample_text(plugin_path, tess, pdf_path, lang_code, numbers, log, variant='fast', with_conf=False):
-    # Returns the OCR text of a few pages, so that the plugin can compare it with the text layer before a full OCR run.
+def reader(plugin_path, tess, pdf_path, lang_code, tmp, last, log, variant='fast'):
+    # Returns read(page number), which gives the text lines of a page and their mean confidence, without the book model.
     from calibre.ebooks.metadata.pdf import get_tools
     lang = tess_lang(lang_code)
-    tessdata = tessdata_dir(plugin_path, tess, lang, log, variant)
-    with tempfile.TemporaryDirectory(prefix='pdf_ocr_sample_') as tmp:
-        tessdata = work_copy(tmp, pdf_path, tessdata, lang)
-        sizes = page_sizes(tmp, max(numbers))
+    tessdata = work_copy(tmp, pdf_path, tessdata_dir(plugin_path, tess, lang, log, variant), lang)
+    sizes = page_sizes(tmp, last)
 
-        def read(n):
-            lines, confs = {}, []
-            for word in parse_words(_crop_tsv(get_tools()[1], tess, tessdata, lang, n, tmp, page_dpi(sizes.get(n)), f's{n}', None, 3)):
-                lines.setdefault(word[6], []).append(word[5])
-                confs.append(word[4])
-            return '\n'.join(' '.join(line) for line in lines.values()), confs
-
-        with ThreadPoolExecutor(min(len(numbers), MAX_WORKERS)) as ex:
-            found = list(ex.map(read, numbers))
-    # With the confidences, each page gives its text and its mean confidence, so that a caller can leave out a page of marks.
-    return [(text, sum(confs) / len(confs) if confs else 0.0) for text, confs in found] if with_conf else [text for text, _ in found]
+    def read(n):
+        lines, confs = {}, []
+        for word in parse_words(_crop_tsv(get_tools()[1], tess, tessdata, lang, n, tmp, page_dpi(sizes.get(n)), f's{n}', None, 3)):
+            lines.setdefault(word[6], []).append(word[5])
+            confs.append(word[4])
+        return '\n'.join(' '.join(line) for line in lines.values()), sum(confs) / len(confs) if confs else 0.0
+    return read
 
 
-def detect_language(plugin_path, tess, pdf_path, log, variant='fast'):
-    # Returns the language of a book without one from the OCR of a few pages, or None, which keeps the English model.
-    from calibre_plugins.pdf_ocr import language, report
-    with tempfile.TemporaryDirectory(prefix='pdf_ocr_lang_') as tmp:
-        conversion_cache.place_pdf(pdf_path, tmp)
-        count = page_count(tmp)
-        # Pages across the middle of the book avoid the title pages, and one blank or turned page does not decide.
-        numbers = sorted({min(count, max(1, round(count * f))) for f in LANG_SAMPLE_PLACES})
-        # The English model reads the letters of most Latin languages without their marks, and the frequent words need no marks.
-        found = sample_text(plugin_path, tess, pdf_path, 'en', numbers, log, variant, with_conf=True)
-        # A turned page or a page of handwriting gives marks with a low confidence, which are not words of any language.
-        code, share = language.guess('\n'.join(text for text, c in found if c >= UNREADABLE_CONF))
-        conf = max((c for text, c in found if text.strip()), default=0.0)
-        script = None
-        # The English model reads another script as Latin marks with a low confidence, and some of them look like frequent words.
-        if code is None and (share < SCRIPT_CHECK_SHARE or conf < SCRIPT_CHECK_CONF):
-            from calibre.ebooks.metadata.pdf import get_tools
-            # The page with the most marks shows the script best, and a blank page gives OSD nothing.
-            fullest = max(range(len(found)), key=lambda i: len(found[i][0]))
-            image = render(get_tools()[1], numbers[fullest], tmp, 'script')
-            folder = tessdata_dir(plugin_path, tess, 'osd', log, variant)
-            folder = work_copy(tmp, pdf_path, folder, 'osd')
-            _, _, script, conf = osd(tess, folder, image, tmp)
-            if script == 'Cyrillic':
-                code = language.guess('\n'.join(sample_text(plugin_path, tess, pdf_path, 'ru', numbers, log, variant)), language.CYRILLIC)[0] or 'ru'
-            else:
-                code = SCRIPT_LANG.get(script)
-    text = f"{code or 'none'} from {'the script ' + script if script else 'the frequent words'} of pages {', '.join(str(report.pdf_page(n)) for n in numbers)}"
-    log.info(f'PDF OCR: the book has no language, so the plugin found one: {text}')
-    report.note('language found', text)
-    report.check(language.found_text(code, ocr=True), key='language')
-    return code
+def script(plugin_path, tess, pdf_path, number, log, variant='fast'):
+    from calibre.ebooks.metadata.pdf import get_tools
+    with tempfile.TemporaryDirectory(prefix='pdf_ocr_script_') as tmp:
+        folder = work_copy(tmp, pdf_path, tessdata_dir(plugin_path, tess, 'osd', log, variant), 'osd')
+        return osd(tess, folder, render(get_tools()[1], number, tmp, 'script'), tmp)[2] or ''
 
 
 def _drop_cap_words(pages):

@@ -69,7 +69,7 @@ The plugin needs calibre 7.20 or newer, the first version with the option for th
 
 We recommend calibre 9.20 or newer. Its PDF reflow joins the lines of a paragraph better in a PDF with its own text, when calibre's conversion gets that PDF after a failed book model. With calibre 9.19 and older, the plugin repairs only some of these paragraphs. With calibre 9.0 and older, the e2e test also found more split paragraphs and page headers that stay in the book.
 
-The first OCR downloads the files of the engine. Tesseract needs the `tessdata_fast` model of the language (1-4 MB) from GitHub. On Windows without Tesseract 5.5 or newer, the plugin also downloads a portable Tesseract (about 31 MB). PDFOxide needs the pdf_oxide wheel (about 11 MB) from PyPI and the OCR models (5-8 MB per language) from HuggingFace. The word repairs after OCR and the text layer check download the spelling dictionary of the language, once. For a bad text layer, Tesseract and its model can also download.
+The first OCR downloads the files of the engine. Tesseract needs the `tessdata_fast` model of the language (1-4 MB) from GitHub. On Windows without Tesseract 5.5 or newer, the plugin also downloads a portable Tesseract (about 31 MB). PDFOxide needs the pdf_oxide wheel (about 11 MB) from PyPI and the OCR models (10 MB, and 8-21 MB for each script) from HuggingFace. The word repairs after OCR and the text layer check download the spelling dictionary of the language, once. For a bad text layer, Tesseract and its model can also download.
 
 ## Conversion Options
 
@@ -91,11 +91,12 @@ The plugin keeps its saved defaults under its own name (`pdf_ocr_input`). Thus d
 
 1. **Plugin load** (`__init__.py`) — only the plugin class and options; no imports of pdf_oxide, Qt or onnxruntime. The conversion itself is in `convert_flow.py`.
 2. **Check the text layer** (`route.py`) — calibre's `pdftotext` reads the PDF. If at least half of the pages have 50 or more characters, the PDF has a text layer.
-   - Without Force OCR and with a Tesseract engine, the plugin counts the lower-case words of the text layer that the spelling dictionary does not know. If calibre has no dictionary for the language, the plugin downloads it once, as autocorrect does.
-   - Above 10 %, Tesseract reads three pages from several parts of the book, at a quarter, a half and three quarters of its text pages. If the Tesseract text has at most half of the unknown words of the same pages in the text layer, Tesseract reads the book, as with Force OCR (step 7). But the bad text layer fills no lines, because it gave wrong lines, for example from a picture. Otherwise the text layer goes into the book model (step 3). The sample takes a few seconds.
-   - An old language or a dialect also has many unknown words, but the Tesseract text has as many, so the text layer stays. With our test books, a layer without the marks on the letters had 36-55 % unknown words, and Tesseract had 5-9 %. An old text in Lithuanian had 18-21 % in both texts.
-   - With PDFOxide, the plugin does not check the text layer, because the check reads its sample pages with Tesseract. It downloads no dictionary for the check, and the log gives the advice to use Force OCR.
-   - Without a book language, the frequent words of the text layer give the language (see "Book without a language"). Without a clear answer, there is no check, because Tesseract would read the pages with the English model.
+   - Without Force OCR, the plugin counts the lower-case words of the text layer that the spelling dictionary does not know. If calibre has no dictionary for the language, the plugin downloads it once, as autocorrect does.
+   - Above 10 %, the selected engine reads three pages from several parts of the book, at a quarter, a half and three quarters of its text pages. If the OCR text has at most half of the unknown words of the same pages in the text layer, the engine reads the book, as with Force OCR (step 7). But the bad text layer fills no lines, because it gave wrong lines, for example from a picture. Otherwise the text layer goes into the book model (step 3). The sample takes a few seconds.
+   - An old language or a dialect also has many unknown words, but the OCR text has as many, so the text layer stays. With our test books, a layer without the marks on the letters had 36-55 % unknown words, and Tesseract had 5-9 %. An old text in Lithuanian had 18-21 % in both texts.
+   - The check uses PDFOxide only when you select it. Without Tesseract and with a Tesseract engine selected, the text layer stays.
+   - The engine also reads five pages of a good OCR text layer, to find lost marks on the letters. If the layer lost marks, the engine reads all pages for them. With PDFOxide this takes 3-5 seconds for each page, and Tesseract is much faster. This check never downloads an engine.
+   - Without a book language, the frequent words of the text layer give the language (see "Book without a language"). Without a clear answer, there is no check, because OCR would read the pages with its default model.
 3. **Text layer** — the text layer goes into the book model (`model/layer_model.py`). This applies to the text layer of an OCR program and to the text of a born-digital PDF, for example from a word processor. pdftohtml gives the lines with their bold and italic words, and the picture search cuts the pictures from the page images. Tesseract does not run on the pages with text. Then the model makes the paragraphs, the headings, the page list and the contents, as for an OCR book. The OCR word repairs and autocorrect do not change the words of a born-digital PDF. If the check of the text layer type fails, the model keeps the words of the layer as they are. When this step fails, Tesseract reads the page images. Without Tesseract, `PDFInput.convert()` of calibre converts the PDF, and calibre continues as usual. pdf_oxide does not load.
    - **Pages without text.** A PDF with a text layer can have scanned pages without one. The selected engine reads only the pages with fewer than 50 characters in the text layer (`searchable/scan_pages.py`). A page gets the OCR text when most of its letters are in lines of three or more words, and these lines are close together. Otherwise the page stays a picture, for example a map or a photo. The first page is the cover, so it always stays a picture. The log lists the pages with OCR text. Without an OCR engine, the check list names the pages without text. PDFOxide reads such pages only when you select it, because its download is large.
 4. **No text layer, Tesseract** (`engines/tesseract/`) — see "Tesseract engine" below.
@@ -230,14 +231,12 @@ We tested two Lithuanian book pages (about 440 words). The character error rate 
 
 ### OCR language support
 
-By default the language comes from the book metadata. The **OCR language** (`--pdf-ocr-language`, the list "OCR language model" in the Convert dialog) sets another language; the dialog lists the languages of the chosen engine. Tesseract uses the `tessdata_fast` model of the language. When the book has no language, the plugin finds it from the frequent words of some pages, and writes it into the book metadata (`dc:language`), because calibre would write its own interface language. An OCR language from the dialog also goes into the metadata of a book without a language. For PDFOxide, the plugin maps ISO 639-1 codes to PaddleOCR models. A book without a language uses the `latin` model, which also reads English text.
+By default the language comes from the book metadata. The **OCR language** (`--pdf-ocr-language`, the list "OCR language model" in the Convert dialog) sets another language; the dialog lists the languages of the chosen engine. Tesseract uses the `tessdata_fast` model of the language. When the book has no language, the plugin finds it from the frequent words of some pages or from their script, and writes it into the book metadata (`dc:language`), because calibre would write its own interface language. An OCR language from the dialog also goes into the metadata of a book without a language. For PDFOxide, the plugin maps ISO 639-1 codes to PaddleOCR models. To find the language, PDFOxide reads the sample with the `latin` model, which also reads English, Chinese and Japanese, and then with the `eslav` model for Cyrillic. It cannot find the other scripts, so set the language of such a book. A book whose language the plugin does not find uses the `latin` model.
 
 | Languages | OCR Model |
 |-----------|-----------|
-| Lithuanian, Latvian, Estonian, Polish, Czech, German, French, Spanish, Italian, Portuguese, Dutch, Swedish, Danish, Norwegian, Finnish, Turkish, Vietnamese, etc. | `latin` |
-| English | `english` |
+| English, Chinese, Japanese, Lithuanian, Latvian, Estonian, Polish, Czech, German, French, Spanish, Italian, Portuguese, Dutch, Swedish, Danish, Norwegian, Finnish, Turkish, Vietnamese, etc. | `latin` |
 | Russian, Ukrainian, Bulgarian, Serbian, Belarusian | `eslav` |
-| Chinese | `chinese` |
 | Korean | `korean` |
 | Arabic | `arabic` |
 | Greek | `greek` |
@@ -335,7 +334,7 @@ SHA-256 of each file of that version on PyPI. The PyPI wheels have the `ocr` fea
 On the first OCR, `engines/pdfoxide/deps.py` selects the wheel for the OS and the CPU
 architecture of the Calibre process. It downloads the wheel from
 `files.pythonhosted.org`, checks the SHA-256 and extracts the wheel. Thus the
-first OCR needs a network connection. PDFs with a text layer do not need PDFOxide.
+first OCR needs a network connection. A PDF with a good text layer does not need PDFOxide.
 
 On the first OCR, `engines/pdfoxide/deps.py` reads the file list from the PyPI JSON API and accepts
 only a wheel with a hash from `requirements.txt`. After that, OCR needs no network.

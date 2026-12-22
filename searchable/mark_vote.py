@@ -1,4 +1,4 @@
-# The marks and the letters that an OCR text layer lost, such as "Trise" for "Trisė", from a Tesseract reading of the same pages.
+# The marks and the letters that an OCR text layer lost, such as "Trise" for "Trisė", from an OCR reading of the same pages.
 
 import collections
 import difflib
@@ -6,7 +6,6 @@ import os
 import re
 import tempfile
 import unicodedata
-from concurrent.futures import ThreadPoolExecutor
 
 # Tesseract reads these pages first, and only a layer that lost marks on them gets a Tesseract reading of all pages.
 SAMPLE_PAGES = 5
@@ -137,37 +136,14 @@ def _layer_words(page):
     return [c for ln in page.lines for c in (_core(w.text) for w in ln.words) if c]
 
 
-def _reader(plugin_path, tess, pdf_path, lang_code, log, variant, tmp, last):
-    from calibre.ebooks.metadata.pdf import get_tools
-    from calibre_plugins.pdf_ocr.engines.tesseract.binary import tess_lang, tessdata_dir
-    from calibre_plugins.pdf_ocr.engines.tesseract.book import work_copy
-    from calibre_plugins.pdf_ocr.page.common import render, page_dpi, page_sizes
-    from calibre_plugins.pdf_ocr.engines.tesseract.page_ocr import tsv, parse_words
-    lang = tess_lang(lang_code)
-    tessdata = work_copy(tmp, pdf_path, tessdata_dir(plugin_path, tess, lang, log, variant), lang)
-    sizes = page_sizes(tmp, last)
-
-    def read(n):
-        image = render(get_tools()[1], n, tmp, f'v{n}', dpi=page_dpi(sizes.get(n)))
-        try:
-            return [c for c in (_core(w[5]) for w in parse_words(tsv(tess, tessdata, lang, image, 3, tmp))) if c]
-        finally:
-            os.remove(os.path.join(tmp, image))
-    return read
-
-
-def vote(model, plugin_path, pdf_path, lang_code, options, log):
-    # Gives the marks that Tesseract reads to the layer words that lost them, only when a sample shows such a loss.
+def vote(model, engine, plugin_path, pdf_path, lang_code, log):
+    # Gives the marks that the OCR engine reads to the layer words that lost them, only when a sample shows such a loss.
     from calibre_plugins.pdf_ocr import report
-    from calibre_plugins.pdf_ocr.engines import pdfoxide
-    from calibre_plugins.pdf_ocr.engines.tesseract import variant
-    from calibre_plugins.pdf_ocr.engines.tesseract.binary import find_tesseract
     from calibre_plugins.pdf_ocr.page.common import MAX_WORKERS
-    if pdfoxide.chosen(options) or not lang_code:
+    if not lang_code:
         return 0
-    tess = find_tesseract()[0]
-    if not tess:
-        report.note('text layer marks', 'no check, no Tesseract')
+    if engine is None:
+        report.note('text layer marks', 'no check, no OCR engine on this computer')
         return 0
     pages = [p for p in model.pages if len(_layer_words(p)) >= MIN_PAGE_WORDS]
     if not pages:
@@ -176,33 +152,31 @@ def vote(model, plugin_path, pdf_path, lang_code, options, log):
     sample = pages[middle:middle + SAMPLE_PAGES]
     workers = max(1, min(MAX_WORKERS, (os.cpu_count() or 2) - 1))
     with tempfile.TemporaryDirectory(prefix='pdf_ocr_marks_') as tmp:
-        read = _reader(plugin_path, tess, pdf_path, lang_code, log, variant(options), tmp, max(p.number for p in pages))
+        read = engine.reader(plugin_path, pdf_path, lang_code, tmp, max(p.number for p in pages), log)
 
         def compare(page):
-            layer, ocr = _layer_words(page), read(page.number)
+            layer, ocr = _layer_words(page), [c for c in map(_core, read(page.number)[0].split()) if c]
             seen, found = pairs(layer, ocr)
             return seen, found, digit_splits(layer, ocr)
-        with ThreadPoolExecutor(min(workers, len(sample))) as ex:
-            done = dict(zip((p.number for p in sample), ex.map(compare, sample)))
+        done = dict(zip((p.number for p in sample), engine.run(compare, sample, workers)))
         words = sum(len(r[0]) for r in done.values())
         added = sum(len(r[1]) for r in done.values())
         full = added >= MIN_SAMPLE_PAIRS and added >= MIN_SAMPLE_SHARE * words
         if full:
-            log.info(f'PDF OCR: the text layer lost marks on {added} of {words} sample words, so Tesseract reads all pages for their marks')
-        # A page with a joined digit run is rare, so Tesseract reads it also when the sample shows no lost marks.
+            log.info(f'PDF OCR: the text layer lost marks on {added} of {words} sample words, so {engine.title} reads all pages for their marks')
+        # A page with a joined digit run is rare, so the engine reads it also when the sample shows no lost marks.
         rest = [p for p in pages if p.number not in done and (full or any(DIGIT_RUN.fullmatch(w) for w in _layer_words(p)))]
-        with ThreadPoolExecutor(workers) as ex:
-            done.update(zip((p.number for p in rest), ex.map(compare, rest)))
+        done.update(zip((p.number for p in rest), engine.run(compare, rest, workers)))
     by_number = {p.number: p for p in pages}
     splits = sum(apply_splits(by_number[n], r[2]) for n, r in done.items())
     count = 0
     if full:
         best = choose([w for r in done.values() for w in r[0]], [x for r in done.values() for x in r[1]])
         count = apply(model.pages, best)
-        report.note('text layer marks', f'{count} words of {len(best)} forms got the marks or letters that Tesseract read')
-        log.info(f'PDF OCR: {count} words of {len(best)} forms got the marks or letters that Tesseract read and the text layer lost')
+        report.note('text layer marks', f'{count} words of {len(best)} forms got the marks or letters that {engine.title} read')
+        log.info(f'PDF OCR: {count} words of {len(best)} forms got the marks or letters that {engine.title} read and the text layer lost')
     else:
         report.note('text layer marks', f'{added} of {words} sample words with a mark that the layer lost, so no change')
     if splits:
-        log.info(f'PDF OCR: {splits} joined digit runs of the text layer got the spaces that Tesseract read')
+        log.info(f'PDF OCR: {splits} joined digit runs of the text layer got the spaces that {engine.title} read')
     return count + splits

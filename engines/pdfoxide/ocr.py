@@ -96,7 +96,33 @@ def _page_count(doc):
     return int(pc() if callable(pc) and not hasattr(pc, '__int__') else pc)
 
 
-def book(plugin, pdf_path, options, log, lang_code, picture_dir, force=False, numbers=None):
+def reader(plugin_path, pdf_path, lang, tmp, last, log):
+    # Returns read(page number), which gives the text lines of the page image; PDFOxide gives no confidence.
+    from calibre.ebooks.metadata.pdf import get_tools
+    from calibre_plugins.pdf_ocr import conversion_cache
+    from calibre_plugins.pdf_ocr.engines.pdfoxide import deps
+    from calibre_plugins.pdf_ocr.model import layer_model
+    from calibre_plugins.pdf_ocr.page.common import page_sizes
+    pdf_oxide = deps.load_pdf_oxide(plugin_path, log)
+    engine = _create_ocr_engine(pdf_oxide, plugin_path, log, lang)
+    if engine is None:
+        raise ValueError('PDF OCR: the PDFOxide models are not available')
+    conversion_cache.place_pdf(pdf_path, tmp)
+    sizes = page_sizes(tmp, last)
+
+    def read(n):
+        try:
+            spans, image = _image_spans(pdf_oxide, engine, get_tools()[1], tmp, n, sizes.get(n))
+        except BaseException as e:
+            # A Rust panic is not an Exception, so without this the caller could not go on with the text layer.
+            if type(e).__name__ == 'PanicException':
+                raise RuntimeError(f'pdf_oxide failed on page {n}: {e}') from e
+            raise
+        return '\n'.join(' '.join(word[0] for word in line[4]) for line in _lines(layer_model, _items(spans, image, 0))), None
+    return read
+
+
+def book(plugin, pdf_path, options, log, lang_code, picture_dir, fill=False, numbers=None, images=False):
     # Returns the book model of all or only these pages; its pictures go to picture_dir, and with no folder the book gets no pictures.
     from calibre_plugins.pdf_ocr import conversion_cache
     from calibre_plugins.pdf_ocr.engines.pdfoxide import deps
@@ -106,7 +132,7 @@ def book(plugin, pdf_path, options, log, lang_code, picture_dir, force=False, nu
         from calibre_plugins.pdf_ocr import tesseract_install_hint
         raise ValueError(f'PDF OCR: the PDF needs OCR, but OCR is not available: Tesseract is missing or failed, '
                          f'and {deps.OLD_CALIBRE}. ' + tesseract_install_hint())
-    pdf_oxide = deps.load_pdf_oxide(plugin, log)
+    pdf_oxide = deps.load_pdf_oxide(plugin.plugin_path, log)
     if not hasattr(pdf_oxide.PdfDocument, 'extract_spans_ocr'):
         raise ValueError('PDF OCR: this pdf_oxide build gives no OCR lines, so PDFOxide cannot read the pages.')
     doc = pdf_oxide.PdfDocument(pdf_path)
@@ -122,14 +148,14 @@ def book(plugin, pdf_path, options, log, lang_code, picture_dir, force=False, nu
             "Make sure that the OCR models can download, see the log for the error.")
     with tempfile.TemporaryDirectory(prefix='pdf_ocr_oxide_') as tmp:
         conversion_cache.place_pdf(pdf_path, tmp)
-        pages, native = _read_pages(pdf_oxide, doc, engine, numbers or list(range(1, page_count + 1)), tmp, log, force, numbers is not None)
+        pages, native = _read_pages(pdf_oxide, doc, engine, numbers or list(range(1, page_count + 1)), tmp, log, images, numbers is not None)
         if native:
             pages = _layer_pages(pdf_path, tmp, pages, native, log)
-        fill = (lambda pages, pictures: _fill(pdf_path, tmp, pages, pictures, log)) if force else None
-        return layer_model.book_from_lines(pdf_path, lang_code, pages, tmp, log, picture_dir, 'pdfoxide', fill)
+        add = (lambda pages, pictures: _fill(pdf_path, tmp, pages, pictures, log)) if fill else None
+        return layer_model.book_from_lines(pdf_path, lang_code, pages, tmp, log, picture_dir, 'pdfoxide', add)
 
 
-def _read_pages(pdf_oxide, doc, engine, numbers, tmp, log, force, textless):
+def _read_pages(pdf_oxide, doc, engine, numbers, tmp, log, images, textless):
     # Returns the pages as (number, width, height, lines) in XML units, and the numbers of the pages with a text layer.
     import time
     from calibre.ebooks.metadata.pdf import get_tools
@@ -145,9 +171,9 @@ def _read_pages(pdf_oxide, doc, engine, numbers, tmp, log, force, textless):
         try:
             box, turn = _frame(doc, i)
             width, height = _size(box, turn)
-            spans = None if force else doc.extract_spans_ocr(i, engine)
+            spans = None if images else doc.extract_spans_ocr(i, engine)
             # A page that needs OCR can have a few words in its text layer, and then pdf_oxide gives only them.
-            if force or textless and any(span.font_name != 'OCR' for span in spans):
+            if images or textless and any(span.font_name != 'OCR' for span in spans):
                 spans, image = _image_spans(pdf_oxide, engine, get_tools()[1], tmp, i + 1, (width / XML_ZOOM, height / XML_ZOOM))
                 items = _scaled(_items(spans, image, 0), width / ((image[2] - image[0]) * XML_ZOOM), height / ((image[3] - image[1]) * XML_ZOOM))
             else:

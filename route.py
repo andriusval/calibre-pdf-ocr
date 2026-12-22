@@ -135,12 +135,6 @@ def _joined(text):
 def layer_needs_ocr(pdf_path, pages, lang_code, options, log, plugin_path):
     # Returns the engine when it reads clearly better than the text layer, for example a layer without diacritics.
     from calibre_plugins.pdf_ocr import report
-    from calibre_plugins.pdf_ocr.engines import pdfoxide
-    # The check reads its sample pages with Tesseract, so the user of PDFOxide decides with Force OCR.
-    if pdfoxide.chosen(options) and pdfoxide.supported():
-        log.info('PDF OCR: the check of the text layer reads its sample with Tesseract, so with PDFOxide there is no check; Force OCR can replace a bad layer')
-        report.note('text layer check', 'none, engine PDFOxide')
-        return None
     from calibre_plugins.pdf_ocr.quality import layer_signals, unknown_share
     texts = {n: t for n, t in enumerate(pages, 1) if len(''.join(t.split())) >= 50}
     from calibre_plugins.pdf_ocr.repair.word_repair import script_traits
@@ -148,7 +142,7 @@ def layer_needs_ocr(pdf_path, pages, lang_code, options, log, plugin_path):
     # In a script without spaces or capitals, a word pattern finds phrases or names, as in the quality check.
     if not (cased and spaced):
         return None
-    # Without a language, each text could select another dictionary, and Tesseract would read English.
+    # Without a language, each text could select another dictionary, and OCR would use its default model.
     if not lang_code:
         report.note('text layer check', 'none, no book language')
         return None
@@ -169,36 +163,36 @@ def layer_needs_ocr(pdf_path, pages, lang_code, options, log, plugin_path):
     if not split and (layer is None or layer <= LAYER_MAX_UNKNOWN):
         report.note('text layer check', ('no lower-case words' if layer is None else f'{layer:.1%} unknown words') + f', {signals}')
         return None
-    engine = choose_engine(options, log, plugin_path)
-    if not engine.samples:
-        report.note('text layer check', f'{layer:.1%} unknown words, no Tesseract')
+    engine = page_engine(options, log, plugin_path)
+    if engine is None or not engine.ready():
+        report.note('text layer check', f'{layer or 0:.1%} unknown words, no OCR engine')
         return None
     # Pages from several parts of the book avoid the title pages, and one bad or good part does not decide for the whole book.
     numbers = sorted(texts)
     numbers = sorted({numbers[len(numbers) * (k + 1) // (LAYER_SAMPLE_PAGES + 1)] for k in range(LAYER_SAMPLE_PAGES)})
     try:
-        ocr_text = _joined('\n'.join(engine.sample_text(plugin_path, pdf_path, lang_code, numbers, log)))
+        ocr_text = _joined('\n'.join(t for t, _ in engine.sample(plugin_path, pdf_path, lang_code, numbers, log)))
         ocr = unknown_share(ocr_text, lang_code, log, d)
     except Exception as e:
         # The text layer is still a book, so a failed sample keeps the usual route.
-        log.warn(f'PDF OCR: Tesseract could not read the sample pages ({e}), so the book model reads the text layer')
+        log.warn(f'PDF OCR: {engine.title} could not read the sample pages ({e}), so the book model reads the text layer')
         return None
     layer_text = _joined('\n'.join(texts[n] for n in numbers))
     sample = unknown_share(layer_text, lang_code, log, d)
     share = lambda v: 'no lower-case words' if v is None else f'{v:.1%} unknown words'
-    text = f'{share(sample)} in the text layer, {share(ocr)} in the Tesseract text of pages {", ".join(str(report.pdf_page(n)) for n in numbers)}'
+    text = f'{share(sample)} in the text layer, {share(ocr)} in the {engine.title} text of pages {", ".join(str(report.pdf_page(n)) for n in numbers)}'
     # An old language or dialect has many unknown words also in the OCR text, so only a clear gain changes the route.
     better = ocr is not None and sample is not None and ocr <= sample * LAYER_GAIN
     if split and not better:
         # Split words and junk count as errors too, because the unknown words miss the pieces of one or two letters.
         bad = sum(layer_signals(layer_text)) + (sample or 0)
         good = sum(layer_signals(ocr_text)) + (ocr or 0)
-        text += f'; with the 1-letter words and the junk characters, {bad:.1%} in the text layer and {good:.1%} in the Tesseract text'
+        text += f'; with the 1-letter words and the junk characters, {bad:.1%} in the text layer and {good:.1%} in the {engine.title} text'
         better = good <= bad * LAYER_GAIN
-    report.note('text layer check', text + (', so Tesseract reads the book' if better else ''))
+    report.note('text layer check', text + (f', so {engine.title} reads the book' if better else ''))
     if better:
-        report.check('The text layer of the PDF had many wrong words, so Tesseract read the page images. Force OCR is not needed.')
-    log.info(f'PDF OCR: {text}, so ' + ('Tesseract reads the page images'
+        report.check(f'The text layer of the PDF had many wrong words, so {engine.title} read the page images. Force OCR is not needed.')
+    log.info(f'PDF OCR: {text}, so ' + (f'{engine.title} reads the page images'
                                         if better else 'the book model reads the text layer'))
     return engine if better else None
 
@@ -266,6 +260,17 @@ def page_engine(options, log, plugin_path):
     # The engine for a few pages of a PDF with a text layer; only a user who selected PDFOxide gets its large download for them.
     from calibre_plugins.pdf_ocr.engines import pdfoxide
     return choose_engine(options, log, plugin_path, oxide=pdfoxide.chosen(options))
+
+
+def vote_engine(options, plugin_path):
+    # The mark check only improves a good text layer, so it never downloads an engine for it.
+    from calibre_plugins.pdf_ocr.engines import pdfoxide
+    from calibre_plugins.pdf_ocr.engines.tesseract import Tesseract
+    from calibre_plugins.pdf_ocr.engines.tesseract.binary import find_tesseract
+    if pdfoxide.chosen(options) and pdfoxide.supported():
+        return pdfoxide.PDFOxide() if pdfoxide.pdf_oxide_status(plugin_path)[1] else None
+    path = find_tesseract()[0]
+    return Tesseract(path, options) if path else None
 
 
 def choose_engine(options, log, plugin_path=None, oxide=True):

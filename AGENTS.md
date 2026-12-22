@@ -42,7 +42,7 @@ calibre loads the plugin from a zip. `build.py` puts the files into the zip with
 | `route.py` | The text layer check, the choice of the route and the OCR engine, the OCR language and the preview copy. |
 | `downloads.py` | The download of a file with a pinned SHA-256, the download locks, and the removal of the folders of older versions. |
 | `conversion_cache.py` | The cache of one conversion: the pdftotext and pdftohtml output of the PDF and the loaded spelling dictionary, so that each step does not get them again. |
-| `language.py` | The language of a book without one, from the frequent words of a text. |
+| `language.py` | The language of a book without one, from the frequent words of a text or from the script of sample pages, with any engine. |
 | `engines/__init__.py` | The interface `Engine` of the OCR engines. The routes ask an engine for its abilities, not for its name. |
 | `engines/pdfoxide/` | The PDFOxide engine. `__init__.py` has the class `PDFOxide` and is the only entry for the other modules. `deps.py` downloads the pdf_oxide wheel and the OCR models, writes the `dict.txt` of a model from its `inference.yml` and loads calibre's onnxruntime. `ocr.py` gives the OCR lines of each page to the book model (`layer_model.book_from_lines`), so the HTML step is the same as for Tesseract. |
 | `engines/tesseract/` | The Tesseract engine. `__init__.py` has the class `Tesseract`, `book.py` reads a whole PDF, `page_ocr.py` one page, `layout.py` removes the footnote marks and the OCR marks, `binary.py` finds and downloads Tesseract and its models, `ocr_cache.py` keeps the Tesseract output of each page on the disk, `word_reread.py` reads the words with digits among letters again, and `results.py` keeps the errors of the picture, table and style searches of the last conversion for the log. |
@@ -69,6 +69,7 @@ calibre loads the plugin from a zip. `build.py` puts the files into the zip with
 | `tests/test_model_html.py` | The unit tests of the book model rules, on small models that the tests make. |
 | `tests/test_layer_model.py` | The unit tests of the text layer reader, on small pdftohtml XML texts that the tests make. |
 | `tests/test_scan_pages.py` | The unit tests of the pages without text in a PDF with a text layer. |
+| `tests/test_language.py` | The unit tests of the language search, with an engine that gives fixed texts. |
 | `tests/test_engines.py` | The unit tests of the engine interface and of the route after an engine fails. |
 | `tests/test_downloads.py` | The unit tests of the removal of older download versions, in a temporary folder. |
 | `tests/make_pdfs.py`, `tests/run_e2e.py`, `tests/e2e_limits.json` | The e2e test (workflow `e2e`): PDF files from the Markdown texts in `tests/corpus/`, EPUB conversions, book structure checks and limits. |

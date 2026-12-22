@@ -65,7 +65,7 @@ def _layer_model(plugin, stream, options, log, lang):
     # A born-digital PDF has the words right, but the book model still joins its split words and finds its page numbers.
     source = 'text layer' if ocr_layer else 'born-digital'
     from calibre_plugins.pdf_ocr.model.convert import convert as convert_model
-    from calibre_plugins.pdf_ocr.route import page_engine
+    from calibre_plugins.pdf_ocr.route import page_engine, vote_engine
 
     def make(pictures):
         from calibre_plugins.pdf_ocr.model import layer_model
@@ -74,7 +74,7 @@ def _layer_model(plugin, stream, options, log, lang):
         if ocr_layer is not False and not getattr(options, 'pdf_ocr_preview', False):
             from calibre_plugins.pdf_ocr.searchable import mark_vote
             try:
-                mark_vote.vote(model, plugin.plugin_path, stream.name, lang, options, log)
+                mark_vote.vote(model, vote_engine(options, plugin.plugin_path), plugin.plugin_path, stream.name, lang, log)
             except Exception as e:
                 # The layer words are still a book, so a failed check keeps them.
                 log.warn(f'PDF OCR: the mark check of the text layer failed, so the layer words stay: {e}')
@@ -160,7 +160,7 @@ def _layer_language(plugin, log, report, pages):
     lang, share = language.guess('\n'.join(middle))
     log.info(f"PDF OCR: the book has no language; the frequent words of the text layer give {lang or 'none'} ({share:.0%})")
     report.note('language found', f"{lang or 'none'} from the frequent words of the text layer")
-    report.check(language.found_text(lang, ocr=False), key='language')
+    report.check(language.found_text(lang), key='language')
     plugin.found_language = lang
     return lang
 
@@ -172,15 +172,15 @@ def _ocr(plugin, stream, options, log, report, engine, lang, fill, has_layer, ba
     before = set(os.listdir(os.getcwd()))
     if lang is None:
         # The default model reads a book in another language badly, so a sample of pages selects the model.
+        from calibre_plugins.pdf_ocr import language
         try:
-            lang = plugin.found_language = engine.find_language(plugin.plugin_path, stream.name, log)
+            lang = plugin.found_language = language.find(engine, plugin.plugin_path, stream.name, log)
         except Exception as e:
-            log.warn(f'PDF OCR: the language search failed ({e}), so {engine.title} uses the English model')
-            from calibre_plugins.pdf_ocr import language
-            report.check(language.found_text(None, ocr=True), key='language')
+            log.warn(f'PDF OCR: the language search failed ({e}), so {engine.title} uses {engine.default_model}')
+            report.check(language.found_text(None, engine.default_model), key='language')
     try:
         result, model = convert_model(stream, options, log, lang, engine.source, lambda pictures: engine.book_model(
-            plugin, stream.name, options, log, lang, pictures, fill))
+            plugin, stream.name, options, log, lang, pictures, fill, images=has_layer))
     except Exception as e:
         if not has_layer and backup is None:
             raise

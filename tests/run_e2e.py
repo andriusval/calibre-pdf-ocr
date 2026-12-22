@@ -46,6 +46,9 @@ CASES = (
 
 # PDFOxide reads the scans, and with Force OCR it reads the page images of a PDF with a text layer.
 OXIDE_CASES = (
+    # The layer check and the language search must work with this engine too.
+    ('nodiac', 'pdf_oxide', []),
+    ('scan', 'pdf_oxide', ['nolang']),
     ('scan', 'pdf_oxide', []),
     ('searchable', 'pdf_oxide', ['--pdf-ocr-force-ocr']),
     ('nodiac', 'pdf_oxide', ['--pdf-ocr-force-ocr']),

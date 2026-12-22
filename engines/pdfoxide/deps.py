@@ -20,9 +20,10 @@ LANG_TO_OCR = {
     'it': 'latin', 'pt': 'latin', 'nl': 'latin',
     'sv': 'latin', 'da': 'latin', 'no': 'latin', 'fi': 'latin',
     'tr': 'latin', 'vi': 'latin', 'id': 'latin', 'ms': 'latin',
-    'en': 'english',
+    # The PP-OCRv6 file is the same for English, Chinese and Japanese, so one download is enough.
+    'en': 'latin', 'zh': 'latin', 'ja': 'latin',
     'ru': 'eslav', 'uk': 'eslav', 'be': 'eslav', 'bg': 'cyrillic', 'sr': 'cyrillic',
-    'zh': 'chinese', 'ko': 'korean', 'ar': 'arabic',
+    'ko': 'korean', 'ar': 'arabic',
     'hi': 'hindi', 'ta': 'tamil', 'te': 'telugu',
     'th': 'thai', 'el': 'greek',
 }
@@ -258,7 +259,7 @@ def _check_onnxruntime_version(log):
         pass
 
 
-def load_pdf_oxide(plugin, log):
+def load_pdf_oxide(plugin_path, log):
     with _lock:
         if 'module' in _state:
             from calibre_plugins.pdf_ocr import report
@@ -266,7 +267,7 @@ def load_pdf_oxide(plugin, log):
             if _state.get('onnxruntime'):
                 report.note('onnxruntime', _state['onnxruntime'])
             return _state['module']
-        req = _pdf_oxide_requirement(plugin.plugin_path)
+        req = _pdf_oxide_requirement(plugin_path)
         path = _installed_wheel(req['version'])
         if path is None:
             try:
