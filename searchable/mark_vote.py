@@ -140,8 +140,8 @@ def _layer_words(page):
 def _reader(plugin_path, tess, pdf_path, lang_code, log, variant, tmp, last):
     from calibre.ebooks.metadata.pdf import get_tools
     from calibre_plugins.pdf_ocr.engines.tesseract.binary import tess_lang, tessdata_dir
-    from calibre_plugins.pdf_ocr.engines.tesseract.book import work_copy, page_sizes
-    from calibre_plugins.pdf_ocr.engines.tesseract.common import render, page_dpi
+    from calibre_plugins.pdf_ocr.engines.tesseract.book import work_copy
+    from calibre_plugins.pdf_ocr.page.common import render, page_dpi, page_sizes
     from calibre_plugins.pdf_ocr.engines.tesseract.page_ocr import tsv, parse_words
     lang = tess_lang(lang_code)
     tessdata = work_copy(tmp, pdf_path, tessdata_dir(plugin_path, tess, lang, log, variant), lang)
@@ -160,8 +160,9 @@ def vote(model, plugin_path, pdf_path, lang_code, options, log):
     # Gives the marks that Tesseract reads to the layer words that lost them, only when a sample shows such a loss.
     from calibre_plugins.pdf_ocr import report
     from calibre_plugins.pdf_ocr.engines import pdfoxide
+    from calibre_plugins.pdf_ocr.engines.tesseract import variant
     from calibre_plugins.pdf_ocr.engines.tesseract.binary import find_tesseract
-    from calibre_plugins.pdf_ocr.engines.tesseract.common import MAX_WORKERS
+    from calibre_plugins.pdf_ocr.page.common import MAX_WORKERS
     if pdfoxide.chosen(options) or not lang_code:
         return 0
     tess = find_tesseract()[0]
@@ -171,12 +172,11 @@ def vote(model, plugin_path, pdf_path, lang_code, options, log):
     pages = [p for p in model.pages if len(_layer_words(p)) >= MIN_PAGE_WORDS]
     if not pages:
         return 0
-    variant = 'best' if getattr(options, 'pdf_ocr_engine', '') == 'tesseract_best' else 'fast'
     middle = max(0, len(pages) // 2 - SAMPLE_PAGES // 2)
     sample = pages[middle:middle + SAMPLE_PAGES]
     workers = max(1, min(MAX_WORKERS, (os.cpu_count() or 2) - 1))
     with tempfile.TemporaryDirectory(prefix='pdf_ocr_marks_') as tmp:
-        read = _reader(plugin_path, tess, pdf_path, lang_code, log, variant, tmp, max(p.number for p in pages))
+        read = _reader(plugin_path, tess, pdf_path, lang_code, log, variant(options), tmp, max(p.number for p in pages))
 
         def compare(page):
             layer, ocr = _layer_words(page), read(page.number)

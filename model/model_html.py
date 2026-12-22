@@ -4,12 +4,12 @@ import collections
 import html
 import re
 import unicodedata
-from calibre_plugins.pdf_ocr.engines.tesseract.model_geometry import (
+from calibre_plugins.pdf_ocr.model.model_geometry import (
     BODY_WORDS, HEAD_MAX_WORDS, HEAD_SIZE, NOTE_START, PAGE_BODY_LINES, PAGE_NUMBER, REPEAT_SPAN, _edges, _quantile, _letters, _Line, _median, _page_parts, _stats)
-from calibre_plugins.pdf_ocr.engines.tesseract import model_outline
-from calibre_plugins.pdf_ocr.engines.tesseract.model_furniture import mark_chapter_numbers, mark_furniture, mark_misread_numbers, mark_noise, mark_numbered_heads
-from calibre_plugins.pdf_ocr.engines.tesseract import book_model
-from calibre_plugins.pdf_ocr.engines.tesseract.model_writer import _document, write_html
+from calibre_plugins.pdf_ocr.model import model_outline
+from calibre_plugins.pdf_ocr.model.model_furniture import mark_chapter_numbers, mark_furniture, mark_misread_numbers, mark_noise, mark_numbered_heads
+from calibre_plugins.pdf_ocr.model import book_model
+from calibre_plugins.pdf_ocr.model.model_writer import _document, write_html
 
 # A heading has a gap of this many line pitches above and below it, unlike the short last line of a paragraph.
 HEAD_SPACE = 1.3

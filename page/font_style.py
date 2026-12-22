@@ -2,7 +2,7 @@
 
 import operator
 
-from calibre_plugins.pdf_ocr.engines.tesseract.common import _median
+from calibre_plugins.pdf_ocr.page.common import _median
 
 # Italic letters lean by about 12 degrees, so their strokes stand upright after a shear of this size.
 SLANT = 0.22

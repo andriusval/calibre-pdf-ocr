@@ -1,4 +1,4 @@
-# OCR of a whole PDF with Tesseract: page images, parallel page jobs, the text layer, and the book from the book model.
+# OCR of a whole PDF with Tesseract: page images, parallel page jobs, the language search, and the book model of the OCR lines.
 
 import collections
 import os
@@ -8,23 +8,22 @@ import tempfile
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from html import unescape
 from calibre_plugins.pdf_ocr import conversion_cache
 from calibre_plugins.pdf_ocr.page import font_style
-from calibre_plugins.pdf_ocr.engines.tesseract import book_model, ocr_cache
+from calibre_plugins.pdf_ocr.engines.tesseract import ocr_cache
+from calibre_plugins.pdf_ocr.model import book_model
 from calibre_plugins.pdf_ocr.engines.tesseract.binary import tess_lang, tessdata_dir
-from calibre_plugins.pdf_ocr.engines.tesseract.common import BODY_MAX, BODY_MIN, DPI, MAX_WORKERS, _median, render, _run, page_dpi
+from calibre_plugins.pdf_ocr.page.common import BODY_MAX, BODY_MIN, DPI, MAX_WORKERS, _median, render, page_count, page_dpi, page_sizes
 from calibre_plugins.pdf_ocr.engines.tesseract.layout import _mark_lines, _note_marks, _strip_marks
-from calibre_plugins.pdf_ocr.engines.tesseract.model_furniture import _footers, numbered_lines
-from calibre_plugins.pdf_ocr.engines.tesseract.page_ocr import MIN_LOST_LINE_LETTERS, UNREADABLE_CONF, _crop_tsv, ocr_page, osd, parse_words, with_first_letter
+from calibre_plugins.pdf_ocr.model.model_furniture import _footers, numbered_lines
+from calibre_plugins.pdf_ocr.engines.tesseract.page_ocr import UNREADABLE_CONF, _crop_tsv, ocr_page, osd, parse_words, with_first_letter
+from calibre_plugins.pdf_ocr.searchable.layer_lines import fill_from_text_layer, text_layer_lines
 from calibre_plugins.pdf_ocr.engines.tesseract.results import (
     PICTURE_ERRORS,
     STYLE_ERRORS,
     TABLE_ERRORS,
 )
 
-# A text layer line is in the OCR text when an OCR line covers this part of its height.
-LAYER_OVERLAP = 0.4
 # OSD script names of the scripts that have one model in LANG_TO_TESS; Latin and Cyrillic need the frequent words.
 SCRIPT_LANG = {'Greek': 'el', 'Arabic': 'ar', 'Hebrew': 'he', 'Han': 'zh', 'Japanese': 'ja', 'Hangul': 'ko',
                'Thai': 'th', 'Devanagari': 'hi', 'Tamil': 'ta', 'Telugu': 'te'}
@@ -36,112 +35,6 @@ LANG_SAMPLE_PLACES = (0.3, 0.4, 0.5, 0.6, 0.7)
 WORD_RE = re.compile(r'[^\W\d_]+')
 # A word that the book has twice or more is a word, but one use can be the OCR error itself.
 DROP_SWAP_MIN = 2
-
-
-def page_count(folder):
-    # pdfinfo reads src.pdf in the folder, by its relative name.
-    from calibre.ebooks.metadata.pdf import get_tools
-    out = _run([get_tools()[0], '-enc', 'UTF-8', 'src.pdf'], cwd=folder).decode('utf-8', 'replace')
-    m = re.search(r'^Pages:\s+(\d+)', out, re.M)
-    if not m:
-        raise RuntimeError('PDF OCR: pdfinfo gave no page count')
-    return int(m.group(1))
-
-
-def page_sizes(folder, count):
-    # Returns {page number: (width, height)} in points; a page that pdfinfo does not list gets the usual DPI.
-    from calibre.ebooks.metadata.pdf import get_tools
-    try:
-        out = _run([get_tools()[0], '-box', '-enc', 'UTF-8', '-f', '1', '-l', str(count), 'src.pdf'], cwd=folder)
-    except RuntimeError:
-        return {}
-    sizes = {}
-    # pdftoppm renders the MediaBox, and "Page size" is the CropBox, so the larger of the boxes counts.
-    for n, box, x0, y0, x1, y1 in re.findall(r'^Page\s+(\d+)\s+(MediaBox|CropBox):\s+([-\d.]+)\s+([-\d.]+)\s+([-\d.]+)\s+([-\d.]+)',
-                                             out.decode('utf-8', 'replace'), re.M):
-        w, h = abs(float(x1) - float(x0)), abs(float(y1) - float(y0))
-        old = sizes.get(int(n), (0, 0))
-        sizes[int(n)] = (w, h) if w * h > old[0] * old[1] else old
-    return sizes
-
-
-TEXT_RE = re.compile(r'<text top="(-?\d+)" left="(-?\d+)" width="(\d+)" height="(\d+)"[^>]*>(.*?)</text>', re.S)
-PAGE_RE = re.compile(r'<page number="(\d+)"[^>]*height="(\d+)" width="(\d+)">(.*?)</page>', re.S)
-
-
-def text_layer_lines(pdf_path, tmp):
-    # Returns {page number: (width, height, lines)} of the text layer in pdftohtml units, or {} when pdftohtml fails.
-    from calibre_plugins.pdf_ocr import conversion_cache
-    from calibre_plugins.pdf_ocr.engines.tesseract.common import hidden_xml
-    try:
-        raw = conversion_cache.text(hidden_xml(pdf_path, tmp))
-    except Exception:
-        return {}
-    pages = {}
-    for page in PAGE_RE.finditer(raw):
-        rows = []
-        for m in TEXT_RE.finditer(page.group(4)):
-            top, left, w, h = (int(v) for v in m.groups()[:4])
-            text = unescape(re.sub(r'<[^>]+>', '', m.group(5))).strip()
-            if not text:
-                continue
-            # Parts of one line have about the same top; a wide gap between them separates two columns.
-            for row in rows:
-                if abs(row[1] - top) <= h / 4 and left - row[2] <= 3 * h and row[0] - (left + w) <= 3 * h:
-                    row[0], row[2], row[3] = min(row[0], left), max(row[2], left + w), max(row[3], top + h)
-                    row[4].append((left, text))
-                    break
-            else:
-                rows.append([left, top, left + w, top + h, [(left, text)]])
-        lines = [(x0, y0, x1 - x0, y1 - y0, ' '.join(t for _, t in sorted(parts))) for x0, y0, x1, y1, parts in rows]
-        pages[int(page.group(1))] = (int(page.group(3)), int(page.group(2)), lines)
-    return pages
-
-
-def fill_from_text_layer(pages, layer, pictures=None):
-    # A text layer line where OCR found no line is text that Tesseract did not read, such as underlined words.
-    out, added = [], 0
-    pictures = pictures or {}
-    for number, (width, height, lines) in pages:
-        layer_width, layer_height, layer_lines = layer.get(number, (0, 0, []))
-        # On a page with no OCR text, such as a photo, the text layer can only be old OCR of the picture.
-        if not (width and height and layer_width and layer_height and lines):
-            out.append((number, (width, height, lines)))
-            continue
-        sx, sy = width / layer_width, height / layer_height
-        # The text layer box is the full font height; an added line gets the height of the OCR lines of the page.
-        line_height = _median(line[3] for line in lines)
-        found = []
-        for x, y, w, h, text in layer_lines:
-            x0, y0, x1, y1 = x * sx, y * sy, (x + w) * sx, (y + h) * sy
-            cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
-            # The text layer of a picture is old OCR of its labels, and the picture itself is in the book.
-            if any(px <= cx <= px + pw and py <= cy <= py + ph for px, py, pw, ph, _ in pictures.get(number, ())):
-                continue
-            # A line of small letters has a low OCR box, so the overlap uses the lower box.
-            over = [t for lx, ly, lw, lh, t in lines
-                    if min(y1, ly + lh) - max(y0, ly) > LAYER_OVERLAP * min(y1 - y0, lh) and min(x1, lx + lw) > max(x0, lx)]
-            letters = len(re.findall(r'\w', text))
-            # Marks read from an underline also overlap the line, so OCR text covers it only with half of its letters.
-            covered = len(re.findall(r'\w', ' '.join(over))) * 2 >= letters
-            # A lost line is between text lines; text near the edge of a page is more often a picture or a mark.
-            between = any(ly + lh <= y0 for _, ly, _, lh, _ in lines) and any(ly >= y1 for _, ly, _, _, _ in lines)
-            if covered or not between or letters < MIN_LOST_LINE_LETTERS:
-                continue
-            # OCR programs end a split word with a soft hyphen, and calibre joins words only at a hyphen.
-            text = re.sub(r'\s+', ' ', text.replace('\xad', '-'))
-            top = round((y0 + y1 - line_height) / 2)
-            found.append((round(x0), top, round(x1 - x0), line_height, text))
-        added += len(found)
-
-        def inside(line):
-            # An OCR box inside an added line is a misread part of it, such as marks read from an underline.
-            cy = line[1] + line[3] / 2
-            return any(fx - fh / 2 <= line[0] and line[0] + line[2] <= fx + fw + fh / 2 and fy <= cy <= fy + fh
-                       for fx, fy, fw, fh, _ in found)
-        lines = sorted([line for line in lines if not inside(line)] + found, key=lambda line: (line[1], line[0])) if found else lines
-        out.append((number, (width, height, lines)))
-    return out, added
 
 
 def work_copy(tmp, pdf_path, tessdata, lang):
@@ -418,86 +311,5 @@ def ocr_model(plugin_path, tess, pdf_path, lang_code, log, use_layer=False, vari
         report.check(f"Tesseract failed on PDF pages {', '.join(str(report.pdf_page(n)) for n in failed)}, so their text is not in the book.")
     replace, junk = _clean_lines(text_pages)
     # The styles are on the line objects, so the model has them too, and the model finds the running heads itself.
-    model = book_model.build(lang, pages, dpis, states, placed, captions, tables, replace, junk, os.path.getsize(pdf_path))
+    model = book_model.build(lang_code, pages, dpis, states, placed, captions, tables, replace, junk, os.path.getsize(pdf_path))
     return model
-
-
-def convert(plugin, stream, options, log, tess, lang_code, use_layer=False, layer=False, born_digital=False, oxide=False):
-    # Returns the OPF path and the book model; with layer, the model comes from the text layer, and with oxide from PDFOxide OCR.
-    from calibre.ebooks.metadata.meta import get_metadata
-    from calibre.ebooks.metadata.opf2 import OPFCreator
-    from calibre_plugins.pdf_ocr.engines.tesseract import layer_model, model_furniture, model_html, model_outline, model_writer
-    variant = 'best' if getattr(options, 'pdf_ocr_engine', '') == 'tesseract_best' else 'fast'
-    folder = os.getcwd()
-    picture_dir = tempfile.mkdtemp(prefix='pdf_ocr_pictures_')
-    try:
-        pictures = None if options.no_images else picture_dir
-        # A preview reads a temporary copy of some pages, so it neither loads nor writes the model of the PDF.
-        preview = getattr(options, 'pdf_ocr_preview', False)
-        source = 'text layer' if layer else 'pdfoxide' if oxide else 'tesseract'
-        loaded = None if preview else book_model.load(stream.name, tess_lang(lang_code), log, pictures, source)
-        if loaded:
-            model = loaded
-        elif oxide:
-            from calibre_plugins.pdf_ocr.engines import pdfoxide
-            model = pdfoxide.book(plugin, stream.name, options, log, lang_code, pictures, force=use_layer)
-        elif layer:
-            model = layer_model.layer_book(stream.name, tess_lang(lang_code), log, pictures, born_digital)
-            # Only OCR text can lose marks, so the words of a born-digital PDF stay as they are.
-            if not born_digital and not preview:
-                from calibre_plugins.pdf_ocr.searchable import mark_vote
-                try:
-                    mark_vote.vote(model, plugin.plugin_path, stream.name, lang_code, options, log)
-                except Exception as e:
-                    # The layer words are still a book, so a failed check keeps them.
-                    log.warn(f'PDF OCR: the mark check of the text layer failed, so the layer words stay: {e}')
-        else:
-            model = ocr_model(plugin.plugin_path, tess, stream.name, lang_code, log, use_layer=use_layer, variant=variant,
-                              picture_dir=pictures)
-            from calibre_plugins.pdf_ocr.engines.tesseract import word_reread
-            try:
-                word_reread.reread(model, plugin.plugin_path, tess, stream.name, lang_code, log, variant)
-            except Exception as e:
-                # The words of the page read are still a book, so a failed second read keeps them.
-                log.warn(f'PDF OCR: the second read of the words with digits failed, so they stay as read: {e}')
-        # The HTML step changes roles and moves quote marks, but the saved model keeps the OCR result, so that new rules can use it.
-        roles = [[(ln.role, ln.text, list(ln.words), [wd.text for wd in ln.words]) for ln in page.lines] for page in model.pages]
-        title = os.path.splitext(os.path.basename(stream.name))[0]
-        # A preview copy has only some pages, so the bookmarks of the whole PDF point to wrong pages.
-        outline = [] if preview else model_outline.useful(model_outline.read(stream.name), max((p.number for p in model.pages), default=0))
-        try:
-            text = model_html.render(model, title, log, outline)
-        except Exception:
-            # An error of the HTML step must not lose the OCR, so the book gets one paragraph for each line.
-            log.exception('PDF OCR: the HTML book from the model failed, so the book has one paragraph for each OCR line')
-            text = model_writer.plain(model, title)
-            model.blocks = []
-            try:
-                # The page list needs the page offset, and the failed step possibly did not find it.
-                model_furniture.mark_numbered_heads(model)
-            except Exception:
-                log.exception('PDF OCR: the page offset search failed, so the book has no page list')
-        if loaded is None and not preview:
-            for page, page_roles in zip(model.pages, roles):
-                for ln, (role, line_text, words, word_texts) in zip(page.lines, page_roles):
-                    ln.role, ln.text, ln.words = role, line_text, words
-                    for wd, t in zip(words, word_texts):
-                        wd.text = t
-            # The model goes to the disk after the HTML step, so that it has the blocks, and before the pictures move.
-            book_model.dump(model, stream.name, log, pictures)
-        with open(os.path.join(folder, 'index.html'), 'wb') as f:
-            f.write(text.encode('utf-8'))
-        tables = {p.name for page in model.pages for p in page.pictures if p.kind == 'table' and p.rows}
-        # A model of version 1.24.0 and older keeps a picture of each table, but the book shows the table as HTML.
-        names = sorted(n for n in os.listdir(picture_dir) if n not in tables)
-        for name in names:
-            shutil.move(os.path.join(picture_dir, name), os.path.join(folder, name))
-    finally:
-        shutil.rmtree(picture_dir, ignore_errors=True)
-    # The OPF is the same as the one of calibre's PDF Input, so the later steps of calibre see no difference.
-    opf = OPFCreator(folder, get_metadata(stream, 'pdf'))
-    opf.create_manifest([('index.html', None)] + [(name, None) for name in names])
-    opf.create_spine(['index.html'])
-    with open(os.path.join(folder, 'metadata.opf'), 'wb') as f:
-        opf.render(f)
-    return os.path.join(folder, 'metadata.opf'), model

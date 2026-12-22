@@ -6,7 +6,7 @@ import os
 import re
 import shutil
 import zipfile
-from calibre_plugins.pdf_ocr.engines.tesseract.common import _run
+from calibre_plugins.pdf_ocr.page.common import _run
 
 # Book language (ISO 639-1) to the Tesseract language model.
 LANG_TO_TESS = {

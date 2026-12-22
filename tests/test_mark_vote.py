@@ -13,7 +13,7 @@ if 'calibre_plugins.pdf_ocr' not in sys.modules:
     sys.modules['calibre_plugins.pdf_ocr'] = types.ModuleType('calibre_plugins.pdf_ocr')
     sys.modules['calibre_plugins.pdf_ocr'].__path__ = [ROOT]
 
-from calibre_plugins.pdf_ocr.engines.tesseract import book_model  # noqa: E402
+from calibre_plugins.pdf_ocr.model import book_model  # noqa: E402
 from calibre_plugins.pdf_ocr.searchable import mark_vote  # noqa: E402
 
 

@@ -3,7 +3,7 @@
 import html
 import re
 
-from calibre_plugins.pdf_ocr.engines.tesseract.common import _median
+from calibre_plugins.pdf_ocr.page.common import _median
 
 # Text is darker than the gray fill of a shaded table, so this limit keeps the text and removes the fill.
 INK_GRAY = 120

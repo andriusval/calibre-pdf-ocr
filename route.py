@@ -76,7 +76,7 @@ def _pdftotext(pdf_path, log):
     import subprocess
     import tempfile
     from calibre.ebooks.pdf.pdftohtml import PDFTOTEXT, popen
-    from calibre_plugins.pdf_ocr.engines.tesseract.common import TOOL_TIMEOUT
+    from calibre_plugins.pdf_ocr.page.common import TOOL_TIMEOUT
     with tempfile.TemporaryDirectory() as tdir:
         try:
             # poppler on Windows cannot open a non-ASCII path, so it reads a copy with a short name, as calibre does.
@@ -118,12 +118,12 @@ def ocr_decision(pdf_path, options, log, engine=None):
     # A scanned book often has a text layer only on the cover or the title page.
     has_layer = with_text * 2 >= len(pages)
     if force and has_layer:
-        from calibre_plugins.pdf_ocr.engines import pdfoxide
-        if engine == 'tesseract' or (engine == 'pdf_oxide' and pdfoxide.supported()):
-            name = 'Tesseract' if engine == 'tesseract' else 'PDFOxide'
+        if engine is not None and engine.ready():
+            name = engine.title
             log.info(f"PDF OCR: Force OCR is on, so {name} reads the page images. The text layer fills the lines that {name} does not read and repairs some OCR words.")
             return True, True, pages
-        pdfoxide.no_force_ocr(log)
+        # choose_engine already gave the warning about the missing OCR engine.
+        log.info('PDF OCR: Force OCR cannot run without an OCR engine, so the book model reads the text layer.')
     return not has_layer, has_layer, pages
 
 
@@ -133,7 +133,7 @@ def _joined(text):
 
 
 def layer_needs_ocr(pdf_path, pages, lang_code, options, log, plugin_path):
-    # Returns (engine, path) when Tesseract reads clearly better than the text layer, for example a layer without diacritics.
+    # Returns the engine when it reads clearly better than the text layer, for example a layer without diacritics.
     from calibre_plugins.pdf_ocr import report
     from calibre_plugins.pdf_ocr.engines import pdfoxide
     # The check reads its sample pages with Tesseract, so the user of PDFOxide decides with Force OCR.
@@ -169,17 +169,15 @@ def layer_needs_ocr(pdf_path, pages, lang_code, options, log, plugin_path):
     if not split and (layer is None or layer <= LAYER_MAX_UNKNOWN):
         report.note('text layer check', ('no lower-case words' if layer is None else f'{layer:.1%} unknown words') + f', {signals}')
         return None
-    engine, tess = choose_engine(options, log, plugin_path)
-    if engine != 'tesseract':
+    engine = choose_engine(options, log, plugin_path)
+    if not engine.samples:
         report.note('text layer check', f'{layer:.1%} unknown words, no Tesseract')
         return None
     # Pages from several parts of the book avoid the title pages, and one bad or good part does not decide for the whole book.
     numbers = sorted(texts)
     numbers = sorted({numbers[len(numbers) * (k + 1) // (LAYER_SAMPLE_PAGES + 1)] for k in range(LAYER_SAMPLE_PAGES)})
-    from calibre_plugins.pdf_ocr.engines.tesseract.book import sample_text
-    variant = 'best' if getattr(options, 'pdf_ocr_engine', '') == 'tesseract_best' else 'fast'
     try:
-        ocr_text = _joined('\n'.join(sample_text(plugin_path, tess, pdf_path, lang_code, numbers, log, variant)))
+        ocr_text = _joined('\n'.join(engine.sample_text(plugin_path, pdf_path, lang_code, numbers, log)))
         ocr = unknown_share(ocr_text, lang_code, log, d)
     except Exception as e:
         # The text layer is still a book, so a failed sample keeps the usual route.
@@ -202,7 +200,7 @@ def layer_needs_ocr(pdf_path, pages, lang_code, options, log, plugin_path):
         report.check('The text layer of the PDF had many wrong words, so Tesseract read the page images. Force OCR is not needed.')
     log.info(f'PDF OCR: {text}, so ' + ('Tesseract reads the page images'
                                         if better else 'the book model reads the text layer'))
-    return (engine, tess) if better else None
+    return engine if better else None
 
 
 @contextmanager
@@ -265,12 +263,13 @@ def ocr_lang(options, log):
 
 
 def choose_engine(options, log, plugin_path=None, oxide=True):
-    # Returns ('tesseract', path) or ('pdf_oxide', None); Tesseract falls back to PDFOxide only if it is not available and oxide is True.
+    # Returns an Engine; Tesseract falls back to PDFOxide only if it is not available, and with oxide=False the answer is Tesseract or None.
     from calibre_plugins.pdf_ocr.engines import pdfoxide
+    from calibre_plugins.pdf_ocr.engines.tesseract import Tesseract
     from calibre_plugins.pdf_ocr.engines.tesseract.binary import RECOMMENDED_VERSION, _version, bundled_tesseract, find_tesseract
     if pdfoxide.chosen(options):
         if pdfoxide.supported():
-            return 'pdf_oxide', None
+            return pdfoxide.PDFOxide() if oxide else None
         log.warn(f'PDF OCR: {pdfoxide.OLD_CALIBRE}, so the plugin uses Tesseract.')
     path, version, _ = find_tesseract()
     from calibre_plugins.pdf_ocr import report
@@ -289,18 +288,18 @@ def choose_engine(options, log, plugin_path=None, oxide=True):
                      'the plugin reads them again, but a newer Tesseract is better')
     if path:
         report.note('Tesseract', f'{version[2]} at {path}{source}')
-        return 'tesseract', path
+        return Tesseract(path, options)
     report.note('Tesseract', 'not found')
     from calibre_plugins.pdf_ocr import tesseract_install_hint
     if not oxide:
         log.warn('PDF OCR: Tesseract 4 or newer is not available, so calibre converts the text layer. ' + tesseract_install_hint())
-        return None, None
+        return None
     if not pdfoxide.supported():
         # calibre converts a PDF with a text layer, and the PDFOxide route stops a conversion that needs OCR.
         log.warn(f'PDF OCR: Tesseract 4 or newer is not available, and {pdfoxide.OLD_CALIBRE}. ' + tesseract_install_hint())
-        return 'pdf_oxide', None
+        return pdfoxide.PDFOxide()
     log.warn("PDF OCR: Tesseract 4 or newer is not available, so PDFOxide reads the pages. Tesseract makes fewer "
              "word errors and finds tables, bold and italic words. " + tesseract_install_hint()
              + " Use Tesseract 5.5 or later, because older versions drop some text lines. "
              + tesseract_install_hint(upgrade=True))
-    return 'pdf_oxide', None
+    return pdfoxide.PDFOxide()

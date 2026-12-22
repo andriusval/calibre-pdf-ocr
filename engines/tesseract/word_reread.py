@@ -71,7 +71,7 @@ def reread(model, plugin_path, tess, pdf_path, lang_code, log, variant='fast'):
     from calibre_plugins.pdf_ocr import report
     from calibre_plugins.pdf_ocr.engines.tesseract.binary import tess_lang, tessdata_dir
     from calibre_plugins.pdf_ocr.engines.tesseract.book import work_copy
-    from calibre_plugins.pdf_ocr.engines.tesseract.common import DPI, MAX_WORKERS, render
+    from calibre_plugins.pdf_ocr.page.common import DPI, MAX_WORKERS, render
     from calibre_plugins.pdf_ocr.engines.tesseract.page_ocr import tsv, parse_words
     found = candidates(model)
     if not found:

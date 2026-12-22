@@ -3,7 +3,7 @@
 import contextlib
 import re
 
-from calibre_plugins.pdf_ocr.engines.tesseract.common import DPI
+from calibre_plugins.pdf_ocr.page.common import DPI
 
 # Tesseract marks a picture as a block without words; a smaller block is a rule, a speck or an ornament, in inches.
 PICTURE_MIN_SIDE = 0.4

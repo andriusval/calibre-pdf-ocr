@@ -1,19 +1,19 @@
-# The book model of the Tesseract route: what the OCR found on each page, from which model_html makes the book.
+# The book model of all routes: what an OCR engine or the text layer gives for each page, from which model_html makes the book.
 
 import dataclasses
 import json
 import os
 import re
 import shutil
-from calibre_plugins.pdf_ocr.engines.tesseract.common import DPI
+from calibre_plugins.pdf_ocr.page.common import DPI
 
 # With PDF_OCR_DUMP_MODEL set to a folder, each conversion writes its model there as JSON, so that you can examine the OCR result.
 DUMP_ENV = 'PDF_OCR_DUMP_MODEL'
 # With PDF_OCR_LOAD_MODEL set to such a folder, a conversion takes the model and its pictures from there, without OCR.
 LOAD_ENV = 'PDF_OCR_LOAD_MODEL'
-VERSION = 3
-# A model of version 2 has no blocks, but model_html finds the blocks again in each conversion.
-OLD_VERSIONS = (2,)
+VERSION = 4
+# Older models have the Tesseract code of the language, so their language gets no check; model_html finds their blocks again.
+OLD_VERSIONS = (2, 3)
 
 
 @dataclasses.dataclass
@@ -88,7 +88,8 @@ class Page:
 
 @dataclasses.dataclass
 class Book:
-    lang: str
+    # The language code of the book, such as 'lt', or None.
+    lang: object
     # The printed page number is the PDF page number minus this offset, or None when the book shows no page numbers.
     page_offset: object = None
     # The last PDF page with a printed page number, or None.
@@ -120,6 +121,10 @@ class Book:
                     for token in re.findall(r'[^\W\d_]+', w.text):
                         best[token] = max(best.get(token, -1.0), w.conf)
         return {token for token, conf in best.items() if 0 <= conf < limit}
+
+    def measured(self):
+        # Only an engine that measures each word gives a confidence; the other word boxes are estimates from the line box.
+        return any(w.conf >= 0 for page in self.pages for line in page.lines for w in line.words)
 
     def point_scales(self):
         # The measures are in points, because a large page renders at a lower DPI than the others.
@@ -222,7 +227,7 @@ def load(pdf_path, lang, log, picture_dir=None, source='tesseract'):
         with open(path, encoding='utf-8') as f:
             data = json.load(f)
         # The name of the PDF finds the model, so its size and the language make sure that it is the same book.
-        if data.get('version') not in OLD_VERSIONS + (VERSION,) or data.get('pdf_bytes') not in (0, None, os.path.getsize(pdf_path)) or data.get('lang') != lang or data.get('source', 'tesseract') != source:
+        if data.get('version') not in OLD_VERSIONS + (VERSION,) or data.get('pdf_bytes') not in (0, None, os.path.getsize(pdf_path)) or data['version'] == VERSION and data.get('lang') != lang or data.get('source', 'tesseract') != source:
             log.warn(f'PDF OCR: the book model in {path} is for another PDF, language, version or route, so the plugin makes it again')
             return None
         if picture_dir and os.path.isdir(pictures):

@@ -6,7 +6,7 @@ import os
 import re
 import shutil
 import tempfile
-from calibre_plugins.pdf_ocr.engines.tesseract.common import _run
+from calibre_plugins.pdf_ocr.page.common import _run
 
 # A book has fewer chapters than half its pages, so a bookmark on most pages marks the scans, not the chapters.
 CHAPTER_RATE = 0.5

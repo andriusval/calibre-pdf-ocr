@@ -2,7 +2,7 @@
 
 import re
 
-from calibre_plugins.pdf_ocr.engines.tesseract.common import _median
+from calibre_plugins.pdf_ocr.page.common import _median
 
 # A line whose words are this many times as high as the words of the body text, with few words, is a heading.
 HEAD_SIZE = 1.25

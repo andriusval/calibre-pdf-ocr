@@ -5,9 +5,9 @@ import os
 import re
 from calibre_plugins.pdf_ocr.page import font_style
 from calibre_plugins.pdf_ocr.engines.tesseract import ocr_cache
-from calibre_plugins.pdf_ocr.engines.tesseract.common import BODY_MAX, BODY_MIN, DPI, PAGE_TIMEOUT, _median, render, _run
-from calibre_plugins.pdf_ocr.engines.tesseract.ink_pictures import ink_pictures, parse_pictures
-from calibre_plugins.pdf_ocr.engines.tesseract.picture_cut import _cut_pictures
+from calibre_plugins.pdf_ocr.page.common import BODY_MAX, BODY_MIN, DPI, MIN_LOST_LINE_LETTERS, PAGE_TIMEOUT, _median, render, _run
+from calibre_plugins.pdf_ocr.page.ink_pictures import ink_pictures, parse_pictures
+from calibre_plugins.pdf_ocr.page.picture_cut import _cut_pictures
 from calibre_plugins.pdf_ocr.engines.tesseract.results import PICTURE_ERRORS, STYLE_ERRORS, TABLE_ERRORS
 
 # The top and the bottom share of a page where a running head or a page number can stay upright on a turned page.
@@ -18,8 +18,6 @@ MARGIN_MIN_CONF = 80
 FULL_LINE = 0.6
 # A gap of about two line pitches between text lines is a dropped line; a larger gap is a section break.
 GAP_MIN, GAP_MAX = 1.7, 2.6
-# Specks in an empty gap give boxes with one letter or none; a short reply such as "No." has two.
-MIN_LOST_LINE_LETTERS = 2
 # The cut edge of a line gives marks with a low confidence, but Tesseract reads a dropped line clearly.
 LOST_LINE_MIN_CONF = 60
 # A page with text words but this low mean confidence is not text: a rotated page, a map or handwriting.

@@ -4,7 +4,7 @@ import io
 import os
 import re
 from calibre_plugins.pdf_ocr.page import font_style
-from calibre_plugins.pdf_ocr.engines.tesseract.common import (
+from calibre_plugins.pdf_ocr.page.common import (
     BODY_MAX,
     INDENT_ZONE,
     PICTURE_JPEG_QUALITY,
@@ -14,7 +14,7 @@ from calibre_plugins.pdf_ocr.engines.tesseract.common import (
     render,
     _word_line,
 )
-from calibre_plugins.pdf_ocr.engines.tesseract.ink_pictures import PICTURE_EDGE
+from calibre_plugins.pdf_ocr.page.ink_pictures import PICTURE_EDGE
 
 # A block with more letters than this is text that Tesseract did not read, not a picture with a few misread marks.
 PICTURE_MAX_LETTERS = 20

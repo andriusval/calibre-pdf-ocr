@@ -7,8 +7,8 @@ import re
 import tempfile
 import unicodedata
 from concurrent.futures import ThreadPoolExecutor
-from calibre_plugins.pdf_ocr.engines.tesseract import book_model, model_geometry
-from calibre_plugins.pdf_ocr.engines.tesseract.common import DPI, XML_ZOOM as ZOOM
+from calibre_plugins.pdf_ocr.model import book_model, model_geometry
+from calibre_plugins.pdf_ocr.page.common import DPI, XML_ZOOM as ZOOM
 from calibre_plugins.pdf_ocr import conversion_cache
 
 FONT_RE = re.compile(r'<fontspec id="(\d+)" size="(-?\d+)" family="([^"]*)"')
@@ -396,7 +396,7 @@ def _pictures(job):
     # The picture search reads the plain text of each element, and a failed search leaves the page without pictures.
     from calibre_plugins.pdf_ocr.searchable import layer_pictures
     pdftoppm, tmp, number, width, height, lines = job
-    from calibre_plugins.pdf_ocr.engines.tesseract import common
+    from calibre_plugins.pdf_ocr.page import common
     size = (width / ZOOM, height / ZOOM)
     # The search measures the text near a picture by its lines, as in the reflow route, so it gets whole lines.
     texts = [(left, top, w, h, ' '.join(word[0] for word in words)) for left, top, w, h, words in lines]
@@ -409,7 +409,7 @@ def _pictures(job):
 def _plain_pages(pdf_path, tmp, log):
     # The plain text of each page; a failed run only leaves the words that pdftohtml split at a soft hyphen.
     from calibre.ebooks.pdf.pdftohtml import PDFTOTEXT
-    from calibre_plugins.pdf_ocr.engines.tesseract import common
+    from calibre_plugins.pdf_ocr.page import common
     try:
         out = conversion_cache.pdf_output('pdftotext', pdf_path, lambda: common._run([PDFTOTEXT, '-q', '-enc', 'UTF-8', 'src.pdf', '-'], cwd=tmp))
     except Exception as e:
@@ -503,7 +503,7 @@ def _mark_scripts(book, signs):
 
 def _bbox_words(pdf_path, tmp, log):
     from calibre.ebooks.pdf.pdftohtml import PDFTOTEXT
-    from calibre_plugins.pdf_ocr.engines.tesseract import common
+    from calibre_plugins.pdf_ocr.page import common
     try:
         out = conversion_cache.pdf_output('pdftotext-bbox', pdf_path, lambda: common._run([PDFTOTEXT, '-q', '-bbox', '-enc', 'UTF-8', 'src.pdf', '-'], cwd=tmp))
     except Exception as e:
@@ -627,7 +627,7 @@ def _join_spaced(book, spaced):
 
 def layer_book(pdf_path, lang, log, picture_dir=None, born_digital=False):
     # Returns the book model of a PDF with an OCR text layer, with the pictures from the page images, without OCR.
-    from calibre_plugins.pdf_ocr.engines.tesseract import common
+    from calibre_plugins.pdf_ocr.page import common
     with tempfile.TemporaryDirectory(prefix='pdf_ocr_layer_') as tmp:
         conversion_cache.place_pdf(pdf_path, tmp)
         raw = conversion_cache.text(common.hidden_xml(pdf_path, tmp))
@@ -663,7 +663,7 @@ def book_from_lines(pdf_path, lang, pages, tmp, log, picture_dir, source, fill=N
     # Pages are (number, width, height, lines) in XML units, and tmp holds src.pdf for the picture search in the page images.
     from calibre.ebooks.metadata.pdf import get_tools
     from calibre_plugins.pdf_ocr import report
-    from calibre_plugins.pdf_ocr.engines.tesseract import common
+    from calibre_plugins.pdf_ocr.page import common
     from calibre_plugins.pdf_ocr.searchable import layer_pictures
     found, errors = {}, []
     if picture_dir is not None:

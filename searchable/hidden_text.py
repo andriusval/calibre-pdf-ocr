@@ -51,7 +51,7 @@ def _text_stats(pdf_path, hidden):
         cmd.remove('-nodrm')
     if hidden:
         # The book model of the text layer reads the same XML, so the two share one pdftohtml run.
-        from calibre_plugins.pdf_ocr.engines.tesseract.common import hidden_xml
+        from calibre_plugins.pdf_ocr.page.common import hidden_xml
         try:
             return _counts(hidden_xml(pdf_path))
         except (OSError, RuntimeError):
@@ -62,7 +62,7 @@ def _text_stats(pdf_path, hidden):
             conversion_cache.place_pdf(pdf_path, tdir)
             p = popen(cmd, cwd=tdir, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.PIPE)
             from calibre_plugins.pdf_ocr.repair.word_repair import wait
-            from calibre_plugins.pdf_ocr.engines.tesseract.common import TOOL_TIMEOUT
+            from calibre_plugins.pdf_ocr.page.common import TOOL_TIMEOUT
             if wait(p, TOOL_TIMEOUT) != 0:
                 return None
             with open(os.path.join(tdir, 'probe.xml'), 'rb') as f:
@@ -129,7 +129,7 @@ def is_ocr_text_layer(pdf_path, log=None):
         cmd.remove('-nodrm')
     from concurrent.futures import ThreadPoolExecutor
     from calibre_plugins.pdf_ocr.repair.word_repair import wait
-    from calibre_plugins.pdf_ocr.engines.tesseract.common import MAX_WORKERS, TOOL_TIMEOUT
+    from calibre_plugins.pdf_ocr.page.common import MAX_WORKERS, TOOL_TIMEOUT
     deadline = time.monotonic() + TOOL_TIMEOUT
 
     def sample_page(number):

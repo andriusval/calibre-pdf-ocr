@@ -98,7 +98,7 @@ def read_text_layer(pdf_path):
     # pdftotext also gives invisible text, which is the usual form of an OCR text layer.
     from calibre.ebooks.pdf.pdftohtml import PDFTOTEXT
     from calibre_plugins.pdf_ocr import conversion_cache
-    from calibre_plugins.pdf_ocr.engines.tesseract.common import _run
+    from calibre_plugins.pdf_ocr.page.common import _run
 
     def run():
         with tempfile.TemporaryDirectory() as tdir:
@@ -449,7 +449,7 @@ def repair_dashes(index, lang_code, log, model=None):
         # The width of the printed dashes decides, and the language decides only for a book without measures.
         mark = None
         if model is not None:
-            from calibre_plugins.pdf_ocr.engines.tesseract.model_html import dash_mark as measure
+            from calibre_plugins.pdf_ocr.model.model_html import dash_mark as measure
             mark = measure(model)
         new = set_dashes(html, mark or dash_mark(lang_code), measured=bool(mark))
         count = sum(a != b for a, b in zip(html, new))

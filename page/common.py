@@ -1,4 +1,4 @@
-# The Tesseract engine: the values and the small helpers that all its parts use.
+# The values and the small helpers for the pages of a PDF, which the OCR engines, the book model and the text layer use.
 
 import os
 import re
@@ -13,6 +13,8 @@ TOOL_TIMEOUT = 600
 # A PDF can give a huge page size; above this many pixels, the page renders at a lower DPI.
 MAX_PAGE_PIXELS = 60_000_000
 MAX_WORKERS = 8
+# Specks in an empty gap give boxes with one letter or none; a short reply such as "No." has two.
+MIN_LOST_LINE_LETTERS = 2
 PICTURE_JPEG_QUALITY = 85
 # Line heights from this part of the median to BODY_MAX of it are body text; descenders and marks change the box height.
 BODY_MIN, BODY_MAX = 0.6, 1.4
@@ -73,6 +75,33 @@ def render(pdftoppm, page, tmp, base, box=None, dpi=DPI, jpeg=False):
         cmd += ['-x', str(box[0]), '-y', str(box[1]), '-W', str(box[2]), '-H', str(box[3])]
     _run(cmd + ['src.pdf', base], timeout=PAGE_TIMEOUT, cwd=tmp)
     return base + ('.jpg' if jpeg else '.pgm')
+
+
+def page_count(folder):
+    # pdfinfo reads src.pdf in the folder, by its relative name.
+    from calibre.ebooks.metadata.pdf import get_tools
+    out = _run([get_tools()[0], '-enc', 'UTF-8', 'src.pdf'], cwd=folder).decode('utf-8', 'replace')
+    m = re.search(r'^Pages:\s+(\d+)', out, re.M)
+    if not m:
+        raise RuntimeError('PDF OCR: pdfinfo gave no page count')
+    return int(m.group(1))
+
+
+def page_sizes(folder, count):
+    # Returns {page number: (width, height)} in points; a page that pdfinfo does not list gets the usual DPI.
+    from calibre.ebooks.metadata.pdf import get_tools
+    try:
+        out = _run([get_tools()[0], '-box', '-enc', 'UTF-8', '-f', '1', '-l', str(count), 'src.pdf'], cwd=folder)
+    except RuntimeError:
+        return {}
+    sizes = {}
+    # pdftoppm renders the MediaBox, and "Page size" is the CropBox, so the larger of the boxes counts.
+    for n, box, x0, y0, x1, y1 in re.findall(r'^Page\s+(\d+)\s+(MediaBox|CropBox):\s+([-\d.]+)\s+([-\d.]+)\s+([-\d.]+)\s+([-\d.]+)',
+                                             out.decode('utf-8', 'replace'), re.M):
+        w, h = abs(float(x1) - float(x0)), abs(float(y1) - float(y0))
+        old = sizes.get(int(n), (0, 0))
+        sizes[int(n)] = (w, h) if w * h > old[0] * old[1] else old
+    return sizes
 
 
 def _word_line(text):

@@ -3,7 +3,7 @@
 import html
 import itertools
 import re
-from calibre_plugins.pdf_ocr.engines.tesseract.model_geometry import NOTE_START, _letters, _median
+from calibre_plugins.pdf_ocr.model.model_geometry import NOTE_START, _letters, _median
 
 # The height of a note mark and the place of its foot as parts of the height of the words of its line.
 NOTE_MARK_HEIGHT = 0.8

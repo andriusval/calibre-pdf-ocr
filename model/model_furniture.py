@@ -3,9 +3,9 @@
 import collections
 import difflib
 import re
-from calibre_plugins.pdf_ocr.engines.tesseract.common import BODY_MIN, MIN_PAGE_LINES, _word_line
-from calibre_plugins.pdf_ocr.engines.tesseract.book_model import Word, point_scale
-from calibre_plugins.pdf_ocr.engines.tesseract.model_geometry import (
+from calibre_plugins.pdf_ocr.page.common import BODY_MIN, MIN_PAGE_LINES, _word_line
+from calibre_plugins.pdf_ocr.model.book_model import Word, point_scale
+from calibre_plugins.pdf_ocr.model.model_geometry import (
     BODY_WORDS, HEAD_SIZE, NOTE_START, PAGE_BODY_LINES, PAGE_NUMBER, REPEAT_SPAN, _letters, _median)
 
 WORD_RE = re.compile(r'[^\W\d_]+')

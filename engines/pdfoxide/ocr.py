@@ -57,7 +57,7 @@ def _frame(doc, i):
 
 def _items(spans, box, turn):
     # Returns (left, top, width, height, runs) in XML units of the shown page; PDF boxes start at the page foot.
-    from calibre_plugins.pdf_ocr.engines.tesseract.common import XML_ZOOM
+    from calibre_plugins.pdf_ocr.page.common import XML_ZOOM
     x0, y0, x1, y1 = box
     width, height = (x1 - x0) * XML_ZOOM, (y1 - y0) * XML_ZOOM
     items = []
@@ -85,7 +85,7 @@ def _lines(layer_model, items):
 
 
 def _size(box, turn):
-    from calibre_plugins.pdf_ocr.engines.tesseract.common import XML_ZOOM
+    from calibre_plugins.pdf_ocr.page.common import XML_ZOOM
     width, height = (box[2] - box[0]) * XML_ZOOM, (box[3] - box[1]) * XML_ZOOM
     return (height, width) if turn in (90, 270) else (width, height)
 
@@ -100,8 +100,7 @@ def book(plugin, pdf_path, options, log, lang_code, picture_dir, force=False):
     # Returns the book model; the pictures that it names go to picture_dir, and with no folder the book gets no pictures.
     from calibre_plugins.pdf_ocr import conversion_cache
     from calibre_plugins.pdf_ocr.engines.pdfoxide import deps
-    from calibre_plugins.pdf_ocr.engines.tesseract import layer_model
-    from calibre_plugins.pdf_ocr.engines.tesseract.binary import tess_lang
+    from calibre_plugins.pdf_ocr.model import layer_model
 
     if not deps.supported():
         from calibre_plugins.pdf_ocr import tesseract_install_hint
@@ -127,7 +126,7 @@ def book(plugin, pdf_path, options, log, lang_code, picture_dir, force=False):
         if native:
             pages = _layer_pages(pdf_path, tmp, pages, native, log)
         fill = (lambda pages, pictures: _fill(pdf_path, tmp, pages, pictures, log)) if force else None
-        return layer_model.book_from_lines(pdf_path, tess_lang(lang_code), pages, tmp, log, picture_dir, 'pdfoxide', fill)
+        return layer_model.book_from_lines(pdf_path, lang_code, pages, tmp, log, picture_dir, 'pdfoxide', fill)
 
 
 def _read_pages(pdf_oxide, doc, engine, page_count, tmp, log, force):
@@ -135,8 +134,8 @@ def _read_pages(pdf_oxide, doc, engine, page_count, tmp, log, force):
     import time
     from calibre.ebooks.metadata.pdf import get_tools
     from calibre_plugins.pdf_ocr import report
-    from calibre_plugins.pdf_ocr.engines.tesseract import layer_model
-    from calibre_plugins.pdf_ocr.engines.tesseract.common import XML_ZOOM
+    from calibre_plugins.pdf_ocr.model import layer_model
+    from calibre_plugins.pdf_ocr.page.common import XML_ZOOM
     started = time.monotonic()
     pages, failed, native = [], [], []
     for i in range(page_count):
@@ -176,7 +175,7 @@ def _read_pages(pdf_oxide, doc, engine, page_count, tmp, log, force):
 
 def _image_spans(pdf_oxide, engine, pdftoppm, tmp, number, size):
     # Returns the OCR spans and the box of the page image; a PDF of the image alone has no text layer to give instead.
-    from calibre_plugins.pdf_ocr.engines.tesseract import common
+    from calibre_plugins.pdf_ocr.page import common
     name = f'oxide{number}'
     common._run([pdftoppm, '-q', '-gray', '-jpeg', '-r', str(common.page_dpi(size)), '-singlefile', '-f', str(number), '-l', str(number),
                  'src.pdf', name], timeout=common.PAGE_TIMEOUT, cwd=tmp)
@@ -198,12 +197,13 @@ def _scaled(items, sx, sy):
 def _fill(pdf_path, tmp, pages, pictures, log):
     # The text layer fills the lines that OCR did not read, with the same rules as for Tesseract.
     from calibre_plugins.pdf_ocr import report
-    from calibre_plugins.pdf_ocr.engines.tesseract import book, layer_model
+    from calibre_plugins.pdf_ocr.model import layer_model
+    from calibre_plugins.pdf_ocr.searchable import layer_lines
 
     def text(words):
         return ' '.join(word[0] for word in words)
     plain = [(n, (w, h, [(*ln[:4], text(ln[4])) for ln in lines])) for n, w, h, lines in pages]
-    filled, added = book.fill_from_text_layer(plain, book.text_layer_lines(pdf_path, tmp), pictures)
+    filled, added = layer_lines.fill_from_text_layer(plain, layer_lines.text_layer_lines(pdf_path, tmp), pictures)
     out = []
     for (n, w, h, lines), (_, (_, _, new)) in zip(pages, filled):
         own = {(*ln[:4], text(ln[4])): ln for ln in lines}
@@ -216,7 +216,8 @@ def _fill(pdf_path, tmp, pages, pictures, log):
 def _layer_pages(pdf_path, tmp, pages, native, log):
     # The pages with a text layer get the lines of pdftohtml, as in the text layer route; pdf_oxide gives them as single runs.
     from calibre_plugins.pdf_ocr import conversion_cache
-    from calibre_plugins.pdf_ocr.engines.tesseract import common, layer_model
+    from calibre_plugins.pdf_ocr.model import layer_model
+    from calibre_plugins.pdf_ocr.page import common
     try:
         layer = layer_model.parse(conversion_cache.text(common.hidden_xml(pdf_path, tmp)))
     except Exception as e:

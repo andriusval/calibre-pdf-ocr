@@ -2,7 +2,7 @@
 
 import re
 from calibre_plugins.pdf_ocr.page import font_style
-from calibre_plugins.pdf_ocr.engines.tesseract.common import _median
+from calibre_plugins.pdf_ocr.page.common import _median
 
 # A footnote line is smaller than the body text, and a footnote starts with a number or a sign as its mark.
 NOTE_HEIGHT = 0.85

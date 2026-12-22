@@ -14,7 +14,7 @@ if 'calibre_plugins.pdf_ocr' not in sys.modules:
     sys.modules['calibre_plugins.pdf_ocr'] = types.ModuleType('calibre_plugins.pdf_ocr')
     sys.modules['calibre_plugins.pdf_ocr'].__path__ = [ROOT]
 
-from calibre_plugins.pdf_ocr.engines.tesseract import book_model, model_furniture, model_geometry, model_html, model_outline, model_writer  # noqa: E402
+from calibre_plugins.pdf_ocr.model import book_model, model_furniture, model_geometry, model_html, model_outline, model_writer  # noqa: E402
 from calibre_plugins.pdf_ocr.engines.tesseract import book, page_ocr  # noqa: E402
 from calibre_plugins.pdf_ocr.page import font_style  # noqa: E402
 
@@ -1315,13 +1315,13 @@ class Notes(unittest.TestCase):
         lines.append(line(LEFT, 300 + 8 * PITCH, 'the boys watched the mill1 from the bank.', width=900))
         lines.append(line(LEFT, 3200, '1 The old mill stood by the river.', height=28, width=800))
         book = classify([body_page(1), page(2, lines), body_page(3)])
-        from calibre_plugins.pdf_ocr.engines.tesseract import model_writer
+        from calibre_plugins.pdf_ocr.model import model_writer
         out = model_writer.write_html(book)
         self.assertIn('mill<a class="ocr-noteref" role="doc-noteref" href="#note_2_1" id="ref_note_2_1"><sup>1</sup></a>', out)
         self.assertIn('<a href="#ref_note_2_1" id="note_2_1" role="doc-backlink">1</a> The old mill', out)
 
     def test_note_link_after_a_hyphen_join_stays_whole(self):
-        from calibre_plugins.pdf_ocr.engines.tesseract import model_writer
+        from calibre_plugins.pdf_ocr.model import model_writer
         parts = ['the wind-']
         link = '<a class="ocr-noteref" href="#n" id="ref_n"><sup>1</sup></a>'
         model_writer._add_part(parts, f'mill{link} from the bank', 'glue', 7)
@@ -1334,7 +1334,7 @@ class Notes(unittest.TestCase):
         lines.append(line(LEFT, 3200, '2 The old mill stood by the river.', height=28, width=800))
         lines.append(line(LEFT, 3240, '* A note of the translator.', height=28, width=800))
         book = classify([body_page(1), page(2, lines), body_page(3)])
-        from calibre_plugins.pdf_ocr.engines.tesseract import model_writer
+        from calibre_plugins.pdf_ocr.model import model_writer
         self.assertNotIn('ocr-noteref', model_writer.write_html(book))
 
     def test_raised_number_apart_is_a_mark_and_a_date_is_not(self):
@@ -1347,7 +1347,7 @@ class Notes(unittest.TestCase):
         lines.append(line(LEFT, 3200, '1 The old mill stood by the river.', height=28, width=800))
         lines.append(line(LEFT, 3240, '2 A note on the river.', height=28, width=800))
         book = classify([body_page(1), page(2, lines), body_page(3)])
-        from calibre_plugins.pdf_ocr.engines.tesseract import model_writer
+        from calibre_plugins.pdf_ocr.model import model_writer
         out = model_writer.write_html(book)
         self.assertIn('<sup>1</sup>', out)
         self.assertNotIn('<sup>2</sup>', out)
@@ -1357,7 +1357,7 @@ class Notes(unittest.TestCase):
         lines.append(line(LEFT, 300 + 8 * PITCH, 'the mill1 and the river2 rose.', width=900))
         lines.append(line(LEFT, 3200, '1 Ibid., p. 182. 2 The old mill stood by the river.', height=28, width=1500))
         book = classify([body_page(1), page(2, lines), body_page(3)])
-        from calibre_plugins.pdf_ocr.engines.tesseract import model_writer
+        from calibre_plugins.pdf_ocr.model import model_writer
         out = model_writer.write_html(book)
         self.assertIn('href="#note_2_2"', out)
         self.assertIn('p. 182.</p>\n<p class="ocr-footnote" style="font-size:0.8em"><a href="#ref_note_2_2" id="note_2_2" role="doc-backlink">2</a> The old', out)
@@ -1367,7 +1367,7 @@ class Notes(unittest.TestCase):
         lines.append(line(LEFT, 300 + 8 * PITCH, 'the mill1 and the river2 and the bank3 rose.', width=1200))
         lines.append(line(LEFT, 3200, '1 Ibid., p. 182. 2 He said "No." 3 The old mill.', height=28, width=1500, style='i'))
         book = classify([body_page(1), page(2, lines), body_page(3)])
-        from calibre_plugins.pdf_ocr.engines.tesseract import model_writer
+        from calibre_plugins.pdf_ocr.model import model_writer
         out = model_writer.write_html(book)
         import xml.dom.minidom
         xml.dom.minidom.parseString('<body>' + out.replace('&', '&amp;').replace('&amp;amp;', '&amp;') + '</body>')
@@ -1381,7 +1381,7 @@ class Notes(unittest.TestCase):
         lines.append(line(LEFT, 3200, '1 Smith, vol. 2 of the works.', height=28, width=800))
         lines.append(line(LEFT, 3240, '2 The old mill stood by the river.', height=28, width=800))
         book = classify([body_page(1), page(2, lines), body_page(3)])
-        from calibre_plugins.pdf_ocr.engines.tesseract import model_writer
+        from calibre_plugins.pdf_ocr.model import model_writer
         out = model_writer.write_html(book)
         self.assertIn('id="note_2_2" role="doc-backlink">2</a> The old mill', out)
 

@@ -47,7 +47,7 @@ def _lines(texts, scale):
 
 def _page_pictures(job):
     # Returns (page number, [(box in XML units, JPEG, caption)], [indexes of texts to remove], {text index: (left, width, text) in XML units}).
-    from calibre_plugins.pdf_ocr.engines.tesseract import common, ink_pictures, picture_cut
+    from calibre_plugins.pdf_ocr.page import common, ink_pictures, picture_cut
     pdftoppm, tmp, texts, number, dpi = job
     scale = dpi / (72 * common.XML_ZOOM)
     # The search needs only a gray image, which is a third of the size of a colour image, and most pages have no picture.

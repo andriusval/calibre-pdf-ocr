@@ -89,7 +89,7 @@ Open an issue before you start work on a new feature, a new dependency or a larg
 
 - Keep `__init__.py` light. calibre imports it at each start, so import heavy modules (pdf_oxide, onnxruntime, Qt widgets) only inside the functions that use them.
 - Pin each new download to a version and its SHA-256, as `requirements.txt`, `ocr_models.json` and `tessdata_*.json` do. Then run the scripts in `tools/` that check these files.
-- PDFOxide and Tesseract give their lines to the same book model, so a change of the model rules applies to both. Check such a change also with PDFOxide. Keep the PDFOxide code in `engines/pdfoxide/`. The plugin modules outside this folder call only `engines/pdfoxide/__init__.py`.
+- PDFOxide and Tesseract give their lines to the same book model, so a change of the model rules applies to both. Check such a change also with PDFOxide. Keep the PDFOxide code in `engines/pdfoxide/`. The plugin modules outside this folder call only `engines/pdfoxide/__init__.py`. Both engines implement `Engine` in `engines/__init__.py`. Shared code must not check the name of an engine; add an ability to `Engine` or use the data of the model.
 - Do not add a Python dependency without an issue first. calibre has its own Python, and users cannot install packages into it.
 - Write comments as one line with `#`. A comment has one sentence of 25 words or fewer, and it gives a reason. It does not repeat what the code does.
 - Do not add docstrings and block comments.
@@ -124,7 +124,7 @@ python3 tests/run_e2e.py /tmp/pdfs --plugin dist/calibre-pdf-ocr-<version>.zip -
 
 The test uses its own calibre settings folder, so your calibre settings do not change. It needs Tesseract 5.5 in PATH.
 
-The unit tests in `tests/test_model_html.py` check the rules of the book model of the Tesseract route. They make small book models in the code, so they need no PDF, no calibre and no Tesseract. Add a test for each new rule of `model_html`. The unit tests in `tests/test_layer_model.py` check the lines that `layer_model` reads from the pdftohtml XML of a text layer.
+The unit tests in `tests/test_model_html.py` check the rules of the book model. They make small book models in the code, so they need no PDF, no calibre and no Tesseract. Add a test for each new rule of `model_html`. The unit tests in `tests/test_layer_model.py` check the lines that `layer_model` reads from the pdftohtml XML of a text layer.
 
 The maintainers also convert each change with private books that we cannot share, and with books that we never use to tune a rule. We give only the totals of these tests. Thus we can reject a change that passes the e2e test.
 

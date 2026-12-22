@@ -403,7 +403,7 @@ def add_page_map(opf, index, offset, last, log, roman=None):
         pages = [(str(printed), printed + offset) for printed in range(first, last - offset + 1)]
         note = ''
         if roman is not None and _page_names():
-            from calibre_plugins.pdf_ocr.engines.tesseract.model_furniture import roman_text
+            from calibre_plugins.pdf_ocr.model.model_furniture import roman_text
             front, lower = roman
             # The roman pages of the front matter come before page 1, from the first PDF page that has a roman number by the offset.
             names = [(roman_text(k), k + front) for k in range(max(1, 1 - front), offset + 1 - front)]
