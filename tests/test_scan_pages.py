@@ -181,6 +181,17 @@ class ScanPagesTest(unittest.TestCase):
         model = book(page(1, 20), page(2, 0), page(3, 0, picture='photo.jpg'))
         self.assertEqual(self.read(model, Reader(book(page(2, 1), page(3, 1)))), [2])
 
+    def test_a_title_page_is_in_the_book_when_it_has_no_picture(self):
+        def title(conf):
+            found = page(2, 4, text='Two Words')
+            for i, line in enumerate(found.lines):
+                line.box = (100, 100 + 350 * i, 400, 40)
+                line.words = [book_model.Word(w, None, '', conf) for w in line.text.split()]
+            return Reader(book(found))
+        self.assertEqual(self.read(book(page(1, 20), page(2, 0)), title(90.0)), [2])
+        self.assertEqual(self.read(book(page(1, 20), page(2, 0)), title(20.0)), [])
+        self.assertEqual(self.read(book(page(1, 20), page(2, 0, picture='map.jpg')), title(90.0)), [])
+
     def test_the_user_hears_about_letters_that_are_not_in_the_book(self):
         from calibre_plugins.pdf_ocr import report
         model = book(page(1, 20), page(2, 0))

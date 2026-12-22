@@ -75,19 +75,22 @@ def _inked(model, pdf_path, numbers, log):
         return numbers
 
 
-def is_text(page, least=MIN_TEXT):
-    # A picture with some letters in it must stay a picture, because its OCR text would replace it.
+def is_text(page, alone=False):
+    # A picture with some letters in it must stay a picture, but a page alone has no picture that the text could replace.
     lines = [ln for ln in page.lines if _letters(ln.text)]
     letters = sum(_letters(ln.text) for ln in lines)
-    if letters < least or page.state in ('picture', 'unreadable'):
+    if letters < (LINE_LETTERS if alone else MIN_TEXT) or page.state in ('picture', 'unreadable'):
         return False
+    confs = [w.conf for ln in lines for w in ln.words if w.conf >= 0]
+    if confs and _median(confs) < MIN_CONF:
+        return False
+    if alone:
+        # The short lines of a title page look like the labels of a map, but the picture search found no map here.
+        return True
     from calibre_plugins.pdf_ocr.repair.word_repair import script_traits
     spaced = script_traits(' '.join(ln.text for ln in lines))[1]
     long = [ln for ln in lines if (len(ln.text.split()) >= LINE_WORDS if spaced else _letters(ln.text) >= LINE_LETTERS)]
     if sum(_letters(ln.text) for ln in long) < LINE_SHARE * letters:
-        return False
-    confs = [w.conf for ln in lines for w in ln.words if w.conf >= 0]
-    if confs and _median(confs) < MIN_CONF:
         return False
     left, top = min(ln.box[0] for ln in lines), min(ln.box[1] for ln in lines)
     right, bottom = max(ln.box[0] + ln.box[2] for ln in lines), max(ln.box[1] + ln.box[3] for ln in lines)
@@ -147,10 +150,10 @@ def merge(model, read, picture_dir, ocr_dir, log):
         if ocr is None:
             continue
         layer, letters = (sum(_letters(ln.text) for ln in p.lines) for p in (page, ocr))
-        # A short text replaces no picture where the picture search found none, for example the last line of a chapter.
-        least = LINE_LETTERS if picture_dir is not None and not page.pictures and not layer else MIN_TEXT
+        # A title page or the last line of a chapter has no picture and no layer text that OCR could replace.
+        alone = picture_dir is not None and not page.pictures and not layer
         # The text layer has the caption of a photo without errors, so OCR must read much more than the layer has.
-        if letters < layer + least or not is_text(ocr, least):
+        if not is_text(ocr, alone) or not alone and letters < layer + MIN_TEXT:
             if letters >= layer + LINE_LETTERS and not (picture_dir and page.pictures):
                 missed.append(page.number)
             continue
