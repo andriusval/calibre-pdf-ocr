@@ -18,7 +18,7 @@ project.
 
 | Component | License | Source |
 |-----------|---------|--------|
-| [Tesseract](https://github.com/tesseract-ocr/tesseract) 5.5.6, a portable Windows build with the files of the official installer | Apache-2.0 (`doc/LICENSE` in the zip); the DLL files in it come from MSYS2 packages with their own licenses | Releases of [andriusval/tesseract](https://github.com/andriusval/tesseract/releases), made by the official workflow "Cross build for Windows" on the branch `nsis-portable-zip`; version, URL and SHA-256 in `tesseract_bin.json` |
+| [Tesseract](https://github.com/tesseract-ocr/tesseract) 5.5.5, a portable Windows build with the files of the official installer | Apache-2.0 (`doc/LICENSE` in the zip); the DLL files in it come from MSYS2 packages with their own licenses | Releases of [andriusval/tesseract](https://github.com/andriusval/tesseract/releases), made by the official workflow "Cross build for Windows" on the branch `nsis-portable-zip`; version, URL and SHA-256 in `tesseract_bin.json` |
 
 It is stored in `{calibre_config}/plugins/pdf_ocr_deps/tesseract/`.
 
