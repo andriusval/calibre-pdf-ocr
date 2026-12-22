@@ -28,11 +28,11 @@ jobs:
       - uses: actions/checkout@v7
       - name: Fonts and the libraries of calibre
         run: sudo apt-get update -q && sudo apt-get install -y -q fonts-liberation libegl1 libopengl0 libxcb-cursor0 libxkbcommon0
-      # Ubuntu has Tesseract 5.3, which loses lines; conda-forge has 5.5, which we recommend to users.
+      # Ubuntu has Tesseract 5.3, which loses lines, and 5.5.6 also loses text, so the test uses the version that Windows users get.
       - uses: mamba-org/setup-micromamba@v3
         with:
           environment-name: e2e
-          create-args: tesseract=5.5 python=3.12 pillow pyphen rapidfuzz
+          create-args: tesseract=5.5.5 python=3.12 pillow pyphen rapidfuzz
           cache-environment: true
       - name: calibre
         run: |
