@@ -177,6 +177,48 @@ class ScanPagesTest(unittest.TestCase):
             self.assertNotIn('ocr-scan', text)
             self.assertEqual([p.count('BODY') for p in text.split('</p>')[:3]], counts)
 
+    def test_a_short_text_on_a_page_without_a_picture_is_in_the_book(self):
+        model = book(page(1, 20), page(2, 0), page(3, 0, picture='photo.jpg'))
+        self.assertEqual(self.read(model, Reader(book(page(2, 1), page(3, 1)))), [2])
+
+    def test_the_user_hears_about_letters_that_are_not_in_the_book(self):
+        from calibre_plugins.pdf_ocr import report
+        model = book(page(1, 20), page(2, 0))
+        with mock.patch.object(report, 'check') as check:
+            scan_pages.read(model, None, 'book.pdf', None, mock.Mock(), 'en', None, lambda: Reader(book(page(2, 1))))
+        self.assertIn('pages 2,', check.call_args[0][0])
+
+    def test_a_file_error_keeps_the_text(self):
+        model = book(page(1, 20), page(2, 0, picture='old.jpg'), page(3, 0, picture='old3.jpg'))
+        with mock.patch.object(scan_pages.shutil, 'move', side_effect=PermissionError('in use')):
+            self.assertEqual(self.read(model, Reader(book(page(2, 9, picture='new.jpg'), page(3, 9)))), [2, 3])
+        self.assertEqual([len(p.lines) for p in model.pages], [20, 9, 9])
+        self.assertEqual(model.pages[1].pictures, [])
+
+    def test_an_unknown_language_in_another_script_keeps_the_pages(self):
+        def engine():
+            raise AssertionError('the default model cannot read this script')
+        model = book(page(1, 20, text='слова на неизвестном языке'), page(2, 0))
+        self.assertEqual(scan_pages.read(model, None, 'book.pdf', None, mock.Mock(), None, None, engine), [])
+
+    def test_the_repairs_see_the_whole_book_and_give_the_scanned_text(self):
+        from calibre_plugins.pdf_ocr.model.model_writer import SCAN_END, SCAN_START
+        from calibre_plugins.pdf_ocr.repair import word_repair
+        path = os.path.join(self.folder, 'index.html')
+        with open(path, 'w', encoding='utf-8') as f:
+            f.write(f'<html><body><p>layer</p>{SCAN_START}<p>an <i>o cr</i></p>{SCAN_END}</body></html>')
+        seen = []
+
+        def repair(copy):
+            with open(copy, encoding='utf-8') as f:
+                seen.append(f.read())
+        scans = word_repair.repair_scans(path, mock.Mock(), repair)
+        self.assertIn('<p>layer</p>', seen[0])
+        self.assertEqual(scans, {'an ', 'o cr'})
+        known = lambda w: w.lower() in ('ocr', 'cr')
+        html = '<html><body><p>the ocr</p><p>an <i>o cr</i></p></body></html>'
+        self.assertEqual(word_repair.join_layer_splits(html, known, scans)[1], 0)
+
     def test_without_an_engine_the_pages_stay(self):
         model = book(page(1, 20), page(2, 0))
         self.assertEqual(self.read(model, None), [])

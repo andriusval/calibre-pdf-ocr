@@ -75,11 +75,11 @@ def _inked(model, pdf_path, numbers, log):
         return numbers
 
 
-def is_text(page):
+def is_text(page, least=MIN_TEXT):
     # A picture with some letters in it must stay a picture, because its OCR text would replace it.
     lines = [ln for ln in page.lines if _letters(ln.text)]
     letters = sum(_letters(ln.text) for ln in lines)
-    if letters < MIN_TEXT or page.state in ('picture', 'unreadable'):
+    if letters < least or page.state in ('picture', 'unreadable'):
         return False
     from calibre_plugins.pdf_ocr.repair.word_repair import script_traits
     spaced = script_traits(' '.join(ln.text for ln in lines))[1]
@@ -117,29 +117,50 @@ def _fit_type(layer, scans):
                     word.box = fit(word.box, size / ocr_size)
 
 
-def merge(model, read, picture_dir, ocr_dir):
-    # Puts the pages that OCR read as text into the model with their pictures, and returns their numbers.
-    done = []
-    layer = {p.number: sum(_letters(ln.text) for ln in p.lines) for p in model.pages}
-    # The text layer has the caption of a photo without errors, so OCR must read much more than the layer has.
-    new = {p.number: p for p in read.pages if is_text(p) and sum(_letters(ln.text) for ln in p.lines) >= layer.get(p.number, 0) + MIN_TEXT}
+def _move_pictures(old, page, picture_dir, ocr_dir, log):
+    # Only a file error of one picture can occur here, and it must not cost the text of the page.
+    kept = []
+    for picture in page.pictures:
+        source = os.path.join(ocr_dir, picture.name)
+        try:
+            # A table has no file, because the book shows it as HTML.
+            if os.path.exists(source):
+                shutil.move(source, os.path.join(picture_dir, picture.name))
+            kept.append(picture)
+        except OSError as e:
+            log.warn(f'PDF OCR: could not move a picture of page {page.number}: {e}')
+    page.pictures = kept
+    for name in {p.name for p in old} - {p.name for p in kept}:
+        try:
+            if os.path.exists(os.path.join(picture_dir, name)):
+                os.remove(os.path.join(picture_dir, name))
+        except OSError as e:
+            log.warn(f'PDF OCR: could not remove the old picture of page {page.number}: {e}')
+
+
+def merge(model, read, picture_dir, ocr_dir, log):
+    # Puts the pages that OCR read as text into the model with their pictures, and returns their numbers and the pages with other text.
+    done, missed = [], []
+    found = {p.number: p for p in read.pages}
     for i, page in enumerate(model.pages):
-        if page.number not in new:
+        ocr = found.get(page.number)
+        if ocr is None:
             continue
-        ocr = new[page.number]
-        if picture_dir is not None:
-            for old in page.pictures:
-                if os.path.exists(os.path.join(picture_dir, old.name)):
-                    os.remove(os.path.join(picture_dir, old.name))
-            for picture in ocr.pictures:
-                # A table has no file, because the book shows it as HTML.
-                if os.path.exists(os.path.join(ocr_dir, picture.name)):
-                    shutil.move(os.path.join(ocr_dir, picture.name), os.path.join(picture_dir, picture.name))
+        layer, letters = (sum(_letters(ln.text) for ln in p.lines) for p in (page, ocr))
+        # A short text replaces no picture where the picture search found none, for example the last line of a chapter.
+        least = LINE_LETTERS if picture_dir is not None and not page.pictures and not layer else MIN_TEXT
+        # The text layer has the caption of a photo without errors, so OCR must read much more than the layer has.
+        if letters < layer + least or not is_text(ocr, least):
+            if letters >= layer + LINE_LETTERS and not (picture_dir and page.pictures):
+                missed.append(page.number)
+            continue
         ocr.scanned = True
         model.pages[i] = ocr
         done.append(page.number)
+        if picture_dir is not None:
+            _move_pictures(page.pictures, ocr, picture_dir, ocr_dir, log)
     _fit_type([p for p in model.pages if not p.scanned], [p for p in model.pages if p.scanned])
-    return done
+    return done, missed
 
 
 def read(model, plugin, pdf_path, options, log, lang, picture_dir, engine):
@@ -148,6 +169,13 @@ def read(model, plugin, pdf_path, options, log, lang, picture_dir, engine):
     numbers = candidates(model)
     numbers = numbers and _inked(model, pdf_path, numbers, log)
     if not numbers:
+        return []
+    from calibre_plugins.pdf_ocr import language
+    if not lang and language.script_of(''.join(ln.text for p in model.pages for ln in p.lines)) not in ('Latin', None):
+        # The default model reads another script as wrong Latin letters, and that text would replace the picture of the page.
+        shown = ', '.join(str(report.pdf_page(n)) for n in numbers)
+        log.warn(f'PDF OCR: {len(numbers)} pages have no text, and the language of the book is unknown, so OCR does not read them')
+        report.check(f'PDF pages without text: {shown}. Set the book language, so that OCR can read them.')
         return []
     ocr = engine()
     if ocr is None or not ocr.ready():
@@ -158,7 +186,10 @@ def read(model, plugin, pdf_path, options, log, lang, picture_dir, engine):
     log.info(f'PDF OCR: {len(numbers)} pages have no text, so {ocr.title} reads them')
     with tempfile.TemporaryDirectory(prefix='pdf_ocr_scan_pages_') as tmp:
         found = ocr.book_model(plugin, pdf_path, options, log, lang, None if picture_dir is None else tmp, False, numbers)
-        done = merge(model, found, picture_dir, tmp)
+        done, missed = merge(model, found, picture_dir, tmp, log)
+    if missed:
+        report.check(f"OCR found some letters on PDF pages {', '.join(str(report.pdf_page(n)) for n in missed)}, but they do not look like text, "
+                     'so the book does not have them. Make sure that no text is missing.')
     shown = ', '.join(str(report.pdf_page(n)) for n in done)
     report.note('pages without text', f'{len(numbers)} read with {ocr.title}, text on: {shown or "none"}')
     if done:

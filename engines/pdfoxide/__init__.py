@@ -3,9 +3,9 @@
 import contextlib
 
 from calibre_plugins.pdf_ocr.engines import Engine
-from calibre_plugins.pdf_ocr.engines.pdfoxide.deps import LANG_TO_OCR, OLD_CALIBRE, ocr_model_for, pdf_oxide_status, supported
+from calibre_plugins.pdf_ocr.engines.pdfoxide.deps import LANG_TO_OCR, OLD_CALIBRE, models_installed, ocr_model_for, pdf_oxide_status, supported
 
-__all__ = ('LANG_TO_OCR', 'OLD_CALIBRE', 'PDFOxide', 'chosen', 'ocr_model_for', 'pdf_oxide_status', 'supported')
+__all__ = ('LANG_TO_OCR', 'OLD_CALIBRE', 'PDFOxide', 'chosen', 'models_installed', 'ocr_model_for', 'pdf_oxide_status', 'supported')
 
 
 def chosen(options):

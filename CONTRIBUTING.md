@@ -132,7 +132,7 @@ Before you push, run the same checks as the CI:
 
 ```
 python3 -m compileall -q .
-pip install ruff==0.17.6 && ruff check --select E9,F --target-version py310 .
+pip install ruff==0.17.6 pillow && ruff check --select E9,F --target-version py310 .
 python3 -m unittest discover -s tests
 python3 build.py
 python3 tools/ste100_check.py --diff origin/main

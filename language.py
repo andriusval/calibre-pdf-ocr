@@ -111,6 +111,23 @@ def of_letters(text):
     return 'ja' if kana >= KANA_SHARE else 'zh' if han >= HAN_SHARE else None
 
 
+def script_of(text):
+    # Returns the script of most letters as OSD names it, such as 'Cyrillic', or None for a text without letters.
+    names = [unicodedata.name(c, '').split(' ')[0].split('-')[0] for c in text if c.isalpha()]
+    if not names:
+        return None
+    first = max(set(names), key=names.count)
+    return {'CJK': 'Han', 'HIRAGANA': 'Japanese', 'KATAKANA': 'Japanese'}.get(first, first.capitalize())
+
+
+def of_text(text):
+    # Returns (language code or None, share of its frequent words) of a text layer in any script.
+    code, share = guess(text)
+    if code is None and script_of(text) == 'Cyrillic':
+        return guess(text, CYRILLIC)
+    return code or of_letters(text) or SCRIPT_LANG.get(script_of(text)), share
+
+
 def find(engine, plugin_path, pdf_path, log):
     # Returns the language of a book without one from the OCR of a few pages, or None, which keeps the default model.
     from calibre_plugins.pdf_ocr import conversion_cache, report

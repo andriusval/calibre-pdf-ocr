@@ -7,7 +7,10 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_engines  # noqa: E402,F401
 from calibre_plugins.pdf_ocr.engines.pdfoxide import ocr  # noqa: E402
-from PIL import Image, ImageDraw  # noqa: E402
+try:
+    from PIL import Image, ImageDraw
+except ImportError:
+    raise unittest.SkipTest('this test needs Pillow')
 
 
 def page(size=(800, 1200), lines=20):
@@ -45,6 +48,12 @@ class PageImageTest(unittest.TestCase):
 
     def test_an_image_without_a_text_line_of_the_page(self):
         self.assertFalse(self.uses_pdf_image(page(lines=19)))
+
+    def test_an_image_without_a_gray_line_of_the_page(self):
+        with_note = page()
+        ImageDraw.Draw(with_note).rectangle((300, 1000, 420, 1008), fill=150)
+        doc, drawn = Doc(page()), data(with_note, 'JPEG')
+        self.assertEqual(ocr._page_image(doc, 1, drawn), drawn)
 
     def test_a_turned_or_inverted_image(self):
         self.assertFalse(self.uses_pdf_image(page().rotate(180)))

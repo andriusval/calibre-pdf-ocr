@@ -74,7 +74,7 @@ def _layer_model(plugin, stream, options, log, lang):
         if ocr_layer is not False and not getattr(options, 'pdf_ocr_preview', False):
             from calibre_plugins.pdf_ocr.searchable import mark_vote
             try:
-                mark_vote.vote(model, vote_engine(options, plugin.plugin_path), plugin.plugin_path, stream.name, lang, log)
+                mark_vote.vote(model, vote_engine(options, plugin.plugin_path, lang), plugin.plugin_path, stream.name, lang, log)
             except Exception as e:
                 # The layer words are still a book, so a failed check keeps them.
                 log.warn(f'PDF OCR: the mark check of the text layer failed, so the layer words stay: {e}')
@@ -110,22 +110,22 @@ def _finish_model(plugin, stream, options, log, lang, result, model, source, eng
     index = os.path.join(os.getcwd(), 'index.html')
     from calibre_plugins.pdf_ocr.repair import structure, word_repair
 
-    def repair(path, pdf_path=None):
+    def repair(path, pdf_path=None, scans=frozenset()):
         # This repair splits merged words and repairs words from the text layer with the dictionary, so it downloads it.
         word_repair.repair_html(path, pdf_path, lang, log, download=True, join_paragraphs=False,
                                 line_splits=model.line_splits, layer_route=engine is None and pdf_path is not None,
-                                unsure=model.unsure_words(UNSURE_CONF))
+                                unsure=model.unsure_words(UNSURE_CONF), scans=scans)
         # The width of a dash needs measured words, and the word boxes of a text layer are estimates.
         word_repair.repair_dashes(path, lang, log, model if model.measured() else None)
         if spell:
             from calibre_plugins.pdf_ocr.repair.spelling import correct_html
             correct_html(path, lang, log)
     # The scanned pages of a born-digital PDF need the repairs, but its other words are right.
-    word_repair.repair_scans(index, log, None if ocr else repair)
+    scans = word_repair.repair_scans(index, log, None if ocr else repair)
     # The model has no chapter words, so the heading repair finds the chapters that the type size does not show.
     structure.repair_html(index, log, heads=False)
     if ocr:
-        repair(index, stream.name)
+        repair(index, stream.name, scans)
     # A preview has only some pages, so a page list of the printed numbers would point most of them to its start.
     if not getattr(options, 'pdf_ocr_preview', False):
         structure.add_page_map(result, index, model.page_offset, model.page_last, log, model.page_roman)
@@ -162,7 +162,7 @@ def _layer_language(plugin, log, report, pages):
     from calibre_plugins.pdf_ocr import language
     # Pages from the middle are enough for the guess, and a large book stays fast.
     middle = pages[max(0, len(pages) // 2 - 10):len(pages) // 2 + 10]
-    lang, share = language.guess('\n'.join(middle))
+    lang, share = language.of_text('\n'.join(middle))
     log.info(f"PDF OCR: the book has no language; the frequent words of the text layer give {lang or 'none'} ({share:.0%})")
     report.note('language found', f"{lang or 'none'} from the frequent words of the text layer")
     report.check(language.found_text(lang), key='language')

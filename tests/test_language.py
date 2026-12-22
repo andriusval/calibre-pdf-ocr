@@ -65,5 +65,17 @@ class FindTest(unittest.TestCase):
         self.assertEqual(self.find(Fixed('字中' * 40)), 'zh')
 
 
+
+class LayerTextTest(unittest.TestCase):
+    def test_a_text_layer_in_another_script(self):
+        russian = 'он сказал что это была не его книга но она так и лежала у него на столе и я не знал как ' * 5
+        self.assertEqual(language.of_text(russian)[0], 'ru')
+        self.assertEqual(language.of_text('αυτό δεν ήταν το βιβλίο του ' * 20)[0], 'el')
+        self.assertEqual(language.of_text('彼はそれが自分の本ではないと言った' * 9)[0], 'ja')
+        self.assertIsNone(language.of_text('слово ' * 90)[0])
+        self.assertEqual(language.script_of('слово'), 'Cyrillic')
+        self.assertIsNone(language.script_of('12 - 3'))
+
+
 if __name__ == '__main__':
     unittest.main()

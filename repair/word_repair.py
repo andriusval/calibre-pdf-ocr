@@ -482,7 +482,7 @@ def join_capital_splits(html, recognized, line_splits):
     return head + _text_only(body, lambda p: CAPITAL_SPLIT_RE.sub(join, p)), count
 
 
-def join_layer_splits(html, recognized):
+def join_layer_splits(html, recognized, scans=frozenset()):
     # A text layer can hold a space inside a word, as in "tu ri", because its letters have their own places on the page.
     head, body = _split_body(html)
     counts = collections.Counter(w.lower() for w in LETTERS_RE.findall(body_text(html)))
@@ -515,7 +515,8 @@ def join_layer_splits(html, recognized):
             else:
                 k += 1
         return ''.join(out) + text[last:]
-    return head + _text_only(body, fix), joined
+    # OCR read the text of the scanned pages, so a space in it is a real space.
+    return head + _text_only(body, lambda text: text if text in scans else fix(text)), joined
 
 
 def fix_lone_letters(html, recognized, alternatives):
@@ -627,32 +628,36 @@ def join_paragraphs(index, lang_code, log, download=False):
 
 
 def repair_scans(index, log, repair=None):
-    # Runs repair(path of an HTML file) on the text of the scanned pages only, and removes the marks around this text.
+    # Keeps the changes of repair(path of a book copy) only in the text of scanned pages, and returns this text as a set.
     from calibre_plugins.pdf_ocr.model.model_writer import SCAN_END, SCAN_START
+    split = re.compile(f'({re.escape(SCAN_START)}.*?{re.escape(SCAN_END)})', re.S).split
     with open(index, encoding='utf-8') as f:
-        html = f.read()
-    pieces = re.split(f'({re.escape(SCAN_START)}.*?{re.escape(SCAN_END)})', html, flags=re.S)
+        pieces = split(f.read())
     if len(pieces) == 1:
-        return
+        return frozenset()
     if repair is not None:
         try:
             with tempfile.TemporaryDirectory(prefix='pdf_ocr_scans_') as tmp:
-                path = os.path.join(tmp, 'scans.html')
-                write(path, '<html><body>' + '\n'.join(pieces[1::2]) + '</body></html>')
+                path = os.path.join(tmp, 'book.html')
+                # The repairs count the words of the whole book, so they get all pages and not only the scanned ones.
+                write(path, ''.join(pieces))
                 repair(path)
                 with open(path, encoding='utf-8') as f:
-                    new = re.findall(f'{re.escape(SCAN_START)}.*?{re.escape(SCAN_END)}', f.read(), re.S)
+                    new = split(f.read())[1::2]
             if len(new) != len(pieces[1::2]):
                 raise ValueError('the marks changed')
+            changed = sum(a != b for a, b in zip(pieces[1::2], new))
             pieces[1::2] = new
+            log.info(f'PDF OCR: the repairs changed {changed} of {len(new)} paragraphs of scanned pages, and the other pages keep their words')
         except Exception as e:
             # The OCR words without repairs are still the text of the book.
             log.warn(f'PDF OCR: the repair of the scanned pages failed, so their OCR words stay: {e}')
     write(index, ''.join(pieces).replace(SCAN_START, '').replace(SCAN_END, ''))
+    return frozenset(t for piece in pieces[1::2] for t in re.split(r'<[^>]*>', piece) if t.strip())
 
 
 def repair_html(index, pdf_path, lang_code, log, download=False, join_paragraphs=True, line_splits=frozenset(), layer_route=False,
-                unsure=frozenset()):
+                unsure=frozenset(), scans=frozenset()):
     try:
         with open(index, encoding='utf-8') as f:
             html = f.read()
@@ -675,7 +680,7 @@ def repair_html(index, pdf_path, lang_code, log, download=False, join_paragraphs
         html, capitals = join_capital_splits(html, recognized, line_splits)
         joins['hyphens'] += capitals
         # Only a text layer puts spaces inside words, and OCR text can have a real pair of a fragment and a word.
-        html, joins['spaces'] = join_layer_splits(html, recognized) if layer_route else (html, 0)
+        html, joins['spaces'] = join_layer_splits(html, recognized, scans) if layer_route else (html, 0)
         # Only a lost mark counts, because a plain letter, such as the Polish "i" or a variable "c", can be a word.
         from calibre_plugins.pdf_ocr.repair.spelling import VISUAL, has_mark
         marks = {c: o for c, o in VISUAL.items() if has_mark(o)}

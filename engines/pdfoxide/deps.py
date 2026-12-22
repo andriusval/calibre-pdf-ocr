@@ -345,6 +345,14 @@ def paddle_dict(yml_text):
     return chars
 
 
+def models_installed(lang_code):
+    # Tells without network if the models of a language are on the disk.
+    from calibre_plugins.pdf_ocr.downloads import deps_dir
+    folder = deps_dir('ocr_models')
+    return all(os.path.exists(os.path.join(folder, *path)) for path in
+               (('det.onnx',), (ocr_model_for(lang_code), 'rec.onnx'), (ocr_model_for(lang_code), 'inference.yml')))
+
+
 def ocr_model_paths(plugin_path, lang_folder, log):
     # Returns the (det, rec, dict) paths and downloads a missing file.
     from calibre_plugins.pdf_ocr.downloads import download, deps_dir

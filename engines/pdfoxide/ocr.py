@@ -199,8 +199,8 @@ def _read_pages(pdf_oxide, doc, engine, numbers, tmp, log, images, textless):
     return pages, native
 
 
-# On scans, the same page gave a difference of 89 or less at this scale, and one more text line gave 109 or more.
-COMPARE_SCALE, MAX_DIFFERENCE = 8, 95
+# The large cells show a gray or small text line that the small cells miss, and most of the measured scans stay below both limits.
+COMPARE = ((8, 95), (32, 14))
 
 
 def _page_image(doc, number, drawn):
@@ -216,9 +216,12 @@ def _page_image(doc, number, drawn):
         data = bytes(images[0]['data'])
         with Image.open(io.BytesIO(drawn)) as page, Image.open(io.BytesIO(data)) as image:
             # A small copy hides the noise of the JPEG, but a turn, a cut edge or a text line over the image still shows.
-            size = max(1, page.width // COMPARE_SCALE), max(1, page.height // COMPARE_SCALE)
-            small = [im.convert('L').resize(size, Image.Resampling.BOX) for im in (page, image)]
-        return data if ImageChops.difference(*small).getextrema()[1] <= MAX_DIFFERENCE else drawn
+            both = [im.convert('L') for im in (page, image)]
+            for scale, limit in COMPARE:
+                size = max(1, page.width // scale), max(1, page.height // scale)
+                if ImageChops.difference(*(im.resize(size, Image.Resampling.BOX) for im in both)).getextrema()[1] > limit:
+                    return drawn
+        return data
     except Exception:
         # The drawn page is always right, so an image that Pillow or pdf_oxide cannot read is no error.
         return drawn

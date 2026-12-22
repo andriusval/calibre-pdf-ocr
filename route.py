@@ -262,13 +262,13 @@ def page_engine(options, log, plugin_path):
     return choose_engine(options, log, plugin_path, oxide=pdfoxide.chosen(options))
 
 
-def vote_engine(options, plugin_path):
-    # The mark check only improves a good text layer, so it never downloads an engine for it.
+def vote_engine(options, plugin_path, lang_code):
+    # The mark check only improves a good text layer, so it never downloads PDFOxide or its models.
     from calibre_plugins.pdf_ocr.engines import pdfoxide
     from calibre_plugins.pdf_ocr.engines.tesseract import Tesseract
     from calibre_plugins.pdf_ocr.engines.tesseract.binary import find_tesseract
     if pdfoxide.chosen(options) and pdfoxide.supported():
-        return pdfoxide.PDFOxide() if pdfoxide.pdf_oxide_status(plugin_path)[1] else None
+        return pdfoxide.PDFOxide() if pdfoxide.pdf_oxide_status(plugin_path)[1] and pdfoxide.models_installed(lang_code) else None
     path = find_tesseract()[0]
     return Tesseract(path, options) if path else None
 
