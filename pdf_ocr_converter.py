@@ -18,7 +18,7 @@ from calibre_plugins.pdf_ocr.engines.tesseract.binary import LANG_TO_TESS
 GROUP_TITLE = 'OCR (Optical Character Recognition)'
 
 # A QGroupBox title does not wrap, so the explanation is a label in the group.
-GROUP_INTRO = 'OCR runs on scanned PDFs with no text. For searchable PDFs, use Force OCR.'
+GROUP_INTRO = 'OCR reads the pages without text. Use Force OCR only if the text of the PDF is bad.'
 
 
 CALIBRE_NOTE = 'Upgrade to calibre 9.20 or later is recommended for the best paragraphs.'

@@ -26,8 +26,8 @@ PREVIEW_HELP = ('Convert only 10 pages from the middle of the PDF, to check the 
 FORCE_HELP = ('Read the page images with OCR also for a searchable PDF, which already has invisible text from an '
               'earlier OCR (for example from ABBYY FineReader or OCRmyPDF). Use it when that text has many errors. '
               'The text of the PDF fills in the lines that OCR missed, for example an underlined '
-              'heading, and repairs some OCR words. Without this option, the plugin uses Tesseract itself when OCR of a few sample '
-              'pages is clearly better than the text of the PDF. With PDFOxide, the plugin does not make this check, so use this option.')
+              'heading, and repairs some OCR words. Without this option, the plugin uses OCR itself when OCR of a few sample '
+              'pages is clearly better than the text of the PDF.')
 
 
 # The OCR engines, with the text that the Convert dialog shows for them.
@@ -54,8 +54,7 @@ ENGINE_TIPS = {
     'pdf_oxide': ('PDFOxide: PaddleOCR models, also for scripts such as Cyrillic, Greek, Arabic, Chinese and Thai. '
                   'The plugin downloads it and uses the ONNX Runtime of calibre. Its lines go into the same book model '
                   'as the lines of Tesseract, so the book gets paragraphs, headings and pictures. Weak points: more '
-                  'word errors for Latin-script languages, no tables, bold or italic words, and no automatic check of a '
-                  'bad text layer. It needs calibre 9.0 or newer.'),
+                  'word errors for Latin-script languages, and no tables, bold or italic words. It needs calibre 9.0 or newer.'),
 }
 
 
@@ -107,7 +106,7 @@ def tesseract_install_hint(upgrade=False):
     if upgrade:
         # The package of an older release is often older than 5.5, so the hint names a source of 5.5.
         release = name if ids else 'the distribution'
-        return f'For Tesseract 5.5, run "conda install -c conda-forge tesseract", or use a newer release of {release}.'
+        return f'For Tesseract 5.5, run "conda install -c conda-forge tesseract=5.5.5", or use a newer release of {release}.'
     if steps:
         return f'To install Tesseract on {name}, {steps}.' + NO_LANGUAGE_PACKAGES
     return ('To install Tesseract, use the package manager of the distribution (package "tesseract" or '
