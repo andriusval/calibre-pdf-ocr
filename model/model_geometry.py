@@ -30,6 +30,9 @@ TAIL_LETTERS = set('gjpqyąęįųĄĘĮŲÇŞçşQ,;')
 # Two lines of one title differ less than this part in type size, but capitals with swashes differ more.
 SAME_TYPE = 0.2
 SWASH_TYPE = 1.5
+# Swashes make a word taller but not wider, so the letters of one title have about the same width.
+SWASH_WIDTH = 1.25
+NARROW_LETTERS, WIDE_LETTERS = set('IĮJ'), set('MW')
 # At least this part of the lines of the shorter column stand beside a line of the other column.
 SIDE_SHARE = 0.5
 
@@ -51,13 +54,20 @@ def _extent(text):
     return top + (MARK_EXTENT if TAIL_LETTERS & set(text) else 0)
 
 
+def _letter_width(ln):
+    # Gives the mean width of a capital letter of the line, where a narrow letter or a space counts as a part of a letter.
+    return ln.width / max(1, sum(0.35 if not c.isalpha() else 0.5 if c in NARROW_LETTERS else 1.3 if c in WIDE_LETTERS else 1 for c in ln.text))
+
+
 def same_type(a, b):
     # True when two title lines have one type size; the marks of capitals such as "Ė" do not count.
     if abs(a.size - b.size) <= SAME_TYPE * b.size or abs(a.capital - b.capital) <= SAME_TYPE * b.capital:
         return True
     # Capitals with long strokes make some words much taller, so lines in capitals with one edge or one middle are one title.
     lined = abs(a.left - b.left) <= b.height / 2 or abs(a.left + a.right - b.left - b.right) <= b.height
-    return a.text.isupper() and b.text.isupper() and lined and max(a.capital, b.capital) <= SWASH_TYPE * min(a.capital, b.capital)
+    wide, narrow = sorted((_letter_width(a), _letter_width(b)), reverse=True)
+    return (a.text.isupper() and b.text.isupper() and lined and wide <= SWASH_WIDTH * narrow
+            and max(a.capital, b.capital) <= SWASH_TYPE * min(a.capital, b.capital))
 
 
 class _Line:

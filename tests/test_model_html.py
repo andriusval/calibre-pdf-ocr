@@ -18,6 +18,7 @@ if 'calibre_plugins.pdf_ocr' not in sys.modules:
 from calibre_plugins.pdf_ocr.model import book_model, model_furniture, model_geometry, model_html, model_outline, model_writer  # noqa: E402
 from calibre_plugins.pdf_ocr.engines.tesseract import book, page_ocr  # noqa: E402
 from calibre_plugins.pdf_ocr.page import font_style  # noqa: E402
+from calibre_plugins.pdf_ocr.searchable import layer_lines  # noqa: E402
 
 WIDTH, HEIGHT, DPI = 2480, 3508, 300
 LEFT, RIGHT = 300, 2180
@@ -215,6 +216,15 @@ class SceneBreaks(unittest.TestCase):
             return page(n, prose(300, 4) + prose(300 + 5 * PITCH, 4, first=n) + prose(300 + 10 * PITCH, 4, first=n + 3))
         self.assertFalse(any(b.gap for b in classify([spaced(n) for n in range(1, 5)]).blocks))
 
+    def test_ragged_book_with_empty_lines_between_paragraphs_has_no_gaps(self):
+        def ragged(n):
+            lines = prose(300, 6) + prose(300 + 7 * PITCH, 6, first=n) + prose(300 + 14 * PITCH, 6, first=n + 3)
+            for k, ln in enumerate(lines):
+                if k % 6 in (1, 3, 4):
+                    ln.box = (LEFT, ln.box[1], RIGHT - LEFT - 300, LINE)
+            return page(n, lines)
+        self.assertFalse(any(b.gap for b in classify([ragged(n) for n in range(1, 5)]).blocks))
+
     def test_scene_break_becomes_a_rule(self):
         lines = prose(300, 8) + prose(300 + 11 * PITCH, 8, first=5)
         book = classify([body_page(1), page(2, lines), body_page(3)])
@@ -410,6 +420,10 @@ class ChapterLabels(unittest.TestCase):
         self.assertEqual([b[2] for b in blocks(book) if b[0] == 'section_header'], [f'{k}-A SAVAITĖ MANO KNYGA' for k in (1, 2, 3)])
         self.assertEqual(sum(ln.role == 'running_head' for p in book.pages for ln in p.lines), 9)
 
+    def test_running_heads_lower_on_one_side_still_go(self):
+        pages = [page(n, [line(1000, 120 + 120 * (n % 2), 'The Old Mill', height=30, width=400)] + prose(420, 22)) for n in range(1, 13)]
+        self.assertEqual({p.lines[0].role for p in classify(pages).pages}, {'running_head'})
+
     def test_number_alone_is_not_a_label(self):
         self.assertIsNone(model_html.CHAPTER_LABEL.fullmatch('12'))
         self.assertIsNone(model_html.CHAPTER_LABEL.fullmatch('Vilnius'))
@@ -523,6 +537,34 @@ class SectionNumbers(unittest.TestCase):
         self.assertEqual(self.heads(pages), ['1', '2', '3'])
         self.assertEqual([p.lines[8].role for p in pages[::3]], ['text', 'text', 'marks', 'text'])
 
+    def test_each_part_can_start_again_at_one(self):
+        self.assertEqual(self.heads(section_pages([1, 2, 3, 4, 1, 2, 3])), ['1', '2', '3', '4', '1', '2', '3'])
+
+    def test_dashes_beside_a_misread_number_stay(self):
+        pages = section_pages([f'— {n} —' for n in (9, 10, 1, 12, 13)])
+        self.heads(pages)
+        self.assertEqual([w.text for w in pages[6].lines[8].words], ['—', '11', '—'])
+
+    def test_large_number_close_above_its_title_joins_it(self):
+        pages = []
+        for k in range(1, 5):
+            mark = line(1205, 300 + 11 * PITCH, str(k), 54, 70)
+            title = line(1000, 300 + 11 * PITCH + 108, 'The Storm', 54, 480)
+            pages += [page(3 * k, prose(300, 8) + [mark, title] + prose(300 + 17 * PITCH, 8, first=5)), body_page(3 * k + 1), body_page(3 * k + 2)]
+        self.assertEqual(self.heads(pages), [f'{k} The Storm' for k in range(1, 5)])
+
+    def test_number_place_above_a_low_text_reaches_far_up(self):
+        rows = [tuple(ln.box) + (ln.text,) for ln in prose(700, 16)]
+        x, y, w, h = page_ocr._number_places(rows, HEIGHT)[0]
+        self.assertTrue(y <= 700 - 5 * PITCH and y >= 0 and y + h < 700)
+
+    def test_number_of_a_gap_does_not_cover_the_text_layer(self):
+        mark = font_style.Text('72')
+        mark.section_mark = True
+        rows = [tuple(ln.box) + (ln.text,) for ln in prose(300, 8)] + [(1205, 960, 70, LINE, mark)] + [tuple(ln.box) + (ln.text,) for ln in prose(1140, 8)]
+        out, added = layer_lines.fill_from_text_layer([(1, (WIDTH, HEIGHT, rows))], {1: (WIDTH, HEIGHT, [(1200, 955, 80, 50, '12')])})
+        self.assertEqual((added, [t for *_, t in out[0][1][2] if len(t) < 3]), (1, ['12']))
+
     def test_number_places_are_the_wide_gaps(self):
         rows = [tuple(ln.box) + (ln.text,) for ln in prose(300, 8) + prose(300 + 14 * PITCH, 8)]
         places = page_ocr._number_places(rows, HEIGHT)
@@ -542,6 +584,13 @@ class TitleLines(unittest.TestCase):
 
     def test_small_subtitle_in_other_type_stays_apart(self):
         self.assertEqual(self.heads(line(LEFT, 300, 'Kelias', 110, 400), line(LEFT, 450, 'Pirma dalis', 60, 400)), [(1, 'Kelias'), (2, 'Pirma dalis')])
+
+    def test_smaller_capitals_below_a_title_stay_apart(self):
+        first, second = line(840, 300, 'THE LONG ROAD', 100, 800), line(920, 440, 'A WINTER JOURNEY', 70, 640)
+        self.assertEqual(self.heads(first, second), [(1, 'THE LONG ROAD'), (2, 'A WINTER JOURNEY')])
+
+    def test_chapter_title_below_a_bold_line_keeps_its_level(self):
+        self.assertIn((1, 'Kelias namo'), self.heads(line(LEFT, 300, 'Jonas Jonaitis', 42, 400, 'b'), line(LEFT, 380, 'Kelias namo', 51, 400)))
 
     def test_bold_line_above_text_with_no_gap_is_no_title(self):
         lines = prose(300, 8) + [line(LEFT, 300 + 9 * PITCH, 'Malda', 34, 200, 'b')] + prose(300 + 10 * PITCH, 8, height=44)

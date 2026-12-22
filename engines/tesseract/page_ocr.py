@@ -173,7 +173,7 @@ def _number_places(lines, height):
     rows = sorted(lines, key=lambda line: line[1])
     ends = [(a[1] + a[3], b[1]) for a, b in zip(rows, rows[1:])]
     if rows[0][1] >= NUMBER_TOP * height:
-        ends.insert(0, (rows[0][1] - NUMBER_GAP * pitch, rows[0][1]))
+        ends.insert(0, (max(0, rows[0][1] - NUMBER_GAP_MAX * pitch), rows[0][1]))
     # The strokes of the lines above and below stay out of the box, because they read as marks.
     return [(round(middle - NUMBER_WIDTH * size), round(top + size / 4), round(2 * NUMBER_WIDTH * size), round(bottom - top - size / 2))
             for top, bottom in ends if NUMBER_GAP * pitch <= bottom - top + 1 and bottom - top <= NUMBER_GAP_MAX * pitch]

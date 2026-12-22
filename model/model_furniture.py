@@ -141,6 +141,8 @@ class _Head:
     # One text at one edge of the pages, with the pages, the places and the note numbers where it stands.
     def __init__(self, text):
         self.text, self.pages, self.places, self.leads = text, [], [], []
+        # The places on the left and on the right pages, because a scan can cut the two sides at different heights.
+        self.sides = ([], [])
 
 
 class _Furniture:
@@ -197,6 +199,7 @@ class _Furniture:
             # Footnotes stand only at the foot, and a top head can start with a fixed chapter number.
             head.leads.append((page.number, _lead(ln.text, page.number) if place == 'foot' else None))
         head.places.append(self.place_of(ln, place, page))
+        head.sides[page.number % 2].append(head.places[-1])
 
     def collect(self):
         step = self.step
@@ -266,6 +269,7 @@ class _Furniture:
         self.alias = _head_aliases(self.found, self.heads)
         for key, usual in self.alias.items():
             self.found[usual].places = self.found[usual].places + self.found[key].places
+            self.found[usual].sides = tuple(a + b for a, b in zip(self.found[usual].sides, self.found[key].sides))
 
     def known_of(self, row, place, page, scale):
         # OCR gives one head different heights on different pages, so a known head can be taller, but not as tall as a heading.
@@ -275,7 +279,9 @@ class _Furniture:
 
         def opens(ln):
             # A head lower than its own place on the other pages is the label or the title of the chapter itself.
-            return place == 'top' and self.place_of(ln, place, page) > _median(self.found[key(ln)].places, 0) + HEAD_LOWER * step
+            side = sorted(self.found[key(ln)].sides[page.number % 2])
+            # With an even count, the higher of the two middle places counts, because half of the pages of one side can start short chapters.
+            return place == 'top' and bool(side) and self.place_of(ln, place, page) > side[(len(side) - 1) // 2] + HEAD_LOWER * step
         return [ln for ln in row if key(ln) in self.heads and not opens(ln) and ln.box[3] * scale < HEAD_SIZE * self.height
                 and abs(self.place_of(ln, place, page) - _median(self.found[key(ln)].places, 0)) <= HEAD_PLACE * step
                 and self.place_of(ln, place, page) <= self.edge.get((place, page.number % 2), 0) + HEAD_PLACE * step]
@@ -399,6 +405,23 @@ def mark_chapter_numbers(book):
     return len(marks) if order else sum(n is not None for n in reads)
 
 
+def _number_rows(found):
+    # Gives the rows of rising numbers as lists of places, the longest first, because each part of a book can start again at 1.
+    best = []
+    for k, (n, _, _) in enumerate(found):
+        # OCR can lose a number or two between two chapters.
+        before = max((best[j] for j in range(k) if 1 <= n - found[j][0] <= SECTION_LOST + 1), key=len, default=[])
+        best.append(before + [k])
+    chain = max(best, key=len, default=[])
+    if len(chain) < SECTION_NUMBERS:
+        return []
+    first, last = chain[0], chain[-1] + 1
+    # A page number goes up with its page, but the chapters have more than one page.
+    offsets = collections.Counter(found[k][0] - found[k][1] for k in chain)
+    rows = [chain] if max(offsets.values()) * 2 <= len(chain) else []
+    return rows + _number_rows(found[:first]) + [[k + last for k in row] for row in _number_rows(found[last:])]
+
+
 def mark_section_numbers(book):
     # Gives the ids of the chapter numbers in the body type: alone in the middle, between wide gaps, and in order through the book.
     steps = [b.box[1] - a.box[1] for page in book.pages for a, b in zip(page.lines, page.lines[1:])
@@ -418,27 +441,18 @@ def mark_section_numbers(book):
             if (n and abs(ln.box[0] + ln.box[2] / 2 - middle) <= ln.box[3] and shown[k + 1].box[1] - ln.box[1] >= SECTION_GAP * step
                     and (k == 0 or ln.box[1] - shown[k - 1].box[1] >= SECTION_GAP * step)):
                 found.append((n, page.number, ln))
-    # The longest row of rising numbers is the chapters; OCR can lose a number or two between them.
-    best = []
-    for k, (n, _, _) in enumerate(found):
-        before = max((best[j] for j in range(k) if 1 <= n - found[j][0] <= SECTION_LOST + 1), key=len, default=[])
-        best.append(before + [k])
-    chain = [found[k] for k in max(best, key=len, default=[])]
-    # A page number goes up with its page, but the chapters have more than one page.
-    offsets = collections.Counter(n - number for n, number, _ in chain)
-    if len(chain) < SECTION_NUMBERS or max(offsets.values()) * 2 > len(chain):
-        chain = []
-    for a, b in zip(chain, chain[1:]):
-        # One misread number between two neighbours, such as "1" for "11", takes the number that the order lacks.
-        between = [c for c in found[found.index(a) + 1:found.index(b)]]
-        if b[0] - a[0] == 2 and len(between) == 1:
-            ln = between[0][2]
-            ln.text = str(a[0] + 1)
-            # The words of the line keep their boxes, so only their text changes.
-            for word in ln.words:
-                word.text = ln.text
-            chain = chain[:chain.index(b)] + [(a[0] + 1, between[0][1], ln)] + chain[chain.index(b):]
-    ids = {id(ln) for _, _, ln in chain}
+    ids = set()
+    for chain in _number_rows(found):
+        ids.update(id(found[k][2]) for k in chain)
+        for a, b in zip(chain, chain[1:]):
+            # One misread number between two neighbours, such as "1" for "11", takes the number that the order lacks.
+            if b - a == 2 and found[b][0] - found[a][0] == 2:
+                ln, number = found[a + 1][2], str(found[a][0] + 1)
+                ln.text = re.sub(r'\d+', number, ln.text)
+                for word in ln.words:
+                    # The dashes beside a number are words too, and they stay.
+                    word.text = re.sub(r'\d+', number, word.text)
+                ids.add(id(ln))
     for ln in reads:
         # A second read of a gap can be a speck, so only a number in its order is text.
         ln.role = 'text' if id(ln) in ids else 'marks'

@@ -65,6 +65,8 @@ SCENE_LINE = 1.7
 PLAIN_STEP = 1.3
 # With fewer paragraph starts without an empty line than this part, the empty lines are the paragraph style of the book.
 PLAIN_SHARE = 0.25
+# A book with more short lines than this part inside its paragraphs has a ragged right edge.
+RAGGED_BOOK = 0.2
 # A section number after a short mark, as in "T 2.1.4.", starts a numbered rule, not a new scene.
 SECTION_NUMBER = re.compile(r'\S{0,2}\s?\d+(?:\.\d+)+\.?\s')
 # A full line ends this many line heights or less before the right edge of the text.
@@ -721,13 +723,23 @@ def _book_parts(book):
 
 def _spaced_book(pages, rules):
     # Compares the paragraphs that follow the line before without a gap with the paragraphs after an empty line.
-    plain = apart = 0
+    indents = ends = apart = inside = ragged = 0
     for _, lines, _ in pages:
         left, right = _edges(lines, rules.height)
         for a, b in zip(lines, lines[1:]):
             step = b.top - a.top
-            plain += 0 < step < PLAIN_STEP * rules.pitch and (rules.indented(b, left) or right is not None and not rules.full(a, right))
+            short = right is not None and not rules.full(a, right)
+            if 0 < step < PLAIN_STEP * rules.pitch:
+                # A line that goes on in lower case is inside a paragraph, so it shows if the right edge is ragged.
+                goes_on = b.text[:1].islower()
+                inside += goes_on
+                ragged += goes_on and short
+                indented = rules.indented(b, left)
+                indents += indented
+                ends += short and not indented and not goes_on
             apart += SCENE_LINE * rules.pitch <= step <= SCENE_MAX * rules.pitch
+    # With a ragged edge, a short line does not show the end of a paragraph.
+    plain = indents + (ends if ragged <= RAGGED_BOOK * inside else 0)
     return plain < PLAIN_SHARE * (plain + apart)
 
 
@@ -967,7 +979,11 @@ class _Classifier:
     def _heading(self, ln):
         rules, group, text_lines, left, right = self.rules, self.group, self.text_lines, self.left, self.right
         size, pitch = rules.size, rules.pitch
-        if id(ln.line) in rules.sections:
+        below = ln.next
+        # A large number close above its title goes into one heading with it, so only the other numbers stand alone.
+        titled = (below is not None and below.top - ln.bottom < pitch and below.size >= HEAD_SIZE * size and below.words <= HEAD_MAX_WORDS
+                  and rules.one_title(ln, below) and not rules.full(below, right))
+        if id(ln.line) in rules.sections and not titled:
             # A chapter number is a heading of its own, also right below the title of a part.
             self._flush()
             self.group_level, self.label_group = 1, True
@@ -1009,8 +1025,8 @@ class _Classifier:
             self.group_level = 2
             return self._join_group(ln)
         if title_line or named or rules.heading(ln, left, right):
-            # Lines of one title follow each other closely and have the same size.
-            if not (group and (self.group_level == 1 or title_line) and rules.one_title(group[-1], ln) and ln.top - group[-1].bottom < pitch):
+            # Lines of one title follow each other closely and have the same size, but a chapter title below a bold line starts its own heading.
+            if not (group and (self.group_level == 1 or title_line and ln.capital < HEAD_SIZE * size) and rules.one_title(group[-1], ln) and ln.top - group[-1].bottom < pitch):
                 self._flush()
                 self.group_level = 1
             return self._join_group(ln)

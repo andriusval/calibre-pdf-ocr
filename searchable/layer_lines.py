@@ -53,6 +53,8 @@ def fill_from_text_layer(pages, layer, pictures=None):
         # The text layer box is the full font height; an added line gets the height of the OCR lines of the page.
         line_height = _median(line[3] for line in lines)
         found = []
+        # A number that the engine read in a gap is unsure, so it does not cover the line of the text layer.
+        sure = [line for line in lines if not getattr(line[4], 'section_mark', False)]
         for x, y, w, h, text in layer_lines:
             x0, y0, x1, y1 = x * sx, y * sy, (x + w) * sx, (y + h) * sy
             cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
@@ -60,7 +62,7 @@ def fill_from_text_layer(pages, layer, pictures=None):
             if any(px <= cx <= px + pw and py <= cy <= py + ph for px, py, pw, ph, _ in pictures.get(number, ())):
                 continue
             # A line of small letters has a low OCR box, so the overlap uses the lower box.
-            over = [t for lx, ly, lw, lh, t in lines
+            over = [t for lx, ly, lw, lh, t in sure
                     if min(y1, ly + lh) - max(y0, ly) > LAYER_OVERLAP * min(y1 - y0, lh) and min(x1, lx + lw) > max(x0, lx)]
             letters = len(re.findall(r'\w', text))
             # Marks read from an underline also overlap the line, so OCR text covers it only with half of its letters.
