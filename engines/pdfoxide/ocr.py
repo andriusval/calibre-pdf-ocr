@@ -108,11 +108,11 @@ def reader(plugin_path, pdf_path, lang, tmp, last, log):
     if engine is None:
         raise ValueError('PDF OCR: the PDFOxide models are not available')
     conversion_cache.place_pdf(pdf_path, tmp)
-    sizes = page_sizes(tmp, last)
+    sizes, doc = page_sizes(tmp, last), pdf_oxide.PdfDocument(pdf_path)
 
     def read(n):
         try:
-            spans, image = _image_spans(pdf_oxide, engine, get_tools()[1], tmp, n, sizes.get(n))
+            spans, image = _image_spans(pdf_oxide, doc, engine, get_tools()[1], tmp, n, sizes.get(n))
         except BaseException as e:
             # A Rust panic is not an Exception, so without this the caller could not go on with the text layer.
             if type(e).__name__ == 'PanicException':
@@ -174,7 +174,7 @@ def _read_pages(pdf_oxide, doc, engine, numbers, tmp, log, images, textless):
             spans = None if images else doc.extract_spans_ocr(i, engine)
             # A page that needs OCR can have a few words in its text layer, and then pdf_oxide gives only them.
             if images or textless and any(span.font_name != 'OCR' for span in spans):
-                spans, image = _image_spans(pdf_oxide, engine, get_tools()[1], tmp, i + 1, (width / XML_ZOOM, height / XML_ZOOM))
+                spans, image = _image_spans(pdf_oxide, doc, engine, get_tools()[1], tmp, i + 1, (width / XML_ZOOM, height / XML_ZOOM))
                 items = _scaled(_items(spans, image, 0), width / ((image[2] - image[0]) * XML_ZOOM), height / ((image[3] - image[1]) * XML_ZOOM))
             else:
                 # pdf_oxide gives the text layer of a page that has a usable one, and pdftohtml reads that layer better.
@@ -201,7 +201,31 @@ def _read_pages(pdf_oxide, doc, engine, numbers, tmp, log, images, textless):
     return pages, native
 
 
-def _image_spans(pdf_oxide, engine, pdftoppm, tmp, number, size):
+# On scans, the same page gave a difference of 89 or less at this scale, and one more text line gave 109 or more.
+COMPARE_SCALE, MAX_DIFFERENCE = 8, 95
+
+
+def _page_image(doc, number, drawn):
+    # Returns the image that the PDF has for the page, or the drawn page when that image does not show the same page.
+    import io
+    from calibre_plugins.pdf_ocr.page.common import MAX_PAGE_PIXELS
+    try:
+        from PIL import Image, ImageChops
+        images = doc.extract_image_bytes(number - 1)
+        if len(images) != 1 or images[0]['width'] * images[0]['height'] > MAX_PAGE_PIXELS:
+            return drawn
+        data = bytes(images[0]['data'])
+        with Image.open(io.BytesIO(drawn)) as page, Image.open(io.BytesIO(data)) as image:
+            # A small copy hides the noise of the JPEG, but a turn, a cut edge or a text line over the image still shows.
+            size = max(1, page.width // COMPARE_SCALE), max(1, page.height // COMPARE_SCALE)
+            small = [im.convert('L').resize(size, Image.Resampling.BOX) for im in (page, image)]
+        return data if ImageChops.difference(*small).getextrema()[1] <= MAX_DIFFERENCE else drawn
+    except Exception:
+        # The drawn page is always right, so an image that Pillow or pdf_oxide cannot read is no error.
+        return drawn
+
+
+def _image_spans(pdf_oxide, doc, engine, pdftoppm, tmp, number, size):
     # Returns the OCR spans and the box of the page image; a PDF of the image alone has no text layer to give instead.
     from calibre_plugins.pdf_ocr.page import common
     name = f'oxide{number}'
@@ -213,6 +237,7 @@ def _image_spans(pdf_oxide, engine, pdftoppm, tmp, number, size):
             data = f.read()
     finally:
         os.remove(path)
+    data = _page_image(doc, number, data)
     image = pdf_oxide.PdfDocument.from_bytes(pdf_oxide.Pdf.from_image_bytes(data).to_bytes())
     x, y, w, h = image.extract_images(0)[0]['bbox']
     return image.extract_spans_ocr(0, engine), (x, y, x + w, y + h)

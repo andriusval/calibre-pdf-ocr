@@ -69,6 +69,7 @@ calibre loads the plugin from a zip. `build.py` puts the files into the zip with
 | `tests/test_model_html.py` | The unit tests of the book model rules, on small models that the tests make. |
 | `tests/test_layer_model.py` | The unit tests of the text layer reader, on small pdftohtml XML texts that the tests make. |
 | `tests/test_scan_pages.py` | The unit tests of the pages without text in a PDF with a text layer. |
+| `tests/test_page_image.py` | The unit tests of the choice between the image in the PDF and the drawn page for PDFOxide. |
 | `tests/test_language.py` | The unit tests of the language search, with an engine that gives fixed texts. |
 | `tests/test_engines.py` | The unit tests of the engine interface and of the route after an engine fails. |
 | `tests/test_downloads.py` | The unit tests of the removal of older download versions, in a temporary folder. |

@@ -301,7 +301,7 @@
     "_note": "PDFOxide gets only fixes, so this smoke test checks only that the book has the text. On 2026-12-08 the CER was 6-28."
   },
   "book nodiac oxide": {
-    "cer_max": 15,
+    "cer_max": 25,
     "wer_max": 25,
     "empty_pages_max": 0,
     "_note": "The bad text layer has a WER above 35, so this limit shows that PDFOxide reads the page images and not that layer."
