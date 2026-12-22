@@ -626,6 +626,31 @@ def join_paragraphs(index, lang_code, log, download=False):
         return False, None
 
 
+def repair_scans(index, log, repair=None):
+    # Runs repair(path of an HTML file) on the text of the scanned pages only, and removes the marks around this text.
+    from calibre_plugins.pdf_ocr.model.model_writer import SCAN_END, SCAN_START
+    with open(index, encoding='utf-8') as f:
+        html = f.read()
+    pieces = re.split(f'({re.escape(SCAN_START)}.*?{re.escape(SCAN_END)})', html, flags=re.S)
+    if len(pieces) == 1:
+        return
+    if repair is not None:
+        try:
+            with tempfile.TemporaryDirectory(prefix='pdf_ocr_scans_') as tmp:
+                path = os.path.join(tmp, 'scans.html')
+                write(path, '<html><body>' + '\n'.join(pieces[1::2]) + '</body></html>')
+                repair(path)
+                with open(path, encoding='utf-8') as f:
+                    new = re.findall(f'{re.escape(SCAN_START)}.*?{re.escape(SCAN_END)}', f.read(), re.S)
+            if len(new) != len(pieces[1::2]):
+                raise ValueError('the marks changed')
+            pieces[1::2] = new
+        except Exception as e:
+            # The OCR words without repairs are still the text of the book.
+            log.warn(f'PDF OCR: the repair of the scanned pages failed, so their OCR words stay: {e}')
+    write(index, ''.join(pieces).replace(SCAN_START, '').replace(SCAN_END, ''))
+
+
 def repair_html(index, pdf_path, lang_code, log, download=False, join_paragraphs=True, line_splits=frozenset(), layer_route=False,
                 unsure=frozenset()):
     try:
@@ -659,7 +684,8 @@ def repair_html(index, pdf_path, lang_code, log, download=False, join_paragraphs
         parts, texts = body_parts(html)
         places = [(i, m) for i in texts for m in WORD_RE.finditer(parts[i])]
         ocr = [m.group(0) for _, m in places]
-        layer_text = text_layer(pdf_path)
+        # The scanned pages of a born-digital PDF have no layer text of their own, so there is no path and no comparison.
+        layer_text = text_layer(pdf_path) if pdf_path else ''
         layer = WORD_RE.findall(layer_text)
         # Without capital letters, nothing marks a name, so the repairs that can change a name do not run.
         from_layer = layer_repairs(ocr, layer, recognized) if cased and len(layer) >= MIN_LAYER_WORDS else {}

@@ -22,6 +22,8 @@ NOTE_MARK = re.compile(r'(.*(?:[^\W\d_]|[)\]])[.,;:!?…"\'`“”„‘’‚«
 # calibre gives one class to all paragraphs of one style, so verse and a chapter start need a style that prose does not have.
 VERSE_STYLE = 'text-align:left'
 CHAPTER_STYLE = 'page-break-before:always'
+# The text of scanned pages between these marks gets the OCR repairs, and the repair step removes the marks.
+SCAN_START, SCAN_END = '<!--ocr-scan-->', '<!--/ocr-scan-->'
 
 # The marks between two words that hold a bracket, as "), " or " (".
 BRACKET_GAP = re.compile(r'([^\w\s]*[()\[\]][^\w\s]* +[^\w\s]*|[^\w\s]* +[^\w\s]*[()\[\]][^\w\s]*)')
@@ -308,6 +310,13 @@ def _contents_links(book, lines):
     return links, targets
 
 
+def _mark_scan(out, start, block, scans):
+    # A paragraph that also has text layer lines gets no marks, because the repairs must not change the words of the layer.
+    if len(out) > start and block.lines and all(line[0] in scans for line in block.lines):
+        out[start] = SCAN_START + out[start]
+        out[-1] += SCAN_END
+
+
 def write_html(book):
     # Writes the blocks of the book model as the body of the HTML book.
     lines = book.lines_by_page()
@@ -316,7 +325,9 @@ def write_html(book):
     in_list = False
     refs, notes = _note_links(book, lines)
     links, targets = _contents_links(book, lines)
+    scans = {page.number for page in book.pages if page.scanned}
     for b in book.blocks:
+        start = len(out)
         page_id = f' id="page_{b.anchor}"' if b.anchor is not None else f' id="{targets[id(b)]}"' if id(b) in targets else ''
         if in_list and b.kind != 'list_item':
             out.append('</ol>')
@@ -352,6 +363,7 @@ def write_html(book):
             if b.scene:
                 out.append('<hr class="ocr-scene"/>')
             out.append(f'<p{page_id}{attrs}>{_paragraph(b, lines, refs)}</p>')
+        _mark_scan(out, start, b, scans)
     if in_list:
         out.append('</ol>')
     return '\n'.join(out)

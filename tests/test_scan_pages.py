@@ -117,6 +117,66 @@ class ScanPagesTest(unittest.TestCase):
         with open(os.path.join(self.folder, 'ocr-picture-2-1.jpg')) as f:
             self.assertEqual(f.read(), 'ocr')
 
+    def test_ocr_lines_get_the_type_size_of_the_layer(self):
+        model = book(page(1, 20, height=52), page(2, 0), page(3, 20, height=52))
+        scan = page(2, 18, height=40)
+        scan.lines[0].box = (100, 40, 500, 60)
+        self.read(model, Reader(book(scan)))
+        self.assertEqual([ln.box[3] for ln in model.pages[1].lines[:2]], [78, 52])
+        # The middle of a line stays in its place, so the steps between the lines do not change.
+        self.assertEqual(model.pages[1].lines[1].box[1], 160 - 6)
+
+    def test_layer_words_are_sure_beside_a_scanned_page(self):
+        model = book(page(1, 20, text='a rare wordd in the layer'), page(2, 0))
+        for line in model.pages[0].lines:
+            line.words = [book_model.Word(w, None) for w in line.text.split()]
+        scan = page(2, 18, text='one wordd and an odd misreed')
+        for line in scan.lines:
+            line.words = [book_model.Word(w, None, '', 70.0) for w in line.text.split()]
+        self.read(model, Reader(book(scan)))
+        self.assertTrue(model.pages[1].scanned)
+        self.assertIn('misreed', model.unsure_words(90))
+        self.assertNotIn('wordd', model.unsure_words(90))
+
+    def test_ink(self):
+        def image(rows):
+            return b'P5\n100 100\n255\n' + b''.join(rows)
+        blank, text = b'\xff' * 100, b'\xff' * 20 + b'\x00' * 60 + b'\xff' * 20
+        self.assertFalse(scan_pages.has_ink(image([blank] * 100)))
+        self.assertTrue(scan_pages.has_ink(image([blank] * 50 + [text] * 2 + [blank] * 48)))
+        self.assertFalse(scan_pages.has_ink(image([blank] * 50 + [text] * 2 + [blank] * 48), [(0.2, 0.5, 0.6, 0.02)]))
+        # Light text on a dark page is ink too.
+        self.assertTrue(scan_pages.has_ink(image([b'\x00' * 100] * 98 + [b'\x00' * 40 + b'\xff' * 60] * 2)))
+
+    def test_empty_pages_look_for_no_engine(self):
+        def engine():
+            raise AssertionError('no page has ink')
+        with mock.patch.object(scan_pages, '_inked', lambda *a: []):
+            self.assertEqual(scan_pages.read(book(page(1, 20), page(2, 0)), None, 'book.pdf', None, mock.Mock(), 'en', None, engine), [])
+
+    def test_only_the_text_of_scanned_pages_gets_the_repairs(self):
+        from calibre_plugins.pdf_ocr.model import model_writer
+        from calibre_plugins.pdf_ocr.repair import word_repair
+        model = book(page(1, 1), page(2, 1), page(3, 1))
+        model.pages[1].scanned = True
+        block = lambda *pages: book_model.Block('text', lines=[[n, 0, 'start' if k == 0 else 'space', None] for k, n in enumerate(pages)])
+        model.blocks = [block(1), block(2), block(2, 3)]
+        path = os.path.join(self.folder, 'index.html')
+
+        def repair(part):
+            with open(part, encoding='utf-8') as f:
+                text = f.read()
+            with open(part, 'w', encoding='utf-8') as f:
+                f.write(text.replace('body', 'BODY').replace('<BODY>', '<body>').replace('</BODY>', '</body>'))
+        for job, counts in ((repair, [0, 1, 0]), (None, [0, 0, 0]), (lambda part: 1 / 0, [0, 0, 0])):
+            with open(path, 'w', encoding='utf-8') as f:
+                f.write('<html><body>' + model_writer.write_html(model) + '</body></html>')
+            word_repair.repair_scans(path, mock.Mock(), job)
+            with open(path, encoding='utf-8') as f:
+                text = f.read()
+            self.assertNotIn('ocr-scan', text)
+            self.assertEqual([p.count('BODY') for p in text.split('</p>')[:3]], counts)
+
     def test_without_an_engine_the_pages_stay(self):
         model = book(page(1, 20), page(2, 0))
         self.assertEqual(self.read(model, None), [])

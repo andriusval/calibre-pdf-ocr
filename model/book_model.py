@@ -84,6 +84,8 @@ class Page:
     state: str = ''
     lines: list = dataclasses.field(default_factory=list)
     pictures: list = dataclasses.field(default_factory=list)
+    # True for a page that OCR read in a book from a text layer.
+    scanned: bool = False
 
 
 @dataclasses.dataclass
@@ -114,13 +116,18 @@ class Book:
 
     def unsure_words(self, limit):
         # A word that OCR read well once is a real word of the book, so only words with a low confidence at each place count.
-        best = {}
+        best, mixed = {}, self.has_scans()
         for page in self.pages:
             for line in page.lines:
                 for w in getattr(line, 'words', ()):
+                    # The text layer has no confidence, but beside a few scanned pages its words are the sure ones.
+                    conf = 100.0 if mixed and not page.scanned else w.conf
                     for token in re.findall(r'[^\W\d_]+', w.text):
-                        best[token] = max(best.get(token, -1.0), w.conf)
+                        best[token] = max(best.get(token, -1.0), conf)
         return {token for token, conf in best.items() if 0 <= conf < limit}
+
+    def has_scans(self):
+        return any(page.scanned for page in self.pages)
 
     def measured(self):
         # An engine that measures each word gives a confidence, and a few such pages in a text layer do not decide for the book.
@@ -178,7 +185,7 @@ def from_dict(data):
         lines = [Line(tuple(ln['box']), ln['text'], [Word(w['text'], tuple(w['box']) if w['box'] else None, w['style'], w['conf'], w.get('script', ''))
                                                      for w in ln['words']], ln['role']) for ln in p['lines']]
         pictures = [Picture(tuple(x['box']), x['name'], x['kind'], x['caption'], x.get('rows', []), x.get('ruled', False)) for x in p['pictures']]
-        pages.append(Page(p['number'], p['width'], p['height'], p['dpi'], p['state'], lines, pictures))
+        pages.append(Page(p['number'], p['width'], p['height'], p['dpi'], p['state'], lines, pictures, p.get('scanned', False)))
     # model_html finds the blocks again in each conversion, so the saved blocks are only for a review.
     return Book(data['lang'], data['page_offset'], data.get('page_last'), data.get('pdf_bytes', 0), pages, source=data.get('source', 'tesseract'))
 

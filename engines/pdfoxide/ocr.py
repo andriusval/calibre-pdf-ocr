@@ -3,6 +3,7 @@
 import os
 import tempfile
 
+from calibre_plugins.pdf_ocr.engines.pdfoxide import panics
 from calibre_plugins.pdf_ocr.route import ocr_lang
 
 
@@ -111,13 +112,8 @@ def reader(plugin_path, pdf_path, lang, tmp, last, log):
     sizes, doc = page_sizes(tmp, last), pdf_oxide.PdfDocument(pdf_path)
 
     def read(n):
-        try:
+        with panics(f'page {n}'):
             spans, image = _image_spans(pdf_oxide, doc, engine, get_tools()[1], tmp, n, sizes.get(n))
-        except BaseException as e:
-            # A Rust panic is not an Exception, so without this the caller could not go on with the text layer.
-            if type(e).__name__ == 'PanicException':
-                raise RuntimeError(f'pdf_oxide failed on page {n}: {e}') from e
-            raise
         return '\n'.join(' '.join(word[0] for word in line[4]) for line in _lines(layer_model, _items(spans, image, 0))), None
     return read
 
@@ -169,12 +165,14 @@ def _read_pages(pdf_oxide, doc, engine, numbers, tmp, log, images, textless):
         log.info(f"OCR page {i + 1}/{last}...")
         box = None
         try:
-            box, turn = _frame(doc, i)
+            with panics(f'page {i + 1}'):
+                box, turn = _frame(doc, i)
+                spans = None if images else doc.extract_spans_ocr(i, engine)
             width, height = _size(box, turn)
-            spans = None if images else doc.extract_spans_ocr(i, engine)
             # A page that needs OCR can have a few words in its text layer, and then pdf_oxide gives only them.
             if images or textless and any(span.font_name != 'OCR' for span in spans):
-                spans, image = _image_spans(pdf_oxide, doc, engine, get_tools()[1], tmp, i + 1, (width / XML_ZOOM, height / XML_ZOOM))
+                with panics(f'page {i + 1}'):
+                    spans, image = _image_spans(pdf_oxide, doc, engine, get_tools()[1], tmp, i + 1, (width / XML_ZOOM, height / XML_ZOOM))
                 items = _scaled(_items(spans, image, 0), width / ((image[2] - image[0]) * XML_ZOOM), height / ((image[3] - image[1]) * XML_ZOOM))
             else:
                 # pdf_oxide gives the text layer of a page that has a usable one, and pdftohtml reads that layer better.
@@ -211,7 +209,8 @@ def _page_image(doc, number, drawn):
     from calibre_plugins.pdf_ocr.page.common import MAX_PAGE_PIXELS
     try:
         from PIL import Image, ImageChops
-        images = doc.extract_image_bytes(number - 1)
+        with panics(f'the image of page {number}'):
+            images = doc.extract_image_bytes(number - 1)
         if len(images) != 1 or images[0]['width'] * images[0]['height'] > MAX_PAGE_PIXELS:
             return drawn
         data = bytes(images[0]['data'])

@@ -63,6 +63,18 @@ class OcrRouteTest(unittest.TestCase):
         self.assertEqual(self.run_ocr(Reading()), ('reading', ('lt', False)))
         self.assertEqual(self.plugin.found_language, 'lt')
 
+    def test_an_engine_that_cannot_run_gets_no_language_search(self):
+        engine = Reading()
+        engine.ready = lambda: False
+        self.assertEqual(self.run_ocr(engine), ('reading', (None, False)))
+
+    def test_a_rust_panic_is_an_error_that_the_routes_catch(self):
+        panic = type('PanicException', (BaseException,), {})
+        with self.assertRaises(RuntimeError), pdfoxide.panics('page 1'):
+            raise panic('left == right')
+        with self.assertRaises(KeyboardInterrupt), pdfoxide.panics('page 1'):
+            raise KeyboardInterrupt
+
     def test_a_rejected_text_layer_gives_the_page_images(self):
         for has_layer in (False, True):
             engine = Reading()

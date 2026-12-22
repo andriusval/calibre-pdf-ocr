@@ -4,6 +4,7 @@ import os
 import re
 import shutil
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from calibre_plugins.pdf_ocr.page.common import _median
 
 # A page has text with this many characters, as in the text layer check of the whole PDF.
@@ -18,6 +19,10 @@ MIN_COVER = 0.2
 # Below this median confidence, the words are marks that the engine read in a drawing.
 MIN_CONF = 50
 LETTER_RE = re.compile(r'[^\W\d_]')
+# At this low resolution, one short text line has more dark points than the limit, and an empty page has none.
+INK_DPI = 50
+INK_CONTRAST = 40
+MIN_INK = 40
 
 
 def _letters(text):
@@ -28,6 +33,46 @@ def candidates(model):
     # The first page of a PDF is its cover, which stays a picture; a preview has other pages first.
     from calibre_plugins.pdf_ocr.report import pdf_page
     return [p.number for p in model.pages if pdf_page(p.number) > 1 and sum(len(''.join(ln.text.split())) for ln in p.lines) < MIN_TEXT]
+
+
+def has_ink(pgm, boxes=()):
+    # Tells if a gray page image has ink outside the boxes, which are (left, top, width, height) as parts of the page.
+    size = re.match(rb'P5\s+(\d+)\s+(\d+)\s+255\s', pgm)
+    width, height = int(size.group(1)), int(size.group(2))
+    data = pgm[size.end():]
+    # The paper is the most frequent level, so light text on a dark page counts too.
+    paper = max(range(256), key=data.count)
+    ink = bytearray(data.translate(bytes(abs(v - paper) > INK_CONTRAST for v in range(256))))
+    for left, top, w, h in boxes:
+        x0, x1 = max(0, int(left * width) - 1), min(width, int((left + w) * width) + 2)
+        for y in range(max(0, int(top * height) - 1), min(height, int((top + h) * height) + 2)):
+            ink[y * width + x0:y * width + x1] = bytes(max(0, x1 - x0))
+    return sum(ink) >= MIN_INK
+
+
+def _inked(model, pdf_path, numbers, log):
+    # An empty page, or a page that shows only its few layer words, needs no OCR engine, which can be a large download.
+    pages = {p.number: p for p in model.pages}
+    try:
+        from calibre.ebooks.metadata.pdf import get_tools
+        from calibre_plugins.pdf_ocr import conversion_cache
+        from calibre_plugins.pdf_ocr.page import common
+        with tempfile.TemporaryDirectory(prefix='pdf_ocr_ink_') as tmp:
+            conversion_cache.place_pdf(pdf_path, tmp)
+
+            def check(n):
+                common._run([get_tools()[1], '-q', '-gray', '-r', str(INK_DPI), '-singlefile', '-f', str(n), '-l', str(n), 'src.pdf', f'i{n}'],
+                            timeout=common.PAGE_TIMEOUT, cwd=tmp)
+                with open(os.path.join(tmp, f'i{n}.pgm'), 'rb') as f:
+                    page = pages[n]
+                    return has_ink(f.read(), [(x / page.width, y / page.height, w / page.width, h / page.height)
+                                              for x, y, w, h in (ln.box for ln in page.lines)])
+            with ThreadPoolExecutor(common.MAX_WORKERS) as ex:
+                return [n for n, ink in zip(numbers, ex.map(check, numbers)) if ink]
+    except Exception as e:
+        # Without the check, OCR reads also the empty pages, so no text is lost.
+        log.warn(f'PDF OCR: the search for empty pages failed, so OCR reads all pages without text: {e}')
+        return numbers
 
 
 def is_text(page):
@@ -49,6 +94,29 @@ def is_text(page):
     return sum(ln.box[2] * ln.box[3] for ln in lines) >= MIN_COVER * (right - left) * (bottom - top)
 
 
+def _fit_type(layer, scans):
+    # OCR gives the ink height of the words and the text layer the higher font box, but the heading and footnote rules need one measure.
+    from calibre_plugins.pdf_ocr.model.book_model import point_scale
+    from calibre_plugins.pdf_ocr.model.model_geometry import BODY_WORDS, PAGE_BODY_LINES, _Line, _stats
+    stats = []
+    for pages in (layer, scans):
+        lines = [_Line(p, ln, point_scale(p.dpi)) for p in pages for ln in p.lines if ln.text.strip()]
+        if sum(ln.words >= BODY_WORDS for ln in lines) < PAGE_BODY_LINES:
+            return
+        stats.append(_stats(lines)[:2])
+    (height, size), (ocr_height, ocr_size) = stats
+
+    def fit(box, ratio):
+        x, y, w, h = box
+        return x, round(y - h * (ratio - 1) / 2), w, max(1, round(h * ratio))
+    for page in scans:
+        for line in page.lines:
+            line.box = fit(line.box, height / ocr_height)
+            for word in line.words:
+                if word.box:
+                    word.box = fit(word.box, size / ocr_size)
+
+
 def merge(model, read, picture_dir, ocr_dir):
     # Puts the pages that OCR read as text into the model with their pictures, and returns their numbers.
     done = []
@@ -67,8 +135,10 @@ def merge(model, read, picture_dir, ocr_dir):
                 # A table has no file, because the book shows it as HTML.
                 if os.path.exists(os.path.join(ocr_dir, picture.name)):
                     shutil.move(os.path.join(ocr_dir, picture.name), os.path.join(picture_dir, picture.name))
+        ocr.scanned = True
         model.pages[i] = ocr
         done.append(page.number)
+    _fit_type([p for p in model.pages if not p.scanned], [p for p in model.pages if p.scanned])
     return done
 
 
@@ -76,6 +146,7 @@ def read(model, plugin, pdf_path, options, log, lang, picture_dir, engine):
     # engine() gives the OCR engine or None, so that a book with text on each page does not look for one.
     from calibre_plugins.pdf_ocr import report
     numbers = candidates(model)
+    numbers = numbers and _inked(model, pdf_path, numbers, log)
     if not numbers:
         return []
     ocr = engine()

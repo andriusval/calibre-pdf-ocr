@@ -106,21 +106,26 @@ def _finish_model(plugin, stream, options, log, lang, result, model, source, eng
     from calibre_plugins.pdf_ocr.route import spell_on
     # Only OCR text has OCR errors, so the words of a born-digital PDF stay as they are.
     ocr = source != 'born-digital'
-    spell = ocr and spell_on(options, source)
+    spell = (ocr or model.has_scans()) and spell_on(options, source if ocr else 'scanned pages')
     index = os.path.join(os.getcwd(), 'index.html')
     from calibre_plugins.pdf_ocr.repair import structure, word_repair
+
+    def repair(path, pdf_path=None):
+        # This repair splits merged words and repairs words from the text layer with the dictionary, so it downloads it.
+        word_repair.repair_html(path, pdf_path, lang, log, download=True, join_paragraphs=False,
+                                line_splits=model.line_splits, layer_route=engine is None and pdf_path is not None,
+                                unsure=model.unsure_words(UNSURE_CONF))
+        # The width of a dash needs measured words, and the word boxes of a text layer are estimates.
+        word_repair.repair_dashes(path, lang, log, model if model.measured() else None)
+        if spell:
+            from calibre_plugins.pdf_ocr.repair.spelling import correct_html
+            correct_html(path, lang, log)
+    # The scanned pages of a born-digital PDF need the repairs, but its other words are right.
+    word_repair.repair_scans(index, log, None if ocr else repair)
     # The model has no chapter words, so the heading repair finds the chapters that the type size does not show.
     structure.repair_html(index, log, heads=False)
     if ocr:
-        # This repair splits merged words and repairs words from the text layer with the dictionary, so it downloads it.
-        word_repair.repair_html(index, stream.name, lang, log, download=True, join_paragraphs=False,
-                                line_splits=model.line_splits, layer_route=engine is None,
-                                unsure=model.unsure_words(UNSURE_CONF))
-        # The width of a dash needs measured words, and the word boxes of a text layer are estimates.
-        word_repair.repair_dashes(index, lang, log, model if model.measured() else None)
-    if spell:
-        from calibre_plugins.pdf_ocr.repair.spelling import correct_html
-        correct_html(index, lang, log)
+        repair(index, stream.name)
     # A preview has only some pages, so a page list of the printed numbers would point most of them to its start.
     if not getattr(options, 'pdf_ocr_preview', False):
         structure.add_page_map(result, index, model.page_offset, model.page_last, log, model.page_roman)
@@ -170,7 +175,8 @@ def _ocr(plugin, stream, options, log, report, engine, lang, fill, has_layer, ba
     from calibre_plugins.pdf_ocr.model.convert import convert as convert_model
     log.info(f'PDF OCR: engine {engine}')
     before = set(os.listdir(os.getcwd()))
-    if lang is None:
+    # An engine that cannot run gives its install hint in the next step, so the search must not download it first.
+    if lang is None and engine.ready():
         # The default model reads a book in another language badly, so a sample of pages selects the model.
         from calibre_plugins.pdf_ocr import language
         try:
