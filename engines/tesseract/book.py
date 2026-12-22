@@ -27,6 +27,8 @@ from calibre_plugins.pdf_ocr.engines.tesseract.results import (
 WORD_RE = re.compile(r'[^\W\d_]+')
 # A word that the book has twice or more is a word, but one use can be the OCR error itself.
 DROP_SWAP_MIN = 2
+# After this many pages in a row fail again, the other failed pages get no second try.
+RETRY_LOST = 3
 
 
 def work_copy(tmp, pdf_path, tessdata, lang):
@@ -114,6 +116,41 @@ def _clean_lines(pages):
     return replace, junk
 
 
+def _page_results(ex, jobs, numbers, failed, log):
+    # Gives the results of the pages, and reads each failed page again alone, because a busy computer can make a page too slow.
+    futures, again = [ex.submit(ocr_page, job) for job in jobs], []
+    for k, n in enumerate(numbers):
+        try:
+            result = futures[k].result()
+        except Exception as e:
+            # One bad page must not discard the OCR text of all other pages.
+            log.warn(f'PDF OCR: Tesseract failed on page {n}, so the plugin reads it again after the other pages: {e}')
+            again.append((n, jobs[k]))
+            continue
+        finally:
+            # A finished future keeps its result, so the list lets it go and the pictures do not stay in memory.
+            futures[k] = None
+        yield result
+        del result
+    lost = 0
+    for n, job in again:
+        if lost == RETRY_LOST:
+            # Tesseract does not work at all then, and each more try can take the whole time limit.
+            log.error(f'PDF OCR: no second try for page {n}, because the last {RETRY_LOST} pages failed again')
+            failed.append(n)
+            continue
+        try:
+            result = ocr_page(job)
+        except Exception as e:
+            log.error(f'PDF OCR: Tesseract failed on page {n} again: {e}')
+            failed.append(n)
+            lost += 1
+            continue
+        lost = 0
+        log.info(f'PDF OCR: the second try read page {n}')
+        yield result
+
+
 def ocr_model(plugin_path, tess, pdf_path, lang_code, log, use_layer=False, variant='fast', picture_dir=None, numbers=None):
     # Returns the book model of all or only these pages; its pictures go to picture_dir, and with no folder the book gets no pictures.
     pictures = picture_dir is not None
@@ -166,18 +203,7 @@ def ocr_model(plugin_path, tess, pdf_path, lang_code, log, use_layer=False, vari
         states = {}
         started = time.monotonic()
         with ThreadPoolExecutor(workers) as ex:
-            futures = [ex.submit(ocr_page, job) for job in jobs]
-            for k, n in enumerate(numbers):
-                try:
-                    number, page, found, cut, marks, tabs, state = futures[k].result()
-                except Exception as e:
-                    # One bad page must not discard the OCR text of all other pages.
-                    log.error(f'PDF OCR: Tesseract failed on page {n}: {e}')
-                    failed.append(n)
-                    continue
-                finally:
-                    # A finished future keeps its result, so the list lets it go and the pictures do not stay in memory.
-                    futures[k] = None
+            for number, page, found, cut, marks, tabs, state in _page_results(ex, jobs, numbers, failed, log):
                 pages.append((number, page))
                 if state:
                     states.setdefault(state.split()[0], []).append(number)
@@ -211,6 +237,8 @@ def ocr_model(plugin_path, tess, pdf_path, lang_code, log, use_layer=False, vari
                     # calibre puts each picture before the first text below its top, so the pictures of a page go from top to bottom.
                     placed[number].sort(key=lambda p: (p[1], p[0]))
                 del cut, tabs
+        # A page of the second try comes after all other pages, but the book needs the page order.
+        pages.sort(key=lambda p: p[0])
         seconds = time.monotonic() - started
         if ocr_cache.counts['hit']:
             log.info(f"PDF OCR: {ocr_cache.counts['hit']} of {sum(ocr_cache.counts.values())} Tesseract runs came from the OCR cache "

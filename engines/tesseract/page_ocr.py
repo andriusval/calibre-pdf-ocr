@@ -37,6 +37,11 @@ NUMBER_LINES = 8
 # Tesseract often skips or misreads a chapter number in large type, so a second read of the band above the text takes a short mark.
 NUMBER_CHARS = 4
 NUMBER_SIZE = 1.25
+# A number in the body type stands in a gap of this many line pitches, or above a text that starts low on the page.
+NUMBER_GAP, NUMBER_GAP_MAX = 3.0, 9.0
+NUMBER_TOP = 0.15
+# The read of a gap takes this many line heights on each side of the middle.
+NUMBER_WIDTH = 2.5
 
 
 def _drop_cap_places(lines):
@@ -154,6 +159,48 @@ def _chapter_mark(pdftoppm, tess, tessdata, lang, page, tmp, dpi, base, lines, h
     text.chapter_mark = True
     kept = [line for line in lines if line not in above]
     return sorted(kept + [(x + box[0], y + box[1], w, h, text)], key=lambda line: (line[1], line[0]))
+
+
+def _number_places(lines, height):
+    # Gives the boxes in the middle of the wide gaps where a chapter number alone can stand, also above the first line of the page.
+    full = max((line[2] for line in lines), default=0)
+    body = [line for line in lines if line[2] >= FULL_LINE * full]
+    steps = [b[1] - a[1] for a, b in zip(body, body[1:]) if 0 < b[1] - a[1] <= 1.6 * a[3]]
+    if len(body) < NUMBER_LINES or len(steps) < 3:
+        return []
+    pitch, size = _median(steps), _median(line[3] for line in body)
+    middle = (min(line[0] for line in body) + max(line[0] + line[2] for line in body)) / 2
+    rows = sorted(lines, key=lambda line: line[1])
+    ends = [(a[1] + a[3], b[1]) for a, b in zip(rows, rows[1:])]
+    if rows[0][1] >= NUMBER_TOP * height:
+        ends.insert(0, (rows[0][1] - NUMBER_GAP * pitch, rows[0][1]))
+    # The strokes of the lines above and below stay out of the box, because they read as marks.
+    return [(round(middle - NUMBER_WIDTH * size), round(top + size / 4), round(2 * NUMBER_WIDTH * size), round(bottom - top - size / 2))
+            for top, bottom in ends if NUMBER_GAP * pitch <= bottom - top + 1 and bottom - top <= NUMBER_GAP_MAX * pitch]
+
+
+def _section_numbers(pdftoppm, tess, tessdata, lang, page, tmp, dpi, base, lines, height, areas=()):
+    # The page read often skips one digit alone in the middle, so each wide gap gets a read of its middle.
+    found = []
+    for n, box in enumerate(_number_places(lines, height)):
+        if any(a[0] < box[0] + box[2] and box[0] < a[0] + a[2] and a[1] < box[1] + box[3] and box[1] < a[1] + a[3] for a in areas):
+            continue
+        try:
+            raw = _crop_tsv(pdftoppm, tess, tessdata, lang, page, tmp, dpi, f'{base}s{n}', box, 7)
+            words = parse_words(raw)
+            _, _, band = parse_tsv(raw)
+        except Exception:
+            # The page keeps the lines of the first read when the read of a gap fails.
+            continue
+        if len(words) != 1 or len(band) != 1 or not re.fullmatch(r'\d{1,3}', str(band[0][4]).strip()) or words[0][4] < LOST_LINE_MIN_CONF:
+            continue
+        x, y, w, h, text = band[0]
+        if getattr(text, 'boxes', None):
+            text.boxes = [(bx + box[0], by + box[1], bw, bh) for bx, by, bw, bh in text.boxes]
+        # The model keeps the number only when it has its place in the order of the chapters.
+        text.section_mark = True
+        found.append((x + box[0], y + box[1], w, h, text))
+    return sorted(lines + found, key=lambda line: (line[1], line[0])) if found else lines
 
 
 def with_first_letter(text, letter, left=None):
@@ -547,6 +594,7 @@ def ocr_page(job):
         lines = sorted(lines + found, key=lambda line: (line[1], line[0]))
     if not state:
         lines = _chapter_mark(pdftoppm, tess, tessdata, lang, page, tmp, dpi, base, lines, height, [pic[6] for pic in pictures] + [t[:4] for t in tables])
+        lines = _section_numbers(pdftoppm, tess, tessdata, lang, page, tmp, dpi, base, lines, height, [pic[6] for pic in pictures] + [t[:4] for t in tables])
         lines = _drop_caps(pdftoppm, tess, tessdata, lang, page, tmp, dpi, base, lines, [pic[6] for pic in pictures] + [t[:4] for t in tables])
     if upright and upright[0]:
         lines, pictures, tables, height = _add_margins(lines, pictures, tables, *upright, (width, height))

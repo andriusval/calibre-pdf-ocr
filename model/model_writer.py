@@ -22,6 +22,8 @@ NOTE_MARK = re.compile(r'(.*(?:[^\W\d_]|[)\]])[.,;:!?…"\'`“”„‘’‚«
 # calibre gives one class to all paragraphs of one style, so verse and a chapter start need a style that prose does not have.
 VERSE_STYLE = 'text-align:left'
 CHAPTER_STYLE = 'page-break-before:always'
+# calibre keeps a margin of 1em above each paragraph, so an empty line needs a larger one to show.
+GAP_STYLE = 'margin-top:2em'
 # The text of scanned pages between these marks gets the OCR repairs, and the repair step removes the marks.
 SCAN_START, SCAN_END = '<!--ocr-scan-->', '<!--/ocr-scan-->'
 
@@ -359,7 +361,7 @@ def write_html(book):
         else:
             # calibre breaks the page before each block of the class "chapter", and the contents give its first words.
             attrs = (f' class="verse" style="{VERSE_STYLE}"' if b.kind == 'verse' else f' class="chapter" style="{CHAPTER_STYLE}"' if b.chapter
-                     else ' style="text-align:center"' if b.align == 'center' else '')
+                     else ' style="text-align:center"' if b.align == 'center' else f' class="ocr-gap" style="{GAP_STYLE}"' if b.gap else '')
             if b.scene:
                 out.append('<hr class="ocr-scene"/>')
             out.append(f'<p{page_id}{attrs}>{_paragraph(b, lines, refs)}</p>')

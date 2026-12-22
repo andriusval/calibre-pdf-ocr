@@ -34,7 +34,7 @@ class Line:
     box: tuple
     text: str
     words: list
-    # 'text', 'running_head', 'page_number', 'marks' for OCR marks of a raised footnote mark, or 'chapter_mark' for a large mark above a chapter start.
+    # 'text', 'running_head', 'page_number', 'marks' of a raised footnote mark, 'chapter_mark' above a chapter start, or 'section_mark', a number in a gap.
     role: str = 'text'
 
 
@@ -70,6 +70,8 @@ class Block:
     chapter: bool = False
     # True for the first paragraph after a scene break, a wide empty band or an ornament between paragraphs of one page.
     scene: bool = False
+    # True for a paragraph after an empty line that is no sure scene break.
+    gap: bool = False
     # The word height of a heading in points, only for the choice of the heading levels, so the saved model does not have it.
     size: float = 0.0
 
@@ -168,7 +170,7 @@ def build(lang, pages, dpis, states, placed, captions, tables, replace=None, jun
         page = Page(number, width, height, dpis.get(number, 0), state_of.get(number, ''))
         for line in lines:
             # A mark above a lowered chapter start waits for the order of all chapters, which gives its number.
-            role = 'chapter_mark' if getattr(line[4], 'chapter_mark', False) else 'marks' if id(line) in junk else 'text'
+            role = 'chapter_mark' if getattr(line[4], 'chapter_mark', False) else 'section_mark' if getattr(line[4], 'section_mark', False) else 'marks' if id(line) in junk else 'text'
             page.lines.append(_line((replace or {}).get(id(line), line), role))
         for x, y, w, h, name in placed.get(number, []):
             rows, ruled = tables.get(name, ([], False))

@@ -1,6 +1,7 @@
 # The measures of the book model in points: the lines, the line steps, the margins and the columns of a page.
 
 import re
+import unicodedata
 
 from calibre_plugins.pdf_ocr.page.common import _median
 
@@ -20,6 +21,15 @@ EDGE_RUN_PART = 4
 BAND_SIZE = 0.06
 # The ends of an OCR line box can go this part of the line height into a narrow gutter.
 EDGE_SHARE = 0.75
+# A mark above a capital or a tail below the line makes the word box taller by about this part of the capital height.
+MARK_EXTENT = 0.25
+# A word of small letters without stems has about this part of the capital height.
+SMALL_EXTENT = 0.72
+SMALL_LETTERS = set('acemnorsuvwxząęų')
+TAIL_LETTERS = set('gjpqyąęįųĄĘĮŲÇŞçşQ,;')
+# Two lines of one title differ less than this part in type size, but capitals with swashes differ more.
+SAME_TYPE = 0.2
+SWASH_TYPE = 1.5
 # At least this part of the lines of the shorter column stand beside a line of the other column.
 SIDE_SHARE = 0.5
 
@@ -31,6 +41,23 @@ def _quantile(values, q, default=0.0):
 
 def _letters(text):
     return ''.join(c.lower() for c in text if c.isalpha())
+
+
+def _extent(text):
+    # Gives the height of the word box as a part of the capital height, from the letters of the word.
+    top = SMALL_EXTENT if set(text) <= SMALL_LETTERS | set('.,;-') else 1.0
+    if any(c.isupper() and any(unicodedata.combining(m) == 230 for m in unicodedata.normalize('NFD', c)) for c in text):
+        top += MARK_EXTENT
+    return top + (MARK_EXTENT if TAIL_LETTERS & set(text) else 0)
+
+
+def same_type(a, b):
+    # True when two title lines have one type size; the marks of capitals such as "Ė" do not count.
+    if abs(a.size - b.size) <= SAME_TYPE * b.size or abs(a.capital - b.capital) <= SAME_TYPE * b.capital:
+        return True
+    # Capitals with long strokes make some words much taller, so lines in capitals with one edge or one middle are one title.
+    lined = abs(a.left - b.left) <= b.height / 2 or abs(a.left + a.right - b.left - b.right) <= b.height
+    return a.text.isupper() and b.text.isupper() and lined and max(a.capital, b.capital) <= SWASH_TYPE * min(a.capital, b.capital)
 
 
 class _Line:
@@ -45,6 +72,10 @@ class _Line:
         # The median word height ignores a single tall letter, such as Į, that makes the box of a body line taller.
         heights = [wd.box[3] * scale for wd in line.words if wd.box and re.search(r'[^\W\d_]{2,}', wd.text)]
         self.size = _median(heights, self.height)
+        words = [wd for wd in line.words if wd.box and re.search(r'[^\W\d_]{2,}', wd.text)]
+        # A text layer gives each word the box of its line, so then the letters of the whole line count.
+        whole = len({(wd.box[1], wd.box[3]) for wd in words}) == 1
+        self.capital = _median([wd.box[3] * scale / _extent(self.text if whole else wd.text) for wd in words], self.size)
         self.edges = (None, None)
         # The part of the page, a column or a band of full lines, that the line is in.
         self.part = page

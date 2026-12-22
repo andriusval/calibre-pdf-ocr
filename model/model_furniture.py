@@ -18,6 +18,7 @@ EDGE_LINES = 2
 EDGE_ROWS = 3
 # A running head stands within this many line steps of its usual place, so a chapter title lower on its first page stays text.
 HEAD_PLACE = 3
+HEAD_LOWER = 1.5
 # A contents line and a chapter title repeat a head in the body, so a subheading is far more often in the body.
 INNER_SHARE = 2
 # A printer's mark below a page number is short, such as a sheet number and the name of the author.
@@ -52,6 +53,10 @@ HEAD_ALIAS_PAGES = 3
 HEAD_WORD_RATIO = 0.5
 # Two reads of a chapter number that agree with their place in the order of the chapters are no chance.
 CHAPTER_VOTES = 2
+# A chapter number in the body type has an empty line or more above and below it, in line steps.
+SECTION_GAP = 1.7
+SECTION_NUMBERS = 3
+SECTION_LOST = 2
 # OCR reads the digits of a page number as letters of a similar shape, such as "9l" for 91 or "H" for 11.
 DIGIT_LOOKS = {'l': '1', 'I': '1', '|': '1', 'i': '1', '!': '1', 'O': '0', 'o': '0', 'D': '0', 'S': '5', 's': '5', 'A': '4', 'B': '8',
                'Z': '2', 'z': '2', 'G': '6', 'T': '7', 'H': '11', 'U': '11', 'm': '111'}
@@ -267,7 +272,11 @@ class _Furniture:
         def key(ln):
             return self.alias.get((_letters(ln.text), place), (_letters(ln.text), place))
         step = self.step
-        return [ln for ln in row if key(ln) in self.heads and ln.box[3] * scale < HEAD_SIZE * self.height
+
+        def opens(ln):
+            # A head lower than its own place on the other pages is the label or the title of the chapter itself.
+            return place == 'top' and self.place_of(ln, place, page) > _median(self.found[key(ln)].places, 0) + HEAD_LOWER * step
+        return [ln for ln in row if key(ln) in self.heads and not opens(ln) and ln.box[3] * scale < HEAD_SIZE * self.height
                 and abs(self.place_of(ln, place, page) - _median(self.found[key(ln)].places, 0)) <= HEAD_PLACE * step
                 and self.place_of(ln, place, page) <= self.edge.get((place, page.number % 2), 0) + HEAD_PLACE * step]
 
@@ -388,6 +397,52 @@ def mark_chapter_numbers(book):
         # A mark without a number, such as "J" for a large 3, is no text of the book.
         ln.role = 'text' if order or n is not None else 'marks'
     return len(marks) if order else sum(n is not None for n in reads)
+
+
+def mark_section_numbers(book):
+    # Gives the ids of the chapter numbers in the body type: alone in the middle, between wide gaps, and in order through the book.
+    steps = [b.box[1] - a.box[1] for page in book.pages for a, b in zip(page.lines, page.lines[1:])
+             if len(a.text.split()) >= BODY_WORDS and len(b.text.split()) >= BODY_WORDS and b.box[1] > a.box[1]]
+    found, reads = [], []
+    step = _median(steps, 0)
+    for page in book.pages:
+        shown = sorted((ln for ln in page.lines if ln.role in ('text', 'section_mark') and ln.text.strip()), key=lambda ln: ln.box[1])
+        reads += [ln for ln in shown if ln.role == 'section_mark']
+        body = [ln for ln in shown if len(ln.text.split()) >= BODY_WORDS]
+        if not body or not step:
+            continue
+        middle = (min(ln.box[0] for ln in body) + max(ln.box[0] + ln.box[2] for ln in body)) / 2
+        for k, ln in enumerate(shown[:-1]):
+            n = _chapter_number(ln.text)
+            # The last line of a page can be its page number, so a chapter number has text below it.
+            if (n and abs(ln.box[0] + ln.box[2] / 2 - middle) <= ln.box[3] and shown[k + 1].box[1] - ln.box[1] >= SECTION_GAP * step
+                    and (k == 0 or ln.box[1] - shown[k - 1].box[1] >= SECTION_GAP * step)):
+                found.append((n, page.number, ln))
+    # The longest row of rising numbers is the chapters; OCR can lose a number or two between them.
+    best = []
+    for k, (n, _, _) in enumerate(found):
+        before = max((best[j] for j in range(k) if 1 <= n - found[j][0] <= SECTION_LOST + 1), key=len, default=[])
+        best.append(before + [k])
+    chain = [found[k] for k in max(best, key=len, default=[])]
+    # A page number goes up with its page, but the chapters have more than one page.
+    offsets = collections.Counter(n - number for n, number, _ in chain)
+    if len(chain) < SECTION_NUMBERS or max(offsets.values()) * 2 > len(chain):
+        chain = []
+    for a, b in zip(chain, chain[1:]):
+        # One misread number between two neighbours, such as "1" for "11", takes the number that the order lacks.
+        between = [c for c in found[found.index(a) + 1:found.index(b)]]
+        if b[0] - a[0] == 2 and len(between) == 1:
+            ln = between[0][2]
+            ln.text = str(a[0] + 1)
+            # The words of the line keep their boxes, so only their text changes.
+            for word in ln.words:
+                word.text = ln.text
+            chain = chain[:chain.index(b)] + [(a[0] + 1, between[0][1], ln)] + chain[chain.index(b):]
+    ids = {id(ln) for _, _, ln in chain}
+    for ln in reads:
+        # A second read of a gap can be a speck, so only a number in its order is text.
+        ln.role = 'text' if id(ln) in ids else 'marks'
+    return frozenset(ids)
 
 
 def _confidence(line):

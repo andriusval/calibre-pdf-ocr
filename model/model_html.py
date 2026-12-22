@@ -5,9 +5,10 @@ import html
 import re
 import unicodedata
 from calibre_plugins.pdf_ocr.model.model_geometry import (
-    BODY_WORDS, HEAD_MAX_WORDS, HEAD_SIZE, NOTE_START, PAGE_BODY_LINES, PAGE_NUMBER, REPEAT_SPAN, _edges, _quantile, _letters, _Line, _median, _page_parts, _stats)
+    BODY_WORDS, HEAD_MAX_WORDS, HEAD_SIZE, NOTE_START, PAGE_BODY_LINES, PAGE_NUMBER, REPEAT_SPAN, SAME_TYPE, _edges, _quantile, _letters, _Line, _median, _page_parts, _stats,
+    same_type)
 from calibre_plugins.pdf_ocr.model import model_outline
-from calibre_plugins.pdf_ocr.model.model_furniture import mark_chapter_numbers, mark_furniture, mark_misread_numbers, mark_noise, mark_numbered_heads
+from calibre_plugins.pdf_ocr.model.model_furniture import mark_chapter_numbers, mark_furniture, mark_misread_numbers, mark_noise, mark_numbered_heads, mark_section_numbers
 from calibre_plugins.pdf_ocr.model import book_model
 from calibre_plugins.pdf_ocr.model.model_writer import _document, write_html
 
@@ -60,6 +61,10 @@ SCENE_GAP = 2.8
 SCENE_MAX = 6
 # One empty line is a scene break only after a paragraph of several lines and before a full line, because letters and dates are short.
 SCENE_LINE = 1.7
+# Lines closer than this many line pitches have no empty line between them.
+PLAIN_STEP = 1.3
+# With fewer paragraph starts without an empty line than this part, the empty lines are the paragraph style of the book.
+PLAIN_SHARE = 0.25
 # A section number after a short mark, as in "T 2.1.4.", starts a numbered rule, not a new scene.
 SECTION_NUMBER = re.compile(r'\S{0,2}\s?\d+(?:\.\d+)+\.?\s')
 # A full line ends this many line heights or less before the right edge of the text.
@@ -88,6 +93,9 @@ RAGGED_WIDE = 0.75
 RIGHT_SHARE = 0.5
 # English and other languages put the label word before the chapter number.
 LABEL_FIRST = re.compile(r'\W*(?:chapter|part|book|kapitel|teil|chapitre|partie)\s+(?:\d{1,3}|[IVXLC]{1,6})\b', re.I)
+# A label of the book has a short number, perhaps with an ending, and one word after it.
+LABEL_WORD = re.compile(r'\W*(?:[\dIVXLOil$]{1,5}|[\dIVXLOil$]{1,5}[.-]\s?[^\W\d_]{0,3})\.?\s+([^\W\d_]{3,})\W*')
+LABEL_PAGES = 3
 SUBHEAD_STEP = 1.25
 # A list item starts with its number, and the next item comes within this many lines.
 LIST_START = re.compile(r'^\(?(\d{1,2})[.)]\s+\S')
@@ -134,8 +142,12 @@ def _vocabulary(lines):
 
 
 class _Rules:
-    def __init__(self, height, size, pitch, vocabulary):
+    def __init__(self, height, size, pitch, vocabulary, sections=frozenset()):
         self.height, self.size, self.pitch, self.vocabulary = height, size, pitch, vocabulary
+        # The ids of the chapter numbers in the type of the body, which their place and their order show.
+        self.sections = sections
+        # True when the book has an empty line between most paragraphs, so that it has no meaning.
+        self.spaced = False
 
     def indented(self, ln, left):
         return left is not None and INDENT_MIN * self.height <= ln.left - left <= INDENT_MAX * self.height
@@ -144,6 +156,8 @@ class _Rules:
         return right is not None and ln.right >= right - SHORT_END * self.height
 
     def heading(self, ln, left, right):
+        if id(ln.line) in self.sections:
+            return True
         # A full line of the body is never a heading, even with tall letters.
         if ln.words > HEAD_MAX_WORDS:
             return False
@@ -161,10 +175,15 @@ class _Rules:
             return False
         return all(gap is None or gap >= HEAD_SPACE * self.pitch for gap in (ln.above, self._title_lines(ln)[-1].below))
 
+    def one_title(self, a, b):
+        # In the body type, a bold line above plain text is no title line of that text, so only the strict size rule joins them.
+        large = min(a.size, b.size) >= HEAD_SIZE * self.size
+        return abs(a.size - b.size) <= SAME_TYPE * b.size or (large or _bold(a) and _bold(b)) and same_type(a, b)
+
     def _title_lines(self, ln, most=None):
         # A title of several lines has a small gap between its lines, so the gap below counts after its last line.
         lines = [ln]
-        while (lines[-1].next is not None and abs(lines[-1].next.size - ln.size) <= 0.2 * ln.size and lines[-1].below is not None
+        while (lines[-1].next is not None and self.one_title(lines[-1].next, ln) and lines[-1].below is not None
                and lines[-1].below < HEAD_SPACE * self.pitch and (most is None or len(lines) < most)):
             lines.append(lines[-1].next)
         return lines
@@ -414,6 +433,22 @@ def _title_pages(book):
     return changed
 
 
+def _label_word(text):
+    # Gives the word of a chapter label such as "3-IA SAVAITĖ"; OCR can read its old-style figures as letters.
+    m = LABEL_WORD.fullmatch(text.strip())
+    return m.group(1).lower() if m else None
+
+
+def _label_words(pages):
+    # A word with a number at the top of many pages is the chapter label of this book, in any language.
+    found, seen = collections.Counter(), set()
+    for page, lines, _ in pages:
+        if lines and page.number not in seen:
+            found[_label_word(lines[0].text)] += 1
+        seen.add(page.number)
+    return frozenset(w for w, n in found.items() if w and n >= LABEL_PAGES)
+
+
 def _levels(blocks, pages):
     # Chapters are rare, so headings on most pages, such as the dates of a diary, are subheadings below the largest titles.
     chapters = [b for b in blocks if b.kind == 'section_header' and b.level == 1]
@@ -590,11 +625,13 @@ def classify(book, log, outline=()):
     noise = mark_noise(book)
     furniture += mark_misread_numbers(book)
     numbers = mark_chapter_numbers(book)
+    sections = mark_section_numbers(book)
     capitals = _inner_capitals(book)
     pages, scales = _book_parts(book)
     every = [ln for _, lines, _ in pages for ln in lines]
     height, size, pitch = _stats(every)
-    rules = _Rules(height, size, pitch, _vocabulary(every))
+    rules = _Rules(height, size, pitch, _vocabulary(every), sections)
+    rules.spaced = _spaced_book(pages, rules)
     log.info(f'PDF OCR: own HTML: body line height {height:.1f} pt, word height {size:.1f} pt, line pitch {pitch:.1f} pt, '
              f'{furniture} running heads and page numbers, {noise} noise lines, {numbers} chapter numbers, {capitals} small letters read as capitals')
     head_pages = _head_pages(book)
@@ -607,6 +644,7 @@ def classify(book, log, outline=()):
             body += [ln for ln in _notes(lines, height, pitch)[0] if not rules.heading(ln, left, right)]
     starts = _lowered_starts(pages, scales, pitch)
     c = _Classifier(book, rules, head_pages, _list_items(body), scales, starts)
+    c.labels = _label_words(pages)
     for page, lines, pictures in pages:
         # The parts beside a part are the other columns, so a column is a part of the page width.
         columns = sum(1 for p, other, _ in pages if p is page and other and lines and other[0].top < lines[-1].bottom and lines[0].top < other[-1].bottom
@@ -626,7 +664,7 @@ def classify(book, log, outline=()):
     log.info(f'PDF OCR: own HTML: {titles} title page lines are text, {demoted} frequent small headings are subheadings, '
              f'{numbered} chapter numbers repaired by their order')
     log.info(f'PDF OCR: own HTML: {c.heads} headings, {c.notes} footnote lines, {c.joins} paragraphs joined across a page break, '
-             f'{c.glued} words joined at a line end, {c.verses} verse pages, {c.starts} chapters without a title, {c.scenes} scene breaks')
+             f'{c.glued} words joined at a line end, {c.verses} verse pages, {c.starts} chapters without a title, {c.scenes} scene breaks, {c.gaps} other empty lines')
 
 
 def dash_mark(book):
@@ -681,6 +719,18 @@ def _book_parts(book):
     return [part for page, lines, pictures in pages for part in _page_parts(page, lines, pictures, height, scales[page.number])], scales
 
 
+def _spaced_book(pages, rules):
+    # Compares the paragraphs that follow the line before without a gap with the paragraphs after an empty line.
+    plain = apart = 0
+    for _, lines, _ in pages:
+        left, right = _edges(lines, rules.height)
+        for a, b in zip(lines, lines[1:]):
+            step = b.top - a.top
+            plain += 0 < step < PLAIN_STEP * rules.pitch and (rules.indented(b, left) or right is not None and not rules.full(a, right))
+            apart += SCENE_LINE * rules.pitch <= step <= SCENE_MAX * rules.pitch
+    return plain < PLAIN_SHARE * (plain + apart)
+
+
 def _lowered_starts(pages, scales, pitch):
     # Gives the pages whose text starts much lower than on most pages, with no picture above it.
     found = {}
@@ -728,10 +778,13 @@ class _Builder:
         self.pending = None
         # The rules ask for the paragraph length at each line, and a glue join drops the hyphen at the end of the line before.
         self.visible, self.hyphen_end = 0, False
-        self.scene_next = False
+        self.scene_next = self.gap_next = False
 
     def scene(self):
         self.scene_next = True
+
+    def gap(self):
+        self.gap_next = True
 
     def _take(self):
         number, self.pending = self.pending, None
@@ -746,8 +799,8 @@ class _Builder:
     def text(self, line, kind='text', align='', join='space'):
         ref = self.index[id(line.line)]
         if self.para is None:
-            self.para = book_model.Block(kind, self._take(), [ref + ['start', None]], align=align, scene=self.scene_next)
-            self.scene_next = False
+            self.para = book_model.Block(kind, self._take(), [ref + ['start', None]], align=align, scene=self.scene_next, gap=self.gap_next)
+            self.scene_next = self.gap_next = False
             self.visible = 0
             join = 'start'
         else:
@@ -806,10 +859,11 @@ class _Classifier:
     def __init__(self, book, rules, head_pages, items, scales, starts=frozenset()):
         self.w, self.scales, self.starts_at = _Builder(book), scales, starts
         self.rules, self.head_pages, self.items = rules, head_pages, items
-        self.heads = self.notes = self.joins = self.glued = self.verses = self.starts = self.scenes = 0
+        self.heads = self.notes = self.joins = self.glued = self.verses = self.starts = self.scenes = self.gaps = 0
         # The last line with a drop cap, because the lines beside the cap stand below its top.
         self.cap = None
         self.line_splits = set()
+        self.labels = frozenset()
         self.last, self.last_verse, self.item_left, self.shown = None, False, None, None
 
     def part(self, page, lines, pictures, contents, columns=1):
@@ -913,13 +967,22 @@ class _Classifier:
     def _heading(self, ln):
         rules, group, text_lines, left, right = self.rules, self.group, self.text_lines, self.left, self.right
         size, pitch = rules.size, rules.pitch
+        if id(ln.line) in rules.sections:
+            # A chapter number is a heading of its own, also right below the title of a part.
+            self._flush()
+            self.group_level, self.label_group = 1, True
+            self._join_group(ln)
+            self._flush()
+            return True
         # The next line of a title has a small gap and a similar size, but a full body line after a title is text.
-        title_line = (group and abs(group[-1].size - ln.size) <= 0.2 * ln.size and ln.top - group[-1].bottom < pitch
+        title_line = (group and rules.one_title(group[-1], ln) and ln.top - group[-1].bottom < pitch
                       and ln.size >= HEAD_SIZE * size and ln.words <= HEAD_MAX_WORDS and not rules.full(ln, right))
         # A chapter label at the top of a page goes into one heading with the title after it, but a page number before text stays.
-        if (ln is text_lines[0] and not group and ln.words <= 3 and CHAPTER_LABEL.fullmatch(ln.text.strip()) and len(text_lines) > 1
+        if (ln is text_lines[0] and not group and ln.words <= 3 and (CHAPTER_LABEL.fullmatch(ln.text.strip()) or _label_word(ln.text) in self.labels)
+                and len(text_lines) > 1
                 and text_lines[1].top - ln.bottom < 3 * pitch
-                and (text_lines[1].size >= HEAD_SIZE * size or rules.heading(text_lines[1], left, right) or _bold(text_lines[1]))):
+                and (text_lines[1].size >= HEAD_SIZE * size or rules.heading(text_lines[1], left, right) or _bold(text_lines[1])
+                     or rules.caps_title(text_lines[1], right))):
             self.group_level, self.label_group = 1, True
             return self._join_group(ln)
         if self.label_group and len(group) == 1 and ln is text_lines[1]:
@@ -947,9 +1010,9 @@ class _Classifier:
             return self._join_group(ln)
         if title_line or named or rules.heading(ln, left, right):
             # Lines of one title follow each other closely and have the same size.
-            if not (group and self.group_level == 1 and abs(group[-1].size - ln.size) <= 0.2 * ln.size and ln.top - group[-1].bottom < pitch):
+            if not (group and (self.group_level == 1 or title_line) and rules.one_title(group[-1], ln) and ln.top - group[-1].bottom < pitch):
                 self._flush()
-            self.group_level = 1
+                self.group_level = 1
             return self._join_group(ln)
         return False
 
@@ -1013,6 +1076,9 @@ class _Classifier:
             if self._scene(last, ln, skip, lines) and not self._after_heading():
                 w.scene()
                 self.scenes += 1
+            elif self._gap(last, ln, skip) and not self._after_heading():
+                w.gap()
+                self.gaps += 1
         elif last is not None:
             glue = rules.glue(last, ln)
             self.glued += glue
@@ -1033,6 +1099,12 @@ class _Classifier:
                 and (SCENE_GAP * rules.pitch <= gap or line) and gap <= SCENE_MAX * rules.pitch and bool(SCENE_END.search(a.text))
                 and bool(SCENE_START.match(b.text)) and not _bold(b)
                 and 'center' not in (rules.align(a, self.left, self.right), rules.align(b, self.left, self.right)))
+
+    def _gap(self, a, b, skip):
+        # An empty line that is no sure scene break stays an empty line, as in a diary, a letter or a list.
+        rules = self.rules
+        return (skip == 0 and not rules.spaced and not self.last_verse and a.part is b.part and len(self.text_lines) >= PAGE_BODY_LINES
+                and SCENE_LINE * rules.pitch <= b.top - a.top <= SCENE_MAX * rules.pitch)
 
     def _after_heading(self):
         # The line right below a title, such as the years of a person, closes no scene, so its gap is the layout of the title.

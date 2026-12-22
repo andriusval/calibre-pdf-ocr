@@ -5,6 +5,7 @@ import re
 import sys
 import types
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # calibre loads the plugin as calibre_plugins.pdf_ocr, so the tests give the same package name to the repository folder.
@@ -193,6 +194,27 @@ class SceneBreaks(unittest.TestCase):
     def test_a_numbered_line_after_a_gap_is_no_scene(self):
         self.assertEqual(self.scenes([line(LEFT, 300 + 11 * PITCH, '12 the river ran past the old mill.', width=900)] + prose(300 + 12 * PITCH, 6, first=5)), 0)
 
+    def gaps(self, lines):
+        # The other pages start their paragraphs with an indent and no empty line, as most books do.
+        def indented(n):
+            p = body_page(n)
+            for k in (8, 16):
+                x, y, w, h = p.lines[k].box
+                p.lines[k].box = (x + 60, y, w - 60, h)
+            return p
+        return classify([indented(1), page(2, lines), indented(3), indented(4)])
+
+    def test_several_empty_lines_of_a_page_stay_empty_lines(self):
+        lines = prose(300, 4) + prose(300 + 5 * PITCH, 4, first=3) + prose(300 + 10 * PITCH, 4, first=5)
+        book = self.gaps(lines)
+        self.assertEqual([(b.scene, b.gap) for b in book.blocks if b.lines and b.lines[0][0] == 2], [(False, False), (False, True), (False, True)])
+        self.assertEqual(model_writer.write_html(book).count('class="ocr-gap"'), 2)
+
+    def test_empty_lines_of_a_book_without_indents_are_no_gaps(self):
+        def spaced(n):
+            return page(n, prose(300, 4) + prose(300 + 5 * PITCH, 4, first=n) + prose(300 + 10 * PITCH, 4, first=n + 3))
+        self.assertFalse(any(b.gap for b in classify([spaced(n) for n in range(1, 5)]).blocks))
+
     def test_scene_break_becomes_a_rule(self):
         lines = prose(300, 8) + prose(300 + 11 * PITCH, 8, first=5)
         book = classify([body_page(1), page(2, lines), body_page(3)])
@@ -374,6 +396,20 @@ class ChapterLabels(unittest.TestCase):
         heads = [b for b in blocks(book) if b[0] == 'section_header']
         self.assertEqual(heads, [('section_header', 1, '1 SKYRIUS Kodėl mes einame')])
 
+    def test_label_of_the_book_that_repeats_as_a_running_head_stays(self):
+        # The label stands lower on the first page of its chapter than the running head with the same text on the next pages.
+        pages = []
+        for n in range(1, 13):
+            label = f'{(n - 1) // 4 + 1}-A SAVAITĖ'
+            if n % 4 == 1:
+                p = page(n, [line(1000, 300, label, width=400), line(900, 400, 'MANO KNYGA', height=60, width=600)] + prose(700, 20))
+            else:
+                p = page(n, [line(1000, 120, label, width=400)] + prose(300, 24))
+            pages.append(p)
+        book = classify(pages)
+        self.assertEqual([b[2] for b in blocks(book) if b[0] == 'section_header'], [f'{k}-A SAVAITĖ MANO KNYGA' for k in (1, 2, 3)])
+        self.assertEqual(sum(ln.role == 'running_head' for p in book.pages for ln in p.lines), 9)
+
     def test_number_alone_is_not_a_label(self):
         self.assertIsNone(model_html.CHAPTER_LABEL.fullmatch('12'))
         self.assertIsNone(model_html.CHAPTER_LABEL.fullmatch('Vilnius'))
@@ -449,6 +485,96 @@ def marked_book(reads):
         p.lines.insert(0, mark)
         pages.append(p)
     return pages
+
+
+def section_pages(numbers, top=300, role='text'):
+    # A page for each number, with the number alone in the middle between two paragraphs, and a page of text after it.
+    pages = []
+    for k, n in enumerate(numbers):
+        mark = line(1205, top + 11 * PITCH, str(n), width=70)
+        mark.role = role
+        pages += [page(3 * k + 1, prose(top, 8) + [mark] + prose(top + 14 * PITCH, 8, first=5)), body_page(3 * k + 2), body_page(3 * k + 3)]
+    return pages
+
+
+class SectionNumbers(unittest.TestCase):
+    def heads(self, pages):
+        return [text for kind, level, text in blocks(classify(pages)) if kind == 'section_header']
+
+    def test_numbers_in_order_are_chapter_titles(self):
+        self.assertEqual(self.heads(section_pages([1, 2, 3, 5])), ['1', '2', '3', '5'])
+
+    def test_misread_number_takes_the_number_of_its_place(self):
+        self.assertEqual(self.heads(section_pages([9, 10, 1, 12, 13])), ['9', '10', '11', '12', '13'])
+
+    def test_two_numbers_or_numbers_out_of_order_stay_text(self):
+        self.assertEqual(self.heads(section_pages([1, 2])), [])
+        self.assertEqual(self.heads(section_pages([7, 4, 1])), [])
+
+    def test_number_with_no_empty_line_above_stays_text(self):
+        pages = section_pages([1, 2, 3])
+        for p in pages[::3]:
+            x, y, w, h = p.lines[8].box
+            p.lines[8].box = (x, 300 + 8 * PITCH, w, h)
+        self.assertEqual(self.heads(pages), [])
+
+    def test_second_read_out_of_order_is_a_mark(self):
+        pages = section_pages([1, 2, 77, 3], role='section_mark')
+        self.assertEqual(self.heads(pages), ['1', '2', '3'])
+        self.assertEqual([p.lines[8].role for p in pages[::3]], ['text', 'text', 'marks', 'text'])
+
+    def test_number_places_are_the_wide_gaps(self):
+        rows = [tuple(ln.box) + (ln.text,) for ln in prose(300, 8) + prose(300 + 14 * PITCH, 8)]
+        places = page_ocr._number_places(rows, HEIGHT)
+        self.assertEqual(len(places), 1)
+        x, y, w, h = places[0]
+        self.assertTrue(300 + 7 * PITCH + LINE < y and y + h < 300 + 14 * PITCH and x < (LEFT + RIGHT) / 2 < x + w)
+        self.assertEqual(page_ocr._number_places([tuple(ln.box) + (ln.text,) for ln in prose(300, 16)], HEIGHT), [])
+
+
+class TitleLines(unittest.TestCase):
+    def heads(self, first, second):
+        book = classify([body_page(1), page(2, [first, second] + prose(800, 10)), body_page(3), body_page(4)])
+        return [(level, text) for kind, level, text in blocks(book) if kind == 'section_header']
+
+    def test_marks_of_capitals_do_not_split_a_title(self):
+        self.assertEqual(self.heads(line(LEFT, 300, 'KOVA', 76, 300), line(LEFT, 420, 'ŲŽUOLŲ', 114, 500)), [(1, 'KOVA ŲŽUOLŲ')])
+
+    def test_small_subtitle_in_other_type_stays_apart(self):
+        self.assertEqual(self.heads(line(LEFT, 300, 'Kelias', 110, 400), line(LEFT, 450, 'Pirma dalis', 60, 400)), [(1, 'Kelias'), (2, 'Pirma dalis')])
+
+    def test_bold_line_above_text_with_no_gap_is_no_title(self):
+        lines = prose(300, 8) + [line(LEFT, 300 + 9 * PITCH, 'Malda', 34, 200, 'b')] + prose(300 + 10 * PITCH, 8, height=44)
+        book = classify([body_page(1), page(2, lines), body_page(3)])
+        self.assertEqual([b for b in blocks(book) if b[0] == 'section_header'], [])
+
+
+class PageRetry(unittest.TestCase):
+    def run_pages(self, broken):
+        # Gives the pages that the second try can read, the lost pages and the calls, for a reader with this many failures for each page.
+        calls, failed = [], []
+
+        def read(job):
+            calls.append(job)
+            if calls.count(job) <= broken.get(job, 0):
+                raise RuntimeError('tesseract took more than 120 s')
+            return job
+        old, book.ocr_page = book.ocr_page, read
+        try:
+            with ThreadPoolExecutor(2) as ex:
+                out = list(book._page_results(ex, list(range(1, 9)), list(range(1, 9)), failed, Log()))
+        finally:
+            book.ocr_page = old
+        return out, failed, calls
+
+    def test_failed_page_gets_a_second_try(self):
+        out, failed, _ = self.run_pages({3: 1, 5: 2})
+        self.assertEqual((out, failed), ([1, 2, 4, 6, 7, 8, 3], [5]))
+
+    def test_second_tries_stop_when_all_fail(self):
+        out, failed, calls = self.run_pages({n: 2 for n in range(1, 9)})
+        self.assertEqual((out, failed), ([], list(range(1, 9))))
+        self.assertEqual(len(calls), 8 + book.RETRY_LOST)
 
 
 class ChapterNumbers(unittest.TestCase):
