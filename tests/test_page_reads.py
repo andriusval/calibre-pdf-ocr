@@ -18,8 +18,8 @@ class PageReads(unittest.TestCase):
         # Each word is (left, top, width, height, confidence, text) in the image of the box.
         asked = []
 
-        def fake(pdftoppm, tess, tessdata, lang, page, tmp, dpi, base, box, psm):
-            asked.append((page, dpi, base, psm))
+        def fake(job, name, box, psm):
+            asked.append((name, psm))
             return '\n'.join(['header'] + ['5\t1\t1\t1\t1\t1\t' + '\t'.join(map(str, w)) for w in words]).encode()
         with mock.patch.object(page_ocr, '_crop_tsv', fake):
             return call(), asked
@@ -29,7 +29,7 @@ class PageReads(unittest.TestCase):
         found, asked = self.read(lambda: page_ocr._lost_lines(JOB, lines, []), (10, 25, 800, 40, 95, 'and the boys watched'))
         self.assertEqual([(*line[:4], str(line[4])) for line in found], [(310, 605, 800, 40, 'and the boys watched')])
         self.assertEqual(found[0][4].boxes, [(310, 605, 800, 40)])
-        self.assertEqual(asked, [(7, 300, 'p7b0', 6)])
+        self.assertEqual(asked, [('b0', 6)])
 
     def test_marks_and_the_gap_of_a_picture_give_no_line(self):
         lines = rows(5) + rows(4, top=660)
@@ -42,7 +42,7 @@ class PageReads(unittest.TestCase):
             line[4].boxes = [(line[0], line[1], 100, 40)]
         out, asked = self.read(lambda: page_ocr._drop_caps(JOB, lines), (5, 5, 60, 90, 90, 'd'))
         self.assertEqual(str(out[0][4]), 'Duran Duran sang')
-        self.assertEqual([a[2:] for a in asked], [('p7d0', 10)])
+        self.assertEqual(asked, [('d0', 10)])
 
     def test_boxes_of_a_low_dpi_page_grow(self):
         lines, pictures, tables = page_ocr._to_full_dpi(2, [(1, 2, 3, 4, 'text')], [(1, 2, 3, 4, b'jpeg', 'caption', (5, 6, 7, 8))], [(1, 2, 3, 4, ['rows'], True)])

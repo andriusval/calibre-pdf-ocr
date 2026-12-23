@@ -61,7 +61,8 @@ def reader(plugin_path, tess, pdf_path, lang_code, tmp, last, log, variant='fast
 
     def read(n):
         lines, confs = {}, []
-        for word in parse_words(_crop_tsv(get_tools()[1], tess, tessdata, lang, n, tmp, page_dpi(sizes.get(n)), f's{n}', None, 3)):
+        job = Job(get_tools()[1], tess, tessdata, lang, n, tmp, page_dpi(sizes.get(n)), False, None)
+        for word in parse_words(_crop_tsv(job, 's', None, 3)):
             lines.setdefault(word[6], []).append(word[5])
             confs.append(word[4])
         return '\n'.join(' '.join(line) for line in lines.values()), sum(confs) / len(confs) if confs else 0.0

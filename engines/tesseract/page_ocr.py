@@ -52,6 +52,11 @@ NUMBER_WIDTH = 2.5
 Job = collections.namedtuple('Job', 'pdftoppm tess tessdata lang page tmp dpi pictures osd_dir')
 
 
+def _body_line(line, height):
+    # Headings and page numbers have other heights, and their gaps are part of the layout.
+    return BODY_MIN * height <= line[3] <= BODY_MAX * height
+
+
 def _drop_cap_places(lines):
     # Gives (line index, box) for the places of large first letters that Tesseract did not read, left of the first lines of a paragraph.
     if len(lines) < 4:
@@ -63,9 +68,6 @@ def _drop_cap_places(lines):
     height = median(line[3] for line in body)
     left = min(line[0] for line in body)
 
-    def text_line(line):
-        return BODY_MIN * height <= line[3] <= BODY_MAX * height
-
     def start(line):
         # A part of the large letter can come as a mark before the first word, so the first word with letters gives the start.
         k = _first_word(line[4])
@@ -75,12 +77,12 @@ def _drop_cap_places(lines):
         before = lines[i - 1] if i else None
         # The first word goes on in small letters or in capitals after the large letter, such as "uran" or "URAN" for "Duran".
         first = a[4].split(' ')[_first_word(a[4])] if a[4] else ''
-        if (not text_line(a) or start(a) - left < DROP_INDENT * height or not first[:1].isalpha() or not (first[:1].islower() or first.isupper())
+        if (not _body_line(a, height) or start(a) - left < DROP_INDENT * height or not first[:1].isalpha() or not (first[:1].islower() or first.isupper())
                 or before is not None and a[1] - before[1] - before[3] < height):
             continue
         run = [a]
         for b in lines[i + 1:i + DROP_LINES]:
-            if not (text_line(b) and abs(start(b) - start(a)) <= height / 2 and b[1] - run[-1][1] - run[-1][3] < height):
+            if not (_body_line(b, height) and abs(start(b) - start(a)) <= height / 2 and b[1] - run[-1][1] - run[-1][3] < height):
                 break
             run.append(b)
         # A large letter is as tall as two or three lines, and only the read of its place shows whether it is there.
@@ -291,21 +293,25 @@ def tsv(tess, tessdata, lang, image, psm, tmp):
     return out
 
 
-def _crop_tsv(pdftoppm, tess, tessdata, lang, page, tmp, dpi, base, box, psm):
+def _page_tsv(job, image, psm):
+    return tsv(job.tess, job.tessdata, job.lang, image, psm, job.tmp)
+
+
+def _crop_tsv(job, name, box, psm):
     # The image of a part of the page is only for this read, so it goes at once, also after an error.
     image = None
     try:
-        image = render(pdftoppm, page, tmp, base, box, dpi)
-        return tsv(tess, tessdata, lang, image, psm, tmp)
+        image = render(job.pdftoppm, job.page, job.tmp, f'p{job.page}{name}', box, job.dpi)
+        return _page_tsv(job, image, psm)
     finally:
-        if image and os.path.exists(os.path.join(tmp, image)):
-            os.remove(os.path.join(tmp, image))
+        if image and os.path.exists(os.path.join(job.tmp, image)):
+            os.remove(os.path.join(job.tmp, image))
 
 
 def _read_box(job, name, box, psm):
     # Gives the words and the lines of a part of the page, with their places in the image of that part.
     try:
-        raw = _crop_tsv(job.pdftoppm, job.tess, job.tessdata, job.lang, job.page, job.tmp, job.dpi, f'p{job.page}{name}', box, psm)
+        raw = _crop_tsv(job, name, box, psm)
         return parse_words(raw), parse_tsv(raw)[2]
     except Exception:
         # The page keeps the text of the first read when the read of a part fails.
@@ -335,10 +341,10 @@ def _open_page(path):
 PageRead = collections.namedtuple('PageRead', 'width height lines pictures ink words')
 
 
-def _empty_page_lines(tess, tessdata, lang, image, tmp):
+def _empty_page_lines(job, image):
     # Mode 3 can find no text on a page with only a short title, but mode 11 reads it.
     try:
-        raw = tsv(tess, tessdata, lang, image, 11, tmp)
+        raw = _page_tsv(job, image, 11)
     except Exception:
         # The page stays empty, as in the first read, when its second read fails.
         return [], []
@@ -351,27 +357,28 @@ def _empty_page_lines(tess, tessdata, lang, image, tmp):
     return (lines, inside) if len(inside) >= EMPTY_CLEAR_SHARE * len(words) else ([], [])
 
 
-def _tesseract_tsv(tess, tessdata, lang, image, tmp, picture_dpi=None):
-    raw = tsv(tess, tessdata, lang, image, 3, tmp)
-    path = os.path.join(tmp, image)
+def _tesseract_tsv(job, image):
+    raw = _page_tsv(job, image, 3)
+    path = os.path.join(job.tmp, image)
     # The style measure and the picture search share one decoded page, because a page image is large.
     page = _open_page(path)
     try:
         width, height, lines = _styled_tsv(raw, page)
         words = parse_words(raw)
         if not words:
-            lines, words = _empty_page_lines(tess, tessdata, lang, image, tmp)
-        if not picture_dpi:
+            lines, words = _empty_page_lines(job, image)
+        # The picture search reads the whole page image, so it runs only when the book gets pictures.
+        if not job.pictures:
             return PageRead(width, height, lines, [], False, words)
         # The page image shows the pictures better than the blocks of Tesseract, which cut a line picture into parts.
         try:
-            boxes = ink_pictures(path, words, picture_dpi, image=None if isinstance(page, Exception) else page)
+            boxes = ink_pictures(path, words, job.dpi, image=None if isinstance(page, Exception) else page)
         except Exception as e:
             # The blocks of Tesseract still give pictures, and the conversion log tells the reason once.
             PICTURE_ERRORS.append(f'{type(e).__name__}: {e}')
             boxes = None
         if boxes is None:
-            return PageRead(width, height, lines, parse_pictures(raw, picture_dpi), False, words)
+            return PageRead(width, height, lines, parse_pictures(raw, job.dpi), False, words)
         return PageRead(width, height, lines, boxes, True, words)
     finally:
         if not isinstance(page, Exception):
@@ -391,33 +398,29 @@ def _missing_line_bands(lines):
     height = median(line[3] for line in body)
     left = min(line[0] for line in body)
     right = max(line[0] + line[2] for line in body)
-
-    def text_line(line):
-        # Headings and page numbers have other heights, and their gaps are part of the layout.
-        return BODY_MIN * height <= line[3] <= BODY_MAX * height
     bands = []
     for a, b in zip(lines, lines[1:]):
         gap = b[1] - a[1] - a[3]
         # pdftoppm takes a height of 0 as the full page, and a tall box such as a drop cap leaves no real gap.
-        if text_line(a) and text_line(b) and GAP_MIN * pitch < b[1] - a[1] < GAP_MAX * pitch and gap >= pitch / 2:
+        if _body_line(a, height) and _body_line(b, height) and GAP_MIN * pitch < b[1] - a[1] < GAP_MAX * pitch and gap >= pitch / 2:
             bands.append((left, a[1] + a[3], right - left, gap))
     return bands, height
 
 
-def _find_tables(tess, tessdata, lang, image, tmp, words, dpi):
+def _find_tables(job, image, words):
     # The table search needs the page image, which the page job removes after the first read.
     from calibre_plugins.pdf_ocr.page import tables as table_module
     def read(clean):
         name = image.rsplit('.', 1)[0] + 't.pgm'
         try:
-            clean.save(os.path.join(tmp, name))
-            return parse_words(tsv(tess, tessdata, lang, name, 6, tmp))
+            clean.save(os.path.join(job.tmp, name))
+            return parse_words(_page_tsv(job, name, 6))
         finally:
-            if os.path.exists(os.path.join(tmp, name)):
-                os.remove(os.path.join(tmp, name))
+            if os.path.exists(os.path.join(job.tmp, name)):
+                os.remove(os.path.join(job.tmp, name))
     try:
-        with open_image(os.path.join(tmp, image)) as page:
-            return table_module.find(page, words, dpi, read)
+        with open_image(os.path.join(job.tmp, image)) as page:
+            return table_module.find(page, words, job.dpi, read)
     except Exception as e:
         # The table text stays as lines of the page, and the conversion log tells the reason once.
         TABLE_ERRORS.append(f'{type(e).__name__}: {e}')
@@ -564,8 +567,7 @@ def _turn_page(job, image, read):
     # A running head on an upside-down page is upside down too, and an upside-down 6 can read as a clear 9.
     margins = _upright_margins(lines, words, height) if rotate != 180 else []
     _turn(job.tmp, image, rotate)
-    turned_width, turned_height, turned, boxes, ink, words = _tesseract_tsv(
-        job.tess, job.tessdata, job.lang, image, job.tmp, picture_dpi=job.dpi if job.pictures else None)
+    turned_width, turned_height, turned, boxes, ink, words = _tesseract_tsv(job, image)
     if not _readable(words, boxes or ()):
         return None
     return rotate, margins, (turned_width, turned_height, _without_margins(turned, margins, rotate, (width, height)), boxes, ink, words)
@@ -592,7 +594,7 @@ def _lost_lines(job, lines, areas):
         words, band = _read_box(job, f'b{n}', box, 6)
         # A speck in an empty gap has few letters, and a box of another height is not a text line.
         for x, y, w, h, t in band:
-            if (len(re.findall(r'\w', t)) >= MIN_LOST_LINE_LETTERS and BODY_MIN * line_height <= h <= BODY_MAX * line_height
+            if (len(re.findall(r'\w', t)) >= MIN_LOST_LINE_LETTERS and _body_line((x, y, w, h), line_height)
                     and _line_confidence((x, y, w, h), words) >= LOST_LINE_MIN_CONF):
                 _move_boxes(t, box)
                 found.append((x + box[0], y + box[1], w, h, t))
@@ -613,8 +615,7 @@ def ocr_page(job):
     image = render(job.pdftoppm, job.page, job.tmp, f'p{job.page}', dpi=job.dpi)
     state, turn, upright = '', 0, None
     try:
-        # The picture search reads the whole page image, so it runs only when the book gets pictures.
-        read = _tesseract_tsv(job.tess, job.tessdata, job.lang, image, job.tmp, picture_dpi=job.dpi if job.pictures else None)
+        read = _tesseract_tsv(job, image)
         if _unreadable(read[5], read[3] or ()):
             turned = _turn_page(job, image, read)
             if turned:
@@ -625,7 +626,7 @@ def ocr_page(job):
                 state = 'picture' if job.pictures else 'unreadable'
         width, height, lines, boxes, ink, words = read
         # A table is HTML in the book, so a book without pictures gets its tables too.
-        tables = _find_tables(job.tess, job.tessdata, job.lang, image, job.tmp, words, job.dpi) if not state or turn else []
+        tables = _find_tables(job, image, words) if not state or turn else []
     finally:
         os.remove(os.path.join(job.tmp, image))
     pictures, removed, found = [], 0, []

@@ -112,8 +112,7 @@ def _finish_model(plugin, stream, options, log, lang, result, model, source, eng
 
     def repair(path, pdf_path=None, scans=frozenset()):
         # This repair splits merged words and repairs words from the text layer with the dictionary, so it downloads it.
-        word_repair.repair_html(path, pdf_path, lang, log, download=True, join_paragraphs=False,
-                                line_splits=model.line_splits, layer_route=engine is None and pdf_path is not None,
+        word_repair.repair_html(path, pdf_path, lang, log, line_splits=model.line_splits, layer_route=engine is None and pdf_path is not None,
                                 unsure=model.unsure_words(UNSURE_CONF), scans=scans)
         # The width of a dash needs measured words, and the word boxes of a text layer are estimates.
         word_repair.repair_dashes(path, lang, log, model if model.measured() else None)
@@ -234,7 +233,7 @@ def _reflow(plugin, stream, options, file_ext, log, accelerators, report, pdf_en
         from calibre_plugins.pdf_ocr.repair import structure, word_repair
         structure.repair_html(index, log)
         # calibre ends a paragraph at a page break when the next page starts with an indent.
-        found = word_repair.join_paragraphs(index, lang, log, download=True)
+        found = word_repair.join_paragraphs(index, lang, log)
     # Only an OCR text layer has OCR errors; the text of a born-digital PDF stays as it is.
     if spell and ocr_layer:
         from calibre_plugins.pdf_ocr.repair.spelling import correct_html

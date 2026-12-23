@@ -75,6 +75,7 @@ calibre loads the plugin from a zip. `build.py` puts the files into the zip with
 | `tests/test_engines.py` | The unit tests of the engine interface and of the route after an engine fails. |
 | `tests/test_empty_page.py` | The unit tests of the second read of a page where Tesseract finds no text. |
 | `tests/test_page_reads.py` | The unit tests of the second reads of one page: the lost lines, the large first letters and the scale of the boxes. |
+| `tests/test_split_words.py` | The unit tests of the joins of the words that calibre's reflow leaves split. |
 | `tests/test_second_read.py` | The unit tests of the second read of small parts of the pages. |
 | `tests/test_downloads.py` | The unit tests of the removal of older download versions, in a temporary folder. |
 | `tests/make_pdfs.py`, `tests/run_e2e.py`, `tests/e2e_limits.json` | The e2e test (workflow `e2e`): PDF files from the Markdown texts in `tests/corpus/`, EPUB conversions, book structure checks and limits. |

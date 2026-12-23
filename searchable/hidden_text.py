@@ -164,46 +164,37 @@ def is_ocr_text_layer(pdf_path, log=None):
     return bool(text_pages) and scans * 2 >= text_pages
 
 
-def repair_html(path, lang_code, searchable, log, handled=False):
-    # OCR programs leave words split at line ends, but calibre 9.20 joins them itself, and a second join could change a compound.
-    if handled or not os.path.exists(path):
-        return
-    with open(path, encoding='utf-8') as f:
-        html = f.read()
-    # A soft hyphen is only a place to break a word, so its join is safe in any PDF; a hyphen needs a dictionary.
-    if '\u00ad' not in html and not (searchable and HYPHEN_SPACE_SPLIT_RE.search(html)):
-        from calibre_plugins.pdf_ocr import report
-        report.note('split word repair', 'nothing to join')
-        return
-    fixer = None
-    if searchable:
-        try:
-            from calibre_plugins.pdf_ocr.repair.spelling import SpellFixer, WORD_RE, find_dictionary
-            texts = re.split(r'<[^>]*>', html)
-            d = find_dictionary(lang_code, [w for t in texts for w in WORD_RE.findall(t)], log)
-            if d is not None:
-                fixer = SpellFixer(d)
-                fixer.count_words(texts)
-        except Exception as e:
-            log.warn(f'PDF OCR: no spelling dictionary to decide split words: {e}')
-    counts = {'soft': 0, 'hyphen': 0}
+class SplitWords:
+    # Joins the words that a line end split; without a fixer, a word with a hyphen and a space stays.
+    def __init__(self, fixer=None):
+        self.fixer, self.soft, self.hyphen = fixer, 0, 0
 
-    def join_soft(m):
+    def join(self, html):
+        # A match takes the start of the next paragraph, so a word split over three lines needs a second pass.
+        for _ in range(5):
+            joined = SOFT_PARA_SPLIT_RE.sub(self._soft_paragraph, html)
+            if joined == html:
+                break
+            html = joined
+        html = SOFT_SPLIT_RE.sub(self._soft, html)
+        return HYPHEN_SPACE_SPLIT_RE.sub(self._hyphen, html) if self.fixer is not None else html
+
+    def _soft(self, m):
         # A capital letter after the break shows a compound, such as Baden-Württemberg, not a split word.
         if m.group(5)[:1].isupper():
             return m.group(0)
-        counts['soft'] += 1
+        self.soft += 1
         return m.group(1) + _tags(m.group(2), m.group(3), m.group(4)) + m.group(5)
 
-    def join_soft_para(m):
+    def _soft_paragraph(self, m):
         # The join keeps the attributes of the first paragraph only, so a second paragraph with attributes stays.
         if m.group(4).strip() or m.group(6)[:1].isupper():
             return m.group(0)
-        counts['soft'] += 1
+        self.soft += 1
         return m.group(1) + _tags(m.group(2), m.group(3), m.group(5)) + m.group(6)
 
-    def join_hyphen(m):
-        a, b = m.group(1), m.group(5)
+    def _hyphen(self, m):
+        a, b, fixer = m.group(1), m.group(5), self.fixer
         if not b[:1].islower():
             return m.group(0)
         # As in calibre's reflow, the document or the dictionary must know the joined word; a compound stays.
@@ -213,28 +204,45 @@ def repair_html(path, lang_code, searchable, log, handled=False):
                 return m.group(0)
         elif fixer.recognized(a) and fixer.recognized(b) or fixer.valid(a + b) is None:
             return m.group(0)
-        counts['hyphen'] += 1
+        self.hyphen += 1
         return a + _tags(m.group(2), m.group(3), m.group(4)) + b
 
+
+def _fixer(html, lang_code, log):
     try:
-        fixed = html
-        # A match takes the start of the next paragraph, so a word split over three lines needs a second pass.
-        for _ in range(5):
-            joined = SOFT_PARA_SPLIT_RE.sub(join_soft_para, fixed)
-            if joined == fixed:
-                break
-            fixed = joined
-        fixed = SOFT_SPLIT_RE.sub(join_soft, fixed)
-        if fixer is not None:
-            fixed = HYPHEN_SPACE_SPLIT_RE.sub(join_hyphen, fixed)
+        from calibre_plugins.pdf_ocr.repair.spelling import SpellFixer, WORD_RE, find_dictionary
+        texts = re.split(r'<[^>]*>', html)
+        d = find_dictionary(lang_code, [w for t in texts for w in WORD_RE.findall(t)], log)
+        if d is None:
+            return None
+        fixer = SpellFixer(d)
+        fixer.count_words(texts)
+        return fixer
+    except Exception as e:
+        log.warn(f'PDF OCR: no spelling dictionary to decide split words: {e}')
+        return None
+
+
+def repair_html(path, lang_code, searchable, log, handled=False):
+    # OCR programs leave words split at line ends, but calibre 9.20 joins them itself, and a second join could change a compound.
+    if handled or not os.path.exists(path):
+        return
+    from calibre_plugins.pdf_ocr import report
+    with open(path, encoding='utf-8') as f:
+        html = f.read()
+    # A soft hyphen is only a place to break a word, so its join is safe in any PDF; a hyphen needs a dictionary.
+    if '\u00ad' not in html and not (searchable and HYPHEN_SPACE_SPLIT_RE.search(html)):
+        report.note('split word repair', 'nothing to join')
+        return
+    words = SplitWords(_fixer(html, lang_code, log) if searchable else None)
+    try:
+        html = words.join(html)
     except Exception as e:
         # A bug in the repair must not cost the book that calibre gave.
         log.warn(f'PDF OCR: text layer repair failed, so the text stays as calibre gave it: {e}')
         return
     with open(path, 'w', encoding='utf-8') as f:
-        f.write(fixed)
-    from calibre_plugins.pdf_ocr import report
-    report.note('split word repair', f"{counts['soft']} soft hyphen and {counts['hyphen']} hyphen joins, dictionary: "
-                f"{fixer.name if fixer is not None else 'none'}")
-    log.info(f"PDF OCR: text layer repair: {counts['soft']} words with a soft hyphen and "
-             f"{counts['hyphen']} words with a hyphen and a space joined")
+        f.write(html)
+    text = f'{words.soft} soft hyphen and {words.hyphen} hyphen joins, dictionary: {words.fixer.name if words.fixer is not None else "none"}'
+    report.note('split word repair', text)
+    log.info(f'PDF OCR: text layer repair: {text}')

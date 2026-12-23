@@ -22,8 +22,9 @@ class EmptyPage(unittest.TestCase):
             if isinstance(out, Exception):
                 raise out
             return out
+        job = page_ocr.Job('pdftoppm', 'tesseract', None, 'eng', 1, load_plugin.ROOT, 300, False, None)
         with mock.patch.object(page_ocr, 'tsv', fake), mock.patch.object(page_ocr, 'STYLE_ERRORS', []):
-            page = page_ocr._tesseract_tsv('tesseract', None, 'eng', 'missing.pgm', load_plugin.ROOT)
+            page = page_ocr._tesseract_tsv(job, 'missing.pgm')
         return [str(line[4]) for line in page.lines], [w[5] for w in page.words], modes
 
     def test_large_type_alone_on_a_page_is_read_again(self):

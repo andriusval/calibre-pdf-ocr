@@ -92,72 +92,77 @@ def _numbers(text):
     return set(re.findall(r'\d+', text))
 
 
-def apply(book, items):
-    # Finds the heading of each bookmark, makes a short text block with its title a heading, and gives the rest to the contents.
+def _title_block(block):
+    return block.kind in TEXT_KINDS and len(block.lines) <= TITLE_LINES
+
+
+def _find_blocks(book, items, starts):
+    # Gives (depth, title, page, block or None, True when the block is not a heading yet) for each bookmark.
     lines = book.lines_by_page()
+    after = {id(a): b for a, b in zip(book.blocks, book.blocks[1:])}
 
     def text(block):
         return ' '.join(lines[n][i].text for n, i, *_ in block.lines)
-    starts = collections.defaultdict(list)
-    after, before = {}, {}
-    for a, b in zip(book.blocks, book.blocks[1:]):
-        after[id(a)], before[id(b)] = b, a
-    for b in book.blocks:
-        if b.lines:
-            starts[b.lines[0][0]].append(b)
 
-    def head_text(b):
-        # A long title can go on in a short block below its heading, so the bookmark can have the text of both.
-        nxt = after.get(id(b))
-        return text(b) + (' ' + text(nxt) if nxt is not None and nxt.kind in TEXT_KINDS and len(nxt.lines) <= TITLE_LINES else '')
-
-    def same(title, block, part):
+    def same(title, block, part=False):
+        texts = [text(block)]
+        nxt = after.get(id(block))
+        if block.kind == 'section_header' and nxt is not None and _title_block(nxt):
+            # A long title can go on in a short block below its heading, so the bookmark can have the text of both.
+            texts.append(texts[0] + ' ' + text(nxt))
         # Other numbers are another chapter, such as "Chapter 5" and "Chapter 6", also when the other words are the same.
-        texts = (text(block), head_text(block)) if block.kind == 'section_header' else (text(block),)
         return any(_same(title, t, part) and not (_numbers(title) and _numbers(t) and _numbers(title) != _numbers(t)) for t in texts)
-    found = [[depth, title, page, None, False] for depth, title, page in items]
-    used = set()
+    found, used = {}, set()
 
-    def take(item, test, step, new=False):
-        block = next((b for b in starts.get(item[2] + step, []) if id(b) not in used and test(b)), None)
-        if block is not None:
-            used.add(id(block))
-            item[3], item[4] = block, new
+    def take(test, step, new=False):
+        for k, (_, title, page) in enumerate(items):
+            if k in found:
+                continue
+            block = next((b for b in starts.get(page + step, []) if id(b) not in used and test(title, b)), None)
+            if block is not None:
+                used.add(id(block))
+                found[k] = block, new
     # The own page comes before the next page, and a whole match before a part match, so a bookmark does not take the next chapter.
     for step in (0, 1):
         for part in (False, True):
-            for item in found:
-                if item[3] is None:
-                    take(item, lambda b: b.kind == 'section_header' and same(item[1], b, part), step)
+            take(lambda title, b: b.kind == 'section_header' and same(title, b, part), step)
     for step in (0, 1):
-        for item in found:
-            if item[3] is None:
-                take(item, lambda b: b.kind in TEXT_KINDS and len(b.lines) <= TITLE_LINES and same(item[1], b, False), step, True)
+        take(lambda title, b: _title_block(b) and same(title, b), step, True)
     # A bookmark can name a chapter by its number only, so it takes a heading of its page that no other bookmark has.
     for step in (0, 1):
-        for item in found:
-            if item[3] is None and not re.search(r'[^\W\d_]', item[1]):
-                take(item, lambda b: b.kind == 'section_header', step)
+        take(lambda title, b: b.kind == 'section_header' and not re.search(r'[^\W\d_]', title), step)
+    return [(*item, *found.get(k, (None, False))) for k, item in enumerate(items)]
+
+
+def apply(book, items):
+    # Finds the heading of each bookmark, makes a short text block with its title a heading, and gives the rest to the contents.
+    starts = collections.defaultdict(list)
+    for b in book.blocks:
+        if b.lines:
+            starts[b.lines[0][0]].append(b)
+    before = {id(b): a for a, b in zip(book.blocks, book.blocks[1:])}
+    found = _find_blocks(book, items, starts)
+    used = {id(b) for *_, b, _ in found if b is not None}
     # The depth of the bookmarks of the chapters that the book model found sets the level of the other bookmarks.
-    depths = collections.Counter(d for d, _, _, b, made in found if b is not None and not made and b.level == 1)
+    depths = collections.Counter(d for d, _, _, b, new in found if b is not None and not new and b.level == 1)
     top = depths.most_common(1)[0][0] if depths else min((d for d, *_ in found), default=0)
     made, extra, gone = 0, [], set()
     for depth, title, page, block, new in found:
-        if block is not None and not new and depth <= top:
-            # The bookmarks name the chapters, so a heading of a chapter bookmark starts a chapter, also in small type.
-            block.level = 1
-        if new:
-            prev = before.get(id(block))
+        if block is None:
+            extra.append((page, title, depth <= top))
+        elif not new:
+            if depth <= top:
+                # The bookmarks name the chapters, so a heading of a chapter bookmark starts a chapter, also in small type.
+                block.level = 1
+        else:
+            prev, page_start = before.get(id(block)), starts[block.lines[0][0]][0]
             # A short line above the title at the page top is a part label, so it goes into the same heading.
-            if (prev is not None and prev.kind in TEXT_KINDS and len(prev.lines) <= TITLE_LINES and id(prev) not in used
-                    and prev.lines[0][0] == block.lines[0][0] and starts[prev.lines[0][0]][0] is prev):
+            if prev is page_start and _title_block(prev) and id(prev) not in used:
                 block.lines = [ln[:2] + ['space', None] for ln in prev.lines] + block.lines
                 block.anchor = prev.anchor if prev.anchor is not None else block.anchor
                 gone.add(id(prev))
             block.kind, block.level, block.page_break = 'section_header', 1 if depth <= top else 2, True
             made += 1
-        elif block is None:
-            extra.append((page, title, depth <= top))
     book.blocks[:] = [b for b in book.blocks if id(b) not in gone]
     book.toc_extra = extra
     return len(found) - made - len(extra), made, len(extra)

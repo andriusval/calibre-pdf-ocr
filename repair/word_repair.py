@@ -604,12 +604,12 @@ def _join_only(index, html, recognized, log):
     if any(joins.values()):
         write(index, html)
     from calibre_plugins.pdf_ocr import report
-    report.note('OCR word repairs', f"{joins['paragraphs']} paragraphs joined inside a sentence, {joins['hyphens']} hyphens removed")
-    log.info(f"PDF OCR: {joins['paragraphs']} paragraphs joined inside a sentence, {joins['hyphens']} hyphens removed")
-    return joins
+    text = f"{joins['paragraphs']} paragraphs joined inside a sentence, {joins['hyphens']} hyphens removed"
+    report.note('OCR word repairs', text)
+    log.info(f'PDF OCR: {text}')
 
 
-def join_paragraphs(index, lang_code, log, download=False):
+def join_paragraphs(index, lang_code, log):
     # The text layer of an OCR program has the same page breaks inside sentences as an OCR book, so the same joins apply.
     try:
         with open(index, encoding='utf-8') as f:
@@ -618,7 +618,7 @@ def join_paragraphs(index, lang_code, log, download=False):
             return False, None
         from calibre_plugins.pdf_ocr.repair.spelling import SpellFixer, find_dictionary
         # The joins download the dictionary first, so that a hyphen at a page break can go on the first conversion.
-        d = find_dictionary(lang_code, WORD_RE.findall(re.sub(r'<[^>]*>', ' ', html)), log, download)
+        d = find_dictionary(lang_code, WORD_RE.findall(re.sub(r'<[^>]*>', ' ', html)), log)
         _join_only(index, html, _recognizer(SpellFixer(d)) if d is not None else None, log)
         return True, d
     except Exception as e:
@@ -656,8 +656,26 @@ def repair_scans(index, log, repair=None):
     return frozenset(t for piece in pieces[1::2] for t in re.split(r'<[^>]*>', piece) if t.strip())
 
 
-def repair_html(index, pdf_path, lang_code, log, download=False, join_paragraphs=True, line_splits=frozenset(), layer_route=False,
-                unsure=frozenset(), scans=frozenset()):
+def _repair_words(html, pdf_path, fixer, recognized):
+    # Repairs words from the text layer and splits merged words; returns the HTML and the number of each.
+    parts, texts = body_parts(html)
+    places = [(i, m) for i in texts for m in WORD_RE.finditer(parts[i])]
+    ocr = [m.group(0) for _, m in places]
+    # The scanned pages of a born-digital PDF have no layer text of their own, so there is no path and no comparison.
+    layer_text = text_layer(pdf_path) if pdf_path else ''
+    layer = WORD_RE.findall(layer_text)
+    from_layer = layer_repairs(ocr, layer, recognized) if len(layer) >= MIN_LAYER_WORDS else {}
+    merged = {**frequent_splits(ocr, [parts[i] for i in texts], layer, recognized, fixer.suggest),
+              **split_repairs(ocr, [parts[i] for i in texts], layer_text, recognized)}
+    # The places of a text part stay correct only when its last word changes first.
+    for n, new in sorted({**merged, **from_layer}.items(), reverse=True):
+        i, m = places[n]
+        parts[i] = parts[i][:m.start()] + new + parts[i][m.end():]
+    return ''.join(parts), len(from_layer), len(merged)
+
+
+def repair_html(index, pdf_path, lang_code, log, line_splits=frozenset(), layer_route=False, unsure=frozenset(), scans=frozenset()):
+    counts = {}
     try:
         with open(index, encoding='utf-8') as f:
             html = f.read()
@@ -665,65 +683,37 @@ def repair_html(index, pdf_path, lang_code, log, download=False, join_paragraphs
         if not spaced:
             log.info('PDF OCR: the script puts no spaces between words, so the plugin does not repair OCR words')
             return
-        from calibre_plugins.pdf_ocr.repair.spelling import SpellFixer, find_dictionary
-        # A download that failed leaves no dictionary, and then these repairs only join the paragraphs.
-        d = find_dictionary(lang_code, WORD_RE.findall(re.sub(r'<[^>]*>', ' ', html)), log, download)
+        from calibre_plugins.pdf_ocr.repair.spelling import VISUAL, SpellFixer, find_dictionary, has_mark
+        d = find_dictionary(lang_code, WORD_RE.findall(re.sub(r'<[^>]*>', ' ', html)), log)
         if d is None:
-            log.info('PDF OCR: no spelling dictionary' + ('' if download else ' installed') + ', so the plugin only joins split paragraphs')
-            if join_paragraphs:
-                _join_only(index, html, None, log)
+            log.info('PDF OCR: no spelling dictionary, so the plugin does not repair OCR words')
             return
         fixer = SpellFixer(d)
         recognized = _recognizer(fixer)
-        # The book model already made the paragraphs and joined the split words, so its route skips these joins.
-        html, joins = join_splits(html, recognized) if join_paragraphs else (html, {'paragraphs': 0, 'hyphens': 0})
-        html, capitals = join_capital_splits(html, recognized, line_splits)
-        joins['hyphens'] += capitals
+        html, counts['hyphens'] = join_capital_splits(html, recognized, line_splits)
         # Only a text layer puts spaces inside words, and OCR text can have a real pair of a fragment and a word.
-        html, joins['spaces'] = join_layer_splits(html, recognized, scans) if layer_route else (html, 0)
+        html, counts['spaces'] = join_layer_splits(html, recognized, scans) if layer_route else (html, 0)
         # Only a lost mark counts, because a plain letter, such as the Polish "i" or a variable "c", can be a word.
-        from calibre_plugins.pdf_ocr.repair.spelling import VISUAL, has_mark
         marks = {c: o for c, o in VISUAL.items() if has_mark(o)}
-        html, joins['letters'] = fix_lone_letters(html, recognized, lambda c: [marks[c]] if c in marks else [])
-        html, joins['shapes'] = fix_shapes(html, recognized, unsure, fixer.rank) if unsure else (html, 0)
-        parts, texts = body_parts(html)
-        places = [(i, m) for i in texts for m in WORD_RE.finditer(parts[i])]
-        ocr = [m.group(0) for _, m in places]
-        # The scanned pages of a born-digital PDF have no layer text of their own, so there is no path and no comparison.
-        layer_text = text_layer(pdf_path) if pdf_path else ''
-        layer = WORD_RE.findall(layer_text)
-        # Without capital letters, nothing marks a name, so the repairs that can change a name do not run.
-        from_layer = layer_repairs(ocr, layer, recognized) if cased and len(layer) >= MIN_LAYER_WORDS else {}
-        merged = split_repairs(ocr, [parts[i] for i in texts], layer_text, recognized) if cased else {}
+        html, counts['letters'] = fix_lone_letters(html, recognized, lambda c: [marks[c]] if c in marks else [])
+        html, counts['shapes'] = fix_shapes(html, recognized, unsure, fixer.rank) if unsure else (html, 0)
+        counts['layer'] = counts['merged'] = 0
         if cased:
-            merged = {**frequent_splits(ocr, [parts[i] for i in texts], layer, recognized, fixer.suggest), **merged}
-        if not cased:
+            html, counts['layer'], counts['merged'] = _repair_words(html, pdf_path, fixer, recognized)
+        else:
+            # Without capital letters, nothing marks a name, so the repairs that can change a name do not run.
             log.info('PDF OCR: the script has no capital letters, so the text layer repairs and word splits do not run')
-        repairs = {**merged, **from_layer}
-        if not repairs and not any(joins.values()):
+        if not any(counts.values()):
             log.info('PDF OCR: no OCR words to repair')
             return
-        by_part = {}
-        for n, new in repairs.items():
-            i, m = places[n]
-            by_part.setdefault(i, []).append((m.start(), m.end(), new))
-        for i, items in by_part.items():
-            text = parts[i]
-            for start, end, new in sorted(items, reverse=True):
-                text = text[:start] + new + text[end:]
-            parts[i] = text
-        write(index, ''.join(parts))
+        write(index, html)
     except Exception as e:
         # A failed comparison must not cost the OCR text of the book.
         log.warn(f'PDF OCR: the repair of OCR words failed, so the OCR words stay: {e}')
         return
     from calibre_plugins.pdf_ocr import report
-    report.note('OCR word repairs', f"{len(from_layer)} from the text layer, {len(merged)} merged words split, "
-                f"{joins['paragraphs']} paragraphs joined inside a sentence, {joins['hyphens']} hyphens removed, "
-                f"{joins.get('spaces', 0)} words with a space joined, {joins.get('letters', 0)} one-letter words repaired, "
-                f"{joins.get('shapes', 0)} unsure OCR words repaired")
     # A log goes into public bug reports, so it gives the counts, not words of the book.
-    log.info(f"PDF OCR: {joins['paragraphs']} paragraphs joined inside a sentence, {joins['hyphens']} hyphens removed, "
-             f"{len(merged)} merged words split, {len(from_layer)} OCR words repaired from the text layer, "
-             f"{joins.get('spaces', 0)} words with a space joined, {joins.get('letters', 0)} one-letter words repaired, "
-             f"{joins.get('shapes', 0)} unsure OCR words repaired")
+    text = (f"{counts['layer']} OCR words repaired from the text layer, {counts['merged']} merged words split, {counts['hyphens']} hyphens removed, "
+            f"{counts['spaces']} words with a space joined, {counts['letters']} one-letter words repaired, {counts['shapes']} unsure OCR words repaired")
+    report.note('OCR word repairs', text)
+    log.info(f'PDF OCR: {text}')
