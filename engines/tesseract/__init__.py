@@ -7,6 +7,16 @@ def variant(options):
     return 'best' if getattr(options, 'pdf_ocr_engine', '') == 'tesseract_best' else 'fast'
 
 
+def read_unknown_words(model, plugin, tess, pdf_path, lang, log, **limits):
+    # Tesseract reads the lines with unknown words again, for each engine that made the model.
+    from calibre_plugins.pdf_ocr.engines.tesseract import line_reread
+    try:
+        line_reread.reread(model, plugin.plugin_path, tess, pdf_path, lang, log, **limits)
+    except Exception as e:
+        # The best model can need a download, and without it the book keeps the words of the page read.
+        log.warn(f'PDF OCR: the second read of the unknown words failed, so they stay as read: {e}')
+
+
 class Tesseract(Engine):
     title = 'Tesseract'
     needs_program = True
@@ -27,7 +37,7 @@ class Tesseract(Engine):
         return book.script(plugin_path, self.path, pdf_path, number, log, self.variant)
 
     def book_model(self, plugin, pdf_path, options, log, lang, picture_dir, fill, numbers=None):
-        from calibre_plugins.pdf_ocr.engines.tesseract import book, line_reread, word_reread
+        from calibre_plugins.pdf_ocr.engines.tesseract import book, word_reread
         model = book.ocr_model(plugin.plugin_path, self.path, pdf_path, lang, log, use_layer=fill, variant=self.variant,
                                picture_dir=picture_dir, numbers=numbers)
         try:
@@ -36,9 +46,5 @@ class Tesseract(Engine):
             # The words of the page read are still a book, so a failed second read keeps them.
             log.warn(f'PDF OCR: the second read of the words with digits failed, so they stay as read: {e}')
         if self.variant == 'fast':
-            try:
-                line_reread.reread(model, plugin.plugin_path, self.path, pdf_path, lang, log)
-            except Exception as e:
-                # The best model can need a download, and without it the book keeps the words of the page read.
-                log.warn(f'PDF OCR: the second read of the unknown words failed, so they stay as read: {e}')
+            read_unknown_words(model, plugin, self.path, pdf_path, lang, log)
         return model

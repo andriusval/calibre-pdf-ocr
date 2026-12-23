@@ -13,8 +13,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_engines  # noqa: E402,F401
 from calibre_plugins.pdf_ocr import ocr_cache, route  # noqa: E402
 from calibre_plugins.pdf_ocr.engines import paddle, tesseract  # noqa: E402
-from calibre_plugins.pdf_ocr.engines.tesseract import binary  # noqa: E402
+from calibre_plugins.pdf_ocr.engines.tesseract import binary, line_reread  # noqa: E402
 from calibre_plugins.pdf_ocr.engines.paddle import ocr, onnx, reading  # noqa: E402
+from calibre_plugins.pdf_ocr.model import book_model, layer_model, model_writer  # noqa: E402
 from calibre_plugins.pdf_ocr.page import common, ink_pictures, tables, turned  # noqa: E402
 try:
     from PIL import Image
@@ -382,6 +383,51 @@ class LoadTest(unittest.TestCase):
                 reader._load()
         self.assertEqual(load.call_count, 2)
         reader.runtime.close.assert_called_once()
+
+
+class SecondReadTest(unittest.TestCase):
+    def read(self, found, bundled=None, error=None, version=(5, 5, '5.5.5'), lang='lt'):
+        self.log = mock.Mock()
+        with (mock.patch.object(ocr, 'book', return_value='model'), mock.patch.object(binary, 'find_tesseract', return_value=(found, version, False)),
+              mock.patch.object(binary, 'program_version', return_value=(5, 5, '5.5.5')),
+              mock.patch.object(binary, 'bundled_tesseract', return_value=bundled) as own, mock.patch.object(line_reread, 'reread', side_effect=error) as reread):
+            model = paddle.Paddle().book_model(types.SimpleNamespace(plugin_path='p.zip'), 'a.pdf', None, self.log, lang, None, False)
+        self.assertEqual(model, 'model')
+        # The user selected PaddleOCR, so the second read must not download the Tesseract program.
+        self.assertTrue(all(call.kwargs == {'download': False} for call in own.call_args_list))
+        return [call.args[2] for call in reread.call_args_list]
+
+    def test_tesseract_reads_the_unknown_words_again(self):
+        self.assertEqual(self.read('/bin/tesseract', 'own.exe'), ['/bin/tesseract'])
+        self.assertEqual(self.read(None, 'own.exe'), ['own.exe'])
+
+    def test_the_own_tesseract_is_better_than_an_old_one(self):
+        self.assertEqual(self.read('old.exe', 'own.exe', version=(4, 1, '4.1.0')), ['own.exe'])
+        self.assertEqual(self.read('old.exe', None, version=(4, 1, '4.1.0')), ['old.exe'])
+
+    def test_a_language_without_a_tesseract_model_gets_no_second_read(self):
+        self.assertEqual([self.read('/bin/tesseract', lang=lang) for lang in (None, 'id')], [[], []])
+
+    def test_the_book_needs_no_tesseract(self):
+        self.assertEqual(self.read(None), [])
+
+    def test_a_large_first_letter_is_not_read_again(self):
+        def words(*texts):
+            return [(text, (55 + 80 * n, 20), 70, '', (12, 20), 95.0) for n, text in enumerate(texts)]
+
+        def found(lines):
+            page = book_model.Page(1, 900, 900, 300, '', layer_model.to_lines(lines, 1, 1), [])
+            parts, _ = line_reread.candidates(book_model.Book('lt', pages=[page]), lambda word: word != 'Duran', 101)
+            return page.lines[0].words, len(parts)
+        lines = [(10, 10, 50, 60, [('D', (10, 60), 50, '', (10, 60), 99.0)]), (55, 12, 400, 20, words('uran', 'buvo', 'labai', 'toli', 'namo'))]
+        ocr._join_first_letters([(1, 900, 900, lines)], [[[None], [None] * 5]], {'duran'}.__contains__)
+        joined, count = found(lines)
+        self.assertEqual((model_writer._styled(joined, ''), count), ('Duran buvo labai toli namo', 0))
+        self.assertEqual(found([(55, 12, 400, 20, words('Duran', 'buvo', 'labai', 'toli', 'namo'))])[1], 1)
+
+    def test_a_failed_second_read_keeps_the_book(self):
+        self.read('/bin/tesseract', error=OSError('no network'))
+        self.log.warn.assert_called_once()
 
 
 class ChoiceTest(unittest.TestCase):

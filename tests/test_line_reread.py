@@ -36,6 +36,11 @@ class Candidates(unittest.TestCase):
         m.pages[0].lines[0].words[2].conf = 95.0
         self.assertEqual(line_reread.candidates(m, known)[0], [])
 
+    def test_an_engine_can_read_the_sure_words_again_too(self):
+        m = model('Jis ėjo garve namo labai toli nuo miesto')
+        m.pages[0].lines[0].words[2].conf = 100.0
+        self.assertEqual(len(line_reread.candidates(m, known, 101)[0]), 1)
+
     def test_word_with_a_restored_drop_cap_stays(self):
         m = model('Garve ėjo jis namo labai toli nuo miesto')
         m.pages[0].lines[0].box = (30, 0, 870, 40)

@@ -203,6 +203,17 @@ def bundled_tesseract(plugin_path, log, download=True):
         downloads.release_lock(fd, lock)
 
 
+def installed_tesseract(plugin_path, log):
+    # Returns (path, version) without a download; the plugin's own build is better than an old Tesseract, as in route.choose_engine.
+    path, version, _ = find_tesseract()
+    if not path or version[:2] < RECOMMENDED_VERSION:
+        own = bundled_tesseract(plugin_path, log, download=False)
+        own_version = program_version(own) if own else None
+        if own_version:
+            return own, own_version
+    return path, version
+
+
 def tess_lang(lang_code):
     return LANG_TO_TESS.get((lang_code or '').lower(), DEFAULT_LANG)
 

@@ -291,6 +291,10 @@ def _system_folder(tess):
     return m.group(1) if m else os.environ.get('TESSDATA_PREFIX')
 
 
+# The tsv config file is not in a downloaded tessdata folder, so the TSV output is set with variables.
+TSV_OUTPUT = ['-c', 'tessedit_create_tsv=1', '-c', 'tessedit_create_txt=0']
+
+
 def _cache_key(tess, tessdata, lang, image, args, tmp):
     if not ocr_cache.enabled():
         return None
@@ -307,19 +311,64 @@ def _cache_key(tess, tessdata, lang, image, args, tmp):
         return None
 
 
-def tsv(tess, tessdata, lang, image, psm, tmp):
-    cmd = [tess, image, 'stdout', '-l', lang, '--psm', str(psm)]
+def _run_tsv(tess, tessdata, lang, source, psm, tmp):
+    cmd = [tess, source, 'stdout', '-l', lang, '--psm', str(psm)]
     if tessdata:
         cmd[3:3] = ['--tessdata-dir', tessdata]
     # Pages run in parallel, so each Tesseract run uses one thread.
-    env = dict(os.environ, OMP_THREAD_LIMIT='1')
-    # The tsv config file is not in a downloaded tessdata folder, so the TSV output is set with variables.
-    cmd += ['-c', 'tessedit_create_tsv=1', '-c', 'tessedit_create_txt=0']
-    k = _cache_key(tess, tessdata, lang, image, ['tsv', str(psm)] + cmd[cmd.index('-c'):], tmp)
+    return run_tool(cmd + TSV_OUTPUT, timeout=PAGE_TIMEOUT, env=dict(os.environ, OMP_THREAD_LIMIT='1'), cwd=tmp)
+
+
+def _tsv_key(tess, tessdata, lang, image, psm, tmp):
+    return _cache_key(tess, tessdata, lang, image, ['tsv', str(psm)] + TSV_OUTPUT, tmp)
+
+
+def tsv(tess, tessdata, lang, image, psm, tmp):
+    k = _tsv_key(tess, tessdata, lang, image, psm, tmp)
     out = ocr_cache.get(k)
     if out is None:
-        out = run_tool(cmd, timeout=PAGE_TIMEOUT, env=env, cwd=tmp)
+        out = _run_tsv(tess, tessdata, lang, image, psm, tmp)
         ocr_cache.put(k, out)
+    return out
+
+
+def split_tsv(raw, count):
+    # Gives the TSV of each image as a run for it alone gives it, or None when the output does not have each image.
+    head, *rows = raw.splitlines(keepends=True)
+    parts = [[head] for _ in range(count)]
+    for row in rows:
+        level, page, rest = row.split(b'\t', 2)
+        parts[int(page) - 1].append(b'\t'.join((level, b'1', rest)))
+    return [b''.join(part) for part in parts] if all(len(part) > 1 for part in parts) else None
+
+
+def tsv_list(tess, tessdata, lang, images, psm, tmp):
+    # Gives the TSV of each image, or None for an image that failed.
+    keys = [_tsv_key(tess, tessdata, lang, image, psm, tmp) for image in images]
+    out = [ocr_cache.get(k) for k in keys]
+    missing = [n for n, raw in enumerate(out) if raw is None]
+    if len(missing) > 1:
+        # Tesseract loads its model at each start, so one run reads all images.
+        names = images[missing[0]] + '.txt'
+        with open(os.path.join(tmp, names), 'w', encoding='utf-8', newline='\n') as f:
+            f.write('\n'.join(images[n] for n in missing) + '\n')
+        try:
+            found = split_tsv(_run_tsv(tess, tessdata, lang, names, psm, tmp), len(missing))
+        except Exception:
+            # One bad image can stop the run, so each image then gets a run of its own.
+            found = None
+        os.remove(os.path.join(tmp, names))
+        for n, raw in zip(missing, found or ()):
+            out[n] = raw
+            ocr_cache.put(keys[n], raw)
+    for n in missing:
+        if out[n] is None:
+            try:
+                out[n] = _run_tsv(tess, tessdata, lang, images[n], psm, tmp)
+                ocr_cache.put(keys[n], out[n])
+            except Exception:
+                # The text of the page read stays when a second read fails.
+                continue
     return out
 
 

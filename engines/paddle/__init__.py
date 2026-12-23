@@ -6,6 +6,10 @@ from calibre_plugins.pdf_ocr.engines.paddle.models import LANG_TO_OCR, OLD_CALIB
 __all__ = ('LANG_TO_OCR', 'OLD_CALIBRE', 'Paddle', 'chosen', 'model_version', 'models_installed', 'ocr_model_for', 'supported')
 
 
+# PaddleOCR is often sure about a letter without its mark, so no confidence keeps an unknown word from the second read.
+NEVER_SURE = 101
+
+
 def chosen(options):
     return getattr(options, 'pdf_ocr_engine', '') == 'paddle'
 
@@ -24,4 +28,18 @@ class Paddle(Engine):
 
     def book_model(self, plugin, pdf_path, options, log, lang, picture_dir, fill, numbers=None):
         from calibre_plugins.pdf_ocr.engines.paddle.ocr import book
-        return book(plugin, pdf_path, log, lang, picture_dir, fill, numbers)
+        from calibre_plugins.pdf_ocr import report
+        from calibre_plugins.pdf_ocr.engines.tesseract import read_unknown_words
+        from calibre_plugins.pdf_ocr.engines.tesseract.binary import LANG_TO_TESS, installed_tesseract
+        model = book(plugin, pdf_path, log, lang, picture_dir, fill, numbers)
+        # PaddleOCR reads the same wrong word again, but Tesseract makes other errors, and the user selected no download of it.
+        tess, version = installed_tesseract(plugin.plugin_path, log)
+        if lang not in LANG_TO_TESS:
+            # Tesseract reads an unknown language as English, which loses the marks of the letters.
+            report.note('Tesseract unknown words', 'no second read, because Tesseract has no model for the language of the book')
+        elif tess:
+            report.note('Tesseract', f'{version[2]} at {tess}, only for the second read')
+            read_unknown_words(model, plugin, tess, pdf_path, lang, log, sure_conf=NEVER_SURE)
+        else:
+            report.note('Tesseract unknown words', 'no second read, because Tesseract is not installed')
+        return model

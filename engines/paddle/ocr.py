@@ -243,7 +243,7 @@ def _join_first_letters(pages, measures, recognized=lambda word: False):
                 apart = counts[one[0].lower()] > 1 and (counts[rest_word] > 1 or recognized(rest_word))
             else:
                 apart = False
-            start = [(one[0], (letter[0], h), max(1, min(letter[2], x - letter[0])), *rest), lines[n][4][0]] if apart else [(one[0] + first, (letter[0], h), x + w - letter[0], *rest)]
+            start = [(one[0], (letter[0], h), max(1, min(letter[2], x - letter[0])), *rest), lines[n][4][0]] if apart else [(one[0] + first, (letter[0], h), x + w - letter[0], *rest, '|' + ' ' * len(first))]
             left, top, width, height, words = lines[n]
             lines[n] = (letter[0], top, left + width - letter[0], height, start + list(words[1:]))
             found[n] = [None] * (len(start) - 1) + list(found[n])

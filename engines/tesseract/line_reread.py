@@ -23,7 +23,7 @@ MIN_KEPT = 0.5
 HYPHENS = '-' + chr(0xad) + chr(0xac) + chr(0x2010)
 
 
-def candidates(model, known):
+def candidates(model, known, sure_conf=SURE_CONF):
     # Gives the unknown words as lists of parts (page, line, word index), because a hyphen at a line end cuts a word into two parts.
     rows, counts = [], collections.Counter()
     for page in model.pages:
@@ -39,10 +39,10 @@ def candidates(model, known):
         return core.isalpha() and len(core) > 1 and counts[core.lower()] < BOOK_WORD and not known(core)
 
     def sure(*words):
-        return all(wd.conf >= SURE_CONF for wd in words)
+        return all(wd.conf >= sure_conf for wd in words)
 
     def whole(ln, k):
-        # A restored drop cap is outside the line box, and a raised letter has its own sign, so a second read would lose them.
+        # A drop cap is outside the line box or has a sign, as a raised letter does, and a second read would lose them.
         return ln.words[k].box[0] >= ln.box[0] and not ln.words[k].script
     out, total, unknowns, second = [], 0, 0, set()
     for page, ln, below in rows:
@@ -154,7 +154,7 @@ def split_words(ln):
     ln.text = ' '.join(wd.text for wd in words)
 
 
-def reread(model, plugin_path, tess, pdf_path, lang_code, log):
+def reread(model, plugin_path, tess, pdf_path, lang_code, log, sure_conf=SURE_CONF):
     from calibre_plugins.pdf_ocr import report
     from calibre_plugins.pdf_ocr.engines.tesseract.binary import tess_lang, tessdata_dir
     from calibre_plugins.pdf_ocr.engines.tesseract.second_read import read_parts
@@ -168,7 +168,7 @@ def reread(model, plugin_path, tess, pdf_path, lang_code, log):
     if fixer is None:
         return 0
     known = fixer.recognized
-    found, counts = candidates(model, known)
+    found, counts = candidates(model, known, sure_conf)
     if not found:
         return 0
     lang = tess_lang(lang_code)
