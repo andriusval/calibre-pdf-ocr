@@ -420,6 +420,32 @@ class ChapterLabels(unittest.TestCase):
         self.assertEqual([b[2] for b in blocks(book) if b[0] == 'section_header'], [f'{k}-A SAVAITĖ MANO KNYGA' for k in (1, 2, 3)])
         self.assertEqual(sum(ln.role == 'running_head' for p in book.pages for ln in p.lines), 9)
 
+    def label_heads(self, labels):
+        pages = []
+        for k, label in enumerate(labels):
+            pages.append(page(10 * k + 1, [line(1000, 300, label, width=400), line(900, 400, 'MANO KNYGA', height=60, width=600)] + prose(700, 20)))
+            pages += [body_page(10 * k + n) for n in range(2, 11)]
+        return [b[2].replace(' MANO KNYGA', '') for b in blocks(classify(pages)) if b[0] == 'section_header']
+
+    def test_old_style_figures_of_labels_follow_their_order(self):
+        self.assertEqual(self.label_heads(['9-A SAVAITĖ', 'IO-A SAVAITĖ', 'II-A SAVAITĖ', 'I 2-A SAVAITĖ', 'I3-IA SAVAITĖ', 'VX-A SAVAITĖ', 'IS-A SAVAITĖ', '16-A SAVAITĖ']),
+                         [f'{n}-{"IA" if n == 13 else "A"} SAVAITĖ' for n in range(9, 17)])
+
+    def test_roman_numbers_of_labels_stay(self):
+        labels = ['I SKYRIUS', 'II SKYRIUS', 'III SKYRIUS', 'IV SKYRIUS']
+        self.assertEqual(self.label_heads(labels), labels)
+        labels = ['I SKYRIUS', 'II SKYRIUS', 'III SKYRIUS'] + [f'{n} SKYRIUS' for n in range(1, 5)]
+        self.assertEqual(self.label_heads(labels), labels)
+
+    def test_label_with_a_number_that_nobody_can_read_stays(self):
+        for first in (['L-A SAVAITĖ'], ['V-A SAVAITĖ', '1-A SAVAITĖ']):
+            labels = first + [f'{n}-A SAVAITĖ' for n in range(2, 6)]
+            self.assertEqual(self.label_heads(labels), labels)
+
+    def test_parts_and_chapters_have_their_own_order(self):
+        labels = ['1 SKYRIUS', '2 SKYRIUS', '1 DALIS', '3 SKYRIUS', '2 DALIS', '5 SKYRIUS', '6 SKYRIUS', '3 DALIS', '7 SKYRIUS']
+        self.assertEqual(self.label_heads(labels), labels)
+
     def test_running_heads_lower_on_one_side_still_go(self):
         pages = [page(n, [line(1000, 120 + 120 * (n % 2), 'The Old Mill', height=30, width=400)] + prose(420, 22)) for n in range(1, 13)]
         self.assertEqual({p.lines[0].role for p in classify(pages).pages}, {'running_head'})

@@ -215,7 +215,7 @@ def _system_langs(tess):
     return {line.strip() for line in out.splitlines()[1:] if line.strip()}
 
 
-def tessdata_dir(plugin_path, tess, lang, log, variant='fast'):
+def tessdata_dir(plugin_path, tess, lang, log, variant='fast', title='Tesseract model'):
     # Returns the tessdata folder for the language: the pinned download of the variant, or None for Tesseract's own folder.
     from calibre_plugins.pdf_ocr import downloads
     with zipfile.ZipFile(plugin_path) as z:
@@ -231,12 +231,12 @@ def tessdata_dir(plugin_path, tess, lang, log, variant='fast'):
         else:
             from calibre_plugins.pdf_ocr import report
             source = re.search(r'/(tessdata\w*)/([0-9a-f]{40})/', model.get('url', ''))
-            report.note('Tesseract OSD model' if lang == 'osd' else 'Tesseract model', f"{lang} from {source.group(1) + '@' + source.group(2)[:7] if source else '?'}, "
+            report.note('Tesseract OSD model' if lang == 'osd' else title, f"{lang} from {source.group(1) + '@' + source.group(2)[:7] if source else '?'}, "
                         f"SHA-256 {report.short_sha(model.get('sha256'))}")
             return folder
     if lang in _system_langs(tess):
         log.info(f'PDF OCR: Tesseract uses its own installed model {lang}')
         from calibre_plugins.pdf_ocr import report
-        report.note('Tesseract model', f'{lang} installed with Tesseract')
+        report.note(title, f'{lang} installed with Tesseract')
         return None
     raise LookupError(f'PDF OCR: no Tesseract model for {lang}: the download failed and Tesseract has no such model')

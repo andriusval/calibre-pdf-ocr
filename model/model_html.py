@@ -8,7 +8,7 @@ from calibre_plugins.pdf_ocr.model.model_geometry import (
     BODY_WORDS, HEAD_MAX_WORDS, HEAD_SIZE, NOTE_START, PAGE_BODY_LINES, PAGE_NUMBER, REPEAT_SPAN, SAME_TYPE, _edges, _quantile, _letters, _Line, _median, _page_parts, _stats,
     same_type)
 from calibre_plugins.pdf_ocr.model import model_outline
-from calibre_plugins.pdf_ocr.model.model_furniture import mark_chapter_numbers, mark_furniture, mark_misread_numbers, mark_noise, mark_numbered_heads, mark_section_numbers
+from calibre_plugins.pdf_ocr.model.model_furniture import _number_rows, mark_chapter_numbers, mark_furniture, mark_misread_numbers, mark_noise, mark_numbered_heads, mark_section_numbers
 from calibre_plugins.pdf_ocr.model import book_model
 from calibre_plugins.pdf_ocr.model.model_writer import _document, write_html
 
@@ -96,7 +96,10 @@ RIGHT_SHARE = 0.5
 # English and other languages put the label word before the chapter number.
 LABEL_FIRST = re.compile(r'\W*(?:chapter|part|book|kapitel|teil|chapitre|partie)\s+(?:\d{1,3}|[IVXLC]{1,6})\b', re.I)
 # A label of the book has a short number, perhaps with an ending, and one word after it.
-LABEL_WORD = re.compile(r'\W*(?:[\dIVXLOil$]{1,5}|[\dIVXLOil$]{1,5}[.-]\s?[^\W\d_]{0,3})\.?\s+([^\W\d_]{3,})\W*')
+LABEL_WORD = re.compile(r'(\W*?)([\dIVXLOilS$]{1,5}|[I1l$]\s[\dIOilS$]{1,2})((?:[.-]\s?[^\W\d_]{0,3})?\.?)\s+([^\W\d_]{3,})\W*')
+# This step is larger than the numbers that OCR can lose between two labels.
+UNREAD_STEP = 100
+LABEL_SHAPES = str.maketrans('ilIoOS$', '1110055', ' ')
 LABEL_PAGES = 3
 SUBHEAD_STEP = 1.25
 # A list item starts with its number, and the next item comes within this many lines.
@@ -397,6 +400,51 @@ def _number_order(book):
     return changed
 
 
+def _label_order(book, labels):
+    # The numbers of the labels go up by one, so the order shows which old-style figures OCR read as letters, as in "$I-A" for "51-A".
+    lines, words = book.lines_by_page(), collections.defaultdict(list)
+    for b in book.blocks:
+        if b.kind == 'section_header' and b.lines:
+            n, i = b.lines[0][:2]
+            ln = lines[n][i]
+            if ln.words and _label_word(ln.text) in labels:
+                # Parts and chapters have their own numbers, so each label word has its own order.
+                words[_label_word(ln.text)].append((n, ln, LABEL_WORD.fullmatch(ln.text.strip())))
+    return sum(_order_labels(found) for found in words.values())
+
+
+def _order_labels(found):
+    # Labels with Roman numbers have no figures, and their letters stay.
+    if sum(any(c.isdigit() for c in m.group(2)) for _, _, m in found) * 2 < len(found):
+        return 0
+    values = [m.group(2).translate(LABEL_SHAPES) for _, _, m in found]
+    # A number that falls from label to label joins no row, so a label that nobody can read takes its number only from its neighbours.
+    values = [int(v) if v.isdigit() and int(v) else -UNREAD_STEP * (k + 1) for k, v in enumerate(values)]
+    numbers = {}
+    for row in _number_rows([(v, n, ln) for v, (n, ln, _) in zip(values, found)]):
+        numbers.update((k, values[k]) for k in row)
+        for a, b in zip(row, row[1:]):
+            # Labels between two sure numbers get theirs only when no label is lost there.
+            if b - a == values[b] - values[a]:
+                numbers.update((k, values[a] + k - a) for k in range(a + 1, b))
+    changed = 0
+    for k, number in numbers.items():
+        _, ln, m = found[k]
+        place = next((j for j, w in enumerate(ln.words) if m.group(4) in w.text), 0)
+        if m.group(2) == str(number) or not place:
+            continue
+        # A Roman number can stand before the first figure of another part, so a label without figures needs both neighbours.
+        beside = [numbers.get(j) == number + j - k for j in (k - 1, k + 1) if 0 <= j < len(found)]
+        if not any(c.isdigit() for c in m.group(2)) and not all(beside):
+            continue
+        # A space inside the number, as in "I 3-A", makes two words, so the first word takes the whole number.
+        ln.words[0].text = f'{m.group(1)}{number}{"".join(m.group(3).split())}'
+        ln.words[1:place] = []
+        ln.text = ' '.join(w.text for w in ln.words)
+        changed += 1
+    return changed
+
+
 def _title(text):
     # A title has three letters, or it is a chapter number, such as "4" or "IV".
     return len(re.findall(r'[^\W\d_]', text)) >= 3 or re.fullmatch(r'\W*(\d{1,3}|[IVXLC]{1,6})\W*', text) is not None
@@ -438,7 +486,7 @@ def _title_pages(book):
 def _label_word(text):
     # Gives the word of a chapter label such as "3-IA SAVAITĖ"; OCR can read its old-style figures as letters.
     m = LABEL_WORD.fullmatch(text.strip())
-    return m.group(1).lower() if m else None
+    return m.group(4).lower() if m else None
 
 
 def _label_words(pages):
@@ -662,7 +710,7 @@ def classify(book, log, outline=()):
         found, made, extra = model_outline.apply(book, outline)
         log.info(f'PDF OCR: own HTML: of {len(outline)} PDF bookmarks, {found} are headings, {made} made new headings and {extra} go only to the contents')
     _runs(book.blocks)
-    numbered = _number_order(book)
+    numbered = _number_order(book) + _label_order(book, c.labels)
     log.info(f'PDF OCR: own HTML: {titles} title page lines are text, {demoted} frequent small headings are subheadings, '
              f'{numbered} chapter numbers repaired by their order')
     log.info(f'PDF OCR: own HTML: {c.heads} headings, {c.notes} footnote lines, {c.joins} paragraphs joined across a page break, '
