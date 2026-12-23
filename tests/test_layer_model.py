@@ -44,6 +44,14 @@ class PictureCaptions(unittest.TestCase):
         self.assertEqual([p[5] for p in pictures], ['The old mill of Anna'])
         self.assertEqual([(line[4].source, str(line[4])) for line in kept][4:], [(5, 'beside it')])
 
+    def test_a_caption_over_the_edge_of_the_picture_goes_out_of_the_image(self):
+        texts = [(0, y, 1000, 20, 'a whole line of the body text of the page') for y in (20, 50, 500, 530)]
+        lines = layer_pictures._lines(texts + [(200, 285, 200, 20, 'The old mill of Anna')], 1)
+        with mock.patch.object(picture_cut, '_cover_text', return_value=b'covered') as covered:
+            _, pictures, _ = picture_cut.cut_pictures(lambda box, lossless: b'data', 300, [(180, 100, 300, 200)], lines, [])
+        self.assertEqual([(p[4], p[5]) for p in pictures], [(b'covered', 'The old mill of Anna')])
+        self.assertEqual(covered.call_args.args[2], [(180, 273, 220, 27)])
+
     def test_a_picture_without_an_image_keeps_all_lines(self):
         lines = layer_pictures._lines([(0, 20, 1000, 20, 'a whole line of the body text')], 1)
         failed = []

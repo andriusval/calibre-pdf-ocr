@@ -164,8 +164,9 @@ def cut_pictures(crop, dpi, boxes, lines, failed, ink=True, marks=True):
         if marks:
             # The marks go first, because a line of marks and text between a picture and its caption looks like text before the caption.
             lines = [_without_marks(line, box) for line in lines]
-        lines, caption, area = _caption(box, lines, height, left, right - left)
+        # The book has the caption as text, so its letters go out of the picture too.
         cover = _text_cover(box, lines, PICTURE_EDGE * dpi) if ink else []
+        lines, caption, area = _caption(box, lines, height, left, right - left)
         try:
             data = crop(box, bool(cover))
             pictures.append((*box, _cover_text(data, box, cover) if cover else data, caption, area))
