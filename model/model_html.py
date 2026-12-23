@@ -420,21 +420,25 @@ def _runs(blocks):
 
 def _short_files(blocks, lines):
     # A title page or a part title with a few words shares the screen with the next title, which stays in the contents.
-    letters, joined = None, 0
+    letters, joined, named = None, 0, set()
     for b in blocks:
+        texts = [lines[n][i].text for n, i, *_ in b.lines]
         if b.kind == 'section_header' and b.level == 1 and b.page_break:
-            if letters is not None and letters < MIN_FILE_LETTERS:
+            # A line with the same words as the next title is a line of a short printed contents, which keeps its own screen.
+            if letters is not None and letters < MIN_FILE_LETTERS and _letters(' '.join(texts)) not in named:
                 b.page_break = False
                 joined += 1
             else:
-                letters = 0
+                letters, named = 0, set()
             continue
         if b.chapter:
             letters = 0
-        if b.kind in ('picture', 'table'):
+        if b.kind in ('picture', 'table', 'document_index'):
+            # The printed contents of a short book has few letters, but the first chapter does not belong to its page.
             letters = MIN_FILE_LETTERS
         elif b.kind not in ('page_anchor', 'section_header'):
-            letters = (letters or 0) + sum(c.isalpha() for n, i, *_ in b.lines for c in lines[n][i].text)
+            letters = (letters or 0) + sum(c.isalpha() for text in texts for c in text)
+            named.update(map(_letters, texts))
     return joined
 
 

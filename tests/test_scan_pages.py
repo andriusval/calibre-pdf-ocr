@@ -48,8 +48,8 @@ class ScanPagesTest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.folder = tmp.name
 
-    def read(self, model, engine):
-        return scan_pages.read(model, None, 'book.pdf', None, mock.Mock(), 'en', self.folder, lambda: engine)
+    def read(self, model, engine, options=None):
+        return scan_pages.read(model, None, 'book.pdf', options, mock.Mock(), 'en', self.folder, lambda: engine)
 
     def test_only_the_pages_without_text_go_to_ocr(self):
         model = book(page(1, 20), page(2, 0), page(3, 20))
@@ -111,34 +111,43 @@ class ScanPagesTest(unittest.TestCase):
         with open(os.path.join(self.folder, 'ocr-picture-2-1.jpg')) as f:
             self.assertEqual(f.read(), 'ocr')
 
-    def cover(self, error=None):
+    def cover(self, error=None, options=None, state='', box=(0, 0, 1000, 1500), dpi=300):
         # A book whose last page has a cut picture with a caption and a table, and the last page after the read.
         def cut(command, **options):
             if error:
                 raise error
+            self.dpi = command[command.index('-r') + 1]
             with open(os.path.join(options['cwd'], 'cover.jpg'), 'w') as f:
                 f.write('cover')
-        scan = page(2, 9, picture='ocr-picture-2-1.jpg')
-        scan.pictures[0].caption = 'The writer'
+        scan = page(2, 9, picture='ocr-picture-2-1.jpg', state=state)
+        scan.dpi, scan.pictures[0].box, scan.pictures[0].caption = dpi, box, 'The writer'
         scan.pictures.append(book_model.Picture((0, 0, 9, 9), 'table', 'table'))
         scan.lines[0].box = (100, -20, 900, 40)
         model = book(page(1, 20), page(2, 0))
         tools = mock.Mock(get_tools=lambda: ('pdfinfo', 'pdftoppm'))
         with mock.patch.dict(sys.modules, {'calibre.ebooks.metadata.pdf': tools}), mock.patch.object(common, 'run_tool', cut), \
                 mock.patch.object(conversion_cache, 'place_pdf', lambda *a: None), mock.patch.object(scan_pages, '_inked', lambda m, p, numbers, log: numbers):
-            self.assertEqual(self.read(model, Reader(book(scan))), [2])
+            self.assertEqual(self.read(model, Reader(book(scan)), options), [2])
         return model.pages[1]
 
     def test_a_back_cover_keeps_its_image_and_its_text(self):
         last = self.cover()
         self.assertEqual([(p.name, p.kind, p.caption) for p in last.pictures], [('ocr-cover-2.jpg', 'picture', 'The writer'), ('table', 'table', '')])
         # The image comes before the first line, also when the line box starts above the page.
-        self.assertLessEqual(last.pictures[0].box[1], last.lines[0].box[1])
+        self.assertLess(last.pictures[0].box[1] + last.pictures[0].box[3], last.lines[0].box[1])
+        self.assertEqual(self.dpi, '150')
         self.assertEqual(len(last.lines), 9)
         self.assertNotIn('ocr-picture-2-1.jpg', os.listdir(self.folder))
 
-    def test_a_back_cover_without_an_image_keeps_its_cut_pictures(self):
-        self.assertEqual([p.name for p in self.cover(OSError('no tool')).pictures], ['ocr-picture-2-1.jpg', 'table'])
+    def test_other_last_pages_keep_their_cut_pictures(self):
+        # A failed image, a page of a preview, a turned page and a text page with a logo.
+        for case in ({'error': OSError('no tool')}, {'options': mock.Mock(pdf_ocr_preview=True)}, {'state': 'turned'}, {'box': (0, 0, 200, 150)}):
+            with self.subTest(case=case):
+                self.assertEqual([p.name for p in self.cover(**case).pictures], ['ocr-picture-2-1.jpg', 'table'])
+
+    def test_the_image_of_a_huge_cover_is_small(self):
+        self.cover(dpi=72)
+        self.assertEqual(self.dpi, '36')
 
     def test_ocr_lines_get_the_type_size_of_the_layer(self):
         model = book(page(1, 20, height=52), page(2, 0), page(3, 20, height=52))

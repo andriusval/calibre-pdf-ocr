@@ -1441,6 +1441,12 @@ class ShortFiles(unittest.TestCase):
         title = ('section_header', 'The mill')
         self.assertEqual(self.breaks(title, ('picture', ''), title), [True, True])
 
+    def test_a_short_contents_page_keeps_its_screen(self):
+        self.assertEqual(self.breaks(('text', 'CONTENTS'), ('document_index', 'The mill'), ('section_header', 'The mill')), [True])
+        # A contents page in the type of the body is plain text, but its lines name the chapters.
+        contents = [('section_header', 'CONTENTS'), ('text', 'The mill'), ('text', 'The river')]
+        self.assertEqual(self.breaks(*contents, ('section_header', 'The mill')), [True, True])
+
 
 class DropCaps(unittest.TestCase):
     def test_place_of_a_drop_cap(self):

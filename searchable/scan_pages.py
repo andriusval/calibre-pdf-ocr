@@ -25,6 +25,8 @@ INK_CONTRAST = 40
 MIN_INK = 40
 # The image of a back cover fills the screen of a reader at this resolution, and its text is also in the book.
 COVER_DPI = 150
+# The logo of a publisher on a text page is smaller than this part of the page, and the pictures of a cover are larger.
+COVER_PICTURES = 0.05
 
 
 def _letters(text):
@@ -168,6 +170,12 @@ def merge(model, read, picture_dir, ocr_dir, log):
     return done, missed
 
 
+def _is_cover(page):
+    # A turned page has upright cut pictures, but its image in the PDF lies on its side.
+    area = sum(p.box[2] * p.box[3] for p in page.pictures if p.kind == 'picture')
+    return not page.state and area >= COVER_PICTURES * page.width * page.height
+
+
 def _cover_image(page, pdf_path, picture_dir, log):
     # The cut pictures of a back cover do not show the whole cover, so its page image stands above its text.
     try:
@@ -176,19 +184,22 @@ def _cover_image(page, pdf_path, picture_dir, log):
         from calibre_plugins.pdf_ocr.model import book_model
         from calibre_plugins.pdf_ocr.page import common
         name = f'ocr-cover-{page.number}.jpg'
+        # A huge page has a lower DPI in the model, so its image stays small too.
+        dpi = max(1, min(COVER_DPI, page.dpi // 2))
         with tempfile.TemporaryDirectory(prefix='pdf_ocr_cover_') as tmp:
             conversion_cache.place_pdf(pdf_path, tmp)
-            common.run_tool([get_tools()[1], '-q', '-jpeg', '-r', str(COVER_DPI), '-singlefile', '-f', str(page.number), '-l', str(page.number), 'src.pdf', 'cover'],
+            common.run_tool([get_tools()[1], '-q', '-jpeg', '-r', str(dpi), '-singlefile', '-f', str(page.number), '-l', str(page.number), 'src.pdf', 'cover'],
                             timeout=common.PAGE_TIMEOUT, cwd=tmp)
             shutil.move(os.path.join(tmp, 'cover.jpg'), os.path.join(picture_dir, name))
     except Exception as e:
         log.warn(f'PDF OCR: the image of the back cover failed, so its cut pictures stay: {e}')
         return
     cut = [p for p in page.pictures if p.kind == 'picture']
-    top = min([0] + [ln.box[1] for ln in page.lines])
+    # The box is a page above the first line, so the image comes first and no rule takes the text for marks in a drawing.
+    top = min([0] + [ln.box[1] for ln in page.lines]) - page.height
     # The caption of a cut picture is not in the lines of the page, so the new image takes it.
     caption = ' '.join(p.caption for p in cut if p.caption)
-    page.pictures = [book_model.Picture((0, top, page.width, page.height), name, caption=caption)] + [p for p in page.pictures if p.kind != 'picture']
+    page.pictures = [book_model.Picture((0, top, page.width, 1), name, caption=caption)] + [p for p in page.pictures if p.kind != 'picture']
     for picture in cut:
         try:
             os.remove(os.path.join(picture_dir, picture.name))
@@ -221,7 +232,9 @@ def read(model, plugin, pdf_path, options, log, lang, picture_dir, engine):
         found = ocr.book_model(plugin, pdf_path, options, log, lang, None if picture_dir is None else tmp, False, numbers)
         done, missed = merge(model, found, picture_dir, tmp, log)
     last = model.pages[-1]
-    if picture_dir is not None and len(model.pages) > 1 and last.number in done and any(p.kind == 'picture' for p in last.pictures):
+    # The last page of a preview is a page from the middle of the book.
+    whole = picture_dir is not None and len(model.pages) > 1 and not getattr(options, 'pdf_ocr_preview', False)
+    if whole and last.number in done and _is_cover(last):
         _cover_image(last, pdf_path, picture_dir, log)
     if missed:
         report.check(f"OCR found some letters on PDF pages {', '.join(str(report.pdf_page(n)) for n in missed)}, but they do not look like text, "
