@@ -20,6 +20,8 @@ def library():
     return path
 
 
+# A large first letter is this many times as high as the line beside it.
+FIRST_LETTER = 1.8
 # The files that decide which words come out of a page image.
 RULES = ('engines/paddle/reading.py', 'engines/paddle/onnx.py', 'page/ink_pictures.py')
 
@@ -105,6 +107,11 @@ def _find_tables(reader, page, found, boxes, dpi):
     return tables.find(page, flat(found, boxes), dpi, read)
 
 
+def _inside(box, tables):
+    x, y = box[0] + box[2] / 2, box[1] + box[3] / 2
+    return any(t[0] <= x <= t[0] + t[2] and t[1] <= y <= t[1] + t[3] for t in tables)
+
+
 # A page in XML units with the exact place of each word, and the measures of the words of each line for the styles.
 PageRead = collections.namedtuple('PageRead', 'width height lines measures tables errors')
 
@@ -135,17 +142,55 @@ def read_page(reader, tmp, number, size, layout=True):
                 errors['table'] = e
     unit, lines = 72 * common.XML_ZOOM / dpi, []
     for n, ((_, words, _), line) in enumerate(zip(found, boxes)):
+        # The table gives its text as cells, but one line can go from the text beside a table into the table.
+        kept = [k for k, box in enumerate(line) if not _inside(box, tables)]
+        if not kept:
+            continue
+        styles = measures.get(n) or [None] * len(words)
+        words, line, styles = ([items[k] for k in kept] for items in (words, line, styles))
         x0, y0 = min(b[0] for b in line), min(b[1] for b in line)
         x1, y1 = max(b[0] + b[2] for b in line), max(b[1] + b[3] for b in line)
-        # The table gives its text as cells, so the text lines inside its area go.
-        if any(x <= (x0 + x1) / 2 <= x + w and y <= (y0 + y1) / 2 <= y + h for x, y, w, h, _, _ in tables):
-            continue
         top, height = y0 * unit, (y1 - y0) * unit
         item = (x0 * unit, top, (x1 - x0) * unit, height, [(text, (a * unit, height), (b - a) * unit, '', (y * unit, h * unit)) for (text, a, b), (_, y, _, h) in zip(words, line)])
-        lines.append((item, measures.get(n) or [None] * len(words)))
+        lines.append((item, styles))
     lines.sort(key=lambda item: (item[0][1], item[0][0]))
     return PageRead(page.width * unit, page.height * unit, [line for line, _ in lines], [m for _, m in lines],
                     [(*(v * unit for v in table[:4]), *table[4:]) for table in tables], errors)
+
+
+def _first_letter_line(lines, letter):
+    # Returns the index of the line that goes on after a large first letter, or None.
+    left, top, width, height, ((text, *_), *more) = letter
+    if more or len(text) != 1 or not text.isupper():
+        return None
+    # The box of a large letter can reach over the start of the next word, so a part of its width is enough.
+    beside = [n for n, (x, y, _, h, words) in enumerate(lines)
+              if height >= FIRST_LETTER * h and top <= y + h / 2 <= top + height and left + width / 3 < x <= left + width + h
+              and words[0][0].isalpha() and (words[0][0].islower() or words[0][0].isupper())]
+    return min(beside, key=lambda n: lines[n][1], default=None)
+
+
+def _join_first_letters(pages, measures):
+    # PaddleOCR gives a large first letter as a line of its own, so it goes to the start of its first word.
+    from calibre_plugins.pdf_ocr.page.common import WORD_RE
+    counts = collections.Counter(w.lower() for *_, lines in pages for line in lines for word in line[4] for w in WORD_RE.findall(word[0]))
+    joined = 0
+    for (*_, lines), found in zip(pages, measures):
+        for letter in list(lines):
+            n = _first_letter_line(lines, letter)
+            if n is None:
+                continue
+            (first, (x, h), w, *rest), one = lines[n][4][0], letter[4][0]
+            # A letter that is a word of its own, as in "A boat", stays apart when the book does not have the joined word.
+            apart = not counts[(one[0] + first).lower()] and counts[one[0].lower()] > 1 and counts[first.lower()] > 1
+            start = [(one[0], (letter[0], h), max(1, min(letter[2], x - letter[0])), *rest), lines[n][4][0]] if apart else [(one[0] + first, (letter[0], h), x + w - letter[0], *rest)]
+            left, top, width, height, words = lines[n]
+            lines[n] = (letter[0], top, left + width - letter[0], height, start + list(words[1:]))
+            found[n] = [None] * (len(start) - 1) + list(found[n])
+            k = next(k for k, line in enumerate(lines) if line is letter)
+            del lines[k], found[k]
+            joined += 1
+    return joined
 
 
 def _with_styles(pages, measures):
@@ -239,8 +284,10 @@ def _read_pages(reader, tmp, numbers, log):
         report.check(f"PaddleOCR failed on PDF pages {', '.join(str(report.pdf_page(n)) for n in failed)}, so their text is not in the book.")
     for what, found in errors.items():
         log.warn(f'PDF OCR: the {what} search failed on {len(found)} pages, so their text has none: {found[0]}')
+    letters = _join_first_letters(pages, measures)
     pages, count = _with_styles(pages, measures)
     report.note('PaddleOCR styles', f"{count['b']} bold and {count['i']} italic words")
+    report.note('PaddleOCR drop caps', f'{letters} large first letters joined to their words')
     report.note('PaddleOCR tables', f'{sum(map(len, tables.values()))} found')
     return pages, tables
 

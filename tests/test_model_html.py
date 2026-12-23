@@ -732,6 +732,36 @@ class PageNumbers(unittest.TestCase):
         book = classify(pages)
         self.assertEqual([p.lines[0].role for p in book.pages], ['running_head'] * 6)
 
+    def top_roles(self, texts):
+        pages = []
+        for n, text in enumerate(texts, 1):
+            p = body_page(n)
+            if text:
+                p.lines.insert(0, line(LEFT, 180, text, height=30, width=500))
+            pages.append(p)
+        return [p.lines[0].role for p, text in zip(classify(pages).pages, texts) if text]
+
+    def test_headings_with_a_new_number_at_page_tops_stay(self):
+        self.assertEqual(self.top_roles(['Article 3', '', 'Article 11', 'Article 16', '', 'Article 26']), ['text'] * 4)
+
+    def test_running_heads_with_numbers_that_repeat_or_follow_the_pages_go(self):
+        self.assertEqual(self.top_roles(['Chapter 1', 'Chapter 1', 'Chapter 2', 'Chapter 2', 'Chapter 3']), ['running_head'] * 5)
+        self.assertEqual(self.top_roles(['The Old Mill 21', '', 'The Old Mill 23', '', 'The Old Mill 25']), ['running_head'] * 3)
+
+    def test_chapter_number_at_the_top_of_a_page_with_a_page_number_stays(self):
+        pages = []
+        for n in range(1, 9):
+            p = body_page(n)
+            if n in (2, 5):
+                p.lines.insert(0, line(1220, 180, str(n // 2), height=LINE, width=40))
+            if n != 5:
+                p.lines.append(line(LEFT, 300 + 24 * PITCH + 120, f'{20 + n}', height=30, width=60))
+            pages.append(p)
+        book = classify(pages)
+        # The second chapter page has no page number of its own.
+        self.assertEqual([book.pages[n].lines[0].role for n in (1, 4)], ['text'] * 2)
+        self.assertEqual([p.lines[-1].role for p in book.pages if p.number != 5], ['page_number'] * 7)
+
     def test_running_foot_beside_a_chapter_number_goes(self):
         # A chapter number alone at the top of one page is no page number, so it does not change the offset.
         pages = []

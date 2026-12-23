@@ -81,6 +81,18 @@ class ScanPagesTest(unittest.TestCase):
             line.box = (100 + 200 * i, 100 + 400 * i, 200, 40)
         self.assertFalse(scan_pages.is_text(far))
 
+    def test_a_page_that_is_a_table_is_text(self):
+        found = page(2, 1)
+        found.pictures = [book_model.Picture((0, 100, 1000, 900), 'ocr-table-2-1.jpg', 'table', rows=[['some words of a cell', 'more words']] * 4)]
+        model = book(page(1, 20), page(2, 0, picture='old.jpg'), page(3, 20))
+        self.assertEqual(self.read(model, Reader(book(found))), [2])
+        self.assertEqual([p.kind for p in model.pages[1].pictures], ['table'])
+
+    def test_a_small_table_among_labels_is_no_text(self):
+        labels = page(2, 20, text='two labels')
+        labels.pictures = [book_model.Picture((0, 100, 100, 90), 'ocr-table-2-1.jpg', 'table', rows=[['some words', 'more words']] * 4)]
+        self.assertFalse(scan_pages.is_text(labels))
+
     def test_verse_with_short_lines_is_text(self):
         self.assertTrue(scan_pages.is_text(page(2, 8, text='the wind is low')))
 

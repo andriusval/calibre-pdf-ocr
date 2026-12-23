@@ -33,6 +33,10 @@ def _letters(text):
     return len(LETTER_RE.findall(text))
 
 
+def _table_letters(page):
+    return sum(_letters(cell) for p in page.pictures if p.kind == 'table' for row in p.rows for cell in row)
+
+
 def candidates(model):
     # The first page of a PDF is its cover, which stays a picture; a preview has other pages first.
     from calibre_plugins.pdf_ocr.report import pdf_page
@@ -82,8 +86,14 @@ def _inked(model, pdf_path, numbers, log):
 def is_text(page, alone=False):
     # A picture with some letters in it must stay a picture, but a page alone has no picture that the text could replace.
     lines = [ln for ln in page.lines if _letters(ln.text)]
-    letters = sum(_letters(ln.text) for ln in lines)
-    if letters < (LINE_LETTERS if alone else MIN_TEXT) or page.state in ('picture', 'unreadable'):
+    letters, cells = sum(_letters(ln.text) for ln in lines), _table_letters(page)
+    least = LINE_LETTERS if alone else MIN_TEXT
+    if page.state in ('picture', 'unreadable'):
+        return False
+    # The cells of a table are not in the lines, so a page that is mostly a table has little other text.
+    if cells >= max(least, letters):
+        return True
+    if letters < least:
         return False
     confs = [w.conf for ln in lines for w in ln.words if w.conf >= 0]
     if confs and median(confs) < MIN_CONF:
@@ -153,7 +163,7 @@ def merge(model, read, picture_dir, ocr_dir, log):
         ocr = found.get(page.number)
         if ocr is None:
             continue
-        layer, letters = (sum(_letters(ln.text) for ln in p.lines) for p in (page, ocr))
+        layer, letters = (sum(_letters(ln.text) for ln in p.lines) + _table_letters(p) for p in (page, ocr))
         # A title page or the last line of a chapter has no picture and no layer text that OCR could replace.
         alone = picture_dir is not None and not page.pictures and not layer
         # The text layer has the caption of a photo without errors, so OCR must read much more than the layer has.

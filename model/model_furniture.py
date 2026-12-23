@@ -136,10 +136,19 @@ def _footnote(leads, offsets, strong):
     return 2 * sum(1 for lead in numbers if lead in near) < len(numbers)
 
 
+def _new_numbers(found, strong):
+    # Headings such as "Article 3" have a new number each time, but a running head repeats its number or follows the page numbers.
+    if not all(found.values()) or len(set(map(tuple, found.values()))) < len(found):
+        return False
+    leads = collections.Counter(lead for page, numbers in found.items() for lead in {n - page for n in numbers})
+    follow = sum(1 for page, numbers in found.items() if any(n - page in strong for n in numbers))
+    return 2 * max(leads.values()) <= len(found) and 2 * follow < len(found)
+
+
 class _Head:
     # One text at one edge of the pages, with the pages, the places and the note numbers where it stands.
     def __init__(self, text):
-        self.text, self.pages, self.places, self.leads = text, [], [], []
+        self.text, self.pages, self.places, self.leads, self.numbers = text, [], [], [], {}
         # The places on the left and on the right pages, because a scan can cut the two sides at different heights.
         self.sides = ([], [])
 
@@ -194,6 +203,7 @@ class _Furniture:
     def note(self, ln, place, page, lead=False):
         head = self.found.setdefault((_letters(ln.text), place), _Head(ln.text))
         head.pages.append(page.number)
+        head.numbers[page.number] = [int(n) for n in re.findall(r'\d+', ln.text)]
         if lead:
             # Footnotes stand only at the foot, and a top head can start with a fixed chapter number.
             head.leads.append((page.number, _lead(ln.text, page.number) if place == 'foot' else None))
@@ -258,12 +268,15 @@ class _Furniture:
         # The page numbers give one offset on many pages, but a chapter or a picture number gives another offset on each page.
         counts = collections.Counter(d for diffs in self.offsets.values() for d in diffs)
         strong = {d for d, n in counts.items() if n >= max(OFFSET_PAGES, max(counts.values()) * OFFSET_SHARE)}
+        numbers = [ln.box[1] > page.height / 2 for page in self.book.pages for ln in page.lines if ln.role == 'page_number']
+        self.at_foot = len(numbers) >= MIN_HEADS and 2 * sum(numbers) > len(numbers)
         self.heads = set()
         for key, head in self.found.items():
             numbers = sorted(set(head.pages))
             # A section title or dialogue on pages far apart stays text, and so does a subheading that is mostly in the body.
             if (any(numbers[i + REPEAT_PAGES - 1] - numbers[i] <= REPEAT_SPAN for i in range(len(numbers) - REPEAT_PAGES + 1))
-                    and not _footnote(head.leads, self.offsets, strong) and self.inner[key[0]] <= INNER_SHARE * len(numbers)):
+                    and not _footnote(head.leads, self.offsets, strong)
+                    and not _new_numbers(head.numbers, strong) and self.inner[key[0]] <= INNER_SHARE * len(numbers)):
                 self.heads.add(key)
         self.alias = _head_aliases(self.found, self.heads)
         for key, usual in self.alias.items():
@@ -285,6 +298,16 @@ class _Furniture:
                 and abs(self.place_of(ln, place, page) - median(self.found[key(ln)].places, 0)) <= HEAD_PLACE * step
                 and self.place_of(ln, place, page) <= self.edge.get((place, page.number % 2), 0) + HEAD_PLACE * step]
 
+    def numbered_elsewhere(self, ln, page):
+        # A chapter can start with its number at the top of a page, and the page then has its own number at another place.
+        if self.book.page_offset is None:
+            return False
+        want = page.number - self.book.page_offset
+        # A short last page of a chapter can have no page number, but the other pages show that the numbers stand at the foot.
+        if self.at_foot and want not in _end_numbers(ln.text):
+            return True
+        return want not in _end_numbers(ln.text) and any(o is not ln and o.role in ('page_number', 'running_head') and want in _end_numbers(o.text) for o in page.lines)
+
     def mark(self):
         step, marked = self.step, 0
         for place, rows, page, rest in self.edges:
@@ -297,7 +320,8 @@ class _Furniture:
                     if ln in known:
                         ln.role = 'running_head'
                     # A number alone is a page number only away from the body text or beside a running head, so a year of the text stays.
-                    elif PAGE_NUMBER.fullmatch(ln.text.strip()) and (apart or known) and self.small(ln, scale, page):
+                    elif (PAGE_NUMBER.fullmatch(ln.text.strip()) and (apart or known) and self.small(ln, scale, page)
+                          and not (place == 'top' and self.numbered_elsewhere(ln, page))):
                         ln.role = 'page_number'
                     else:
                         continue

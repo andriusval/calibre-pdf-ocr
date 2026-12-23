@@ -226,6 +226,42 @@ class LayoutTest(unittest.TestCase):
         tables.find(page, [], 300, lambda image: clean.append(image) or [])
         self.assertEqual([image.histogram()[0] for image in clean], [0])
 
+    def test_only_the_words_in_the_table_leave_a_line(self):
+        page, found = Image.new('L', (900, 500), 255), [((0, 20, 900, 60), [('text', 10, 100), ('cell', 500, 600)], 0.9), ((490, 80, 700, 120), [('more', 500, 600)], 0.9)]
+        table = (450, 0, 400, 400, [['cell'], ['more']], True)
+        calibre = {name: mock.MagicMock() for name in ('calibre', 'calibre.ebooks', 'calibre.ebooks.metadata', 'calibre.ebooks.metadata.pdf')}
+        with (tempfile.TemporaryDirectory() as tmp, mock.patch.dict(sys.modules, calibre), mock.patch.object(common, 'render', return_value='p.pgm'), mock.patch.object(common, 'open_image', return_value=page),
+                mock.patch.object(ocr, '_read_lines', return_value=found), mock.patch.object(ocr, '_find_tables', return_value=[table])):
+            open(os.path.join(tmp, 'p.pgm'), 'w').close()
+            out = ocr.read_page(None, tmp, 1, (216, 120))
+        self.assertEqual([[w[0] for w in ln[4]] for ln in out.lines], [['text']])
+        self.assertEqual(([len(m) for m in out.measures], len(out.tables), out.errors), ([1], 1, {}))
+
+
+class FirstLetterTest(unittest.TestCase):
+    def join(self, letter, *others):
+        # Each line is (left, top, width, height, text), and its words have the same width.
+        lines = []
+        for x, y, w, h, text in (letter, *others):
+            step = w / len(text.split())
+            lines.append((x, y, w, h, [(t, (x + k * step, h), step, '', (y, h)) for k, t in enumerate(text.split())]))
+        measures = [[n] * len(ln[4]) for n, ln in enumerate(lines)]
+        ocr._join_first_letters([(1, 900, 900, lines)], [measures])
+        self.assertEqual([len(m) for m in measures], [len(ln[4]) for ln in lines])
+        return [' '.join(w[0] for w in ln[4]) for ln in lines], lines
+
+    def test_a_large_letter_joins_the_first_line_beside_it(self):
+        texts, lines = self.join((10, 10, 50, 60, 'D'), (55, 12, 400, 20, 'egti buvo'), (65, 40, 400, 20, 'malonu ir'), (10, 80, 400, 20, 'gera'))
+        self.assertEqual(texts, ['Degti buvo', 'malonu ir', 'gera'])
+        self.assertEqual((lines[0][0], lines[0][2], lines[0][4][0][1][0]), (10, 445, 10))
+
+    def test_a_letter_that_is_a_word_stays_apart(self):
+        self.assertEqual(self.join((10, 10, 50, 60, 'A'), (65, 12, 400, 20, 'boat came'), (10, 80, 400, 20, 'a boat'))[0][0], 'A boat came')
+
+    def test_a_letter_above_the_text_or_of_its_size_stays_a_line(self):
+        self.assertEqual(self.join((200, 10, 50, 60, 'I'), (10, 100, 400, 20, 'the text'))[0], ['I', 'the text'])
+        self.assertEqual(self.join((10, 10, 20, 20, 'I'), (35, 10, 400, 20, 'was there'))[0], ['I', 'was there'])
+
 
 class LoadTest(unittest.TestCase):
     def reader(self, load):
