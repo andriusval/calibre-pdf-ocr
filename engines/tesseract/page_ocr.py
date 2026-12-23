@@ -48,6 +48,10 @@ NUMBER_TOP = 0.15
 NUMBER_WIDTH = 2.5
 
 
+# What the read of one page needs; pictures tells if the book gets pictures, and osd_dir() gives the folder of the osd model.
+Job = collections.namedtuple('Job', 'pdftoppm tess tessdata lang page tmp dpi pictures osd_dir')
+
+
 def _drop_cap_places(lines):
     # Gives (line index, box) for the places of large first letters that Tesseract did not read, left of the first lines of a paragraph.
     if len(lines) < 4:
@@ -109,7 +113,7 @@ def _move_boxes(text, box):
         text.boxes = [(x + box[0], y + box[1], w, h) for x, y, w, h in text.boxes]
 
 
-def _drop_caps(pdftoppm, tess, tessdata, lang, page, tmp, dpi, base, lines, areas=()):
+def _drop_caps(job, lines, areas=()):
     # Puts the large first letter of a paragraph before its first word, because Tesseract often skips a letter of other size.
     lines = list(lines)
     for n, (i, box) in enumerate(_drop_cap_places(lines)):
@@ -117,7 +121,7 @@ def _drop_caps(pdftoppm, tess, tessdata, lang, page, tmp, dpi, base, lines, area
         if _touches(box, areas):
             continue
         # Mode 10 reads the image as one character.
-        words, _ = _read_box(pdftoppm, tess, tessdata, lang, page, tmp, dpi, f'{base}d{n}', box, 10)
+        words, _ = _read_box(job, f'd{n}', box, 10)
         # The edge of the next letter can come with the large letter as a mark, such as "D)".
         letter = re.sub(r'[\W\d_]', '', ''.join(w[5] for w in words))
         if len(words) != 1 or len(letter) != 1 or words[0][4] < DROP_MIN_CONF:
@@ -138,7 +142,7 @@ def _drop_caps(pdftoppm, tess, tessdata, lang, page, tmp, dpi, base, lines, area
     return lines
 
 
-def _chapter_mark(pdftoppm, tess, tessdata, lang, page, tmp, dpi, base, lines, height, areas=()):
+def _chapter_mark(job, lines, height, areas=()):
     # Reads the band above a lowered text start again as one line, because the page read often skips a large number alone.
     full = max((line[2] for line in lines), default=0)
     body = [line for line in lines if line[2] >= FULL_LINE * full]
@@ -155,7 +159,7 @@ def _chapter_mark(pdftoppm, tess, tessdata, lang, page, tmp, dpi, base, lines, h
     if any(a[1] < box[3] and a[0] < right and left < a[0] + a[2] for a in areas):
         return lines
     # Mode 7 reads the band as one line, which reads a large digit that mode 3 skips.
-    _, band = _read_box(pdftoppm, tess, tessdata, lang, page, tmp, dpi, f'{base}n', box, 7)
+    _, band = _read_box(job, 'n', box, 7)
     # An empty band gives one mark over the whole band, but a number is narrow and has white space around it.
     marks = [line for line in band if str(line[4]).strip() and 0 < line[1] and line[1] + line[3] < box[3] and line[2] < box[2] / 2]
     if len(marks) != 1 or marks[0][3] < NUMBER_SIZE * size or len(str(marks[0][4]).replace(' ', '')) > NUMBER_CHARS:
@@ -186,13 +190,13 @@ def _number_places(lines, height):
             for top, bottom in ends if NUMBER_GAP * pitch <= bottom - top + 1 and bottom - top <= NUMBER_GAP_MAX * pitch]
 
 
-def _section_numbers(pdftoppm, tess, tessdata, lang, page, tmp, dpi, base, lines, height, areas=()):
+def _section_numbers(job, lines, height, areas=()):
     # The page read often skips one digit alone in the middle, so each wide gap gets a read of its middle.
     found = []
     for n, box in enumerate(_number_places(lines, height)):
         if _touches(box, areas):
             continue
-        words, band = _read_box(pdftoppm, tess, tessdata, lang, page, tmp, dpi, f'{base}s{n}', box, 7)
+        words, band = _read_box(job, f's{n}', box, 7)
         if len(words) != 1 or len(band) != 1 or not re.fullmatch(r'\d{1,3}', str(band[0][4]).strip()) or words[0][4] < LOST_LINE_MIN_CONF:
             continue
         x, y, w, h, text = band[0]
@@ -298,10 +302,10 @@ def _crop_tsv(pdftoppm, tess, tessdata, lang, page, tmp, dpi, base, box, psm):
             os.remove(os.path.join(tmp, image))
 
 
-def _read_box(pdftoppm, tess, tessdata, lang, page, tmp, dpi, base, box, psm):
+def _read_box(job, name, box, psm):
     # Gives the words and the lines of a part of the page, with their places in the image of that part.
     try:
-        raw = _crop_tsv(pdftoppm, tess, tessdata, lang, page, tmp, dpi, base, box, psm)
+        raw = _crop_tsv(job.pdftoppm, job.tess, job.tessdata, job.lang, job.page, job.tmp, job.dpi, f'p{job.page}{name}', box, psm)
         return parse_words(raw), parse_tsv(raw)[2]
     except Exception:
         # The page keeps the text of the first read when the read of a part fails.
@@ -550,80 +554,102 @@ def _add_margins(lines, pictures, tables, margins, size, turned_size):
     return sorted(out, key=lambda line: (line[1], line[0])), pictures, tables, new_height
 
 
-def ocr_page(job):
-    from calibre_plugins.pdf_ocr.page import tables as table_module
-    pdftoppm, tess, tessdata, lang, page, tmp, dpi, with_pictures, osd_dir = job
-    base = f'p{page}'
-    image = render(pdftoppm, page, tmp, base, dpi=dpi)
-    state, upright = '', None
+def _turn_page(job, image, read):
+    # Gives (angle, upright lines of the margins, read of the turned page) of an unreadable page, or None when no turn makes it readable.
+    width, height, lines, _, _, words = read
+    folder = job.osd_dir()
+    rotate, conf, _, _ = osd(job.tess, folder, image, job.tmp) if folder is not False else (0, 0.0, None, 0.0)
+    if not rotate or conf < OSD_MIN_CONF:
+        return None
+    # A running head on an upside-down page is upside down too, and an upside-down 6 can read as a clear 9.
+    margins = _upright_margins(lines, words, height) if rotate != 180 else []
+    _turn(job.tmp, image, rotate)
+    turned_width, turned_height, turned, boxes, ink, words = _tesseract_tsv(
+        job.tess, job.tessdata, job.lang, image, job.tmp, picture_dpi=job.dpi if job.pictures else None)
+    if not _readable(words, boxes or ()):
+        return None
+    return rotate, margins, (turned_width, turned_height, _without_margins(turned, margins, rotate, (width, height)), boxes, ink, words)
+
+
+def _page_picture(job, width, height):
+    # The page is not text, so the book shows it as a picture instead of the marks that Tesseract read.
+    name = render(job.pdftoppm, job.page, job.tmp, f'p{job.page}full', dpi=job.dpi, jpeg=True)
     try:
-        # The picture search reads the whole page image, so it runs only when the book gets pictures.
-        width, height, lines, boxes, ink, words = _tesseract_tsv(tess, tessdata, lang, image, tmp, picture_dpi=dpi if with_pictures else None)
-        if _unreadable(words, boxes or ()):
-            folder = osd_dir()
-            rotate, conf, _, _ = osd(tess, folder, image, tmp) if folder is not False else (0, 0.0, None, 0.0)
-            if rotate and conf >= OSD_MIN_CONF:
-                # A running head on an upside-down page is upside down too, and an upside-down 6 can read as a clear 9.
-                margins = _upright_margins(lines, words, height) if rotate != 180 else []
-                _turn(tmp, image, rotate)
-                turned_width, turned_height, turned, turned_boxes, turned_ink, turned_words = _tesseract_tsv(
-                    tess, tessdata, lang, image, tmp, picture_dpi=dpi if with_pictures else None)
-                if _readable(turned_words, turned_boxes or ()):
-                    lines, upright = _without_margins(turned, margins, rotate, (width, height)), (margins, (width, height))
-                    width, height, boxes, ink, words, state = turned_width, turned_height, turned_boxes, turned_ink, turned_words, f'turned {rotate}'
-            if not state:
-                state = 'picture' if with_pictures else 'unreadable'
-        # A table is HTML in the book, so a book without pictures gets its tables too.
-        tables = _find_tables(tess, tessdata, lang, image, tmp, words, dpi) if not state or state.startswith('turned') else []
+        with open(os.path.join(job.tmp, name), 'rb') as f:
+            return [(0, 0, width, height, f.read(), None, (0, 0, width, height))]
     finally:
-        os.remove(os.path.join(tmp, image))
-    pictures, removed = [], 0
-    turn = int(state.split()[1]) if state.startswith('turned') else 0
-    # The pictures and the tables of a turned page share one turned colour image.
-    colour = {}
-    if state == 'picture':
-        # The page is not text, so the book shows it as a picture instead of the marks that Tesseract read.
-        name = render(pdftoppm, page, tmp, f'{base}full', dpi=dpi, jpeg=True)
-        try:
-            with open(os.path.join(tmp, name), 'rb') as f:
-                pictures = [(0, 0, width, height, f.read(), None, (0, 0, width, height))]
-        finally:
-            os.remove(os.path.join(tmp, name))
-        lines, boxes = [], []
-    for x, y, w, h, _, _ in tables:
-        # The table gives its text as cells, so the text lines inside its area go.
-        lines = [line for line in lines if not (x <= line[0] + line[2] / 2 <= x + w and y <= line[1] + line[3] / 2 <= y + h)]
-    boxes = table_module.without_pictures(boxes, tables)
-    if with_pictures and boxes:
-        lines, pictures, removed = _cut_pictures(pdftoppm, page, tmp, dpi, boxes, lines, ink, turn, colour)
+        os.remove(os.path.join(job.tmp, name))
+
+
+def _lost_lines(job, lines, areas):
+    # Gives the lines that the page read dropped, from a second read of the gaps between the lines.
     found = []
-    # The gaps of a turned page are in the turned image, but a band read crops the page as it is in the PDF.
-    bands, line_height = _missing_line_bands(lines) if not state else ([], 0)
+    bands, line_height = _missing_line_bands(lines)
     # The gap of a cut picture is like a dropped line, but a second read of it gives only marks.
-    bands = [b for b in bands if not any(p[1] < b[1] + b[3] and b[1] < p[1] + p[3] for p in [pic[6] for pic in pictures] + tables)]
+    bands = [b for b in bands if not any(a[1] < b[1] + b[3] and b[1] < a[1] + a[3] for a in areas)]
     for n, box in enumerate(bands):
         # Mode 6 reads the band as one block, so it also reads a line that mode 3 did not read.
-        words, band = _read_box(pdftoppm, tess, tessdata, lang, page, tmp, dpi, f'{base}b{n}', box, 6)
+        words, band = _read_box(job, f'b{n}', box, 6)
         # A speck in an empty gap has few letters, and a box of another height is not a text line.
         for x, y, w, h, t in band:
             if (len(re.findall(r'\w', t)) >= MIN_LOST_LINE_LETTERS and BODY_MIN * line_height <= h <= BODY_MAX * line_height
                     and _line_confidence((x, y, w, h), words) >= LOST_LINE_MIN_CONF):
                 _move_boxes(t, box)
                 found.append((x + box[0], y + box[1], w, h, t))
-    if found:
-        lines = sorted(lines + found, key=lambda line: (line[1], line[0]))
+    return found
+
+
+def _to_full_dpi(factor, lines, pictures, tables):
+    # The XML takes pixels at DPI, so the boxes of a page read at a lower DPI grow to that scale.
+    def grow(box):
+        return tuple(round(v * factor) for v in box)
+    return ([(*grow(line[:4]), line[4]) for line in lines],
+            [(*grow(p[:4]), *p[4:6], grow(p[6])) for p in pictures],
+            [(*grow(t[:4]), *t[4:]) for t in tables])
+
+
+def ocr_page(job):
+    from calibre_plugins.pdf_ocr.page import tables as table_module
+    image = render(job.pdftoppm, job.page, job.tmp, f'p{job.page}', dpi=job.dpi)
+    state, turn, upright = '', 0, None
+    try:
+        # The picture search reads the whole page image, so it runs only when the book gets pictures.
+        read = _tesseract_tsv(job.tess, job.tessdata, job.lang, image, job.tmp, picture_dpi=job.dpi if job.pictures else None)
+        if _unreadable(read[5], read[3] or ()):
+            turned = _turn_page(job, image, read)
+            if turned:
+                upright = turned[1], read[:2]
+                turn, _, read = turned
+                state = f'turned {turn}'
+            else:
+                state = 'picture' if job.pictures else 'unreadable'
+        width, height, lines, boxes, ink, words = read
+        # A table is HTML in the book, so a book without pictures gets its tables too.
+        tables = _find_tables(job.tess, job.tessdata, job.lang, image, job.tmp, words, job.dpi) if not state or turn else []
+    finally:
+        os.remove(os.path.join(job.tmp, image))
+    pictures, removed, found = [], 0, []
+    if state == 'picture':
+        lines, boxes, pictures = [], [], _page_picture(job, width, height)
+    for x, y, w, h, _, _ in tables:
+        # The table gives its text as cells, so the text lines inside its area go.
+        lines = [line for line in lines if not (x <= line[0] + line[2] / 2 <= x + w and y <= line[1] + line[3] / 2 <= y + h)]
+    boxes = table_module.without_pictures(boxes, tables)
+    if job.pictures and boxes:
+        lines, pictures, removed = _cut_pictures(job.pdftoppm, job.page, job.tmp, job.dpi, boxes, lines, ink, turn, {})
+    # The gaps of a turned page are in the turned image, but a second read crops the page as it is in the PDF.
     if not state:
-        lines = _chapter_mark(pdftoppm, tess, tessdata, lang, page, tmp, dpi, base, lines, height, [pic[6] for pic in pictures] + [t[:4] for t in tables])
-        lines = _section_numbers(pdftoppm, tess, tessdata, lang, page, tmp, dpi, base, lines, height, [pic[6] for pic in pictures] + [t[:4] for t in tables])
-        lines = _drop_caps(pdftoppm, tess, tessdata, lang, page, tmp, dpi, base, lines, [pic[6] for pic in pictures] + [t[:4] for t in tables])
+        areas = [pic[6] for pic in pictures] + [t[:4] for t in tables]
+        found = _lost_lines(job, lines, areas)
+        if found:
+            lines = sorted(lines + found, key=lambda line: (line[1], line[0]))
+        lines = _chapter_mark(job, lines, height, areas)
+        lines = _section_numbers(job, lines, height, areas)
+        lines = _drop_caps(job, lines, areas)
     if upright and upright[0]:
         lines, pictures, tables, height = _add_margins(lines, pictures, tables, *upright, (width, height))
-    if dpi != DPI:
-        # The XML takes pixels at DPI, so the boxes of a page read at a lower DPI grow to that scale.
-        f = DPI / dpi
-        width, height = round(width * f), round(height * f)
-        lines = [(round(x * f), round(y * f), round(w * f), round(h * f), t) for x, y, w, h, t in lines]
-        pictures = [(round(x * f), round(y * f), round(w * f), round(h * f), data, caption, tuple(round(v * f) for v in area))
-                    for x, y, w, h, data, caption, area in pictures]
-        tables = [(round(x * f), round(y * f), round(w * f), round(h * f), *rest) for x, y, w, h, *rest in tables]
-    return page, (width, height, lines), len(found), pictures, removed, tables, state
+    if job.dpi != DPI:
+        factor = DPI / job.dpi
+        width, height = round(width * factor), round(height * factor)
+        lines, pictures, tables = _to_full_dpi(factor, lines, pictures, tables)
+    return job.page, (width, height, lines), len(found), pictures, removed, tables, state
