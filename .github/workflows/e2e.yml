@@ -3,10 +3,10 @@ name: e2e
 # Converts PDF files made from public domain texts with calibre and the plugin, and compares the books with the texts.
 on:
   pull_request:
-    paths: ["**/*.py", "*.json", "requirements.txt", "tests/**", ".github/workflows/e2e.yml"]
+    paths: ["**/*.py", "*.json", "tests/**", ".github/workflows/e2e.yml"]
   push:
     branches: [main]
-    paths: ["**/*.py", "*.json", "requirements.txt", "tests/**", ".github/workflows/e2e.yml"]
+    paths: ["**/*.py", "*.json", "tests/**", ".github/workflows/e2e.yml"]
   # A weekly run finds a change of the newest calibre that breaks the plugin.
   schedule:
     - cron: "23 5 * * 1"
@@ -51,17 +51,11 @@ jobs:
         run: |
           python tests/run_e2e.py "$RUNNER_TEMP/pdfs" --calibre "$HOME/calibre-bin/calibre" \
             --plugin dist/calibre-pdf-ocr-*.zip --work "$RUNNER_TEMP/e2e-work" --report "$GITHUB_STEP_SUMMARY"
-      # A new pdf_oxide version must pass the smoke test; on the schedule, a failure gives a warning, so that other work goes on.
-      - name: PDFOxide smoke test
-        if: always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.actor == 'dependabot[bot]')
+      - name: Conversions with PaddleOCR
+        if: always()
         run: |
-          status=0
-          python tests/run_e2e.py "$RUNNER_TEMP/pdfs" --calibre "$HOME/calibre-bin/calibre" --engine pdf_oxide \
-            --plugin dist/calibre-pdf-ocr-*.zip --work "$RUNNER_TEMP/e2e-oxide" --report "$GITHUB_STEP_SUMMARY" || status=$?
-          if [ "$status" -ne 0 ]; then
-            echo "::warning title=PDFOxide smoke test::The PDFOxide smoke test failed, see the summary and the e2e-oxide files of the artifact."
-            if [ "$GITHUB_EVENT_NAME" = pull_request ]; then exit 1; fi
-          fi
+          python tests/run_e2e.py "$RUNNER_TEMP/pdfs" --calibre "$HOME/calibre-bin/calibre" --engine paddle \
+            --plugin dist/calibre-pdf-ocr-*.zip --work "$RUNNER_TEMP/e2e-paddle" --report "$GITHUB_STEP_SUMMARY"
       # The Markdown of each book shows the differences from the source text in tests/corpus.
       - name: Books, Markdown and logs
         if: always()
@@ -72,7 +66,7 @@ jobs:
             ${{ runner.temp }}/e2e-work/*.epub
             ${{ runner.temp }}/e2e-work/*.md
             ${{ runner.temp }}/e2e-work/*.log
-            ${{ runner.temp }}/e2e-oxide/*.epub
-            ${{ runner.temp }}/e2e-oxide/*.md
-            ${{ runner.temp }}/e2e-oxide/*.log
+            ${{ runner.temp }}/e2e-paddle/*.epub
+            ${{ runner.temp }}/e2e-paddle/*.md
+            ${{ runner.temp }}/e2e-paddle/*.log
           retention-days: 7

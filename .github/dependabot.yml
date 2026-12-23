@@ -1,16 +1,5 @@
 version: 2
 updates:
-  # pdf_oxide in requirements.txt; engines/pdfoxide/deps.py downloads the wheel with a hash from this file.
-  # Each new pdf_oxide version gets a pull request, and the PDFOxide smoke test of e2e must pass on it.
-  - package-ecosystem: "pip"
-    directory: "/"
-    schedule:
-      interval: "weekly"
-    commit-message:
-      prefix: "deps"
-    labels:
-      - "dependencies"
-
   # The actions in the release and check workflows.
   - package-ecosystem: "github-actions"
     directory: "/"

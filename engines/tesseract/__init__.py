@@ -26,8 +26,7 @@ class Tesseract(Engine):
         from calibre_plugins.pdf_ocr.engines.tesseract import book
         return book.script(plugin_path, self.path, pdf_path, number, log, self.variant)
 
-    def book_model(self, plugin, pdf_path, options, log, lang, picture_dir, fill, numbers=None, images=False):
-        # Tesseract reads only page images, so images changes nothing here.
+    def book_model(self, plugin, pdf_path, options, log, lang, picture_dir, fill, numbers=None):
         from calibre_plugins.pdf_ocr.engines.tesseract import book, line_reread, word_reread
         model = book.ocr_model(plugin.plugin_path, self.path, pdf_path, lang, log, use_layer=fill, variant=self.variant,
                                picture_dir=picture_dir, numbers=numbers)

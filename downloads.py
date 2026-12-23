@@ -13,7 +13,7 @@ LOCK_WAIT_SECONDS = 60
 
 
 def prune_versions(folder, prefix, current, installed, log):
-    # Only folders of an older version go; current is the start of the names of this version, for each platform.
+    # Only folders of an older version go; current is the start of the names of this version, or None when the plugin uses no version.
     try:
         if time.time() - os.path.getmtime(installed) < PRUNE_AFTER_SECONDS:
             return 0
@@ -24,7 +24,7 @@ def prune_versions(folder, prefix, current, installed, log):
     for name in names:
         path = os.path.join(folder, name)
         # A lock file can be in use by an older plugin, and it is empty, so it stays.
-        if not name.startswith(prefix) or name.startswith(current) or not os.path.isdir(path):
+        if not name.startswith(prefix) or current and name.startswith(current) or not os.path.isdir(path):
             continue
         trash = path if '.old-' in name else f'{path}.old-{os.getpid()}'
         try:

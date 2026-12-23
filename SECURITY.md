@@ -14,8 +14,8 @@ Only the newest plugin version gets security fixes.
 
 ## What the plugin does to protect you
 
-- **PDF files.** The plugin reads a PDF with the programs of calibre, with Tesseract and with pdf_oxide. It does not run the JavaScript of a PDF, and it does not open the links of a PDF. A fault in one of these programs is a fault of that program. Use the newest calibre and the newest plugin version.
-- **Downloads.** The plugin pins each download to a version and a SHA-256. These are the pdf_oxide wheels (`requirements.txt`), the OCR models (`ocr_models.json`, `tessdata_*.json`) and the portable Tesseract for Windows (`tesseract_bin.json`). It does not use a file with a different SHA-256. The workflow `check-deps` checks these pins.
+- **PDF files.** The plugin reads a PDF with the programs of calibre, with Tesseract and with the ONNX Runtime of calibre. It does not run the JavaScript of a PDF, and it does not open the links of a PDF. A fault in one of these programs is a fault of that program. Use the newest calibre and the newest plugin version.
+- **Downloads.** The plugin pins each download to a version and a SHA-256. These are the OCR models (`ocr_models.json`, `tessdata_*.json`) and the portable Tesseract for Windows (`tesseract_bin.json`). It does not use a file with a different SHA-256. The workflow `check-deps` checks the pins of the models.
 - **Exceptions.** calibre downloads the spelling dictionaries from its own catalog, with its own code. On each system, the plugin first uses a Tesseract 5.5 or newer that you installed. On Windows, it downloads the pinned portable Tesseract only when it finds no such program.
 - **Files on your computer.** The plugin writes its downloads and its OCR cache only to `plugins/pdf_ocr_deps` in the calibre configuration folder. The conversion writes its other files to its own temporary folder.
 

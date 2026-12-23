@@ -44,13 +44,14 @@ CASES = (
     ('searchable', 'tesseract', ['reflow']),
 )
 
-# PDFOxide reads the scans, and with Force OCR it reads the page images of a PDF with a text layer.
-OXIDE_CASES = (
+# PaddleOCR reads the scans, and with Force OCR it reads the page images of a PDF with a text layer.
+PADDLE_CASES = (
     # The layer check and the language search must work with this engine too.
-    ('nodiac', 'pdf_oxide', []),
-    ('scan', 'pdf_oxide', ['nolang']),
-    ('scan', 'pdf_oxide', []),
-    ('searchable', 'pdf_oxide', ['--pdf-ocr-force-ocr']),
+    ('nodiac', 'paddle', []),
+    ('scan', 'paddle', ['nolang']),
+    ('scan', 'paddle', []),
+    ('searchable', 'paddle', ['--pdf-ocr-force-ocr']),
+    # Settings saved with 1.27.0 or older have this name of the engine.
     ('nodiac', 'pdf_oxide', ['--pdf-ocr-force-ocr']),
 )
 
@@ -439,10 +440,10 @@ def main():
     ap.add_argument('--work', default='e2e-work')
     ap.add_argument('--limits', default=os.path.join(HERE, 'e2e_limits.json'))
     ap.add_argument('--report', help='append a Markdown report to this file')
-    ap.add_argument('--engine', choices=['tesseract', 'pdf_oxide', 'paddle'], default='tesseract',
-                    help='pdf_oxide and paddle: the scans, and Force OCR on the PDFs with a text layer')
+    ap.add_argument('--engine', choices=['tesseract', 'paddle'], default='tesseract',
+                    help='paddle: the scans, and Force OCR on the PDFs with a text layer')
     args = ap.parse_args()
-    cases = CASES if args.engine == 'tesseract' else [(variant, args.engine, extra) for variant, _, extra in OXIDE_CASES]
+    cases = CASES if args.engine == 'tesseract' else PADDLE_CASES
     tool = lambda name: os.path.join(args.calibre, name) if args.calibre else name
     env = dict(os.environ, CALIBRE_CONFIG_DIRECTORY=os.path.abspath(os.path.join(args.work, 'config')))
     os.makedirs(args.work, exist_ok=True)
@@ -496,11 +497,13 @@ def main():
             except Exception as e:
                 failed.append('%s: cannot read the book: %r' % (case, e))
                 continue
-            # PDFOxide gives no layout, so its limits only show that the book has the text.
-            suffix = variant + label + (' oxide' if engine in ('pdf_oxide', 'paddle') else '')
+            # PaddleOCR finds no tables and styles, so its limits are only for the text.
+            suffix = variant + label + ('' if engine.startswith('tesseract') else ' paddle')
             # A limit for one text overrides the limit for its kind of text.
             case_limits = dict(limits.get('%s %s' % (expected['kind'], suffix), {}), **limits.get('%s %s' % (name, suffix), {}))
             bad = check(m, case_limits)
+            if not engine.startswith('tesseract') and 'engine PaddleOCR' not in r.stdout + r.stderr:
+                bad.append('PaddleOCR did not read the pages')
             failed += ['%s: %s' % (case, b) for b in bad]
             rows.append((case, m, route.group(0)[:60] if route else '?', 'FAIL' if bad else 'ok'))
     report = ['## PDF OCR e2e test', '']

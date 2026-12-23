@@ -11,8 +11,8 @@ from qt.core import QCheckBox, QComboBox, QFormLayout, QGroupBox, QHBoxLayout, Q
 
 from calibre.gui2.convert.pdf_input import PluginWidget as CalibrePDFWidget
 
-from calibre_plugins.pdf_ocr import ENGINE_TIPS, OCR_ENGINES, OCR_OPTIONS, OCR_PDF_ENGINES
-from calibre_plugins.pdf_ocr.engines.pdfoxide import LANG_TO_OCR, ocr_model_for
+from calibre_plugins.pdf_ocr import ENGINE_TIPS, OLD_ENGINES, OCR_ENGINES, OCR_OPTIONS, OCR_PDF_ENGINES
+from calibre_plugins.pdf_ocr.engines import paddle
 from calibre_plugins.pdf_ocr.engines.tesseract.binary import LANG_TO_TESS
 
 GROUP_TITLE = 'OCR (Optical Character Recognition)'
@@ -49,7 +49,7 @@ def calibre_is_old():
     return not hasattr(reflow, 'align_page_margins')
 
 
-# Both engines use the same two texts, so that the status line reads the same for each engine; they are rich text.
+# An installed and a downloaded Tesseract use the same two texts, so that the status line reads the same; they are rich text.
 def ready_text(engine, version, source, warning=''):
     return escape(f'{engine} {version} ({source}).') + (' ' + warning if warning else '')
 
@@ -99,12 +99,11 @@ class PluginWidget(CalibrePDFWidget):
             self.opt_pdf_ocr_engine.addItem(text, value)
             self.opt_pdf_ocr_engine.setItemData(self.opt_pdf_ocr_engine.count() - 1, ENGINE_TIPS[value],
                                                 Qt.ItemDataRole.ToolTipRole)
-        from calibre_plugins.pdf_ocr.engines.pdfoxide import OLD_CALIBRE as PDF_OXIDE_OLD_CALIBRE, supported as pdf_oxide_supported
-        if not pdf_oxide_supported():
+        if not paddle.supported():
             # A gray item with its reason is clearer than an engine that disappears from the list.
-            item = self.opt_pdf_ocr_engine.model().item(self.opt_pdf_ocr_engine.findData('pdf_oxide'))
+            item = self.opt_pdf_ocr_engine.model().item(self.opt_pdf_ocr_engine.findData('paddle'))
             item.setEnabled(False)
-            item.setToolTip(PDF_OXIDE_OLD_CALIBRE + '.')
+            item.setToolTip(paddle.OLD_CALIBRE + '.')
         layout.addRow(QLabel('OCR engine:', box), self.opt_pdf_ocr_engine)
         self.engine_status = QLabel(box)
         self.engine_status.setWordWrap(True)
@@ -148,15 +147,14 @@ class PluginWidget(CalibrePDFWidget):
     def update_engine_status(self):
         # Each engine can be missing for a different reason, so the line names what the conversion will use or download.
         self.engine_status.setToolTip('')
-        from calibre_plugins.pdf_ocr.engines.pdfoxide import OLD_CALIBRE as PDF_OXIDE_OLD_CALIBRE, supported as pdf_oxide_supported
-        if self.opt_pdf_ocr_engine.currentData() == 'pdf_oxide' and pdf_oxide_supported():
-            self.engine_status.setText(self._pdf_oxide_status())
+        if self.opt_pdf_ocr_engine.currentData() == 'paddle' and paddle.supported():
+            self.engine_status.setText(self._paddle_status())
             return
         from calibre_plugins.pdf_ocr.engines.tesseract.binary import RECOMMENDED_VERSION, find_tesseract
         path, version, _ = find_tesseract()
-        # A saved choice of PDFOxide can come from a newer calibre, so the line tells that Tesseract reads the pages.
-        old = (self.warning_html(f'{PDF_OXIDE_OLD_CALIBRE}, so OCR uses Tesseract.') + ' '
-               if self.opt_pdf_ocr_engine.currentData() == 'pdf_oxide' else '')
+        # A saved choice of PaddleOCR can come from a newer calibre, so the line tells that Tesseract reads the pages.
+        old = (self.warning_html(f'{paddle.OLD_CALIBRE}, so OCR uses Tesseract.') + ' '
+               if self.opt_pdf_ocr_engine.currentData() == 'paddle' else '')
         self._set_tesseract_tips(missing=not path)
         own = self._own_tesseract() if not path or version[:2] < RECOMMENDED_VERSION else None
         if own:
@@ -173,11 +171,10 @@ class PluginWidget(CalibrePDFWidget):
             self.engine_status.setText(old + text)
         else:
             from calibre_plugins.pdf_ocr import tesseract_install_hint
-            if pdf_oxide_supported():
-                self.engine_status.setText(escape('Tesseract is not available, so OCR uses PDFOxide. ') + self._pdf_oxide_status()
-                                           + ' ' + escape(tesseract_install_hint()))
+            if paddle.supported():
+                self.engine_status.setText(escape('Tesseract is not available, so OCR uses PaddleOCR. ' + tesseract_install_hint()))
             else:
-                self.engine_status.setText(self.warning_html(f'Tesseract is not available, and {PDF_OXIDE_OLD_CALIBRE}, so OCR cannot run.')
+                self.engine_status.setText(self.warning_html(f'Tesseract is not available, and {paddle.OLD_CALIBRE}, so OCR cannot run.')
                                            + ' ' + escape(tesseract_install_hint()))
 
     def _set_tesseract_tips(self, missing):
@@ -187,20 +184,20 @@ class PluginWidget(CalibrePDFWidget):
         combo = self.opt_pdf_ocr_engine
         for i in range(combo.count()):
             value = combo.itemData(i)
-            if value == 'pdf_oxide':
+            if value == 'paddle':
                 continue
             tip = ENGINE_TIPS[value] + ('\n\n' + tesseract_install_hint() if missing and not iswindows else '')
             combo.setItemData(i, tip, Qt.ItemDataRole.ToolTipRole)
 
-    def _pdf_oxide_status(self):
-        from calibre.customize.ui import find_plugin
-        from calibre_plugins.pdf_ocr.engines.pdfoxide import pdf_oxide_status
-        try:
-            version, path = pdf_oxide_status(find_plugin('PDF OCR Converter').plugin_path)
-        except Exception as e:
-            # A broken plugin zip must show in the dialog, not hide behind a promise of a download.
-            return escape(f'PDFOxide status unknown: {e}')
-        return ready_text('PDFOxide', version, 'downloaded by the plugin') if path else download_text('PDFOxide', version)
+    def _paddle_status(self):
+        lang = self.opt_pdf_ocr_language.currentData() or 'auto'
+        if lang == 'auto':
+            lang = self._book_language()
+        if not lang:
+            return escape('PaddleOCR runs in calibre. The model of the book language downloads on first use.')
+        model = paddle.ocr_model_for(lang)
+        state = 'is downloaded' if paddle.models_installed(lang) else 'downloads on first use'
+        return escape(f'PaddleOCR runs in calibre. The {model} model {state}.')
 
     def _own_tesseract(self):
         # Returns the status text of the plugin's own Windows Tesseract, or None on other systems.
@@ -274,9 +271,8 @@ class PluginWidget(CalibrePDFWidget):
         # Each engine has its own languages, so the list changes with the engine and keeps the chosen language if it can.
         combo = self.opt_pdf_ocr_language
         current = getattr(self, '_saved_language', None) or combo.currentData() or 'auto'
-        from calibre_plugins.pdf_ocr.engines.pdfoxide import supported as pdf_oxide_supported
-        tesseract = self.opt_pdf_ocr_engine.currentData() != 'pdf_oxide' or not pdf_oxide_supported()
-        codes = sorted(LANG_TO_TESS if tesseract else set(LANG_TO_OCR) | {'en'}, key=language_name)
+        tesseract = self.opt_pdf_ocr_engine.currentData() != 'paddle' or not paddle.supported()
+        codes = sorted(LANG_TO_TESS if tesseract else set(paddle.LANG_TO_OCR) | {'en'}, key=language_name)
         lang = self._book_language()
         combo.blockSignals(True)
         combo.clear()
@@ -290,7 +286,7 @@ class PluginWidget(CalibrePDFWidget):
         for code in codes:
             label = f'{language_name(code)} ({code})'
             if not tesseract:
-                label += f' → {ocr_model_for(code)}'
+                label += f' → {paddle.ocr_model_for(code)}'
             combo.addItem(label, code)
         idx = combo.findData(current)
         combo.setCurrentIndex(idx if idx >= 0 else 0)
@@ -298,6 +294,9 @@ class PluginWidget(CalibrePDFWidget):
 
     def _language_chosen(self, *args):
         self._saved_language = self.opt_pdf_ocr_language.currentData() or 'auto'
+        # The status line of PaddleOCR names the model of the language.
+        if self.opt_pdf_ocr_engine.currentData() == 'paddle':
+            self.update_engine_status()
 
     def get_value_handler(self, g):
         # The combo boxes show labels, so the option value comes from the item data.
@@ -315,7 +314,7 @@ class PluginWidget(CalibrePDFWidget):
             g.setCurrentIndex(idx if idx >= 0 else 0)
             return True
         if g is self.opt_pdf_ocr_engine:
-            idx = g.findData(val or 'tesseract')
+            idx = g.findData(OLD_ENGINES.get(val, val) or 'tesseract')
             g.setCurrentIndex(idx if idx >= 0 else 0)
             return True
         return CalibrePDFWidget.set_value_handler(self, g, val)

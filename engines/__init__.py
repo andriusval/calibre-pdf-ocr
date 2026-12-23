@@ -21,7 +21,7 @@ class Engine:
         return True
 
     def run(self, job, items, workers):
-        # Returns the results of the page jobs in order; an engine that cannot work in threads overrides this.
+        # Returns the results of the page jobs in order.
         with ThreadPoolExecutor(max(1, min(workers, len(items)))) as ex:
             return list(ex.map(job, items))
 
@@ -40,6 +40,6 @@ class Engine:
             read = self.reader(plugin_path, pdf_path, lang, tmp, max(numbers), log)
             return self.run(read, numbers, MAX_WORKERS)
 
-    def book_model(self, plugin, pdf_path, options, log, lang, picture_dir, fill, numbers=None, images=False):
-        # Returns the book model of all or only these pages; fill adds text layer lines, and images reads also the pages with a text layer.
+    def book_model(self, plugin, pdf_path, options, log, lang, picture_dir, fill, numbers=None):
+        # Returns the book model of all or only these pages, from their page images; fill adds text layer lines.
         raise NotImplementedError

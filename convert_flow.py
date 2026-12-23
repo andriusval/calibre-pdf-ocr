@@ -185,7 +185,7 @@ def _ocr(plugin, stream, options, log, report, engine, lang, fill, has_layer, ba
             report.check(language.found_text(None, engine.default_model), key='language')
     try:
         result, model = convert_model(stream, options, log, lang, engine.source, lambda pictures: engine.book_model(
-            plugin, stream.name, options, log, lang, pictures, fill, images=has_layer))
+            plugin, stream.name, options, log, lang, pictures, fill))
     except Exception as e:
         if not has_layer and backup is None:
             raise
@@ -196,7 +196,7 @@ def _ocr(plugin, stream, options, log, report, engine, lang, fill, has_layer, ba
         _remove_new_files(before)
         report.note(f'{engine.title} error', str(e))
         return None
-    report.note('route', f'{engine.title} OCR, then the book model')
+    report.note('route', f'OCR with {engine.title}, then the book model')
     return _finish_model(plugin, stream, options, log, lang, result, model, engine.source, engine)
 
 
@@ -246,7 +246,7 @@ def _reflow(plugin, stream, options, file_ext, log, accelerators, report, pdf_en
 
 
 def _convert(plugin, stream, options, file_ext, log, accelerators, report):
-    # calibre sets these only in PDFInput.convert, and the PDFOxide route skips it, so a reused plugin keeps old values.
+    # calibre sets these only in PDFInput.convert, and the OCR routes skip it, so a reused plugin keeps old values.
     plugin.is_image_collection, plugin.pages_input = False, None
     plugin.found_language = None
     plugin.layer_checks = {}
@@ -278,7 +278,7 @@ def _convert(plugin, stream, options, file_ext, log, accelerators, report):
             engine = found
             # A bad text layer gives wrong lines where Tesseract found none, such as the OCR marks of a picture.
             use_ocr, fill = True, False
-    # The routes in order: the book model of the text layer, Tesseract, PDFOxide, the book model again, calibre's reflow.
+    # The routes in order: the book model of the text layer, Tesseract, PaddleOCR, the book model again, calibre's reflow.
     if has_layer and not use_ocr:
         result = _layer_model(plugin, stream, options, log, lang)
         if result is not None:
@@ -287,16 +287,16 @@ def _convert(plugin, stream, options, file_ext, log, accelerators, report):
             # calibre's reflow of an OCR text layer gives a worse book than OCR, so Tesseract reads the page images.
             try:
                 _test_reflow()
-                engine = choose_engine(options, log, plugin.plugin_path, oxide=False)
+                engine = choose_engine(options, log, plugin.plugin_path, tesseract_only=True)
             except Exception as e:
                 log.warn(f'PDF OCR: no Tesseract for the failed text layer model ({e}), so calibre converts the text layer')
                 engine = None
             use_ocr = engine is not None
     if use_ocr:
-        from calibre_plugins.pdf_ocr.engines.pdfoxide import PDFOxide
+        from calibre_plugins.pdf_ocr.engines.paddle import Paddle
         engine = engine or choose_engine(options, log, plugin.plugin_path)
-        # PDFOxide needs no installed program, so it is the last engine for a PDF without a text layer.
-        backup = None if has_layer or not engine.needs_program else PDFOxide()
+        # PaddleOCR needs no installed program, so it is the last engine for a PDF without a text layer.
+        backup = None if has_layer or not engine.needs_program else Paddle()
         result = _ocr(plugin, stream, options, log, report, engine, lang, fill, has_layer, backup)
         # A failed engine keeps the language that it found, so the next routes use it too.
         lang = lang or plugin.found_language

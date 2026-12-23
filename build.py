@@ -2,7 +2,7 @@
 """Makes the plugin zip from the files in git: dist/calibre-pdf-ocr-<version>.zip.
 
 - The version comes from __init__.py (version = (x, y, z)).
-- One zip serves all systems: the plugin downloads the pdf_oxide wheel from PyPI at the first OCR (requirements.txt).
+- One zip serves all systems: the plugin downloads the OCR models at the first OCR (ocr_models.json).
 - The zip has only the files from `git ls-files`, without the development tools and docs (tools/, tests/,
   .github/, docs/, build.py, install.sh, .gitignore, *.xcf). The zip keeps the folders of the repository, and
   __init__.py is at its root, as calibre needs.
@@ -23,7 +23,7 @@ PLUGIN_DIR = ''  # The plugin folder inside the repository; '' is the root.
 EXCLUDE_PREFIXES = ('tools/', 'tests/', '.github/', 'dist/', 'docs/')
 EXCLUDE_FILES = {'.gitignore', 'build.py', 'install.sh', 'AGENTS.md', 'CLAUDE.md', 'CONTRIBUTING.md', 'SECURITY.md'}
 EXCLUDE_SUFFIXES = ('.xcf',)
-REQUIRED = ('__init__.py', 'plugin-import-name-pdf_ocr.txt', 'requirements.txt', 'ocr_models.json', 'tessdata_fast.json',
+REQUIRED = ('__init__.py', 'plugin-import-name-pdf_ocr.txt', 'ocr_models.json', 'tessdata_fast.json',
             'tessdata_best.json', 'tesseract_bin.json')
 
 

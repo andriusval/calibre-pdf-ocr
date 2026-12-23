@@ -6,27 +6,32 @@ from concurrent.futures import ThreadPoolExecutor
 
 
 def library():
-    from calibre_plugins.pdf_ocr.engines.pdfoxide import onnxruntime_paths
-    path = next((p for p in onnxruntime_paths() if os.path.exists(p)), None)
+    from calibre_plugins.pdf_ocr.engines.paddle.models import onnxruntime_paths
+    from ctypes.util import find_library
+    # A calibre from a Linux distribution uses the library of the system, which is not in the folders of calibre.
+    path = next((p for p in onnxruntime_paths() if os.path.exists(p)), None) or os.environ.get('ORT_DYLIB_PATH') or find_library('onnxruntime')
     if path is None:
         raise RuntimeError('PDF OCR: calibre has no ONNX Runtime library, so the PaddleOCR models cannot run')
     return path
 
 
 def make_reader(plugin_path, lang, log):
-    from calibre_plugins.pdf_ocr import report
+    from calibre_plugins.pdf_ocr import downloads, report
+    from calibre_plugins.pdf_ocr.engines.paddle.models import model_hashes, ocr_model_for, ocr_model_paths
     from calibre_plugins.pdf_ocr.engines.paddle.reading import Reader
-    from calibre_plugins.pdf_ocr.engines.pdfoxide import ocr_model_for, ocr_model_paths
-    model = ocr_model_for(lang)
+    path, model = library(), ocr_model_for(lang)
     try:
         paths = ocr_model_paths(plugin_path, model, log)
     except OSError as e:
-        raise RuntimeError(f'PDF OCR: could not download the PaddleOCR models for {model} ({e})') from e
+        raise RuntimeError(f'PDF OCR: could not download the PaddleOCR models for {model} ({e}). '
+                           'Make sure that this computer can connect to huggingface.co.') from e
+    # Up to 1.27.0, the plugin downloaded pdf_oxide, and nothing uses its folders now.
+    downloads.prune_versions(downloads.deps_dir(), 'pdf_oxide-', None, paths[0], log)
     search, read = (open_bytes(path) for path in paths[:2])
-    path = library()
     out = Reader(path, search, read, open_bytes(paths[2]).decode('utf-8'), model)
     log.info(f'PDF OCR: PaddleOCR model {model} for the language {lang}, ONNX Runtime {out.runtime.version}')
     report.note('PaddleOCR', f'{model}, ONNX Runtime {out.runtime.version} at {path}')
+    report.note('PaddleOCR models', model_hashes(plugin_path, model))
     return out
 
 
@@ -71,9 +76,13 @@ def text_reader(plugin_path, pdf_path, lang, tmp, last, log):
 def book(plugin, pdf_path, log, lang, picture_dir, fill=False, numbers=None):
     # Returns the book model of all or only these pages; its pictures go to picture_dir, and with no folder the book gets no pictures.
     from calibre_plugins.pdf_ocr import conversion_cache
-    from calibre_plugins.pdf_ocr.engines.pdfoxide import fill_lines
+    from calibre_plugins.pdf_ocr.engines.paddle.models import OLD_CALIBRE, supported
     from calibre_plugins.pdf_ocr.model import layer_model
     from calibre_plugins.pdf_ocr.page import common
+    if not supported():
+        from calibre_plugins.pdf_ocr import tesseract_install_hint
+        raise ValueError(f'PDF OCR: the PDF needs OCR, but OCR is not available: Tesseract is missing or failed, '
+                         f'and {OLD_CALIBRE}. ' + tesseract_install_hint())
     with tempfile.TemporaryDirectory(prefix='pdf_ocr_paddle_') as tmp:
         conversion_cache.place_pdf(pdf_path, tmp)
         numbers = numbers or list(range(1, common.page_count(tmp) + 1))
@@ -84,7 +93,7 @@ def book(plugin, pdf_path, log, lang, picture_dir, fill=False, numbers=None):
             pages = _read_pages(reader, tmp, numbers, log)
         finally:
             reader.close()
-        add = (lambda pages, pictures: fill_lines(pdf_path, tmp, pages, pictures, log, 'PaddleOCR')) if fill else None
+        add = (lambda pages, pictures: _fill(pdf_path, tmp, pages, pictures, log)) if fill else None
         return layer_model.book_from_lines(pdf_path, lang, pages, tmp, log, picture_dir, 'paddle', add)
 
 
@@ -120,3 +129,22 @@ def _read_pages(reader, tmp, numbers, log):
     if failed:
         report.check(f"PaddleOCR failed on PDF pages {', '.join(str(report.pdf_page(n)) for n in failed)}, so their text is not in the book.")
     return pages
+
+
+def _fill(pdf_path, tmp, pages, pictures, log):
+    # The text layer fills the lines that OCR did not read, with the same rules as for Tesseract.
+    from calibre_plugins.pdf_ocr import report
+    from calibre_plugins.pdf_ocr.model import layer_model
+    from calibre_plugins.pdf_ocr.searchable import layer_lines
+
+    def text(words):
+        return ' '.join(word[0] for word in words)
+    plain = [(n, (w, h, [(*ln[:4], text(ln[4])) for ln in lines])) for n, w, h, lines in pages]
+    filled, added = layer_lines.fill_from_text_layer(plain, layer_lines.text_layer_lines(pdf_path, tmp), pictures)
+    out = []
+    for (n, w, h, lines), (_, (_, _, new)) in zip(pages, filled):
+        own = {(*ln[:4], text(ln[4])): ln for ln in lines}
+        out.append((n, w, h, [own.get(ln) or (*ln[:4], layer_model._words([(ln[0], ln[2], ln[3], [(ln[4], '')], ln[1])])) for ln in new]))
+    log.info(f'PDF OCR: the text layer filled {added} lines that PaddleOCR did not read')
+    report.note('PaddleOCR text layer lines', f'{added} added')
+    return out

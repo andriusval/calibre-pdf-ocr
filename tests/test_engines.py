@@ -3,7 +3,6 @@
 import os
 import sys
 import tempfile
-import threading
 import types
 import unittest
 from unittest import mock
@@ -16,7 +15,7 @@ stand_in[CALIBRE].PDFInput = object
 with mock.patch.dict(sys.modules, stand_in), mock.patch.object(sys.modules['calibre_plugins.pdf_ocr'], 'OCR_PDF_ENGINES', (), create=True):
     from calibre_plugins.pdf_ocr import convert_flow
 from calibre_plugins.pdf_ocr import language, report
-from calibre_plugins.pdf_ocr.engines import Engine, pdfoxide, tesseract
+from calibre_plugins.pdf_ocr.engines import Engine, paddle, tesseract
 from calibre_plugins.pdf_ocr.model import book_model
 from calibre_plugins.pdf_ocr.model import convert as model_convert
 
@@ -25,7 +24,7 @@ class Failing(Engine):
     title = 'Failing'
     source = 'failing'
 
-    def book_model(self, plugin, pdf_path, options, log, lang, picture_dir, fill, numbers=None, images=False):
+    def book_model(self, plugin, pdf_path, options, log, lang, picture_dir, fill, numbers=None):
         raise ValueError('no pages')
 
 
@@ -33,8 +32,7 @@ class Reading(Failing):
     title = 'Reading'
     source = 'reading'
 
-    def book_model(self, plugin, pdf_path, options, log, lang, picture_dir, fill, numbers=None, images=False):
-        self.images = images
+    def book_model(self, plugin, pdf_path, options, log, lang, picture_dir, fill, numbers=None):
         return lang, fill
 
 
@@ -62,19 +60,6 @@ class OcrRouteTest(unittest.TestCase):
         engine.ready = lambda: False
         self.assertEqual(self.run_ocr(engine), ('reading', (None, False)))
 
-    def test_a_rust_panic_is_an_error_that_the_routes_catch(self):
-        panic = type('PanicException', (BaseException,), {})
-        with self.assertRaises(RuntimeError), pdfoxide.panics('page 1'):
-            raise panic('left == right')
-        with self.assertRaises(KeyboardInterrupt), pdfoxide.panics('page 1'):
-            raise KeyboardInterrupt
-
-    def test_a_rejected_text_layer_gives_the_page_images(self):
-        for has_layer in (False, True):
-            engine = Reading()
-            self.run_ocr(engine, has_layer=has_layer)
-            self.assertEqual(engine.images, has_layer)
-
     def test_failure_with_a_text_layer_leaves_the_layer(self):
         self.assertIsNone(self.run_ocr(Failing(), has_layer=True))
 
@@ -89,16 +74,13 @@ class OcrRouteTest(unittest.TestCase):
 class EngineTest(unittest.TestCase):
     def test_each_engine_has_the_interface(self):
         options = types.SimpleNamespace(pdf_ocr_engine='tesseract_best')
-        engines = [tesseract.Tesseract('/bin/tesseract', options), pdfoxide.PDFOxide()]
-        self.assertEqual([e.source for e in engines], ['tesseract', 'pdfoxide'])
+        engines = [tesseract.Tesseract('/bin/tesseract', options), paddle.Paddle()]
+        self.assertEqual([e.source for e in engines], ['tesseract', 'paddle'])
+        self.assertEqual([e.needs_program for e in engines], [True, False])
         self.assertEqual(engines[0].variant, 'best')
         for engine in engines:
             self.assertIsNot(type(engine).book_model, Engine.book_model)
             self.assertIsNot(type(engine).reader, Engine.reader)
-
-    def test_pdfoxide_reads_in_the_thread_of_its_engine(self):
-        own = threading.get_ident()
-        self.assertEqual(pdfoxide.PDFOxide().run(lambda n: (n, threading.get_ident() == own), [1, 2], 8), [(1, True), (2, True)])
 
     def test_only_words_with_a_confidence_are_measured(self):
         def book(conf):

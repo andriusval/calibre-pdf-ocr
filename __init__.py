@@ -2,14 +2,14 @@
 
 Loading this module must stay cheap: Calibre imports every plugin on each
 start (GUI, calibre-debug, ebook-convert, every worker process). Anything
-heavy — downloading the pdf_oxide wheel, loading pdf_oxide / onnxruntime,
-downloading OCR models — happens in convert() via engines/pdfoxide/deps.py.
+heavy — loading onnxruntime, downloading Tesseract or OCR models — happens
+in convert().
 """
 
 from calibre.customize.conversion import OptionRecommendation
 from calibre.ebooks.conversion.plugins.pdf_input import PDFInput
 
-# The recognition model folders on HuggingFace (monkt/paddleocr-onnx, languages/).
+# The names of the PaddleOCR models in ocr_models.json.
 OCR_MODELS = ('latin', 'english', 'eslav', 'cyrillic', 'greek', 'arabic', 'chinese',
               'korean', 'hindi', 'tamil', 'telugu', 'thai')
 
@@ -34,15 +34,15 @@ FORCE_HELP = ('Read the page images with OCR also for a searchable PDF, which al
 OCR_ENGINES = (
     ('tesseract', 'Tesseract fast (best accuracy for Latin-script languages)'),
     ('tesseract_best', 'Tesseract best (slow)'),
-    ('pdf_oxide', 'PDFOxide (PaddleOCR models, also for non-Latin scripts)'),
+    ('paddle', 'PaddleOCR (better for non-Latin scripts)'),
 )
 
-# The command line accepts this engine before the Convert dialog shows it, because its tests are not complete.
-TEST_ENGINES = ('paddle',)
+# Saved settings and scripts can have the engine of the versions up to 1.27.0, so its name now means the engine that replaced it.
+OLD_ENGINES = {'pdf_oxide': 'paddle'}
 
 # Both Tesseract choices run the same program, so they share the text about it.
 TESSERACT_TIP = ('Tesseract: more accurate for Latin-script languages. In our test of 65 Lithuanian book pages, it had '
-                 '4.8 % character errors and 9.3 % word errors, against 5.8 % and 16.2 % for PDFOxide. It also finds '
+                 '4.7 % character errors and 9.1 % word errors, against 5.6 % and 14.4 % for PaddleOCR. It also finds '
                  'tables, bold and italic words. On Windows, the plugin downloads '
                  'Tesseract if Tesseract 5.5 or newer is not installed. On macOS and Linux, you install it.')
 
@@ -54,10 +54,10 @@ ENGINE_TIPS = {
     'tesseract_best': ('Tesseract best uses the tessdata_best language models, which are larger. In the same test, '
                        'it read about 1.5 s per page and CPU thread, about 2.4 times slower than the fast models. '
                        'Try it when the fast models give too many errors. ' + TESSERACT_TIP),
-    'pdf_oxide': ('PDFOxide: PaddleOCR models, also for scripts such as Cyrillic, Greek, Arabic, Chinese and Thai. '
-                  'The plugin downloads it and uses the ONNX Runtime of calibre. Its lines go into the same book model '
-                  'as the lines of Tesseract, so the book gets paragraphs, headings and pictures. Weak points: more '
-                  'word errors for Latin-script languages, and no tables, bold or italic words. It needs calibre 9.0 or newer.'),
+    'paddle': ('PaddleOCR: also for scripts such as Cyrillic, Greek, Arabic, Chinese and Thai. '
+               'The plugin downloads only its models, and calibre has the program that runs them. Its lines go into the same book model '
+               'as the lines of Tesseract, so the book gets paragraphs, headings and pictures. Weak points: more '
+               'word errors for Latin-script languages, and no tables, bold or italic words. It needs calibre 9.0 or newer.'),
 }
 
 
@@ -122,10 +122,10 @@ class PDFOCRPlugin(PDFInput):
     author      = 'Andrius'
     version     = (1, 27, 0)
     description = ('calibre\'s PDF Input with OCR for scanned PDFs. A PDF with a text layer goes into the same '
-                   'book model as an OCR book; OCR uses Tesseract or PDFOxide.')
+                   'book model as an OCR book; OCR uses Tesseract or PaddleOCR.')
     file_types  = {'pdf'}
     supported_platforms = ['windows', 'osx', 'linux']
-    # calibre 7.20 is the first version with the pdf_engine option; PDFOxide checks for calibre 9.0 itself.
+    # calibre 7.20 is the first version with the pdf_engine option; the Paddle engine checks for calibre 9.0 itself.
     minimum_calibre_version = (7, 20, 0)
     commit_name = 'pdf_ocr_input'
 
@@ -133,17 +133,17 @@ class PDFOCRPlugin(PDFInput):
         OptionRecommendation(
             name='pdf_ocr_engine',
             recommended_value='tesseract',
-            choices=[k for k, _ in OCR_ENGINES] + list(TEST_ENGINES),
+            choices=[k for k, _ in OCR_ENGINES] + list(OLD_ENGINES),
             help='The OCR engine. "tesseract": Tesseract with the fast models, best accuracy for Latin-script '
-                 'languages. "tesseract_best": Tesseract with the best models, slow. "pdf_oxide": PaddleOCR models, '
-                 'also for non-Latin scripts.\n' + ENGINE_TIPS['tesseract'] + '\n'
-                 + ENGINE_TIPS['tesseract_best'] + '\n' + ENGINE_TIPS['pdf_oxide']
+                 'languages. "tesseract_best": Tesseract with the best models, slow. "paddle": PaddleOCR, also for '
+                 'non-Latin scripts; the old name "pdf_oxide" gives it too.\n' + ENGINE_TIPS['tesseract'] + '\n'
+                 + ENGINE_TIPS['tesseract_best'] + '\n' + ENGINE_TIPS['paddle']
         ),
         OptionRecommendation(
             name='pdf_ocr_language',
             recommended_value='auto',
             help='The OCR language as an ISO 639-1 code, for example lt, de or ru. "auto": the language of the '
-                 'book. Tesseract uses the model of this language. PDFOxide uses the model of its script, for '
+                 'book. Tesseract uses the model of this language. PaddleOCR uses the model of its script, for '
                  'example latin for lt and de, eslav for ru and uk, cyrillic for bg and sr.'
         ),
         OptionRecommendation(
@@ -162,7 +162,7 @@ class PDFOCRPlugin(PDFInput):
             help='Autocorrect the words with the spelling dictionary of the OCR language. A word that the '
                  'dictionary does not know changes to one clear dictionary word, for example a missing accent mark '
                  '(pradejo -> pradėjo). It works for '
-                 'Tesseract, PDFOxide and, without Force OCR, for the text layer of a searchable PDF. In our test, it did '
+                 'Tesseract, PaddleOCR and, without Force OCR, for the text layer of a searchable PDF. In our test, it did '
                  'not reduce the errors of Tesseract. If calibre has no dictionary for the language, the plugin '
                  'downloads it once from the LibreOffice dictionaries, and calibre keeps it.'
         ),

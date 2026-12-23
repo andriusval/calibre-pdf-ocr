@@ -1,7 +1,8 @@
 name: paddle-macos
 
-# A temporary test of the Paddle engine on macOS, because no maintainer has such a computer.
+# A test of the Paddle engine on macOS, because no maintainer has such a computer.
 on:
+  workflow_dispatch:
   push:
     branches: [paddle-engine]
 

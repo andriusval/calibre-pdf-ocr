@@ -47,7 +47,7 @@ body:
       options:
         - tesseract
         - tesseract_best
-        - pdf_oxide
+        - paddle
         - No OCR (PDF with text)
     validations:
       required: true

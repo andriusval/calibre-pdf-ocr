@@ -1,21 +1,18 @@
-# The Paddle engine: the PaddleOCR models in the ONNX Runtime of calibre, without pdf_oxide.
+# The Paddle engine: the PaddleOCR models in the ONNX Runtime of calibre; the other modules call only this module of the folder.
 
 from calibre_plugins.pdf_ocr.engines import Engine
-from calibre_plugins.pdf_ocr.engines.pdfoxide import models_installed, supported
+from calibre_plugins.pdf_ocr.engines.paddle.models import LANG_TO_OCR, OLD_CALIBRE, models_installed, ocr_model_for, supported
 
-OLD_CALIBRE = 'Paddle needs calibre 9.0 or newer'
+__all__ = ('LANG_TO_OCR', 'OLD_CALIBRE', 'Paddle', 'chosen', 'models_installed', 'ocr_model_for', 'supported')
 
 
 def chosen(options):
-    return (getattr(options, 'pdf_ocr_engine', 'tesseract') or 'tesseract') == 'paddle'
-
-
-def installed(plugin_path, lang_code):
-    return models_installed(lang_code)
+    # The settings of a book can have pdf_oxide, the name of this engine up to 1.27.0.
+    return getattr(options, 'pdf_ocr_engine', '') in ('paddle', 'pdf_oxide')
 
 
 class Paddle(Engine):
-    title = 'Paddle'
+    title = 'PaddleOCR'
     source = 'paddle'
     default_model = 'the model for Latin scripts'
 
@@ -26,10 +23,6 @@ class Paddle(Engine):
         from calibre_plugins.pdf_ocr.engines.paddle.ocr import text_reader
         return text_reader(plugin_path, pdf_path, lang, tmp, last, log)
 
-    def book_model(self, plugin, pdf_path, options, log, lang, picture_dir, fill, numbers=None, images=False):
-        # OCR always reads the page images here, so images changes nothing.
+    def book_model(self, plugin, pdf_path, options, log, lang, picture_dir, fill, numbers=None):
         from calibre_plugins.pdf_ocr.engines.paddle.ocr import book
         return book(plugin, pdf_path, log, lang, picture_dir, fill, numbers)
-
-
-ENGINE = Paddle

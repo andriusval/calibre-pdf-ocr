@@ -3,6 +3,7 @@
 import os
 import struct
 import sys
+import tempfile
 import types
 import unittest
 from unittest import mock
@@ -10,7 +11,8 @@ from unittest import mock
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_engines  # noqa: E402,F401
 from calibre_plugins.pdf_ocr import route  # noqa: E402
-from calibre_plugins.pdf_ocr.engines import paddle, pdfoxide  # noqa: E402
+from calibre_plugins.pdf_ocr.engines import paddle, tesseract  # noqa: E402
+from calibre_plugins.pdf_ocr.engines.tesseract import binary  # noqa: E402
 from calibre_plugins.pdf_ocr.engines.paddle import onnx, reading  # noqa: E402
 from calibre_plugins.pdf_ocr.page import common, ink_pictures  # noqa: E402
 
@@ -146,19 +148,42 @@ class OnnxTest(unittest.TestCase):
             runtime.run(None, struct.pack('<3f', 1, 2, 3), (1, 4))
 
 
+class PageImageTest(unittest.TestCase):
+    def test_a_page_file_is_not_mapped(self):
+        # Windows does not delete a mapped file, and then the page has no pictures.
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, 'page.pgm')
+            with open(path, 'wb') as f:
+                f.write(b'P5 800 1200 255\n' + bytes(800 * 1200))
+            image = common.open_image(path)
+            image.load()
+            self.assertIsNone(getattr(image, 'map', None))
+            self.assertEqual(image.size, (800, 1200))
+
+
 class ChoiceTest(unittest.TestCase):
     def options(self, engine):
         return types.SimpleNamespace(pdf_ocr_engine=engine)
 
+    def choose(self, engine, supported=True, **options):
+        with mock.patch.object(paddle, 'supported', return_value=supported), mock.patch.object(binary, 'bundled_tesseract', return_value=None), \
+                mock.patch.object(binary, 'find_tesseract', return_value=('/bin/tesseract', (5, 5, '5.5.5'), None)):
+            return route.choose_engine(self.options(engine), mock.Mock(), **options)
+
     def test_the_selected_engine(self):
-        self.assertIs(route._selected(self.options('paddle')), paddle)
-        self.assertIs(route._selected(self.options('pdf_oxide')), pdfoxide)
-        self.assertIsNone(route._selected(self.options('tesseract_best')))
+        # The settings of a book can have the old name of the engine.
+        for name in ('paddle', 'pdf_oxide'):
+            self.assertIsInstance(self.choose(name), paddle.Paddle)
+            self.assertIsNone(self.choose(name, tesseract_only=True))
+        self.assertIsInstance(self.choose('tesseract_best'), tesseract.Tesseract)
+
+    def test_an_old_calibre_uses_tesseract(self):
+        self.assertIsInstance(self.choose('paddle', supported=False), tesseract.Tesseract)
 
     def test_the_mark_check_downloads_no_models(self):
         with mock.patch.object(paddle, 'supported', return_value=True):
             for installed, engine in ((True, paddle.Paddle), (False, type(None))):
-                with mock.patch.object(paddle, 'installed', return_value=installed):
+                with mock.patch.object(paddle, 'models_installed', return_value=installed):
                     self.assertIsInstance(route.vote_engine(self.options('paddle'), '', 'lt'), engine)
 
 

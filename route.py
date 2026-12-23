@@ -72,7 +72,7 @@ def _text_pages(pdf_path, log):
 
 
 def _pdftotext(pdf_path, log):
-    # calibre ships pdftotext, so the check of the text layer needs no pdf_oxide download.
+    # calibre ships pdftotext, so the check of the text layer needs no download.
     import subprocess
     import tempfile
     from calibre.ebooks.pdf.pdftohtml import PDFTOTEXT, popen
@@ -256,38 +256,32 @@ def ocr_lang(options, log):
     return value
 
 
-def _selected(options):
-    # Returns the module of the PaddleOCR engine that the user selected, or None for Tesseract.
-    from calibre_plugins.pdf_ocr.engines import paddle, pdfoxide
-    return next((engine for engine in (paddle, pdfoxide) if engine.chosen(options)), None)
-
-
 def page_engine(options, log, plugin_path):
     # A few pages of a PDF with a text layer are no reason for a large download, so only the selected engine can start it.
-    return choose_engine(options, log, plugin_path, oxide=_selected(options) is not None)
+    from calibre_plugins.pdf_ocr.engines import paddle
+    return choose_engine(options, log, plugin_path, tesseract_only=not paddle.chosen(options))
 
 
 def vote_engine(options, plugin_path, lang_code):
-    # The mark check only improves a good text layer, so it never downloads PDFOxide or the models.
+    # The mark check only improves a good text layer, so it never downloads the models.
+    from calibre_plugins.pdf_ocr.engines import paddle
     from calibre_plugins.pdf_ocr.engines.tesseract import Tesseract
     from calibre_plugins.pdf_ocr.engines.tesseract.binary import find_tesseract
-    selected = _selected(options)
-    if selected and selected.supported():
-        return selected.ENGINE() if selected.installed(plugin_path, lang_code) else None
+    if paddle.chosen(options) and paddle.supported():
+        return paddle.Paddle() if paddle.models_installed(lang_code) else None
     path = find_tesseract()[0]
     return Tesseract(path, options) if path else None
 
 
-def choose_engine(options, log, plugin_path=None, oxide=True):
-    # Returns an Engine; Tesseract falls back to PDFOxide only if it is not available, and with oxide=False the answer is Tesseract or None.
-    from calibre_plugins.pdf_ocr.engines import pdfoxide
+def choose_engine(options, log, plugin_path=None, tesseract_only=False):
+    # Returns an Engine; Tesseract falls back to PaddleOCR only if it is not available, and with tesseract_only the answer is Tesseract or None.
+    from calibre_plugins.pdf_ocr.engines import paddle
     from calibre_plugins.pdf_ocr.engines.tesseract import Tesseract
     from calibre_plugins.pdf_ocr.engines.tesseract.binary import RECOMMENDED_VERSION, _version, bundled_tesseract, find_tesseract
-    selected = _selected(options)
-    if selected:
-        if selected.supported():
-            return selected.ENGINE() if oxide else None
-        log.warn(f'PDF OCR: {selected.OLD_CALIBRE}, so the plugin uses Tesseract.')
+    if paddle.chosen(options):
+        if paddle.supported():
+            return None if tesseract_only else paddle.Paddle()
+        log.warn(f'PDF OCR: {paddle.OLD_CALIBRE}, so the plugin uses Tesseract.')
     path, version, _ = find_tesseract()
     from calibre_plugins.pdf_ocr import report
     source = ''
@@ -308,15 +302,15 @@ def choose_engine(options, log, plugin_path=None, oxide=True):
         return Tesseract(path, options)
     report.note('Tesseract', 'not found')
     from calibre_plugins.pdf_ocr import tesseract_install_hint
-    if not oxide:
+    if tesseract_only:
         log.warn('PDF OCR: Tesseract 4 or newer is not available, so it reads no pages. ' + tesseract_install_hint())
         return None
-    if not pdfoxide.supported():
-        # calibre converts a PDF with a text layer, and the PDFOxide route stops a conversion that needs OCR.
-        log.warn(f'PDF OCR: Tesseract 4 or newer is not available, and {pdfoxide.OLD_CALIBRE}. ' + tesseract_install_hint())
-        return pdfoxide.PDFOxide()
-    log.warn("PDF OCR: Tesseract 4 or newer is not available, so PDFOxide reads the pages. Tesseract makes fewer "
+    if not paddle.supported():
+        # calibre converts a PDF with a text layer, and the PaddleOCR route stops a conversion that needs OCR.
+        log.warn(f'PDF OCR: Tesseract 4 or newer is not available, and {paddle.OLD_CALIBRE}. ' + tesseract_install_hint())
+        return paddle.Paddle()
+    log.warn("PDF OCR: Tesseract 4 or newer is not available, so PaddleOCR reads the pages. Tesseract makes fewer "
              "word errors and finds tables, bold and italic words. " + tesseract_install_hint()
              + " Use Tesseract 5.5 or later, because older versions drop some text lines. "
              + tesseract_install_hint(upgrade=True))
-    return pdfoxide.PDFOxide()
+    return paddle.Paddle()
