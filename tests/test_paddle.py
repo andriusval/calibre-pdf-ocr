@@ -83,7 +83,7 @@ class LetterTest(unittest.TestCase):
 class WordTest(unittest.TestCase):
     def test_the_gap_in_the_ink_gives_the_edges(self):
         found = reading.words(line('ab cd'), columns((2, 19), (33, 52)))
-        self.assertEqual(found, [('ab', 2, 19), ('cd', 33, 52)])
+        self.assertEqual([w[:3] for w in found], [('ab', 2, 19), ('cd', 33, 52)])
 
     def test_words_that_touch_split_at_the_middle(self):
         found = reading.words(line('ab cd'), columns((2, 52)))
@@ -92,13 +92,17 @@ class WordTest(unittest.TestCase):
 
     def test_a_right_to_left_line_keeps_the_places_of_the_words(self):
         letters = [(c, p, x) for c, p, x in reversed(line('cd ab'))]
-        self.assertEqual(reading.words(letters, columns((2, 19), (33, 52))), [('ba', 33, 52), ('dc', 2, 19)])
+        self.assertEqual([w[:3] for w in reading.words(letters, columns((2, 19), (33, 52)))], [('ba', 33, 52), ('dc', 2, 19)])
 
     def test_a_pale_word_keeps_the_places_of_its_letters(self):
         found = reading.words(line('ab cd ef'), columns((33, 52), (62, 80)))
-        self.assertEqual(found[0], ('ab', 5, 15))
+        self.assertEqual(found[0][:3], ('ab', 5, 15))
         found = reading.words(line('ab cd'), columns((2, 19)))
         self.assertEqual(found[1][2], 46)
+
+    def test_the_worst_letter_gives_the_confidence_of_a_word(self):
+        letters = [('a', 1.0, 5), ('i', 0.6, 15), (' ', 0.3, 25), ('b', 0.9, 35)]
+        self.assertEqual([w[3] for w in reading.words(letters, columns((2, 19), (33, 39)))], [0.6, 0.9])
 
     def test_a_very_wide_gap_is_a_space(self):
         self.assertEqual([w[0] for w in reading.words([('i', 1.0, 5), ('i', 1.0, 15), ('3', 1.0, 90)], columns((2, 20), (85, 95)), 30)], ['ii', '3'])
@@ -198,11 +202,11 @@ class LayoutTest(unittest.TestCase):
     def test_a_word_box_ends_at_its_ink(self):
         # The ink at the edges of the line box belongs to the lines above and below.
         ink = self.ink((10, 0, 60, 6), (10, 20, 60, 40), (30, 14, 34, 17), (80, 28, 120, 40), (10, 55, 60, 60))
-        found = [((5, 0, 130, 60), [('Šone', 10, 60), ('mano', 80, 120)], 0.9)]
+        found = [((5, 0, 130, 60), [('Šone', 10, 60, 0.9), ('mano', 80, 120, 0.9)], 0.9)]
         self.assertEqual(ocr._boxes(ink, found), [[(10, 14, 50, 26), (80, 28, 40, 12)]])
 
     def test_a_line_without_ink_keeps_its_box(self):
-        self.assertEqual(ocr._boxes(self.ink(), [((0, 5, 90, 50), [('a', 0, 90)], 0.9)]), [[(0, 5, 90, 45)]])
+        self.assertEqual(ocr._boxes(self.ink(), [((0, 5, 90, 50), [('a', 0, 90, 0.9)], 0.9)]), [[(0, 5, 90, 45)]])
 
     def test_only_scripts_with_italics_have_styles(self):
         self.assertTrue(all(map(ocr._has_styles, ('žodis', 'слово', 'λέξη'))))
@@ -227,26 +231,26 @@ class LayoutTest(unittest.TestCase):
         self.assertEqual([image.histogram()[0] for image in clean], [0])
 
     def test_only_the_words_in_the_table_leave_a_line(self):
-        page, found = Image.new('L', (900, 500), 255), [((0, 20, 900, 60), [('text', 10, 100), ('cell', 500, 600)], 0.9), ((490, 80, 700, 120), [('more', 500, 600)], 0.9)]
+        page, found = Image.new('L', (900, 500), 255), [((0, 20, 900, 60), [('text', 10, 100, 0.7), ('cell', 500, 600, 0.9)], 0.9), ((490, 80, 700, 120), [('more', 500, 600, 0.9)], 0.9)]
         table = (450, 0, 400, 400, [['cell'], ['more']], True)
         calibre = {name: mock.MagicMock() for name in ('calibre', 'calibre.ebooks', 'calibre.ebooks.metadata', 'calibre.ebooks.metadata.pdf')}
         with (tempfile.TemporaryDirectory() as tmp, mock.patch.dict(sys.modules, calibre), mock.patch.object(common, 'render', return_value='p.pgm'), mock.patch.object(common, 'open_image', return_value=page),
                 mock.patch.object(ocr, '_read_lines', return_value=(found, 0, 2)), mock.patch.object(ocr, '_find_tables', return_value=[table])):
             open(os.path.join(tmp, 'p.pgm'), 'w').close()
             out = ocr.read_page(None, tmp, 1, (216, 120))
-        self.assertEqual([[w[0] for w in ln[4]] for ln in out.lines], [['text']])
+        self.assertEqual([[(w[0], w[5]) for w in ln[4]] for ln in out.lines], [[('text', 70)]])
         self.assertEqual(([len(m) for m in out.measures], len(out.tables), out.errors), ([1], 1, {}))
 
 
 class FirstLetterTest(unittest.TestCase):
-    def join(self, letter, *others):
+    def join(self, letter, *others, known=()):
         # Each line is (left, top, width, height, text), and its words have the same width.
         lines = []
         for x, y, w, h, text in (letter, *others):
             step = w / len(text.split())
             lines.append((x, y, w, h, [(t, (x + k * step, h), step, '', (y, h)) for k, t in enumerate(text.split())]))
         measures = [[n] * len(ln[4]) for n, ln in enumerate(lines)]
-        ocr._join_first_letters([(1, 900, 900, lines)], [measures])
+        ocr._join_first_letters([(1, 900, 900, lines)], [measures], set(known).__contains__)
         self.assertEqual([len(m) for m in measures], [len(ln[4]) for ln in lines])
         return [' '.join(w[0] for w in ln[4]) for ln in lines], lines
 
@@ -257,6 +261,15 @@ class FirstLetterTest(unittest.TestCase):
 
     def test_a_letter_that_is_a_word_stays_apart(self):
         self.assertEqual(self.join((10, 10, 50, 60, 'A'), (65, 12, 400, 20, 'boat came'), (10, 80, 400, 20, 'a boat'))[0][0], 'A boat came')
+        # The dictionary knows a word that the book has only once.
+        rare = (10, 10, 50, 60, 'A'), (65, 12, 400, 20, 'gentleman came'), (10, 80, 400, 20, 'a boat')
+        self.assertEqual(self.join(*rare, known=['gentleman'])[0][0], 'A gentleman came')
+        self.assertEqual(self.join((10, 10, 50, 60, 'A'), (65, 12, 400, 20, 'lice came'), (10, 80, 400, 20, 'a boat'), known=['alice', 'lice'])[0][0], 'Alice came')
+
+    def test_a_roman_number_beside_a_title_in_capitals_stays_a_line(self):
+        title = (10, 10, 50, 60, 'V'), (65, 30, 400, 20, 'KELIONĖ NAMO')
+        self.assertEqual(self.join(*title)[0], ['V', 'KELIONĖ NAMO'])
+        self.assertEqual(self.join((10, 10, 50, 60, 'V'), (65, 30, 400, 20, 'AKARAS NAMIE'), known=['vakaras'])[0], ['VAKARAS NAMIE'])
 
     def test_a_letter_above_the_text_or_of_its_size_stays_a_line(self):
         self.assertEqual(self.join((200, 10, 50, 60, 'I'), (10, 100, 400, 20, 'the text'))[0], ['I', 'the text'])
@@ -291,6 +304,20 @@ class TurnedPageTest(unittest.TestCase):
         self.assertEqual(self.read((marks, 0, 10), marks), (marks, None, (500, 700), 2, False))
         # A few marks in a picture do not make the whole page a picture.
         self.assertEqual(self.read((self.MARKS[:3], 0, 3), self.MARKS[:3])[4], True)
+
+    def test_a_pale_page_keeps_its_text(self):
+        pale = [(box, words, 0.66) for box, words, _ in self.TEXT]
+        self.assertEqual(self.read((pale, 0, 10), self.MARKS)[1:], (None, (500, 700), 2, True))
+
+    def test_an_error_in_the_second_read_keeps_the_first_read(self):
+        page = Image.new('L', (500, 700), 255)
+        with mock.patch.object(ocr, '_read_lines', side_effect=[(self.MARKS, 0, 10), RuntimeError('memory')]):
+            self.assertEqual(ocr._read_upright(None, page)[0], self.MARKS)
+
+    def test_an_upright_caption_below_the_margin_stays(self):
+        caption = (100, 150, 400, 170), [('Lentelės', 100, 200), ('pavadinimas', 210, 400)], 0.96
+        mark = (100, 300, 130, 320), [('ab', 100, 130)], 0.9
+        self.assertEqual(ocr._heads([caption, mark], (500, 700)), [(0.2, 150 / 700, 0.8, 170 / 700)])
 
     def test_the_upright_image_keeps_the_places_of_the_margins(self):
         page = Image.new('L', (100, 200), 255)

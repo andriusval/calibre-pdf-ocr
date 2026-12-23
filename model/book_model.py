@@ -23,7 +23,7 @@ class Word:
     box: object
     # 'b' for bold, 'i' for italic, as font_style.decide gives them.
     style: str = ''
-    # The Tesseract confidence from 0 to 100; -1 for a word without one, such as a word of the text layer.
+    # The OCR confidence from 0 to 100; -1 for a word without one, such as a word of the text layer.
     conf: float = -1.0
     # One sign for each letter: '^' raised, '_' lowered, ' ' on the line; empty when the word has no raised or lowered letters.
     script: str = ''

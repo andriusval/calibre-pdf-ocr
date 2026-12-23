@@ -25,6 +25,8 @@ MAX_LINES = 1000
 LINE_HEIGHT, MAX_LINE_WIDTH = 48, 3200
 # PaddleOCR drops the lines below this confidence, which are mostly parts of pictures.
 MIN_LINE = 0.5
+# A line above this confidence is clear text, and marks of turned text are below it.
+CLEAR_LINE = 0.8
 # A box this many times as high as wide is a line on its side.
 TALL_BOX = 1.5
 SEARCH_SCALES = tuple((1 / 255 / spread, -mean / spread) for mean, spread in ((0.485, 0.229), (0.456, 0.224), (0.406, 0.225)))
@@ -175,19 +177,20 @@ def _gap(columns, low, high):
 
 
 def words(letters, columns, wide=None):
-    # Returns (text, left, right) of the words of a line; columns has the ink of each pixel column of the line image.
+    # Returns (text, left, right, confidence) of the words of a line; columns has the ink of each pixel column of the line image.
     parts, cur = [], []
-    for char, _, x in letters + [(' ', 1.0, 0)]:
+    for char, p, x in letters + [(' ', 1.0, 0)]:
         # The model can miss the space in a very wide gap, for example before a page number.
         split = wide and cur and max(char, cur[-1][0]) < WIDE_SIGNS and not char.isspace() and _gap(columns, *sorted((int(cur[-1][1]), int(x)))) >= wide
         if not char.isspace() and not split:
-            cur.append((char, x))
+            cur.append((char, x, p))
         elif cur:
-            parts.append((''.join(c for c, _ in cur), min(x for _, x in cur), max(x for _, x in cur)))
-            cur = [(char, x)] if split else []
+            # One wrong letter makes a wrong word, so the worst letter gives the confidence of the word.
+            parts.append((''.join(c for c, _, _ in cur), min(x for _, x, _ in cur), max(x for _, x, _ in cur), min(p for _, _, p in cur)))
+            cur = [(char, x, p)] if split else []
     ink = [x for x, v in enumerate(columns) if v > 4]
     if not ink or not parts:
-        return [(text, int(a), int(b) + 1) for text, a, b in parts]
+        return [(text, int(a), int(b) + 1, p) for text, a, b, p in parts]
     order = sorted(range(len(parts)), key=lambda k: parts[k][1])
     # Ink that starts only after the first word belongs to other words, so a pale word keeps the places of its letters.
     first, last = parts[order[0]], parts[order[-1]]
@@ -199,7 +202,7 @@ def words(letters, columns, wide=None):
         edges += max(gaps)[1:] if gaps else [(low + high) // 2] * 2
     edges.append(ink[-1] + 1 if ink[-1] >= last[1] else int(last[2]) + 1)
     places = {k: (edges[2 * n], edges[2 * n + 1]) for n, k in enumerate(order)}
-    return [(text, places[k][0], max(places[k])) for k, (text, _, _) in enumerate(parts)]
+    return [(text, places[k][0], max(places[k]), p) for k, (text, _, _, p) in enumerate(parts)]
 
 
 class Reader:
@@ -229,14 +232,15 @@ class Reader:
                 raise RuntimeError(f'the PaddleOCR models could not load: {self.error}')
 
     def lines(self, page):
-        # Returns [(box, words, confidence)] of a gray page image in its pixels, the count of the upright boxes without a read, and of all boxes.
+        # Returns [(box, words, confidence)] of a gray page image, the count of its upright boxes without a clear read, and of all boxes.
         self._load()
         out, tall, boxes = [], 0, self._boxes(page)
         for box in boxes:
             found = self._line(page, box)
             if found and found[1] >= MIN_LINE:
                 out.append((box, *found))
-            elif box[3] - box[1] > TALL_BOX * (box[2] - box[0]):
+            # The letters of a line on its side can read as marks.
+            if box[3] - box[1] > TALL_BOX * (box[2] - box[0]) and (not found or found[1] < CLEAR_LINE):
                 tall += 1
         return out, tall, len(boxes)
 
@@ -275,5 +279,5 @@ class Reader:
         columns = middle.point([255 if v < dark else 0 for v in range(256)]).resize((crop.width, 1), Image.Resampling.BOX).tobytes()
         if self.right_to_left:
             letters = logical(letters)
-        found = [(text, box[0] + a, box[0] + b) for text, a, b in words(letters, columns, WIDE_GAP * crop.height)]
+        found = [(text, box[0] + a, box[0] + b, p) for text, a, b, p in words(letters, columns, WIDE_GAP * crop.height)]
         return (found, sum(p for _, p, _ in letters) / len(letters)) if found else None

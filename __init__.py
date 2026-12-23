@@ -42,7 +42,7 @@ OLD_ENGINES = {'pdf_oxide': 'paddle'}
 
 # Both Tesseract choices run the same program, so they share the text about it.
 TESSERACT_TIP = ('Tesseract: more accurate for Latin-script languages. In our test of 65 Lithuanian book pages, it had '
-                 '4.7 % character errors and 9.1 % word errors, against 5.2 % and 14.0 % for PaddleOCR. '
+                 '4.7 % character errors and 9.1 % word errors, against 4.9 % and 12.2 % for PaddleOCR. '
                  'On Windows, the plugin downloads '
                  'Tesseract if Tesseract 5.5 or newer is not installed. On macOS and Linux, you install it.')
 

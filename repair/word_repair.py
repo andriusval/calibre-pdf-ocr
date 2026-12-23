@@ -579,6 +579,28 @@ def fix_shapes(html, recognized, unsure, alphabet):
     return head + _text_only(body, lambda p: LETTERS_RE.sub(fix, p)), count
 
 
+def fix_marks(html, recognized, unsure, valid):
+    # OCR can lose the mark of a letter, as in "i" for "į", so an unknown unsure word gets its clear form with other marks.
+    head, body = _split_body(html)
+    fixes = {}
+    for word in set(LETTERS_RE.findall(body_text(html))) & unsure:
+        if len(word) < 3 or not (word.islower() or word.istitle()) or recognized(word):
+            continue
+        new = valid(word)
+        # A name can differ from a common word only by its marks, but OCR reads most names well.
+        if new and new != word and recognized(new.lower()):
+            fixes[word] = new
+    if not fixes:
+        return html, 0
+    count = 0
+
+    def fix(m):
+        nonlocal count
+        count += m.group(0) in fixes
+        return fixes.get(m.group(0), m.group(0))
+    return head + _text_only(body, lambda p: LETTERS_RE.sub(fix, p)), count
+
+
 def write(index, text):
     # A write to a temporary file keeps the old book if the disk is full.
     tmp = index + '.tmp'
@@ -697,6 +719,7 @@ def repair_html(index, pdf_path, lang_code, log, line_splits=frozenset(), layer_
         marks = {c: o for c, o in VISUAL.items() if has_mark(o)}
         html, counts['letters'] = fix_lone_letters(html, recognized, lambda c: [marks[c]] if c in marks else [])
         html, counts['shapes'] = fix_shapes(html, recognized, unsure, fixer.rank) if unsure else (html, 0)
+        html, counts['marks'] = fix_marks(html, recognized, unsure, fixer.valid) if unsure else (html, 0)
         counts['layer'] = counts['merged'] = 0
         if cased:
             html, counts['layer'], counts['merged'] = _repair_words(html, pdf_path, fixer, recognized)
@@ -714,6 +737,6 @@ def repair_html(index, pdf_path, lang_code, log, line_splits=frozenset(), layer_
     from calibre_plugins.pdf_ocr import report
     # A log goes into public bug reports, so it gives the counts, not words of the book.
     text = (f"{counts['layer']} OCR words repaired from the text layer, {counts['merged']} merged words split, {counts['hyphens']} hyphens removed, "
-            f"{counts['spaces']} words with a space joined, {counts['letters']} one-letter words repaired, {counts['shapes']} unsure OCR words repaired")
+            f"{counts['spaces']} words with a space joined, {counts['letters']} one-letter words repaired, {counts['shapes'] + counts['marks']} unsure OCR words repaired")
     report.note('OCR word repairs', text)
     log.info(f'PDF OCR: {text}')

@@ -384,8 +384,8 @@ def to_lines(lines, sx, sy):
     out = []
     for x, y, w, h, words in lines:
         model_words = [book_model.Word(_accents(t), (round(x0 * sx), round(own[0] * sy if NOTE_ONLY.fullmatch(t) else y * sy), max(1, round(ww * sx)),
-                                           round(own[1] * sy if NOTE_ONLY.fullmatch(t) else h * sy)), style, -1.0)
-                       for t, (x0, _), ww, style, own in words]
+                                           round(own[1] * sy if NOTE_ONLY.fullmatch(t) else h * sy)), style, *(conf or [-1.0]))
+                       for t, (x0, _), ww, style, own, *conf in words]
         text = ' '.join(wd.text for wd in model_words)
         out.append(book_model.Line((round(x * sx), round(y * sy), round(w * sx), round(h * sy)), text, model_words))
     return out

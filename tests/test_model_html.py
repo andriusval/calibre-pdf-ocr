@@ -732,21 +732,27 @@ class PageNumbers(unittest.TestCase):
         book = classify(pages)
         self.assertEqual([p.lines[0].role for p in book.pages], ['running_head'] * 6)
 
-    def top_roles(self, texts):
+    def top_roles(self, texts, inner=''):
         pages = []
         for n, text in enumerate(texts, 1):
             p = body_page(n)
+            if inner and not text:
+                p.lines[12] = line(LEFT, p.lines[12].box[1], inner, width=500)
             if text:
                 p.lines.insert(0, line(LEFT, 180, text, height=30, width=500))
             pages.append(p)
         return [p.lines[0].role for p, text in zip(classify(pages).pages, texts) if text]
 
     def test_headings_with_a_new_number_at_page_tops_stay(self):
-        self.assertEqual(self.top_roles(['Article 3', '', 'Article 11', 'Article 16', '', 'Article 26']), ['text'] * 4)
+        self.assertEqual(self.top_roles(['Article 3', '', 'Article 11', 'Article 16', '', 'Article 26'], 'Article 9'), ['text'] * 4)
+        self.assertEqual(self.top_roles(['3 day', '', '', '4 day', '', '', '', '6 day']), ['text'] * 3)
 
     def test_running_heads_with_numbers_that_repeat_or_follow_the_pages_go(self):
         self.assertEqual(self.top_roles(['Chapter 1', 'Chapter 1', 'Chapter 2', 'Chapter 2', 'Chapter 3']), ['running_head'] * 5)
         self.assertEqual(self.top_roles(['The Old Mill 21', '', 'The Old Mill 23', '', 'The Old Mill 25']), ['running_head'] * 3)
+        # The scan has two pages of the book on each page, or the head names the first chapter of each page.
+        self.assertEqual(self.top_roles([f'The Old Mill {18 + 2 * n}' for n in range(1, 9)], 'The Old Mill'), ['running_head'] * 8)
+        self.assertEqual(self.top_roles(['Genesis 3', 'Genesis 5', 'Genesis 6', 'Genesis 9']), ['running_head'] * 4)
 
     def test_chapter_number_at_the_top_of_a_page_with_a_page_number_stays(self):
         pages = []
@@ -761,6 +767,17 @@ class PageNumbers(unittest.TestCase):
         # The second chapter page has no page number of its own.
         self.assertEqual([book.pages[n].lines[0].role for n in (1, 4)], ['text'] * 2)
         self.assertEqual([p.lines[-1].role for p in book.pages if p.number != 5], ['page_number'] * 7)
+
+    def test_page_numbers_of_an_appendix_at_the_top_go(self):
+        pages = []
+        for n in range(1, 21):
+            p = body_page(n)
+            if n <= 14:
+                p.lines.append(line(LEFT, 300 + 24 * PITCH + 120, str(20 + n), height=30, width=60))
+            else:
+                p.lines.insert(0, line(1220, 180, str(n - 14), height=30, width=40))
+            pages.append(p)
+        self.assertEqual([p.lines[0].role for p in classify(pages).pages[14:]], ['page_number'] * 6)
 
     def test_running_foot_beside_a_chapter_number_goes(self):
         # A chapter number alone at the top of one page is no page number, so it does not change the offset.
@@ -924,6 +941,15 @@ class Dashes(unittest.TestCase):
         self.assertEqual((out[-47:], count), ('Jos mintys eina, tada gema, Minlys ir lolo.</p>', 2))
         sure, _ = word_repair.fix_shapes(html, known.__contains__, set(), set('abcdefghijlmnoprstuvyz'))
         self.assertEqual(sure, html)
+
+    def test_unsure_word_without_its_mark_is_repaired(self):
+        from calibre_plugins.pdf_ocr.repair import word_repair
+        known = {'žodis', 'rašyti', 'įtaka', 'metų'}
+        clear = {'zodis': 'žodis', 'Itaka': 'Įtaka', 'Rasyti': 'Rašyti', 'metų': 'metų'}
+        html = '<body><p>Itaka ir zodis, Rasyti metų nežinia.</p>'
+        out, count = word_repair.fix_marks(html, known.__contains__, {'zodis', 'Itaka', 'metų', 'nežinia'}, clear.get)
+        # A word that OCR read well, a known word and a word without a clear form stay.
+        self.assertEqual((out, count), ('<body><p>Įtaka ir žodis, Rasyti metų nežinia.</p>', 2))
 
     def test_lone_letter_that_ocr_misread_is_repaired(self):
         from calibre_plugins.pdf_ocr.repair import word_repair

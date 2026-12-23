@@ -136,11 +136,15 @@ def _footnote(leads, offsets, strong):
     return 2 * sum(1 for lead in numbers if lead in near) < len(numbers)
 
 
-def _new_numbers(found, strong):
+def _new_numbers(found, strong, inner):
     # Headings such as "Article 3" have a new number each time, but a running head repeats its number or follows the page numbers.
     if not all(found.values()) or len(set(map(tuple, found.values()))) < len(found):
         return False
-    leads = collections.Counter(lead for page, numbers in found.items() for lead in {n - page for n in numbers})
+    # A running head stands on most pages and never in the body, also when it names another chapter on each page.
+    if not inner and 2 * len(found) >= max(found) - min(found) + 1:
+        return False
+    # A scan of two book pages at a time has page numbers that go up by two.
+    leads = collections.Counter(lead for page, numbers in found.items() for lead in {(k, n - k * page) for n in numbers for k in (1, 2)})
     follow = sum(1 for page, numbers in found.items() if any(n - page in strong for n in numbers))
     return 2 * max(leads.values()) <= len(found) and 2 * follow < len(found)
 
@@ -276,7 +280,7 @@ class _Furniture:
             # A section title or dialogue on pages far apart stays text, and so does a subheading that is mostly in the body.
             if (any(numbers[i + REPEAT_PAGES - 1] - numbers[i] <= REPEAT_SPAN for i in range(len(numbers) - REPEAT_PAGES + 1))
                     and not _footnote(head.leads, self.offsets, strong)
-                    and not _new_numbers(head.numbers, strong) and self.inner[key[0]] <= INNER_SHARE * len(numbers)):
+                    and not _new_numbers(head.numbers, strong, self.inner[key[0]]) and self.inner[key[0]] <= INNER_SHARE * len(numbers)):
                 self.heads.add(key)
         self.alias = _head_aliases(self.found, self.heads)
         for key, usual in self.alias.items():
@@ -305,7 +309,9 @@ class _Furniture:
         want = page.number - self.book.page_offset
         # A short last page of a chapter can have no page number, but the other pages show that the numbers stand at the foot.
         if self.at_foot and want not in _end_numbers(ln.text):
-            return True
+            # An appendix can have page numbers of its own at the top, which go up with each page.
+            near = [diffs for number, diffs in self.offsets.items() if abs(number - page.number) <= REPEAT_SPAN]
+            return not any(sum(n - page.number in diffs for diffs in near) >= OFFSET_PAGES for n in _end_numbers(ln.text))
         return want not in _end_numbers(ln.text) and any(o is not ln and o.role in ('page_number', 'running_head') and want in _end_numbers(o.text) for o in page.lines)
 
     def mark(self):

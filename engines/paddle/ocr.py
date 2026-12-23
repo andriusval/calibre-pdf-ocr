@@ -24,10 +24,13 @@ def library():
 FIRST_LETTER = 1.8
 # The mean confidence of a text page is above 0.85 in our tests, and of an upside-down page or handwriting it is near 0.6.
 TEXT_SURE = 0.7
+# A pale page can have a lower confidence than other text, and its letters with errors are better than a picture.
+MARKS_SURE = 0.62
 # A picture can have a few marks that read as letters, so only a page with more of them is an unreadable text page.
 UNREADABLE_LETTERS = 30
 # A turned page counts only with this many new letters in clear lines, and with this part of its letters in them.
-CLEAR_LINE, TURN_LETTERS, CLEAR_PART = 0.8, 20, 0.7
+TURN_LETTERS, CLEAR_PART = 20, 0.7
+CAPTION_LETTERS = 10
 # A picture with one or two marks is no page on its side.
 TURN_BOXES = 3
 # The files that decide which words come out of a page image.
@@ -92,8 +95,8 @@ def _boxes(ink, found):
     out = []
     for box, words, _ in found:
         top, bottom = _ink_rows(ink, box)
-        rows = [_ink_rows(ink, (a, top, b, bottom), inside=True) for _, a, b in words]
-        out.append([(a, y0, b - a, y1 - y0) for (_, a, b), (y0, y1) in zip(words, rows)])
+        rows = [_ink_rows(ink, (a, top, b, bottom), inside=True) for _, a, b, _ in words]
+        out.append([(a, y0, b - a, y1 - y0) for (_, a, b, _), (y0, y1) in zip(words, rows)])
     return out
 
 
@@ -107,7 +110,7 @@ def _find_tables(reader, page, found, boxes, dpi):
     from calibre_plugins.pdf_ocr.page import font_style, tables
 
     def flat(found, boxes):
-        return [(*box, 100 * sure, text) for (_, words, sure), line in zip(found, boxes) for (text, _, _), box in zip(words, line)]
+        return [(*box, 100 * sure, text) for (_, words, sure), line in zip(found, boxes) for (text, *_), box in zip(words, line)]
 
     def read(clean):
         lines = _read_lines(reader, clean)[0]
@@ -120,19 +123,23 @@ def _letters(found, least=0.0):
 
 
 def _heads(found, size):
-    # The clear lines at the page edges, because a running head can stay upright beside a table on its side.
+    # The clear lines, because a running head or a caption can stay upright beside a table on its side.
+    from calibre_plugins.pdf_ocr.engines.paddle.reading import CLEAR_LINE
     from calibre_plugins.pdf_ocr.page.turned import MARGIN_BAND
     out = []
     for box, words, sure in found:
         text = ' '.join(word[0] for word in words)
         edge = box[3] < MARGIN_BAND * size[1] or box[1] > (1 - MARGIN_BAND) * size[1]
-        if edge and sure >= CLEAR_LINE and re.search(r'[^\W\d_]{2}|^\d{1,4}$', text):
+        # The caption of the table can stand further from the edge, but there only a longer text is no mark.
+        long = box[2] - box[0] > box[3] - box[1] and sum(map(str.isalpha, text)) >= CAPTION_LETTERS
+        if sure >= CLEAR_LINE and (edge and re.search(r'[^\W\d_]{2}|^\d{1,4}$', text) or long):
             out.append(tuple(v / side for v, side in zip(box, size * 2)))
     return out
 
 
 def _read_upright(reader, page):
     # Returns (lines, image, turn, readable) of a page; only a page with a bad read gets a read of its turned image.
+    from calibre_plugins.pdf_ocr.engines.paddle.reading import CLEAR_LINE
     from calibre_plugins.pdf_ocr.page import turned
     found, tall, count = _read_lines(reader, page)
     letters = _letters(found)
@@ -142,13 +149,17 @@ def _read_upright(reader, page):
     # A running head on an upside-down page is upside down too.
     turns = [turned.Turn(angle, _heads(found, page.size)) for angle in (90, 270)] if 2 * tall > count else [turned.Turn(180, [])]
     for turn in turns:
-        image = turned.upright(page, turn)
-        again = _read_lines(reader, image)[0]
+        try:
+            image = turned.upright(page, turn)
+            again = _read_lines(reader, image)[0]
+        except Exception:
+            # The first read of the page is better than no text.
+            break
         clear = _letters(again, CLEAR_LINE)
         # The upright lines are clear in both reads, so only new clear letters show the correct turn.
         if clear >= _letters(found, CLEAR_LINE) + TURN_LETTERS and clear >= CLEAR_PART * _letters(again):
             return again, image, turn, True
-    return found, page, None, sure >= TEXT_SURE or letters < UNREADABLE_LETTERS
+    return found, page, None, sure >= MARKS_SURE or letters < UNREADABLE_LETTERS
 
 
 def _inside(box, tables):
@@ -170,7 +181,7 @@ def read_page(reader, tmp, number, size, layout=True):
     finally:
         os.remove(path)
     (found, page, turn, readable), measures, tables, errors = _read_upright(reader, page), {}, [], {}
-    boxes = [[(a, y0, b - a, y1 - y0) for _, a, b in words] for (_, y0, _, y1), words, _ in found]
+    boxes = [[(a, y0, b - a, y1 - y0) for _, a, b, _ in words] for (_, y0, _, y1), words, _ in found]
     if layout and readable:
         # The text is a book also without its styles and tables, so an error in these searches keeps it.
         try:
@@ -195,7 +206,7 @@ def read_page(reader, tmp, number, size, layout=True):
         x0, y0 = min(b[0] for b in line), min(b[1] for b in line)
         x1, y1 = max(b[0] + b[2] for b in line), max(b[1] + b[3] for b in line)
         top, height = y0 * unit, (y1 - y0) * unit
-        item = (x0 * unit, top, (x1 - x0) * unit, height, [(text, (a * unit, height), (b - a) * unit, '', (y * unit, h * unit)) for (text, a, b), (_, y, _, h) in zip(words, line)])
+        item = (x0 * unit, top, (x1 - x0) * unit, height, [(text, (a * unit, height), (b - a) * unit, '', (y * unit, h * unit), 100 * p) for (text, a, b, p), (_, y, _, h) in zip(words, line)])
         lines.append((item, styles))
     lines.sort(key=lambda item: (item[0][1], item[0][0]))
     return PageRead(page.width * unit, page.height * unit, [line for line, _ in lines], [m for _, m in lines],
@@ -214,7 +225,7 @@ def _first_letter_line(lines, letter):
     return min(beside, key=lambda n: lines[n][1], default=None)
 
 
-def _join_first_letters(pages, measures):
+def _join_first_letters(pages, measures, recognized=lambda word: False):
     # PaddleOCR gives a large first letter as a line of its own, so it goes to the start of its first word.
     from calibre_plugins.pdf_ocr.page.common import WORD_RE
     counts = collections.Counter(w.lower() for *_, lines in pages for line in lines for word in line[4] for w in WORD_RE.findall(word[0]))
@@ -225,8 +236,15 @@ def _join_first_letters(pages, measures):
             if n is None:
                 continue
             (first, (x, h), w, *rest), one = lines[n][4][0], letter[4][0]
-            # A letter that is a word of its own, as in "A boat", stays apart when the book does not have the joined word.
-            apart = not counts[(one[0] + first).lower()] and counts[one[0].lower()] > 1 and counts[first.lower()] > 1
+            bare, rest_word = ''.join(WORD_RE.findall(one[0] + first)[:1]).lower(), ''.join(WORD_RE.findall(first)[:1]).lower()
+            if not counts[bare] and not recognized(bare):
+                # The number of a chapter can stand beside its title in capitals.
+                if one[0] in 'IVX' and first.isupper():
+                    continue
+                # A letter that is a word of its own, as in "A boat", stays apart from the next word.
+                apart = counts[one[0].lower()] > 1 and (counts[rest_word] > 1 or recognized(rest_word))
+            else:
+                apart = False
             start = [(one[0], (letter[0], h), max(1, min(letter[2], x - letter[0])), *rest), lines[n][4][0]] if apart else [(one[0] + first, (letter[0], h), x + w - letter[0], *rest)]
             left, top, width, height, words = lines[n]
             lines[n] = (letter[0], top, left + width - letter[0], height, start + list(words[1:]))
@@ -247,12 +265,12 @@ def _with_styles(pages, measures):
     count = font_style.decide(texts, common.BODY_MIN, common.BODY_MAX)
     out = []
     for (number, width, height, lines), (_, (_, _, styled)) in zip(pages, texts):
-        out.append((number, width, height, [(*line[:4], [(*word[:3], new[2], word[4]) for word, new in zip(line[4], text[4].words)]) for line, text in zip(lines, styled)]))
+        out.append((number, width, height, [(*line[:4], [(*word[:3], new[2], *word[4:]) for word, new in zip(line[4], text[4].words)]) for line, text in zip(lines, styled)]))
     return out, count
 
 
 def text_reader(plugin_path, pdf_path, lang, tmp, last, log):
-    # Returns read(page number), which gives the text lines; the limits of the confidence are for Tesseract, so it gives none.
+    # Returns read(page number), which gives the text lines; the language search has limits for Tesseract, so it gets no confidence.
     from calibre_plugins.pdf_ocr import conversion_cache
     from calibre_plugins.pdf_ocr.page.common import page_sizes
     reader = make_reader(plugin_path, lang, log)
@@ -282,7 +300,7 @@ def book(plugin, pdf_path, log, lang, picture_dir, fill=False, numbers=None):
             raise ValueError(f'PDF OCR: the PDF has no pages: {pdf_path}')
         reader = make_reader(plugin.plugin_path, lang, log)
         try:
-            pages, tables, turns, marks = _read_pages(reader, tmp, numbers, log)
+            pages, tables, turns, marks = _read_pages(reader, tmp, numbers, lang, log)
         finally:
             reader.close()
         # The book shows handwriting or a map as a picture, and a book without pictures keeps the letters that OCR read.
@@ -292,7 +310,18 @@ def book(plugin, pdf_path, log, lang, picture_dir, fill=False, numbers=None):
         return layer_model.book_from_lines(pdf_path, lang, pages, tmp, log, picture_dir, 'paddle', add, tables, turns, states)
 
 
-def _read_pages(reader, tmp, numbers, log):
+def _recognizer(lang, log):
+    # The dictionary shows if a large first letter is a part of the next word, and without one only the words of the book decide.
+    from calibre_plugins.pdf_ocr.repair.spelling import SpellFixer, find_dictionary
+    try:
+        dictionary = find_dictionary(lang, [], log, download=False) if lang else None
+        return SpellFixer(dictionary).recognized if dictionary else lambda word: False
+    except Exception as e:
+        log.warn(f'PDF OCR: no spelling dictionary for the large first letters: {e}')
+        return lambda word: False
+
+
+def _read_pages(reader, tmp, numbers, lang, log):
     # Returns the pages as (number, width, height, lines) in XML units, and tables and turns by page number, and the unreadable pages.
     import time
     from calibre_plugins.pdf_ocr import ocr_cache, report
@@ -335,7 +364,7 @@ def _read_pages(reader, tmp, numbers, log):
         report.check(f"PaddleOCR failed on PDF pages {', '.join(str(report.pdf_page(n)) for n in failed)}, so their text is not in the book.")
     for what, found in errors.items():
         log.warn(f'PDF OCR: the {what} search failed on {len(found)} pages, so their text has none: {found[0]}')
-    letters = _join_first_letters(pages, measures)
+    letters = _join_first_letters(pages, measures, _recognizer(lang, log))
     pages, count = _with_styles(pages, measures)
     report.note('PaddleOCR styles', f"{count['b']} bold and {count['i']} italic words")
     report.note('PaddleOCR drop caps', f'{letters} large first letters joined to their words')
