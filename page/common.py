@@ -3,6 +3,7 @@
 import os
 import re
 import subprocess
+import unicodedata
 
 DPI = 300
 # pdftohtml XML of the text layer route gives positions in points multiplied by 1.5.
@@ -132,8 +133,14 @@ def page_sizes(folder, count):
     return sizes
 
 
+def without_signs(text):
+    # The vowel signs of Indic scripts are not letters in a pattern, so a word with them looks like marks from a picture.
+    return ''.join(c for c in text if not unicodedata.category(c).startswith('M'))
+
+
 def _word_line(text):
     # Real text has mostly letters and a long word, and marks that Tesseract reads from a picture have neither.
+    text = without_signs(text)
     chars = re.sub(r'\s', '', text)
     letters = len(re.findall(r'[^\W\d_]', chars))
     return bool(chars) and letters >= 0.7 * len(chars) and re.search(r'[^\W\d_]{4,}', text) is not None

@@ -3,7 +3,7 @@
 import contextlib
 import re
 
-from calibre_plugins.pdf_ocr.page.common import DPI, open_image
+from calibre_plugins.pdf_ocr.page.common import DPI, open_image, without_signs
 
 # Tesseract marks a picture as a block without words; a smaller block is a rule, a speck or an ornament, in inches.
 PICTURE_MIN_SIDE = 0.4
@@ -79,7 +79,7 @@ def parse_pictures(raw, dpi=DPI):
 
 def _text_word(word):
     # Text has letters or digits with a high confidence; marks read from a picture have neither.
-    text = word[5]
+    text = without_signs(word[5])
     letters = len(re.findall(r'[^\W\d_]', text))
     digits = len(re.findall(r'\d', text))
     return word[4] >= INK_WORD_CONF and letters + digits >= 0.6 * len(text) and (letters >= 2 or digits >= 2)
