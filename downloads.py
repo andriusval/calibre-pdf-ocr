@@ -13,7 +13,7 @@ LOCK_WAIT_SECONDS = 60
 
 
 def prune_versions(folder, prefix, current, installed, log):
-    # Only folders of an older version go; current is the start of the names of this version, or None when the plugin uses no version.
+    # Only folders of an older version go; current is the start of the names of this version.
     try:
         if time.time() - os.path.getmtime(installed) < PRUNE_AFTER_SECONDS:
             return 0
@@ -24,7 +24,7 @@ def prune_versions(folder, prefix, current, installed, log):
     for name in names:
         path = os.path.join(folder, name)
         # A lock file can be in use by an older plugin, and it is empty, so it stays.
-        if not name.startswith(prefix) or current and name.startswith(current) or not os.path.isdir(path):
+        if not name.startswith(prefix) or name.startswith(current) or not os.path.isdir(path):
             continue
         trash = path if '.old-' in name else f'{path}.old-{os.getpid()}'
         try:
@@ -36,6 +36,36 @@ def prune_versions(folder, prefix, current, installed, log):
         removed += not os.path.exists(trash)
     if removed:
         log.info(f'PDF OCR: removed {removed} folders of older {prefix.rstrip("-")} versions')
+    return removed
+
+
+def remove_old_library(log):
+    # Up to 1.27.0, the plugin downloaded pdf_oxide wheels, and nothing uses them now.
+    root = deps_dir()
+    removed = 0
+    for folder in (root, os.path.join(root, 'downloads')):
+        try:
+            names = [n for n in os.listdir(folder) if n.startswith('pdf_oxide-')]
+        except OSError:
+            continue
+        for name in names:
+            path = os.path.join(folder, name)
+            try:
+                if os.path.isdir(path) and not os.path.islink(path):
+                    shutil.rmtree(path)
+                else:
+                    os.remove(path)
+            except OSError:
+                # Windows keeps a file in use, so a later conversion removes it.
+                continue
+            # The empty lock files are no download, so the log does not count them.
+            removed += not name.endswith('.lock')
+    try:
+        os.rmdir(os.path.join(root, 'downloads'))
+    except OSError:
+        pass
+    if removed:
+        log.info('PDF OCR: removed the downloads of the old OCR library, which the plugin does not use now')
     return removed
 
 

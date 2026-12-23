@@ -19,9 +19,13 @@ def _test_reflow():
 
 
 def convert(plugin, stream, options, file_ext, log, accelerators):
+    from calibre_plugins.pdf_ocr import OLD_ENGINES, downloads
+    engine = getattr(options, 'pdf_ocr_engine', '')
+    options.pdf_ocr_engine = OLD_ENGINES.get(engine, engine)
     # Each conversion logs its setup and a summary, so that a user can send a log that explains a problem.
     from calibre_plugins.pdf_ocr import report
     report.start(plugin, options, stream.name, log)
+    downloads.remove_old_library(log)
     from calibre_plugins.pdf_ocr import conversion_cache
     conversion_cache.start()
     try:

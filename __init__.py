@@ -34,7 +34,7 @@ FORCE_HELP = ('Read the page images with OCR also for a searchable PDF, which al
 OCR_ENGINES = (
     ('tesseract', 'Tesseract fast (best accuracy for Latin-script languages)'),
     ('tesseract_best', 'Tesseract best (slow)'),
-    ('paddle', 'PaddleOCR (better for non-Latin scripts)'),
+    ('paddle', 'PaddleOCR PP-OCRv6 / PP-OCRv5 (better for non-Latin scripts)'),
 )
 
 # Saved settings and scripts can have the engine of the versions up to 1.27.0, so its name now means the engine that replaced it.
@@ -42,7 +42,7 @@ OLD_ENGINES = {'pdf_oxide': 'paddle'}
 
 # Both Tesseract choices run the same program, so they share the text about it.
 TESSERACT_TIP = ('Tesseract: more accurate for Latin-script languages. In our test of 65 Lithuanian book pages, it had '
-                 '4.7 % character errors and 9.1 % word errors, against 4.9 % and 12.2 % for PaddleOCR. '
+                 '4.7 % character errors and 9.1 % word errors, against 4.9 % and 12.2 % for PaddleOCR PP-OCRv6. '
                  'On Windows, the plugin downloads '
                  'Tesseract if Tesseract 5.5 or newer is not installed. On macOS and Linux, you install it.')
 
@@ -54,7 +54,8 @@ ENGINE_TIPS = {
     'tesseract_best': ('Tesseract best uses the tessdata_best language models, which are larger. In the same test, '
                        'it read about 1.5 s per page and CPU thread, about 2.4 times slower than the fast models. '
                        'Try it when the fast models give too many errors. ' + TESSERACT_TIP),
-    'paddle': ('PaddleOCR: also for scripts such as Cyrillic, Greek, Arabic, Chinese and Thai. '
+    'paddle': ('PaddleOCR: also for scripts such as Cyrillic, Greek, Arabic, Chinese and Thai. It uses the PP-OCRv6 '
+               'models for Latin scripts, Chinese and Japanese, and the PP-OCRv5 models for the other scripts. '
                'The plugin downloads only its models, and calibre has the program that runs them. Its lines go into the same book model '
                'as the lines of Tesseract, so the book gets paragraphs, headings and pictures. Weak point: more '
                'word errors for Latin-script languages. It needs calibre 9.0 or newer.'),
@@ -122,7 +123,7 @@ class PDFOCRPlugin(PDFInput):
     author      = 'Andrius'
     version     = (1, 27, 0)
     description = ('calibre\'s PDF Input with OCR for scanned PDFs. A PDF with a text layer goes into the same '
-                   'book model as an OCR book; OCR uses Tesseract or PaddleOCR.')
+                   'book model as an OCR book; OCR uses Tesseract or PaddleOCR (PP-OCRv6 and PP-OCRv5).')
     file_types  = {'pdf'}
     supported_platforms = ['windows', 'osx', 'linux']
     # calibre 7.20 is the first version with the pdf_engine option; the Paddle engine checks for calibre 9.0 itself.
@@ -135,8 +136,8 @@ class PDFOCRPlugin(PDFInput):
             recommended_value='tesseract',
             choices=[k for k, _ in OCR_ENGINES] + list(OLD_ENGINES),
             help='The OCR engine. "tesseract": Tesseract with the fast models, best accuracy for Latin-script '
-                 'languages. "tesseract_best": Tesseract with the best models, slow. "paddle": PaddleOCR, also for '
-                 'non-Latin scripts; the old name "pdf_oxide" gives it too.\n' + ENGINE_TIPS['tesseract'] + '\n'
+                 'languages. "tesseract_best": Tesseract with the best models, slow. "paddle": PaddleOCR (PP-OCRv6 and '
+                 'PP-OCRv5), also for non-Latin scripts.\n' + ENGINE_TIPS['tesseract'] + '\n'
                  + ENGINE_TIPS['tesseract_best'] + '\n' + ENGINE_TIPS['paddle']
         ),
         OptionRecommendation(

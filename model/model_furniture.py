@@ -69,6 +69,9 @@ NUMBER_ACROSS = 0.05
 # An offset of the page numbers has this many pages and this part of the pages of the most frequent offset.
 OFFSET_PAGES = 3
 OFFSET_SHARE = 0.2
+# A head with a new number on each page, such as "Genesis 3", stands on this many pages and on this part of its pages.
+NUMBER_HEADS = 4
+NUMBER_HEAD_SHARE = 0.75
 # A page number in plain digits, because a superscript digit such as "²" is a digit for Python too.
 PAGE_DIGITS = re.compile(r'\d{1,4}', re.ASCII)
 # A note number or mark before a word, but not a page number that OCR read with a letter such as "3I".
@@ -140,11 +143,11 @@ def _new_numbers(found, strong, inner):
     # Headings such as "Article 3" have a new number each time, but a running head repeats its number or follows the page numbers.
     if not all(found.values()) or len(set(map(tuple, found.values()))) < len(found):
         return False
-    # A running head stands on most pages and never in the body, also when it names another chapter on each page.
-    if not inner and 2 * len(found) >= max(found) - min(found) + 1:
+    # A running head stands on nearly all pages and never in the body, also when it names another chapter on each page.
+    if not inner and len(found) >= NUMBER_HEADS and len(found) >= NUMBER_HEAD_SHARE * (max(found) - min(found) + 1):
         return False
-    # A scan of two book pages at a time has page numbers that go up by two.
-    leads = collections.Counter(lead for page, numbers in found.items() for lead in {(k, n - k * page) for n in numbers for k in (1, 2)})
+    # A scan of two book pages at a time has page numbers that go up by two, so no offset is frequent.
+    leads = collections.Counter(lead for page, numbers in found.items() for lead in {(k, n - k * page) for n in numbers for k in ((1,) if strong else (1, 2))})
     follow = sum(1 for page, numbers in found.items() if any(n - page in strong for n in numbers))
     return 2 * max(leads.values()) <= len(found) and 2 * follow < len(found)
 
@@ -307,12 +310,16 @@ class _Furniture:
         if self.book.page_offset is None:
             return False
         want = page.number - self.book.page_offset
+        if want in _end_numbers(ln.text):
+            return False
+        if any(o is not ln and o.role in ('page_number', 'running_head') and want in _end_numbers(o.text) for o in page.lines):
+            return True
         # A short last page of a chapter can have no page number, but the other pages show that the numbers stand at the foot.
-        if self.at_foot and want not in _end_numbers(ln.text):
-            # An appendix can have page numbers of its own at the top, which go up with each page.
-            near = [diffs for number, diffs in self.offsets.items() if abs(number - page.number) <= REPEAT_SPAN]
-            return not any(sum(n - page.number in diffs for diffs in near) >= OFFSET_PAGES for n in _end_numbers(ln.text))
-        return want not in _end_numbers(ln.text) and any(o is not ln and o.role in ('page_number', 'running_head') and want in _end_numbers(o.text) for o in page.lines)
+        if not self.at_foot:
+            return False
+        # An appendix can have page numbers of its own at the top, which go up with each page.
+        near = [diffs for number, diffs in self.offsets.items() if abs(number - page.number) <= REPEAT_SPAN]
+        return not any(sum(n - page.number in diffs for diffs in near) >= OFFSET_PAGES for n in _end_numbers(ln.text))
 
     def mark(self):
         step, marked = self.step, 0

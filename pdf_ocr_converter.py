@@ -194,10 +194,10 @@ class PluginWidget(CalibrePDFWidget):
         if lang == 'auto':
             lang = self._book_language()
         if not lang:
-            return escape('PaddleOCR runs in calibre. The model of the book language downloads on first use.')
+            return escape('PaddleOCR PP-OCRv6 or PP-OCRv5: the model of the book language downloads on first use.')
         model = paddle.ocr_model_for(lang)
-        state = 'is downloaded' if paddle.models_installed(lang) else 'downloads on first use'
-        return escape(f'PaddleOCR runs in calibre. The {model} model {state}.')
+        version = f'{paddle.model_version(model)} {model}'
+        return ready_text('PaddleOCR', version, 'downloaded by the plugin') if paddle.models_installed(lang) else download_text('PaddleOCR', version)
 
     def _own_tesseract(self):
         # Returns the status text of the plugin's own Windows Tesseract, or None on other systems.

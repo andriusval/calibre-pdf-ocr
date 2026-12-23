@@ -750,6 +750,7 @@ class PageNumbers(unittest.TestCase):
     def test_running_heads_with_numbers_that_repeat_or_follow_the_pages_go(self):
         self.assertEqual(self.top_roles(['Chapter 1', 'Chapter 1', 'Chapter 2', 'Chapter 2', 'Chapter 3']), ['running_head'] * 5)
         self.assertEqual(self.top_roles(['The Old Mill 21', '', 'The Old Mill 23', '', 'The Old Mill 25']), ['running_head'] * 3)
+        self.assertEqual(self.top_roles(['Lesson 1', '', 'Lesson 2', '', 'Lesson 3', '', 'Lesson 4']), ['text'] * 4)
         # The scan has two pages of the book on each page, or the head names the first chapter of each page.
         self.assertEqual(self.top_roles([f'The Old Mill {18 + 2 * n}' for n in range(1, 9)], 'The Old Mill'), ['running_head'] * 8)
         self.assertEqual(self.top_roles(['Genesis 3', 'Genesis 5', 'Genesis 6', 'Genesis 9']), ['running_head'] * 4)
@@ -767,6 +768,16 @@ class PageNumbers(unittest.TestCase):
         # The second chapter page has no page number of its own.
         self.assertEqual([book.pages[n].lines[0].role for n in (1, 4)], ['text'] * 2)
         self.assertEqual([p.lines[-1].role for p in book.pages if p.number != 5], ['page_number'] * 7)
+
+    def test_numbers_of_short_chapters_on_successive_pages_stay(self):
+        pages = []
+        for n in range(1, 13):
+            p = body_page(n)
+            if 4 <= n <= 6:
+                p.lines.insert(0, line(1220, 180, str(n - 3), height=30, width=40))
+            p.lines.append(line(LEFT, 300 + 24 * PITCH + 120, str(20 + n), height=30, width=60))
+            pages.append(p)
+        self.assertEqual([p.lines[0].role for p in classify(pages).pages[3:6]], ['text'] * 3)
 
     def test_page_numbers_of_an_appendix_at_the_top_go(self):
         pages = []
@@ -944,12 +955,12 @@ class Dashes(unittest.TestCase):
 
     def test_unsure_word_without_its_mark_is_repaired(self):
         from calibre_plugins.pdf_ocr.repair import word_repair
-        known = {'žodis', 'rašyti', 'įtaka', 'metų'}
-        clear = {'zodis': 'žodis', 'Itaka': 'Įtaka', 'Rasyti': 'Rašyti', 'metų': 'metų'}
-        html = '<body><p>Itaka ir zodis, Rasyti metų nežinia.</p>'
-        out, count = word_repair.fix_marks(html, known.__contains__, {'zodis', 'Itaka', 'metų', 'nežinia'}, clear.get)
-        # A word that OCR read well, a known word and a word without a clear form stay.
-        self.assertEqual((out, count), ('<body><p>Įtaka ir žodis, Rasyti metų nežinia.</p>', 2))
+        known = {'žodis', 'rašyti', 'įtaka', 'metų', 'marą'}
+        clear = {'Mara': 'Marą', 'zodis': 'žodis', 'Itaka': 'Įtaka', 'Rasyti': 'Rašyti', 'metų': 'metų'}
+        html = '<body><p>Itaka ir zodis, Rasyti metų nežinia, įtaka. Mara.</p>'
+        out, count = word_repair.fix_marks(html, known.__contains__, {'zodis', 'Itaka', 'metų', 'nežinia', 'Mara'}, clear.get)
+        # A word that OCR read well, a known word, a word without a clear form and a possible name stay.
+        self.assertEqual((out, count), ('<body><p>Įtaka ir žodis, Rasyti metų nežinia, įtaka. Mara.</p>', 2))
 
     def test_lone_letter_that_ocr_misread_is_repaired(self):
         from calibre_plugins.pdf_ocr.repair import word_repair

@@ -4,6 +4,7 @@ import os
 import tempfile
 import time
 import unittest
+from unittest import mock
 import load_plugin  # noqa: F401
 from calibre_plugins.pdf_ocr import downloads
 
@@ -48,11 +49,16 @@ class PruneVersions(unittest.TestCase):
     def test_missing_folder_removes_nothing(self):
         self.assertEqual(downloads.prune_versions('/no/such/folder', 'tool-', CURRENT, '/no/such/folder/x', Log()), 0)
 
-    def test_a_download_that_nothing_uses_goes(self):
-        with tempfile.TemporaryDirectory() as root:
-            make(root, [LINUX, 'ocr_models'], 2 * downloads.PRUNE_AFTER_SECONDS)
-            self.assertEqual(downloads.prune_versions(root, 'tool-', None, os.path.join(root, LINUX), Log()), 1)
+    def test_the_old_library_goes(self):
+        with tempfile.TemporaryDirectory() as root, mock.patch.object(downloads, 'deps_dir', return_value=root):
+            for name in ('pdf_oxide-0.3.79-cp311-abi3-win_amd64/pdf_oxide', 'ocr_models', 'downloads'):
+                os.makedirs(os.path.join(root, name))
+            for name in ('pdf_oxide-0.3.79-cp311-abi3-win_amd64.lock', 'downloads/pdf_oxide-0.3.79-cp311-abi3-win_amd64.whl'):
+                open(os.path.join(root, name), 'w').close()
+            log = Log()
+            self.assertEqual(downloads.remove_old_library(log), 2)
             self.assertEqual(os.listdir(root), ['ocr_models'])
+            self.assertEqual((downloads.remove_old_library(log), len(log.lines)), (0, 1))
 
 
 if __name__ == '__main__':

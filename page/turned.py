@@ -12,16 +12,20 @@ Turn = collections.namedtuple('Turn', 'angle heads')
 def upright(image, turn):
     # The upright lines go above and below the turned page, because the running head search takes the first and the last line.
     from PIL import Image
+    from calibre_plugins.pdf_ocr.page.ink_pictures import paper_level
+    # White areas on gray paper would make the paper look like ink in the picture search.
+    paper = (paper_level(image.convert('L')),) * len(image.getbands())
+    paper = paper if len(paper) > 1 else paper[0]
     width, height = image.size
     heads = [tuple(round(v * side) for v, side in zip(box, (width, height) * 2)) for box in turn.heads]
     body = image.copy()
     for box in heads:
-        body.paste('white', box)
+        body.paste(paper, box)
     # Pillow turns counter-clockwise.
-    body = body.rotate(-turn.angle, expand=True, fillcolor='white')
+    body = body.rotate(-turn.angle, expand=True, fillcolor=paper)
     above = max((box[3] for box in heads if box[1] < height / 2), default=0)
     below = height - min((box[1] for box in heads if box[1] >= height / 2), default=height)
-    out = Image.new(image.mode, (max(width, body.width), above + body.height + below), 'white')
+    out = Image.new(image.mode, (max(width, body.width), above + body.height + below), paper)
     out.paste(body, ((out.width - body.width) // 2, above))
     for box in heads:
         # Each line keeps its distance from its page edge, as on the other pages.

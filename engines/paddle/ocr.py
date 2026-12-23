@@ -38,8 +38,8 @@ RULES = ('engines/paddle/reading.py', 'engines/paddle/onnx.py', 'page/ink_pictur
 
 
 def make_reader(plugin_path, lang, log):
-    from calibre_plugins.pdf_ocr import downloads, report
-    from calibre_plugins.pdf_ocr.engines.paddle.models import model_hashes, ocr_model_for, ocr_model_paths
+    from calibre_plugins.pdf_ocr import report
+    from calibre_plugins.pdf_ocr.engines.paddle.models import model_hashes, model_version, ocr_model_for, ocr_model_paths
     from calibre_plugins.pdf_ocr.engines.paddle.reading import Reader
     path, model = library(), ocr_model_for(lang)
     try:
@@ -47,16 +47,14 @@ def make_reader(plugin_path, lang, log):
     except OSError as e:
         raise RuntimeError(f'PDF OCR: could not download the PaddleOCR models for {model} ({e}). '
                            'Make sure that this computer can connect to huggingface.co.') from e
-    # Up to 1.27.0, the plugin downloaded pdf_oxide, and nothing uses its folders now.
-    downloads.prune_versions(downloads.deps_dir(), 'pdf_oxide-', None, paths[0], log)
     search, read = (open_bytes(path) for path in paths[:2])
     out = Reader(path, search, read, open_bytes(paths[2]).decode('utf-8'), model)
     with zipfile.ZipFile(plugin_path) as z:
         # The cache keeps finished words, so a new version of these rules must read the pages again.
         rules = [z.read(name) for name in RULES]
     out.identity = ['paddle', model, out.runtime.version] + [hashlib.sha256(data).hexdigest() for data in [search, read, open_bytes(paths[2])] + rules]
-    log.info(f'PDF OCR: PaddleOCR model {model} for the language {lang}, ONNX Runtime {out.runtime.version}')
-    report.note('PaddleOCR', f'{model}, ONNX Runtime {out.runtime.version} at {path}')
+    log.info(f'PDF OCR: PaddleOCR {model_version(model)} model {model} for the language {lang}, ONNX Runtime {out.runtime.version}')
+    report.note('PaddleOCR', f'{model_version(model)} {model}, ONNX Runtime {out.runtime.version} at {path}')
     report.note('PaddleOCR models', model_hashes(plugin_path, model))
     return out
 
@@ -232,7 +230,8 @@ def _join_first_letters(pages, measures, recognized=lambda word: False):
     joined = 0
     for (*_, lines), found in zip(pages, measures):
         for letter in list(lines):
-            n = _first_letter_line(lines, letter)
+            # A letter that took another letter before it is now another line.
+            n = _first_letter_line(lines, letter) if any(line is letter for line in lines) else None
             if n is None:
                 continue
             (first, (x, h), w, *rest), one = lines[n][4][0], letter[4][0]

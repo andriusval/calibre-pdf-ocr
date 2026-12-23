@@ -582,13 +582,14 @@ def fix_shapes(html, recognized, unsure, alphabet):
 def fix_marks(html, recognized, unsure, valid):
     # OCR can lose the mark of a letter, as in "i" for "į", so an unknown unsure word gets its clear form with other marks.
     head, body = _split_body(html)
+    words = set(LETTERS_RE.findall(body_text(html)))
     fixes = {}
-    for word in set(LETTERS_RE.findall(body_text(html))) & unsure:
+    for word in words & unsure:
         if len(word) < 3 or not (word.islower() or word.istitle()) or recognized(word):
             continue
         new = valid(word)
-        # A name can differ from a common word only by its marks, but OCR reads most names well.
-        if new and new != word and recognized(new.lower()):
+        # A name can differ from a common word only by its marks, so a word with a capital needs an example in the book.
+        if new and new != word and recognized(new.lower()) and (word.islower() or new in words or new.lower() in words):
             fixes[word] = new
     if not fixes:
         return html, 0

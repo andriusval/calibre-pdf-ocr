@@ -70,10 +70,11 @@ def _page_pictures(job):
             gray.load()
             if turn:
                 gray = turned.upright(gray, turn)
-            light = ink_pictures.paper_level(gray) >= LIGHT_PAPER
+            paper = ink_pictures.paper_level(gray)
+            light = paper >= LIGHT_PAPER
             for left, top, width, height in tables:
                 # The lines of a table look like a picture, and the book has the table as text.
-                gray.paste(255, tuple(round(v * scale) for v in (left, top, left + width, top + height)))
+                gray.paste(paper, tuple(round(v * scale) for v in (left, top, left + width, top + height)))
             words = _words(texts, scale)
             options = {'contrast': INK_CONTRAST, 'max_gray': 250} if light else {}
             boxes = ink_pictures.ink_pictures(gray_path, words, dpi, image=gray, **options) or []

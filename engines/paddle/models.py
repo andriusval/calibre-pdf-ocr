@@ -38,6 +38,11 @@ def ocr_model_for(lang_code):
     return LANG_TO_OCR.get((lang_code or '').lower(), 'latin')
 
 
+def model_version(lang_folder):
+    # The Convert dialog shows the version without a read of ocr_models.json, and a unit test compares the two.
+    return 'PP-OCRv6' if lang_folder in ('latin', 'english', 'chinese') else 'PP-OCRv5'
+
+
 def onnxruntime_paths():
     if sys.platform == 'win32':
         app_dir = getattr(sys, 'app_dir', None)

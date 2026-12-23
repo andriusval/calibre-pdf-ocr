@@ -1,14 +1,13 @@
 # The Paddle engine: the PaddleOCR models in the ONNX Runtime of calibre; the other modules call only this module of the folder.
 
 from calibre_plugins.pdf_ocr.engines import Engine
-from calibre_plugins.pdf_ocr.engines.paddle.models import LANG_TO_OCR, OLD_CALIBRE, models_installed, ocr_model_for, supported
+from calibre_plugins.pdf_ocr.engines.paddle.models import LANG_TO_OCR, OLD_CALIBRE, model_version, models_installed, ocr_model_for, supported
 
-__all__ = ('LANG_TO_OCR', 'OLD_CALIBRE', 'Paddle', 'chosen', 'models_installed', 'ocr_model_for', 'supported')
+__all__ = ('LANG_TO_OCR', 'OLD_CALIBRE', 'Paddle', 'chosen', 'model_version', 'models_installed', 'ocr_model_for', 'supported')
 
 
 def chosen(options):
-    # The settings of a book can have pdf_oxide, the name of this engine up to 1.27.0.
-    return getattr(options, 'pdf_ocr_engine', '') in ('paddle', 'pdf_oxide')
+    return getattr(options, 'pdf_ocr_engine', '') == 'paddle'
 
 
 class Paddle(Engine):

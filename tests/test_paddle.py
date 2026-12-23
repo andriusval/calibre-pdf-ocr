@@ -1,5 +1,6 @@
 # The unit tests of the Paddle engine that need no model: the line search, the letters, the words and the choice of the engine.
 
+import json
 import os
 import struct
 import sys
@@ -271,6 +272,9 @@ class FirstLetterTest(unittest.TestCase):
         self.assertEqual(self.join(*title)[0], ['V', 'KELIONĖ NAMO'])
         self.assertEqual(self.join((10, 10, 50, 60, 'V'), (65, 30, 400, 20, 'AKARAS NAMIE'), known=['vakaras'])[0], ['VAKARAS NAMIE'])
 
+    def test_two_large_letters_in_a_row_do_not_stop_the_book(self):
+        self.assertEqual(self.join((10, 10, 60, 100, 'T'), (75, 30, 30, 40, 'H'), (110, 45, 200, 15, 'e old mill'))[0], ['TH', 'e old mill'])
+
     def test_a_letter_above_the_text_or_of_its_size_stays_a_line(self):
         self.assertEqual(self.join((200, 10, 50, 60, 'I'), (10, 100, 400, 20, 'the text'))[0], ['I', 'the text'])
         self.assertEqual(self.join((10, 10, 20, 20, 'I'), (35, 10, 400, 20, 'was there'))[0], ['I', 'was there'])
@@ -319,6 +323,11 @@ class TurnedPageTest(unittest.TestCase):
         mark = (100, 300, 130, 320), [('ab', 100, 130)], 0.9
         self.assertEqual(ocr._heads([caption, mark], (500, 700)), [(0.2, 150 / 700, 0.8, 170 / 700)])
 
+    def test_the_upright_image_keeps_the_colour_of_the_paper(self):
+        for mode, paper in (('L', 200), ('RGB', (200, 200, 200))):
+            out = turned.upright(Image.new(mode, (100, 200), paper), turned.Turn(90, [(0.2, 0.02, 0.4, 0.05)]))
+            self.assertEqual(out.getcolors(), [(out.width * out.height, paper)])
+
     def test_the_upright_image_keeps_the_places_of_the_margins(self):
         page = Image.new('L', (100, 200), 255)
         page.paste(0, (20, 4, 40, 10))
@@ -364,11 +373,15 @@ class ChoiceTest(unittest.TestCase):
             return route.choose_engine(self.options(engine), mock.Mock(), **options)
 
     def test_the_selected_engine(self):
-        # The settings of a book can have the old name of the engine.
-        for name in ('paddle', 'pdf_oxide'):
-            self.assertIsInstance(self.choose(name), paddle.Paddle)
-            self.assertIsNone(self.choose(name, tesseract_only=True))
+        self.assertIsInstance(self.choose('paddle'), paddle.Paddle)
+        self.assertIsNone(self.choose('paddle', tesseract_only=True))
         self.assertIsInstance(self.choose('tesseract_best'), tesseract.Tesseract)
+
+    def test_the_dialog_shows_the_version_of_the_models(self):
+        with open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'ocr_models.json'), encoding='utf-8') as f:
+            models = json.load(f)['languages']
+        for name, model in models.items():
+            self.assertIn(paddle.model_version(name), model['rec']['url'])
 
     def test_an_old_calibre_uses_tesseract(self):
         self.assertIsInstance(self.choose('paddle', supported=False), tesseract.Tesseract)
