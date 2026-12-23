@@ -1413,6 +1413,35 @@ class Outline(unittest.TestCase):
         self.assertEqual(heads, [('PART TWO The mill', True)])
 
 
+class ShortFiles(unittest.TestCase):
+    def breaks(self, *parts):
+        # Each part is (kind, text); a title is a chapter title with its own file.
+        lines, blocks = {1: []}, []
+        for kind, text in parts:
+            block = book_model.Block(kind, level=int(kind == 'section_header'))
+            if text:
+                block.lines = [[1, len(lines[1]), 'start', None]]
+                lines[1].append(line(LEFT, 300, text))
+            blocks.append(block)
+        model_html._short_files(blocks, lines)
+        return [b.page_break for b in blocks if b.kind == 'section_header']
+
+    def test_a_title_after_a_few_words_starts_no_file(self):
+        title, few, prose = ('section_header', 'The mill'), ('text', 'by A. Writer'), ('text', ' '.join(WORDS))
+        self.assertEqual(self.breaks(title, few, title, prose, title), [True, False, True])
+        self.assertEqual(self.breaks(few, title, prose), [False])
+        # The first title of a book has nothing before it to share the screen with.
+        self.assertEqual(self.breaks(('page_anchor', ''), title, prose), [True])
+
+    def test_short_texts_add_up(self):
+        title, few = ('section_header', 'A song'), ('text', 'one short line of the song')
+        self.assertEqual(self.breaks(title, few, title, few, title, few), [True, False, True])
+
+    def test_a_picture_fills_its_screen(self):
+        title = ('section_header', 'The mill')
+        self.assertEqual(self.breaks(title, ('picture', ''), title), [True, True])
+
+
 class DropCaps(unittest.TestCase):
     def test_place_of_a_drop_cap(self):
         # The first two lines start right of the column and the first word lost its large letter.

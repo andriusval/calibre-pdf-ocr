@@ -78,6 +78,8 @@ CONTENTS_OFFSET_LINES = 3
 TYPE_CHANGE = 1.25
 # A book has fewer chapters than half its pages; more headings than that are subheadings, unless they are this much larger than most.
 HEAD_RATE = 0.5
+# A file with less text than this shows an almost empty screen, so the next chapter title stays in it.
+MIN_FILE_LETTERS = 40
 # A line this many line heights tall holds a drop cap of two or more lines.
 CAP_LINES = 2
 # A page with this many short lines inside its paragraphs has no right alignment.
@@ -416,6 +418,26 @@ def _runs(blocks):
         run = []
 
 
+def _short_files(blocks, lines):
+    # A title page or a part title with a few words shares the screen with the next title, which stays in the contents.
+    letters, joined = None, 0
+    for b in blocks:
+        if b.kind == 'section_header' and b.level == 1 and b.page_break:
+            if letters is not None and letters < MIN_FILE_LETTERS:
+                b.page_break = False
+                joined += 1
+            else:
+                letters = 0
+            continue
+        if b.chapter:
+            letters = 0
+        if b.kind in ('picture', 'table'):
+            letters = MIN_FILE_LETTERS
+        elif b.kind not in ('page_anchor', 'section_header'):
+            letters = (letters or 0) + sum(c.isalpha() for n, i, *_ in b.lines for c in lines[n][i].text)
+    return joined
+
+
 def _raised_start(text):
     # A capital after the mark shows the start of a note, so a body word such as "2nd" is no note.
     m = RAISED_START.match(text)
@@ -594,9 +616,10 @@ def classify(book, log, outline=()):
         found, made, extra = model_outline.apply(book, outline)
         log.info(f'PDF OCR: own HTML: of {len(outline)} PDF bookmarks, {found} are headings, {made} made new headings and {extra} go only to the contents')
     _runs(book.blocks)
+    short = _short_files(book.blocks, book.lines_by_page())
     numbered = number_order(book) + label_order(book, c.labels)
     log.info(f'PDF OCR: own HTML: {titles} title page lines are text, {demoted} frequent small headings are subheadings, '
-             f'{numbered} chapter numbers repaired by their order')
+             f'{numbered} chapter numbers repaired by their order, {short} titles share the screen of a short text')
     log.info(f'PDF OCR: own HTML: {c.heads} headings, {c.notes} footnote lines, {c.joins} paragraphs joined across a page break, '
              f'{c.glued} words joined at a line end, {c.verses} verse pages, {c.starts} chapters without a title, {c.scenes} scene breaks, {c.gaps} other empty lines')
 

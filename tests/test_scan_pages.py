@@ -1,11 +1,14 @@
 # The unit tests of the pages without text in a PDF with a text layer, on small models that the tests make.
 
 import os
+import sys
 import tempfile
 import unittest
 from unittest import mock
 import load_plugin  # noqa: F401
+from calibre_plugins.pdf_ocr import conversion_cache
 from calibre_plugins.pdf_ocr.model import book_model
+from calibre_plugins.pdf_ocr.page import common
 from calibre_plugins.pdf_ocr.searchable import scan_pages
 
 TEXT = 'a line of the body text with some words'
@@ -103,10 +106,39 @@ class ScanPagesTest(unittest.TestCase):
             f.write('scan')
         old = page(2, 0, picture='ocr-picture-2-1.jpg')
         old.pictures.append(book_model.Picture((0, 0, 9, 9), 'ocr-picture-2-2.jpg'))
-        self.assertEqual(self.read(book(page(1, 20), old), Reader(book(page(2, 9, picture='ocr-picture-2-1.jpg')))), [2])
+        self.assertEqual(self.read(book(page(1, 20), old, page(3, 20)), Reader(book(page(2, 9, picture='ocr-picture-2-1.jpg')))), [2])
         self.assertEqual(os.listdir(self.folder), ['ocr-picture-2-1.jpg'])
         with open(os.path.join(self.folder, 'ocr-picture-2-1.jpg')) as f:
             self.assertEqual(f.read(), 'ocr')
+
+    def cover(self, error=None):
+        # A book whose last page has a cut picture with a caption and a table, and the last page after the read.
+        def cut(command, **options):
+            if error:
+                raise error
+            with open(os.path.join(options['cwd'], 'cover.jpg'), 'w') as f:
+                f.write('cover')
+        scan = page(2, 9, picture='ocr-picture-2-1.jpg')
+        scan.pictures[0].caption = 'The writer'
+        scan.pictures.append(book_model.Picture((0, 0, 9, 9), 'table', 'table'))
+        scan.lines[0].box = (100, -20, 900, 40)
+        model = book(page(1, 20), page(2, 0))
+        tools = mock.Mock(get_tools=lambda: ('pdfinfo', 'pdftoppm'))
+        with mock.patch.dict(sys.modules, {'calibre.ebooks.metadata.pdf': tools}), mock.patch.object(common, 'run_tool', cut), \
+                mock.patch.object(conversion_cache, 'place_pdf', lambda *a: None), mock.patch.object(scan_pages, '_inked', lambda m, p, numbers, log: numbers):
+            self.assertEqual(self.read(model, Reader(book(scan))), [2])
+        return model.pages[1]
+
+    def test_a_back_cover_keeps_its_image_and_its_text(self):
+        last = self.cover()
+        self.assertEqual([(p.name, p.kind, p.caption) for p in last.pictures], [('ocr-cover-2.jpg', 'picture', 'The writer'), ('table', 'table', '')])
+        # The image comes before the first line, also when the line box starts above the page.
+        self.assertLessEqual(last.pictures[0].box[1], last.lines[0].box[1])
+        self.assertEqual(len(last.lines), 9)
+        self.assertNotIn('ocr-picture-2-1.jpg', os.listdir(self.folder))
+
+    def test_a_back_cover_without_an_image_keeps_its_cut_pictures(self):
+        self.assertEqual([p.name for p in self.cover(OSError('no tool')).pictures], ['ocr-picture-2-1.jpg', 'table'])
 
     def test_ocr_lines_get_the_type_size_of_the_layer(self):
         model = book(page(1, 20, height=52), page(2, 0), page(3, 20, height=52))

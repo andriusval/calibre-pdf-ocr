@@ -23,6 +23,8 @@ LETTER_RE = re.compile(r'[^\W\d_]')
 INK_DPI = 50
 INK_CONTRAST = 40
 MIN_INK = 40
+# The image of a back cover fills the screen of a reader at this resolution, and its text is also in the book.
+COVER_DPI = 150
 
 
 def _letters(text):
@@ -166,6 +168,34 @@ def merge(model, read, picture_dir, ocr_dir, log):
     return done, missed
 
 
+def _cover_image(page, pdf_path, picture_dir, log):
+    # The cut pictures of a back cover do not show the whole cover, so its page image stands above its text.
+    try:
+        from calibre.ebooks.metadata.pdf import get_tools
+        from calibre_plugins.pdf_ocr import conversion_cache
+        from calibre_plugins.pdf_ocr.model import book_model
+        from calibre_plugins.pdf_ocr.page import common
+        name = f'ocr-cover-{page.number}.jpg'
+        with tempfile.TemporaryDirectory(prefix='pdf_ocr_cover_') as tmp:
+            conversion_cache.place_pdf(pdf_path, tmp)
+            common.run_tool([get_tools()[1], '-q', '-jpeg', '-r', str(COVER_DPI), '-singlefile', '-f', str(page.number), '-l', str(page.number), 'src.pdf', 'cover'],
+                            timeout=common.PAGE_TIMEOUT, cwd=tmp)
+            shutil.move(os.path.join(tmp, 'cover.jpg'), os.path.join(picture_dir, name))
+    except Exception as e:
+        log.warn(f'PDF OCR: the image of the back cover failed, so its cut pictures stay: {e}')
+        return
+    cut = [p for p in page.pictures if p.kind == 'picture']
+    top = min([0] + [ln.box[1] for ln in page.lines])
+    # The caption of a cut picture is not in the lines of the page, so the new image takes it.
+    caption = ' '.join(p.caption for p in cut if p.caption)
+    page.pictures = [book_model.Picture((0, top, page.width, page.height), name, caption=caption)] + [p for p in page.pictures if p.kind != 'picture']
+    for picture in cut:
+        try:
+            os.remove(os.path.join(picture_dir, picture.name))
+        except OSError as e:
+            log.warn(f'PDF OCR: could not remove a cut picture of page {page.number}: {e}')
+
+
 def read(model, plugin, pdf_path, options, log, lang, picture_dir, engine):
     # engine() gives the OCR engine or None, so that a book with text on each page does not look for one.
     from calibre_plugins.pdf_ocr import report
@@ -190,6 +220,9 @@ def read(model, plugin, pdf_path, options, log, lang, picture_dir, engine):
     with tempfile.TemporaryDirectory(prefix='pdf_ocr_scan_pages_') as tmp:
         found = ocr.book_model(plugin, pdf_path, options, log, lang, None if picture_dir is None else tmp, False, numbers)
         done, missed = merge(model, found, picture_dir, tmp, log)
+    last = model.pages[-1]
+    if picture_dir is not None and len(model.pages) > 1 and last.number in done and any(p.kind == 'picture' for p in last.pictures):
+        _cover_image(last, pdf_path, picture_dir, log)
     if missed:
         report.check(f"OCR found some letters on PDF pages {', '.join(str(report.pdf_page(n)) for n in missed)}, but they do not look like text, "
                      'so the book does not have them. Make sure that no text is missing.')
