@@ -18,13 +18,13 @@ def get(url):
 
 
 def ocr_models_of_plugin():
-    # __init__.py imports calibre, so the tuple comes from the source text.
-    with open(os.path.join(ROOT, '__init__.py'), encoding='utf-8') as f:
+    # A module of the plugin does not load without calibre, so the models of the languages come from the source text.
+    with open(os.path.join(ROOT, 'engines', 'paddle', 'models.py'), encoding='utf-8') as f:
         tree = ast.parse(f.read())
     for node in tree.body:
-        if isinstance(node, ast.Assign) and getattr(node.targets[0], 'id', '') == 'OCR_MODELS':
-            return ast.literal_eval(node.value)
-    sys.exit('__init__.py has no OCR_MODELS')
+        if isinstance(node, ast.Assign) and getattr(node.targets[0], 'id', '') == 'LANG_TO_OCR':
+            return set(ast.literal_eval(node.value).values())
+    sys.exit('models.py has no LANG_TO_OCR')
 
 
 def check(model, trees, heads):
@@ -56,9 +56,9 @@ def main():
     with open(os.path.join(ROOT, 'ocr_models.json'), encoding='utf-8') as f:
         manifest = json.load(f)
     errors, trees, heads = [], {}, {}
-    missing = sorted(set(ocr_models_of_plugin()) - set(manifest['languages']))
-    if missing:
-        errors.append(f"OCR_MODELS without an entry in ocr_models.json: {', '.join(missing)}")
+    used, pinned_models = ocr_models_of_plugin(), set(manifest['languages'])
+    if used != pinned_models:
+        errors.append(f"LANG_TO_OCR and ocr_models.json differ: {', '.join(sorted(used ^ pinned_models))}")
     models = [('det', manifest['det'])]
     models += [(f'{lang}/{kind}', model) for lang, files in sorted(manifest['languages'].items())
                for kind, model in sorted(files.items())]

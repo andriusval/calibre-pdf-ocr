@@ -210,13 +210,10 @@ class SplitWords:
 
 def _fixer(html, lang_code, log):
     try:
-        from calibre_plugins.pdf_ocr.repair.spelling import SpellFixer, WORD_RE, find_dictionary
-        texts = re.split(r'<[^>]*>', html)
-        d = find_dictionary(lang_code, [w for t in texts for w in WORD_RE.findall(t)], log)
-        if d is None:
-            return None
-        fixer = SpellFixer(d)
-        fixer.count_words(texts)
+        from calibre_plugins.pdf_ocr.repair.spelling import spell_fixer
+        fixer = spell_fixer(lang_code, html, log)
+        if fixer is not None:
+            fixer.count_words(re.split(r'<[^>]*>', html))
         return fixer
     except Exception as e:
         log.warn(f'PDF OCR: no spelling dictionary to decide split words: {e}')

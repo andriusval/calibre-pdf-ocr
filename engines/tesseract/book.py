@@ -5,9 +5,8 @@ import os
 import shutil
 import tempfile
 import threading
-import time
-from concurrent.futures import ThreadPoolExecutor
-from calibre_plugins.pdf_ocr import conversion_cache, ocr_cache, report
+from calibre_plugins.pdf_ocr import conversion_cache, report
+from calibre_plugins.pdf_ocr.engines import page_run
 from calibre_plugins.pdf_ocr.page import font_style
 from calibre_plugins.pdf_ocr.model import book_model
 from calibre_plugins.pdf_ocr.engines.tesseract.binary import tess_lang, tessdata_dir
@@ -24,8 +23,6 @@ from calibre_plugins.pdf_ocr.engines.tesseract.results import (
 
 # A word that the book has twice or more is a word, but one use can be the OCR error itself.
 DROP_SWAP_MIN = 2
-# After this many pages in a row fail again, the other failed pages get no second try.
-RETRY_LOST = 3
 
 
 def work_copy(tmp, pdf_path, tessdata, lang):
@@ -114,41 +111,6 @@ def _clean_lines(pages):
     return replace, junk
 
 
-def _page_results(ex, jobs, numbers, failed, log):
-    # Gives the results of the pages, and reads each failed page again alone, because a busy computer can make a page too slow.
-    futures, again = [ex.submit(ocr_page, job) for job in jobs], []
-    for k, n in enumerate(numbers):
-        try:
-            result = futures[k].result()
-        except Exception as e:
-            # One bad page must not discard the OCR text of all other pages.
-            log.warn(f'PDF OCR: Tesseract failed on page {n}, so the plugin reads it again after the other pages: {e}')
-            again.append((n, jobs[k]))
-            continue
-        finally:
-            # A finished future keeps its result, so the list lets it go and the pictures do not stay in memory.
-            futures[k] = None
-        yield result
-        del result
-    lost = 0
-    for n, job in again:
-        if lost == RETRY_LOST:
-            # Tesseract does not work at all then, and each more try can take the whole time limit.
-            log.error(f'PDF OCR: no second try for page {n}, because the last {RETRY_LOST} pages failed again')
-            failed.append(n)
-            continue
-        try:
-            result = ocr_page(job)
-        except Exception as e:
-            log.error(f'PDF OCR: Tesseract failed on page {n} again: {e}')
-            failed.append(n)
-            lost += 1
-            continue
-        lost = 0
-        log.info(f'PDF OCR: the second try read page {n}')
-        yield result
-
-
 def _osd_finder(plugin_path, tess, tmp, log, variant):
     # Returns osd_dir(), which gives the folder of the osd model in tmp, None for the folder of Tesseract, or False without a model.
     lock, found = threading.Lock(), {}
@@ -174,10 +136,8 @@ def _osd_finder(plugin_path, tess, tmp, log, variant):
 class _Results:
     # Collects the results of the pages for the book model, and writes the pictures at once, so that they do not stay in memory.
     def __init__(self, picture_dir, log):
-        self.picture_dir, self.log = picture_dir, log
-        self.pages, self.failed, self.states = [], [], {}
-        # The places by page number, and the tables as (rows, ruled) and the captions by picture name.
-        self.placed, self.captioned, self.tables, self.captions = {}, {}, {}, {}
+        self.placed = book_model.Placed(picture_dir, log)
+        self.pages, self.states, self.captioned = [], {}, {}
         self.recovered = self.removed = 0
 
     def add(self, number, page, found, cut, marks, tabs, state):
@@ -186,51 +146,32 @@ class _Results:
             self.states.setdefault(state.split()[0], []).append(number)
         self.recovered += found
         self.removed += marks
-        for i, picture in enumerate(cut, 1):
-            self._picture(number, page, f'ocr-picture-{number}-{i}.jpg', *picture)
-        for i, (x, y, w, h, rows, ruled) in enumerate(tabs, 1):
-            # The name only identifies the table in the model, because the book shows the table as HTML without a file.
-            name = f'ocr-table-{number}-{i}.jpg'
-            self.tables[name] = (rows, ruled)
-            self.placed.setdefault(number, []).append((x, y, w, h, name))
-        if tabs and number in self.placed:
-            # calibre puts each picture before the first text below its top, so the pictures of a page go from top to bottom.
-            self.placed[number].sort(key=lambda p: (p[1], p[0]))
-
-    def _picture(self, number, page, name, x, y, w, h, data, caption, area):
-        try:
-            with open(os.path.join(self.picture_dir, name), 'wb') as f:
-                f.write(data)
-        except OSError as e:
-            # The text of the page is in the book, and only this picture is not.
-            self.log.warn(f'PDF OCR: could not save a picture of page {number}: {e}')
-            if caption:
+        for x, y, w, h, data, caption, area in cut:
+            if self.placed.picture(number, (x, y, w, h), data, caption):
+                if caption:
+                    # The text layer must not give the caption a second time where it is no longer an OCR line.
+                    self.captioned.setdefault(number, []).append((*area, ''))
+            elif caption:
                 # The caption is no longer an OCR line, so it goes back as a line under the picture.
                 lh = median([line[3] for line in page[2]], 1)
                 page[2].append((area[0], area[1] + area[3] - lh, area[2], lh, caption))
                 page[2].sort(key=lambda line: (line[1], line[0]))
-            return
-        self.placed.setdefault(number, []).append((x, y, w, h, name))
-        if caption:
-            self.captions[name] = caption
-            # The text layer must not give the caption a second time where it is no longer an OCR line.
-            self.captioned.setdefault(number, []).append((*area, name))
+        for x, y, w, h, rows, ruled in tabs:
+            self.placed.table(number, (x, y, w, h), rows, ruled)
 
     def areas(self):
         # The places of the pictures, the tables and the captions by page number, which the text layer must not fill.
-        return {n: self.placed.get(n, []) + self.captioned.get(n, []) for n in set(self.placed) | set(self.captioned)}
+        return {n: self.placed.on(n) + self.captioned.get(n, []) for n, _ in self.pages}
 
 
 def _start_counts():
     # The counts and the errors of the last conversion must not go into the log of this one.
-    ocr_cache.start()
     PICTURE_ERRORS.clear()
     TABLE_ERRORS.clear()
     STYLE_ERRORS.clear()
 
 
 def _log_read(log):
-    ocr_cache.finish(log, 'Tesseract')
     if TABLE_ERRORS:
         log.warn(f'PDF OCR: the table search failed on {len(TABLE_ERRORS)} pages, so their tables stay text: {TABLE_ERRORS[0]}')
     if PICTURE_ERRORS:
@@ -266,25 +207,17 @@ def _read_pages(plugin_path, tess, pdf_path, lang_code, log, use_layer, variant,
             log.warn(f"PDF OCR: {len(low)} pages are very large, so they render at less than {DPI} DPI: "
                      + ', '.join(map(str, low[:10])) + ('…' if len(low) > 10 else ''))
         osd_dir = _osd_finder(plugin_path, tess, tmp, log, variant)
-        jobs = [Job(get_tools()[1], tess, tessdata, lang, n, tmp, dpis[n], picture_dir is not None, osd_dir) for n in numbers]
+        jobs = {n: Job(get_tools()[1], tess, tessdata, lang, n, tmp, dpis[n], picture_dir is not None, osd_dir) for n in numbers}
         _start_counts()
         results = _Results(picture_dir, log)
-        started = time.monotonic()
-        with ThreadPoolExecutor(workers) as ex:
-            for result in _page_results(ex, jobs, numbers, results.failed, log):
-                results.add(*result)
-                # The pictures are on the disk now, so the memory of the page is free before the next page comes.
-                del result
+        page_run.run(ocr_page, jobs, 'Tesseract', lambda n, result: results.add(*result), log)
         # A page of the second try comes after all other pages, but the book needs the page order.
         results.pages.sort(key=lambda p: p[0])
-        seconds = time.monotonic() - started
         _log_read(log)
         layer = text_layer_lines(pdf_path, tmp) if use_layer else {}
         # The text layer of a turned page has the coordinates of the page as it is in the PDF.
         for number in results.states.get('turned', []):
             layer.pop(number, None)
-    report.note('Tesseract pages', f"{len(numbers)} pages with {workers} parallel runs, {seconds:.1f} s "
-                f"({seconds / max(1, len(numbers)):.1f} s per page), failed: {', '.join(map(str, results.failed)) or 'none'}")
     return results, dpis, layer
 
 
@@ -293,11 +226,10 @@ def ocr_model(plugin_path, tess, pdf_path, lang_code, log, use_layer=False, vari
     read, dpis, layer = _read_pages(plugin_path, tess, pdf_path, lang_code, log, use_layer, variant, picture_dir, numbers)
     report.note('Tesseract lost lines', f'{read.recovered} read again from the gaps they left')
     report.page_states('Tesseract', read.states, numbers is None, log)
-    report.note('Tesseract tables', f'{len(read.tables)} found')
+    placed = read.placed
+    report.note('Tesseract tables', f'{len(placed.tables)} found')
     if picture_dir is not None:
-        pages_with = sum(1 for items in read.placed.values() if any(name not in read.tables for *_, name in items))
-        report.note('Tesseract pictures', f'{sum(map(len, read.placed.values())) - len(read.tables)} cut from {pages_with} pages, '
-                    f'{read.removed} lines of marks in them removed')
+        report.note('Tesseract pictures', f'{placed.count} cut from the page images, {read.removed} lines of marks in them removed')
     pages, added = fill_from_text_layer(read.pages, layer, read.areas())
     caps, changed = _drop_cap_words(pages)
     report.note('Tesseract drop caps', f'{caps} large first letters read, {changed} of them changed to make a word of the book')
@@ -309,11 +241,6 @@ def ocr_model(plugin_path, tess, pdf_path, lang_code, log, use_layer=False, vari
     _find_styles(text_pages, log)
     if any(lines for _, _, lines in layer.values()):
         report.note('text layer lines', f'{added} added where Tesseract found no line')
-    if read.failed and len(read.failed) == len(dpis):
-        raise ValueError(f'PDF OCR: Tesseract failed on all {len(dpis)} pages, see the log for the errors.')
-    if read.failed:
-        log.warn(f"PDF OCR: Tesseract failed on {len(read.failed)} of {len(dpis)} pages: {', '.join(map(str, read.failed))}")
-        report.check(f"Tesseract failed on PDF pages {', '.join(str(report.pdf_page(n)) for n in read.failed)}, so their text is not in the book.")
     replace, junk = _clean_lines(text_pages)
     # The styles are on the line objects, so the model has them too, and the model finds the running heads itself.
-    return book_model.build(lang_code, pages, dpis, read.states, read.placed, read.captions, read.tables, replace, junk, os.path.getsize(pdf_path))
+    return book_model.build(lang_code, pages, dpis, read.states, placed, replace, junk, os.path.getsize(pdf_path))

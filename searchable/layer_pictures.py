@@ -2,8 +2,6 @@
 import io
 import os
 
-# The OCR route uses the same names, so the HTML repairs treat these pictures in the same way.
-PICTURE_NAME = 'ocr-picture-{}-{}.jpg'
 # On light paper, the light gray tones of a photo count as ink, so that the photo keeps its light parts.
 INK_CONTRAST = 40
 # A darker page, such as a colour cover, has no paper, and its light tones are not a photo.
@@ -108,7 +106,7 @@ def _page_pictures(job):
                     data = data.getvalue()
                 # A caption stays text after its picture, as in the OCR route, so that the reflow does not join it to a paragraph.
                 plain = [line[:5] for line in lines]
-                kept, caption, _ = picture_cut._caption(box, plain, height, left, right - left)
+                kept, caption, area = picture_cut._caption(box, plain, height, left, right - left)
                 if caption:
                     # _caption keeps the order of the lines and gives a new line for a line that loses some words.
                     known, j, out = {id(line) for line in plain}, 0, []
@@ -124,7 +122,7 @@ def _page_pictures(job):
                         else:
                             gone.append(n)
                     lines = out
-                found.append((tuple(round(v / scale) for v in box), data, caption))
+                found.append((tuple(round(v / scale) for v in box), data, caption, tuple(round(v / scale) for v in area)))
                 # The OCR program reads marks in a picture as text, but a line with real words stays.
                 gone += [line[5] for line in lines if not common._word_line(line[4])
                          and box[0] <= line[0] + line[2] / 2 <= box[0] + box[2] and box[1] <= line[1] + line[3] / 2 <= box[1] + box[3]]

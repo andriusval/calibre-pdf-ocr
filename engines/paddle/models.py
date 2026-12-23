@@ -40,7 +40,7 @@ def ocr_model_for(lang_code):
 
 def model_version(lang_folder):
     # The Convert dialog shows the version without a read of ocr_models.json, and a unit test compares the two.
-    return 'PP-OCRv6' if lang_folder in ('latin', 'english', 'chinese') else 'PP-OCRv5'
+    return 'PP-OCRv6' if lang_folder == 'latin' else 'PP-OCRv5'
 
 
 def onnxruntime_paths():

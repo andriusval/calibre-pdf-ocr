@@ -9,10 +9,6 @@ in convert().
 from calibre.customize.conversion import OptionRecommendation
 from calibre.ebooks.conversion.plugins.pdf_input import PDFInput
 
-# The names of the PaddleOCR models in ocr_models.json.
-OCR_MODELS = ('latin', 'english', 'eslav', 'cyrillic', 'greek', 'arabic', 'chinese',
-              'korean', 'hindi', 'tamil', 'telugu', 'thai')
-
 # The options that this plugin adds to the options of calibre's PDF Input, in the order of the Convert dialog.
 OCR_OPTIONS = ('pdf_ocr_engine', 'pdf_ocr_language', 'pdf_ocr_force_ocr', 'pdf_ocr_autocorrect', 'pdf_ocr_preview')
 

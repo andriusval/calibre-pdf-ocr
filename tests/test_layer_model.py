@@ -1,6 +1,10 @@
 # Unit tests of the text layer reader on small pdftohtml XML texts that the tests make, so no PDF is necessary.
 
+import os
+import sys
+import tempfile
 import unittest
+from unittest import mock
 import load_plugin  # noqa: F401
 from calibre_plugins.pdf_ocr.model import book_model, layer_model
 
@@ -14,6 +18,35 @@ def xml(*texts, width=600, height=800):
 
 def words(raw):
     return [[w[0] for w in ln[4]] for ln in layer_model.parse(raw)[1][2]]
+
+
+class Log:
+    def warn(self, text):
+        pass
+
+
+class PicturePlaces(unittest.TestCase):
+    def book(self, folder, tmp):
+        # A page with two lines, and a picture between them whose caption left the lines.
+        rows = [(10, top, 300, 12, [('words', (10, 12), 300, '', (top, 12))]) for top in (20, 200)]
+        cut = [((10, 40, 100, 80), b'data', 'The mill', (10, 40, 100, 100))]
+        tools = {name: mock.MagicMock() for name in ('calibre', 'calibre.ebooks', 'calibre.ebooks.metadata', 'calibre.ebooks.metadata.pdf')}
+        pdf = os.path.join(tmp, 'a.pdf')
+        open(pdf, 'w').close()
+        with mock.patch.dict(sys.modules, tools), mock.patch.object(layer_model, '_pictures', lambda job: ((1, cut, [], {}), None)):
+            return layer_model.book_from_lines(pdf, 'en', [(1, 600, 800, rows)], tmp, Log(), folder, 'paddle', tables={1: [(10, 300, 100, 50, [['cell']], True)]}).pages[0]
+
+    def test_pictures_and_tables_get_their_places(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            page = self.book(tmp, tmp)
+            self.assertEqual([(p.name, p.kind, p.caption) for p in page.pictures], [('ocr-picture-1-1.jpg', 'picture', 'The mill'), ('ocr-table-1-1.jpg', 'table', '')])
+            self.assertEqual([ln.text for ln in page.lines], ['words', 'words'])
+
+    def test_a_picture_that_cannot_be_saved_keeps_its_caption_as_text(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            page = self.book(os.path.join(tmp, 'missing'), tmp)
+            self.assertEqual([p.kind for p in page.pictures], ['table'])
+            self.assertEqual([ln.text for ln in page.lines], ['words', 'The mill', 'words'])
 
 
 class ScriptSigns(unittest.TestCase):

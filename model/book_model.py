@@ -12,6 +12,9 @@ DUMP_ENV = 'PDF_OCR_DUMP_MODEL'
 # With PDF_OCR_LOAD_MODEL set to such a folder, a conversion takes the model and its pictures from there, without OCR.
 LOAD_ENV = 'PDF_OCR_LOAD_MODEL'
 VERSION = 4
+# The names of the files of each route, so that the HTML repairs treat all pictures in the same way.
+PICTURE_NAME = 'ocr-picture-{}-{}.jpg'
+TABLE_NAME = 'ocr-table-{}-{}.jpg'
 # Older models have the Tesseract code of the language, so their language gets no check; model_html finds their blocks again.
 OLD_VERSIONS = (2, 3)
 
@@ -162,7 +165,43 @@ def _line(line, role='text'):
     return Line((x, y, w, h), str(text), _words(text), role)
 
 
-def build(lang, pages, dpis, states, placed, captions, tables, replace=None, junk=frozenset(), pdf_bytes=0):
+class Placed:
+    # The pictures and the tables of each page; a picture goes to the disk at once, so that it does not stay in memory.
+    def __init__(self, folder, log):
+        self.folder, self.log, self.count = folder, log, 0
+        # The places by page number, and the tables as (rows, ruled) and the captions by picture name.
+        self.places, self.tables, self.captions = {}, {}, {}
+
+    def on(self, number):
+        # calibre puts each picture before the first text below its top, so the pictures of a page go from top to bottom.
+        return sorted(self.places.get(number, []), key=lambda p: (p[1], p[0]))
+
+    def _name(self, form, number, table):
+        return form.format(number, 1 + sum((name in self.tables) == table for *_, name in self.places.get(number, ())))
+
+    def picture(self, number, box, data, caption):
+        # Returns False after a file error, because the text of the page is still a book, and then the caller keeps the caption as text.
+        name = self._name(PICTURE_NAME, number, False)
+        try:
+            with open(os.path.join(self.folder, name), 'wb') as f:
+                f.write(data)
+        except OSError as e:
+            self.log.warn(f'PDF OCR: could not save a picture of page {number}: {e}')
+            return False
+        self.places.setdefault(number, []).append((*box, name))
+        if caption:
+            self.captions[name] = caption
+        self.count += 1
+        return True
+
+    def table(self, number, box, rows, ruled):
+        # The name only identifies the table in the model, because the book shows the table as HTML without a file.
+        name = self._name(TABLE_NAME, number, True)
+        self.places.setdefault(number, []).append((*box, name))
+        self.tables[name] = (rows, ruled)
+
+
+def build(lang, pages, dpis, states, placed, replace=None, junk=frozenset(), pdf_bytes=0):
     # The model finds the running heads and the page offset itself, so the OCR gives every line as text or OCR marks.
     state_of = {n: state for state, numbers in states.items() for n in numbers}
     book = Book(lang, None, None, pdf_bytes)
@@ -172,10 +211,10 @@ def build(lang, pages, dpis, states, placed, captions, tables, replace=None, jun
             # A mark above a lowered chapter start waits for the order of all chapters, which gives its number.
             role = 'chapter_mark' if getattr(line[4], 'chapter_mark', False) else 'section_mark' if getattr(line[4], 'section_mark', False) else 'marks' if id(line) in junk else 'text'
             page.lines.append(_line((replace or {}).get(id(line), line), role))
-        for x, y, w, h, name in placed.get(number, []):
-            rows, ruled = tables.get(name, ([], False))
-            kind = 'table' if name in tables else 'picture'
-            page.pictures.append(Picture((x, y, w, h), name, kind, str(captions.get(name, '')), [list(map(str, r)) for r in rows], bool(ruled)))
+        for x, y, w, h, name in placed.on(number):
+            rows, ruled = placed.tables.get(name, ([], False))
+            kind = 'table' if name in placed.tables else 'picture'
+            page.pictures.append(Picture((x, y, w, h), name, kind, str(placed.captions.get(name, '')), [list(map(str, r)) for r in rows], bool(ruled)))
         book.pages.append(page)
     return book
 

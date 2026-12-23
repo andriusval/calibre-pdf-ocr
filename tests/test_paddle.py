@@ -243,6 +243,27 @@ class LayoutTest(unittest.TestCase):
         self.assertEqual(([len(m) for m in out.measures], len(out.tables), out.errors), ([1], 1, {}))
 
 
+class PagesTest(unittest.TestCase):
+    def read(self, broken):
+        # Page 2 fails this many times.
+        calls, line = [], (10, 20, 300, 12, [('words', (10, 12), 300, '', (20, 12), 90)])
+
+        def read_page(reader, tmp, number, size):
+            calls.append(number)
+            if number == 2 and calls.count(2) <= broken:
+                raise RuntimeError('memory')
+            return ocr.PageRead(600, 800, [line], [[None]], [], {}, None, True)
+        with (mock.patch.object(ocr, 'read_page', read_page), mock.patch.object(common, 'page_sizes', return_value={n: (400, 500) for n in (1, 2, 3)}),
+                mock.patch.object(ocr, '_recognizer', return_value=lambda word: False), mock.patch.object(ocr_cache, 'start'), mock.patch.object(ocr_cache, 'finish')):
+            return ocr._read_pages(None, '', [1, 2, 3], 'en', mock.Mock())[0]
+
+    def test_a_failed_page_gets_a_second_try_at_its_place(self):
+        self.assertEqual([(page[0], len(page[3])) for page in self.read(1)], [(1, 1), (2, 1), (3, 1)])
+
+    def test_a_lost_page_stays_without_text(self):
+        self.assertEqual([(page[0], page[1], len(page[3])) for page in self.read(2)], [(1, 600, 1), (2, 600, 0), (3, 600, 1)])
+
+
 class FirstLetterTest(unittest.TestCase):
     def join(self, letter, *others, known=()):
         # Each line is (left, top, width, height, text), and its words have the same width.

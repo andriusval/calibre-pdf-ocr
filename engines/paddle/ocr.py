@@ -7,7 +7,6 @@ import os
 import re
 import tempfile
 import zipfile
-from concurrent.futures import ThreadPoolExecutor
 
 
 def library():
@@ -311,10 +310,10 @@ def book(plugin, pdf_path, log, lang, picture_dir, fill=False, numbers=None):
 
 def _recognizer(lang, log):
     # The dictionary shows if a large first letter is a part of the next word, and without one only the words of the book decide.
-    from calibre_plugins.pdf_ocr.repair.spelling import SpellFixer, find_dictionary
+    from calibre_plugins.pdf_ocr.repair.spelling import spell_fixer
     try:
-        dictionary = find_dictionary(lang, [], log, download=False) if lang else None
-        return SpellFixer(dictionary).recognized if dictionary else lambda word: False
+        fixer = spell_fixer(lang, '', log, download=False)
+        return fixer.recognized if fixer else lambda word: False
     except Exception as e:
         log.warn(f'PDF OCR: no spelling dictionary for the large first letters: {e}')
         return lambda word: False
@@ -322,45 +321,31 @@ def _recognizer(lang, log):
 
 def _read_pages(reader, tmp, numbers, lang, log):
     # Returns the pages as (number, width, height, lines) in XML units, and tables and turns by page number, and the unreadable pages.
-    import time
-    from calibre_plugins.pdf_ocr import ocr_cache, report
+    from calibre_plugins.pdf_ocr import report
+    from calibre_plugins.pdf_ocr.engines import page_run
     from calibre_plugins.pdf_ocr.page import common
-    ocr_cache.start()
-    started, sizes = time.monotonic(), common.page_sizes(tmp, numbers[-1])
-    pages, measures, tables, turns, marks, errors, failed = [], [], {}, {}, [], {}, []
+    sizes, reads = common.page_sizes(tmp, numbers[-1]), {}
 
-    def read(number):
-        try:
-            return read_page(reader, tmp, number, sizes.get(number)), None
-        except Exception as e:
-            # One bad page must not discard the text of all other pages.
-            return None, e
-    with ThreadPoolExecutor(common.workers()) as ex:
-        for number, (page, error) in zip(numbers, ex.map(read, numbers)):
-            if error is not None:
-                log.error(f'OCR failed on page {number}: {error}')
-                failed.append(number)
-                width, height = (side * common.XML_ZOOM for side in sizes.get(number, (0, 0)))
-                page = PageRead(width, height, [], [], [], {}, None, True)
-            else:
-                log.info(f'OCR page {number}/{numbers[-1]}...')
-            pages.append((number, *page[:3]))
-            measures.append(page.measures)
-            tables[number] = page.tables
-            if page.turn:
-                turns[number] = page.turn
-            if not page.readable:
-                marks.append(number)
-            for what, e in page.errors.items():
-                errors.setdefault(what, []).append(f'{type(e).__name__}: {e}')
-    seconds = time.monotonic() - started
-    ocr_cache.finish(log, 'PaddleOCR')
-    report.note('PaddleOCR pages', f"{len(numbers)} pages, {seconds:.1f} s ({seconds / len(numbers):.1f} s per page), "
-                f"failed: {', '.join(map(str, failed)) or 'none'}")
-    if len(failed) == len(numbers):
-        raise ValueError(f'PDF OCR: OCR failed on all {len(numbers)} pages, see the log for the errors.')
-    if failed:
-        report.check(f"PaddleOCR failed on PDF pages {', '.join(str(report.pdf_page(n)) for n in failed)}, so their text is not in the book.")
+    def add(number, page):
+        log.info(f'OCR page {number}/{numbers[-1]}...')
+        reads[number] = page
+    page_run.run(lambda n: read_page(reader, tmp, n, sizes.get(n)), {n: n for n in numbers}, 'PaddleOCR', add, log)
+    pages, measures, tables, turns, marks, errors = [], [], {}, {}, [], {}
+    for number in numbers:
+        if number not in reads:
+            # A page that OCR cannot read stays in the book without text, so that the page list has it.
+            width, height = (side * common.XML_ZOOM for side in sizes.get(number, (0, 0)))
+            reads[number] = PageRead(width, height, [], [], [], {}, None, True)
+        page = reads[number]
+        pages.append((number, *page[:3]))
+        measures.append(page.measures)
+        tables[number] = page.tables
+        if page.turn:
+            turns[number] = page.turn
+        if not page.readable:
+            marks.append(number)
+        for what, e in page.errors.items():
+            errors.setdefault(what, []).append(f'{type(e).__name__}: {e}')
     for what, found in errors.items():
         log.warn(f'PDF OCR: the {what} search failed on {len(found)} pages, so their text has none: {found[0]}')
     letters = _join_first_letters(pages, measures, _recognizer(lang, log))

@@ -5,7 +5,7 @@ import dataclasses
 import difflib
 import time
 from calibre_plugins.pdf_ocr.engines.tesseract.word_reread import kept_letters
-from calibre_plugins.pdf_ocr.page.common import CORE_RE, WORD_RE, word_core
+from calibre_plugins.pdf_ocr.page.common import CORE_RE, word_core
 
 # A word that the book has this many times is a name or a term, not an OCR error.
 BOOK_WORD = 3
@@ -158,16 +158,16 @@ def reread(model, plugin_path, tess, pdf_path, lang_code, log):
     from calibre_plugins.pdf_ocr import report
     from calibre_plugins.pdf_ocr.engines.tesseract.binary import tess_lang, tessdata_dir
     from calibre_plugins.pdf_ocr.engines.tesseract.second_read import read_parts
-    from calibre_plugins.pdf_ocr.repair.spelling import SpellFixer, find_dictionary
+    from calibre_plugins.pdf_ocr.repair.spelling import spell_fixer
     from calibre_plugins.pdf_ocr.repair.word_repair import script_traits
     text = ' '.join(ln.text for page in model.pages for ln in page.lines if ln.role == 'text')
     # A script without spaces gives phrases, not words, to the dictionary.
     if not script_traits(text)[1]:
         return 0
-    dictionary = find_dictionary(lang_code, WORD_RE.findall(text), log)
-    if dictionary is None:
+    fixer = spell_fixer(lang_code, text, log)
+    if fixer is None:
         return 0
-    known = SpellFixer(dictionary).recognized
+    known = fixer.recognized
     found, counts = candidates(model, known)
     if not found:
         return 0

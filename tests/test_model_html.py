@@ -7,6 +7,7 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 import load_plugin  # noqa: F401
 from calibre_plugins.pdf_ocr.model import book_model, model_furniture, model_geometry, model_html, model_labels, model_outline, model_writer
+from calibre_plugins.pdf_ocr.engines import page_run
 from calibre_plugins.pdf_ocr.engines.tesseract import book, page_ocr
 from calibre_plugins.pdf_ocr.page import font_style
 from calibre_plugins.pdf_ocr.searchable import layer_lines
@@ -625,12 +626,8 @@ class PageRetry(unittest.TestCase):
             if calls.count(job) <= broken.get(job, 0):
                 raise RuntimeError('tesseract took more than 120 s')
             return job
-        old, book.ocr_page = book.ocr_page, read
-        try:
-            with ThreadPoolExecutor(2) as ex:
-                out = list(book._page_results(ex, list(range(1, 9)), list(range(1, 9)), failed, Log()))
-        finally:
-            book.ocr_page = old
+        with ThreadPoolExecutor(2) as ex:
+            out = [result for _, result in page_run.results(ex, read, {n: n for n in range(1, 9)}, 'Tesseract', failed, Log())]
         return out, failed, calls
 
     def test_failed_page_gets_a_second_try(self):
@@ -640,7 +637,7 @@ class PageRetry(unittest.TestCase):
     def test_second_tries_stop_when_all_fail(self):
         out, failed, calls = self.run_pages({n: 2 for n in range(1, 9)})
         self.assertEqual((out, failed), ([], list(range(1, 9))))
-        self.assertEqual(len(calls), 8 + book.RETRY_LOST)
+        self.assertEqual(len(calls), 8 + page_run.RETRY_LOST)
 
 
 class ChapterNumbers(unittest.TestCase):

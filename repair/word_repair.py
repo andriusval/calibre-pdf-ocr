@@ -706,12 +706,11 @@ def repair_html(index, pdf_path, lang_code, log, line_splits=frozenset(), layer_
         if not spaced:
             log.info('PDF OCR: the script puts no spaces between words, so the plugin does not repair OCR words')
             return
-        from calibre_plugins.pdf_ocr.repair.spelling import VISUAL, SpellFixer, find_dictionary, has_mark
-        d = find_dictionary(lang_code, WORD_RE.findall(re.sub(r'<[^>]*>', ' ', html)), log)
-        if d is None:
+        from calibre_plugins.pdf_ocr.repair.spelling import VISUAL, has_mark, spell_fixer
+        fixer = spell_fixer(lang_code, html, log)
+        if fixer is None:
             log.info('PDF OCR: no spelling dictionary, so the plugin does not repair OCR words')
             return
-        fixer = SpellFixer(d)
         recognized = _recognizer(fixer)
         html, counts['hyphens'] = join_capital_splits(html, recognized, line_splits)
         # Only a text layer puts spaces inside words, and OCR text can have a real pair of a fragment and a word.

@@ -402,7 +402,7 @@ def _pictures(job):
     try:
         if whole:
             data = layer_pictures.page_image(pdftoppm, tmp, number, common.page_dpi(size if all(size) else None))
-            return (number, [((0, 0, width, height), data, '')], range(len(lines)), {}), None
+            return (number, [((0, 0, width, height), data, '', (0, 0, width, height))], range(len(lines)), {}), None
         return layer_pictures._page_pictures((pdftoppm, tmp, texts, number, common.page_dpi(size if all(size) else None), [table[:4] for table in tables], turn)), None
     except Exception as e:
         return (number, [], [], {}), f'{type(e).__name__}: {e}'
@@ -645,7 +645,7 @@ def layer_book(pdf_path, lang, log, picture_dir=None, born_digital=False):
 
 def _filled(pages, found, fill, tables):
     # The fill gets the picture and table boxes, so that it adds no line in them; the kept lines are the same objects.
-    pictures = {n: [(*box, '') for box, _, _ in found.get(n, ((),))[0]] + [(*table[:4], '') for table in tables.get(n, ())] for n, *_ in pages}
+    pictures = {n: [(*box, '') for box, *_ in found.get(n, ((),))[0]] + [(*table[:4], '') for table in tables.get(n, ())] for n, *_ in pages}
     new = fill(pages, pictures)
     out = {}
     for (number, _, _, old), (_, _, _, lines) in zip(pages, new):
@@ -661,7 +661,6 @@ def book_from_lines(pdf_path, lang, pages, tmp, log, picture_dir, source, fill=N
     from calibre.ebooks.metadata.pdf import get_tools
     from calibre_plugins.pdf_ocr import report
     from calibre_plugins.pdf_ocr.page import common
-    from calibre_plugins.pdf_ocr.searchable import layer_pictures
     found, errors, tables, turns, states = {}, [], tables or {}, turns or {}, states or {}
     if picture_dir is not None:
         with ThreadPoolExecutor(common.workers()) as ex:
@@ -675,7 +674,7 @@ def book_from_lines(pdf_path, lang, pages, tmp, log, picture_dir, source, fill=N
         pages, found = _filled(pages, found, fill, tables)
     # The model rules use the pixels of a page image, so the XML places get the scale of the OCR route.
     scale = common.DPI / (72 * ZOOM)
-    placed, captions, rows, out, count = {}, {}, {}, [], 0
+    placed, out = book_model.Placed(picture_dir, log), []
     for number, width, height, lines in pages:
         cut, gone, changed = found.get(number, ((), (), {}))
         kept = []
@@ -691,30 +690,20 @@ def book_from_lines(pdf_path, lang, pages, tmp, log, picture_dir, source, fill=N
                 left = min(word[1][0] for word in words)
                 w = max(word[1][0] + word[2] for word in words) - left
             kept.append((left, top, w, h, words))
-        for i, (box, data, caption) in enumerate(cut, 1):
-            name = layer_pictures.PICTURE_NAME.format(number, i)
-            try:
-                with open(os.path.join(picture_dir, name), 'wb') as f:
-                    f.write(data)
-            except OSError as e:
-                log.warn(f'PDF OCR: could not save a picture of page {number}: {e}')
-                continue
-            placed.setdefault(number, []).append(tuple(round(v * scale) for v in box) + (name,))
-            if caption:
-                captions[name] = caption
-            count += 1
-        for i, table in enumerate(tables.get(number, ()), 1):
-            # The name only identifies the table in the model, because the book shows the table as HTML without a file.
-            name = f'ocr-table-{number}-{i}.jpg'
-            rows[name] = table[4:]
-            placed.setdefault(number, []).append(tuple(round(v * scale) for v in table[:4]) + (name,))
-        if tables.get(number):
-            placed[number].sort(key=lambda p: (p[1], p[0]))
+        for box, data, caption, area in cut:
+            if not placed.picture(number, [round(v * scale) for v in box], data, caption) and caption:
+                # The caption is no longer a line, so it goes back as a line under the picture.
+                size = common.median([line[3] for line in lines], 1)
+                top = area[1] + area[3] - size
+                words = _words([(area[0], area[2], size, [(caption, '')], top)])
+                kept.insert(next((n for n, line in enumerate(kept) if line[1] >= top), len(kept)), (area[0], top, area[2], size, words))
+        for table in tables.get(number, ()):
+            placed.table(number, [round(v * scale) for v in table[:4]], *table[4:])
         out.append((number, (round(width * scale), round(height * scale), kept)))
     book = book_model.build(lang, [(number, (w, h, [])) for number, (w, h, _) in out], {number: common.DPI for number, _ in out},
-                            states, placed, captions, rows, pdf_bytes=os.path.getsize(pdf_path))
+                            states, placed, pdf_bytes=os.path.getsize(pdf_path))
     book.source = source
     for page, (_, (_, _, lines)) in zip(book.pages, out):
         page.lines = to_lines(lines, scale, scale)
-    report.note(f'{source} pictures', f'{count} cut from the page images')
+    report.note(f'{source} pictures', f'{placed.count} cut from the page images')
     return book

@@ -489,6 +489,12 @@ def find_dictionary(lang_code, sample_words, log, download=True):
     return best
 
 
+def spell_fixer(lang_code, text, log, download=True):
+    # Returns the SpellFixer of a text or of HTML, or None without a dictionary.
+    d = find_dictionary(lang_code, WORD_RE.findall(re.sub(r'<[^>]*>', ' ', text)), log, download)
+    return SpellFixer(d) if d is not None else None
+
+
 def correct_html(path, lang_code, log, found=(False, None)):
     # Tesseract text is in calibre's HTML after the reflow, so only the text between the tags changes.
     with open(path, encoding='utf-8') as f:
