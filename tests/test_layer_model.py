@@ -7,6 +7,8 @@ import unittest
 from unittest import mock
 import load_plugin  # noqa: F401
 from calibre_plugins.pdf_ocr.model import book_model, layer_model
+from calibre_plugins.pdf_ocr.page import common, font_style, picture_cut
+from calibre_plugins.pdf_ocr.searchable import layer_lines, layer_pictures
 
 FONTS = '<fontspec id="0" size="12" family="Times" color="#000000"/><fontspec id="1" size="12" family="Times-Italic" color="#000000"/>'
 
@@ -23,6 +25,23 @@ def words(raw):
 class Log:
     def warn(self, text):
         pass
+
+
+class PictureCaptions(unittest.TestCase):
+    def test_a_caption_beside_text_leaves_only_its_words(self):
+        texts = [(0, y, 1000, 20, 'a whole line of the body text of the page') for y in (20, 50, 500, 530)]
+        lines = layer_pictures._lines(texts, 1)
+        for n, (y, words) in enumerate(((302, [(200, 'The'), (260, 'old'), (320, 'mill')]), (318, [(200, 'of'), (240, 'Anna'), (700, 'beside'), (800, 'it')])), 4):
+            text = font_style.Text(' '.join(t for _, t in words))
+            text.boxes, text.source = [(x, y, 15 * len(t), 20) for x, t in words], n
+            lines.append((200, y, words[-1][0] - 200 + 15 * len(words[-1][1]), 20, text))
+        kept, pictures, _ = picture_cut.cut_pictures(lambda box, lossless: b'data', 300, [(180, 100, 300, 200)], lines, marks=False)
+        self.assertEqual([p[5] for p in pictures], ['The old mill of Anna'])
+        self.assertEqual([(line[4].source, str(line[4])) for line in kept][4:], [(5, 'beside it')])
+
+    def test_a_picture_without_an_image_keeps_all_lines(self):
+        lines = layer_pictures._lines([(0, 20, 1000, 20, 'a whole line of the body text')], 1)
+        self.assertEqual(picture_cut.cut_pictures(mock.Mock(side_effect=OSError), 300, [(180, 100, 300, 200)], lines), (lines, [], 0))
 
 
 class PicturePlaces(unittest.TestCase):
@@ -47,6 +66,13 @@ class PicturePlaces(unittest.TestCase):
             page = self.book(os.path.join(tmp, 'missing'), tmp)
             self.assertEqual([p.kind for p in page.pictures], ['table'])
             self.assertEqual([ln.text for ln in page.lines], ['words', 'The mill', 'words'])
+
+
+class LayerLines(unittest.TestCase):
+    def test_parts_of_a_row_are_one_line(self):
+        raw = xml((50, 100, 100, 18, 'plain <b>bold</b> &amp;', 0), (160, 101, 80, 18, 'end', 1), (400, 100, 80, 18, 'column', 0), (50, 130, 80, 18, ' ', 0))
+        with mock.patch.object(common, 'hidden_xml', return_value=raw.encode()):
+            self.assertEqual(layer_lines.text_layer_lines('a.pdf', 'tmp'), {1: (600, 800, [(50, 100, 190, 19, 'plain bold & end'), (400, 100, 80, 18, 'column')])})
 
 
 class ScriptSigns(unittest.TestCase):

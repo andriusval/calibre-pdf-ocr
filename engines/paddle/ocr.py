@@ -312,7 +312,7 @@ def _recognizer(lang, log):
     # The dictionary shows if a large first letter is a part of the next word, and without one only the words of the book decide.
     from calibre_plugins.pdf_ocr.repair.spelling import spell_fixer
     try:
-        fixer = spell_fixer(lang, '', log, download=False)
+        fixer = spell_fixer(lang, [], log, download=False)
         return fixer.recognized if fixer else lambda word: False
     except Exception as e:
         log.warn(f'PDF OCR: no spelling dictionary for the large first letters: {e}')
@@ -345,9 +345,8 @@ def _read_pages(reader, tmp, numbers, lang, log):
         if not page.readable:
             marks.append(number)
         for what, e in page.errors.items():
-            errors.setdefault(what, []).append(f'{type(e).__name__}: {e}')
-    for what, found in errors.items():
-        log.warn(f'PDF OCR: the {what} search failed on {len(found)} pages, so their text has none: {found[0]}')
+            page_run.note_error(errors, what, e)
+    page_run.log_errors(errors, log)
     letters = _join_first_letters(pages, measures, _recognizer(lang, log))
     pages, count = _with_styles(pages, measures)
     report.note('PaddleOCR styles', f"{count['b']} bold and {count['i']} italic words")

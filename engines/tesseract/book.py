@@ -15,11 +15,6 @@ from calibre_plugins.pdf_ocr.engines.tesseract.layout import _mark_lines, _note_
 from calibre_plugins.pdf_ocr.model.model_furniture import _footers, numbered_lines
 from calibre_plugins.pdf_ocr.engines.tesseract.page_ocr import Job, _crop_tsv, ocr_page, osd, parse_words, with_first_letter
 from calibre_plugins.pdf_ocr.searchable.layer_lines import fill_from_text_layer, text_layer_lines
-from calibre_plugins.pdf_ocr.engines.tesseract.results import (
-    PICTURE_ERRORS,
-    STYLE_ERRORS,
-    TABLE_ERRORS,
-)
 
 # A word that the book has twice or more is a word, but one use can be the OCR error itself.
 DROP_SWAP_MIN = 2
@@ -45,7 +40,7 @@ def reader(plugin_path, tess, pdf_path, lang_code, tmp, last, log, variant='fast
 
     def read(n):
         lines, confs = {}, []
-        job = Job(get_tools()[1], tess, tessdata, lang, n, tmp, page_dpi(sizes.get(n)), False, None)
+        job = Job(get_tools()[1], tess, tessdata, lang, n, tmp, page_dpi(sizes.get(n)), False, None, {})
         for word in parse_words(_crop_tsv(job, 's', None, 3)):
             lines.setdefault(word[6], []).append(word[5])
             confs.append(word[4])
@@ -137,7 +132,7 @@ class _Results:
     # Collects the results of the pages for the book model, and writes the pictures at once, so that they do not stay in memory.
     def __init__(self, picture_dir, log):
         self.placed = book_model.Placed(picture_dir, log)
-        self.pages, self.states, self.captioned = [], {}, {}
+        self.pages, self.states, self.captioned, self.errors = [], {}, {}, {}
         self.recovered = self.removed = 0
 
     def add(self, number, page, found, cut, marks, tabs, state):
@@ -164,30 +159,13 @@ class _Results:
         return {n: self.placed.on(n) + self.captioned.get(n, []) for n, _ in self.pages}
 
 
-def _start_counts():
-    # The counts and the errors of the last conversion must not go into the log of this one.
-    PICTURE_ERRORS.clear()
-    TABLE_ERRORS.clear()
-    STYLE_ERRORS.clear()
-
-
-def _log_read(log):
-    if TABLE_ERRORS:
-        log.warn(f'PDF OCR: the table search failed on {len(TABLE_ERRORS)} pages, so their tables stay text: {TABLE_ERRORS[0]}')
-    if PICTURE_ERRORS:
-        log.warn(f'PDF OCR: the picture search failed on {len(PICTURE_ERRORS)} pages, so they use the blocks of Tesseract: '
-                 f'{PICTURE_ERRORS[0]}')
-
-
-def _find_styles(pages, log):
+def _find_styles(pages, errors):
     try:
         found = font_style.decide(pages, BODY_MIN, BODY_MAX)
         report.note('Tesseract styles', f"{found['b']} bold and {found['i']} italic words")
     except Exception as e:
         # The words keep their text without styles, which is the same book as before this step.
-        STYLE_ERRORS.append(f'{type(e).__name__}: {e}')
-    if STYLE_ERRORS:
-        log.warn(f'PDF OCR: the bold and italic search failed {len(STYLE_ERRORS)} times, so those words have no style: {STYLE_ERRORS[0]}')
+        page_run.note_error(errors, 'bold and italic', e)
 
 
 def _read_pages(plugin_path, tess, pdf_path, lang_code, log, use_layer, variant, picture_dir, numbers):
@@ -207,13 +185,11 @@ def _read_pages(plugin_path, tess, pdf_path, lang_code, log, use_layer, variant,
             log.warn(f"PDF OCR: {len(low)} pages are very large, so they render at less than {DPI} DPI: "
                      + ', '.join(map(str, low[:10])) + ('…' if len(low) > 10 else ''))
         osd_dir = _osd_finder(plugin_path, tess, tmp, log, variant)
-        jobs = {n: Job(get_tools()[1], tess, tessdata, lang, n, tmp, dpis[n], picture_dir is not None, osd_dir) for n in numbers}
-        _start_counts()
         results = _Results(picture_dir, log)
+        jobs = {n: Job(get_tools()[1], tess, tessdata, lang, n, tmp, dpis[n], picture_dir is not None, osd_dir, results.errors) for n in numbers}
         page_run.run(ocr_page, jobs, 'Tesseract', lambda n, result: results.add(*result), log)
         # A page of the second try comes after all other pages, but the book needs the page order.
         results.pages.sort(key=lambda p: p[0])
-        _log_read(log)
         layer = text_layer_lines(pdf_path, tmp) if use_layer else {}
         # The text layer of a turned page has the coordinates of the page as it is in the PDF.
         for number in results.states.get('turned', []):
@@ -238,7 +214,8 @@ def ocr_model(plugin_path, tess, pdf_path, lang_code, log, use_layer=False, vari
     report.note('Tesseract running heads', f'{heads} heads and {feet} page numbers with the printed page number')
     skip = {id(line) for line in numbered}
     text_pages = [(number, (width, height, [line for line in lines if id(line) not in skip])) for number, (width, height, lines) in pages]
-    _find_styles(text_pages, log)
+    _find_styles(text_pages, read.errors)
+    page_run.log_errors(read.errors, log)
     if any(lines for _, _, lines in layer.values()):
         report.note('text layer lines', f'{added} added where Tesseract found no line')
     replace, junk = _clean_lines(text_pages)

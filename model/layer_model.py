@@ -189,7 +189,7 @@ def _page_lines(items):
     return [ln for ln in lines if ln[4]]
 
 
-def _pages(raw, inside=False):
+def xml_pages(raw, inside=False):
     # Gives (number, width, height, items) of each page of the pdftohtml XML.
     fonts = {m.group(1): _font_style(m.group(3)) for m in FONT_RE.finditer(raw)}
     pages = [(int(p.group(1)), int(p.group(3)), int(p.group(2)), _items(p.group(4), fonts)) for p in PAGE_XML_RE.finditer(raw)]
@@ -201,7 +201,7 @@ def _pages(raw, inside=False):
 
 def _read(raw, texts, inside=False):
     # Gives the pages as (number, width, height, lines) and the count of the soft hyphen joins.
-    pages = [(number, width, height, _page_lines(items)) for number, width, height, items in _pages(raw, inside)]
+    pages = [(number, width, height, _page_lines(items)) for number, width, height, items in xml_pages(raw, inside)]
     joins = _soft_joins(pages, texts) if texts else 0
     _initials(pages)
     return pages, joins

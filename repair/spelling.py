@@ -136,6 +136,12 @@ class SpellFixer:
         self.fixed = self.unknown = 0
 
     def recognized(self, word):
+        # A book asks for the same words many times, and each dictionary lookup is slow.
+        if word not in self.known:
+            self.known[word] = self._lookup(word)
+        return self.known[word]
+
+    def _lookup(self, word):
         # A word with a character that the dictionary encoding cannot hold is simply unknown.
         try:
             return self._recognized(word.replace('\u2019', "'"))
@@ -208,7 +214,8 @@ class SpellFixer:
                         cost += c
                         rank += self.rank.get(new.lower(), len(self.rank))
                     cand = ''.join(chars)
-                    if self.recognized(cand):
+                    # Most candidates are no words and come only once, so the memory does not keep them.
+                    if self._lookup(cand):
                         key = (round(cost, 3), rank)
                         if cand not in scored or key < scored[cand]:
                             scored[cand] = key
@@ -489,9 +496,13 @@ def find_dictionary(lang_code, sample_words, log, download=True):
     return best
 
 
-def spell_fixer(lang_code, text, log, download=True):
-    # Returns the SpellFixer of a text or of HTML, or None without a dictionary.
-    d = find_dictionary(lang_code, WORD_RE.findall(re.sub(r'<[^>]*>', ' ', text)), log, download)
+def html_words(html):
+    return WORD_RE.findall(re.sub(r'<[^>]*>', ' ', html))
+
+
+def spell_fixer(lang_code, words, log, download=True):
+    # Returns the SpellFixer of a book with these words, or None without a dictionary.
+    d = find_dictionary(lang_code, words, log, download)
     return SpellFixer(d) if d is not None else None
 
 

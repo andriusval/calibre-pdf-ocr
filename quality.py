@@ -99,11 +99,7 @@ def unknown_share(text, lang_code, log, dictionary=None):
     if d is None:
         return None
     fixer = SpellFixer(d)
-    known = fixer.known
-    for w in words:
-        if w not in known:
-            known[w] = fixer.recognized(w)
-    return sum(not known[w] for w in words) / len(words)
+    return sum(not fixer.recognized(w) for w in words) / len(words)
 
 
 def layer_signals(text):

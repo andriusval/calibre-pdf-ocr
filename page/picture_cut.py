@@ -134,66 +134,83 @@ def _without_marks(line, box):
     return _keep_words(line, keep)
 
 
-def _cut_pictures(pdftoppm, page, tmp, dpi, boxes, lines, ink=False, rotate=0, cache=None):
-    # Returns the lines without the marks of a picture, the pictures as (left, top, width, height, JPEG, caption, caption area), and the removed lines.
+def cut_pictures(crop, dpi, boxes, lines, ink=True, marks=True):
+    # Returns the lines without captions and picture marks, the pictures as (left, top, width, height, JPEG, caption, caption area), and the removed lines.
     def inside(line, box):
         cx, cy = line[0] + line[2] / 2, line[1] + line[3] / 2
         return box[0] <= cx <= box[0] + box[2] and box[1] <= cy <= box[1] + box[3]
     pictures, removed = [], 0
     height = median([line[3] for line in lines], 1)
     left, right = _page_edges(lines) if lines else (0, 1)
-    for n, box in enumerate(boxes):
-        within = [line for line in lines if inside(line, box)]
-        cover = []
+    for box in boxes:
         if ink:
-            # A box with mostly text lines in it is a text block, such as a heading that Tesseract read with a low confidence.
+            # A box with mostly text lines in it is a text block, such as a heading that OCR read with a low confidence.
             text = sum(part[2] * part[3] for line in lines if _word_line(line[4]) for part in [_overlap(box, line[:4])] if part)
             # A picture box from the ink can hold the text that goes around the picture, as at the start of a chapter.
             cover = _text_cover(box, lines, PICTURE_EDGE * dpi)
             if max(text, sum(w * h for _, _, w, h in cover)) > PICTURE_MAX_TEXT * box[2] * box[3]:
                 continue
         # Text in the box means that Tesseract did not read a text block, so the box stays text.
-        elif sum(len(re.findall(r'\w', line[4])) for line in within) > PICTURE_MAX_LETTERS:
+        elif sum(len(re.findall(r'\w', line[4])) for line in lines if inside(line, box)) > PICTURE_MAX_LETTERS:
             continue
         before = lines
-        # The marks go first, because a line of marks and text between a picture and its caption looks like text before the caption.
-        lines = [_without_marks(line, box) for line in lines]
+        # Only exact word boxes show a mark beside a word, and a text layer does not have them.
+        if marks:
+            # The marks go first, because a line of marks and text between a picture and its caption looks like text before the caption.
+            lines = [_without_marks(line, box) for line in lines]
         lines, caption, area = _caption(box, lines, height, left, right - left)
-        if ink:
-            cover = _text_cover(box, lines, PICTURE_EDGE * dpi)
-        name = None
+        cover = _text_cover(box, lines, PICTURE_EDGE * dpi) if ink else []
         try:
-            name = _render_box(pdftoppm, page, tmp, f'p{page}i{n}', box, dpi, rotate, cache)
-            with open(os.path.join(tmp, name), 'rb') as f:
-                data = f.read()
+            data = crop(box, bool(cover))
             pictures.append((*box, _cover_text(data, box, cover) if cover else data, caption, area))
         except Exception:
             # The text of the page is more important than one picture, so its caption and its marks stay as lines.
             lines = before
             continue
-        finally:
-            if name and os.path.exists(os.path.join(tmp, name)):
-                os.remove(os.path.join(tmp, name))
         # A heading in an ornament frame is in the box too, so only the lines without real words go.
         near = (area[0] - height / 2, area[1] - height / 2, area[2] + height, area[3] + height)
         # Next to the picture, only a speck goes, because a short line such as a section break is text.
-        kept = [line for line in lines if _word_line(line[4]) or not (inside(line, box) or inside(line, near) and len(re.sub(r'\s', '', str(line[4]))) <= 2)]
+        kept = [line for line in lines if _word_line(line[4])
+                or not (inside(line, box) or marks and inside(line, near) and len(re.sub(r'\s', '', str(line[4]))) <= 2)]
         removed += len(lines) - len(kept)
         lines = kept
     return lines, pictures, removed
 
 
-def _render_box(pdftoppm, page, tmp, base, box, dpi, rotate=0, cache=None):
+def page_crop(pdftoppm, page, tmp, dpi, rotate=0):
+    # Returns crop() for a page of the PDF; pdftoppm renders only the box, because the image of a whole page in colour is large.
+    turned = []
+
+    def crop(box, lossless):
+        name = _render_box(pdftoppm, page, tmp, f'p{page}i', box, dpi, rotate, turned)
+        try:
+            with open(os.path.join(tmp, name), 'rb') as f:
+                return f.read()
+        finally:
+            os.remove(os.path.join(tmp, name))
+    return crop
+
+
+def image_crop(image):
+    # Returns crop() for an open page image.
+    def crop(box, lossless):
+        out = io.BytesIO()
+        part = image.crop((box[0], box[1], box[0] + box[2], box[1] + box[3])).convert('RGB')
+        part.save(out, 'PNG' if lossless else 'JPEG', **({} if lossless else {'quality': PICTURE_JPEG_QUALITY}))
+        return out.getvalue()
+    return crop
+
+
+def _render_box(pdftoppm, page, tmp, base, box, dpi, rotate, turned):
     # The boxes of a turned page are in the turned image, so the colour image of the whole page turns before the crop.
     if not rotate:
         return render(pdftoppm, page, tmp, base, box, dpi, jpeg=True)
-    cache = {} if cache is None else cache
-    if 'turned' not in cache:
+    if not turned:
         full = render(pdftoppm, page, tmp, f'p{page}colour', None, dpi, jpeg=True)
         try:
             with open_image(os.path.join(tmp, full)) as img:
-                cache['turned'] = img.rotate(-rotate, expand=True, fillcolor='white')
+                turned.append(img.rotate(-rotate, expand=True, fillcolor='white'))
         finally:
             os.remove(os.path.join(tmp, full))
-    cache['turned'].crop((box[0], box[1], box[0] + box[2], box[1] + box[3])).save(os.path.join(tmp, base + '.jpg'), quality=PICTURE_JPEG_QUALITY)
+    turned[0].crop((box[0], box[1], box[0] + box[2], box[1] + box[3])).save(os.path.join(tmp, base + '.jpg'), quality=PICTURE_JPEG_QUALITY)
     return base + '.jpg'

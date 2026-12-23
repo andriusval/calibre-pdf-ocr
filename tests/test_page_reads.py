@@ -6,7 +6,7 @@ import load_plugin  # noqa: F401
 from calibre_plugins.pdf_ocr.engines.tesseract import page_ocr
 from calibre_plugins.pdf_ocr.page import font_style
 
-JOB = page_ocr.Job('pdftoppm', 'tesseract', None, 'eng', 7, 'tmp', 300, True, None)
+JOB = page_ocr.Job('pdftoppm', 'tesseract', None, 'eng', 7, 'tmp', 300, True, None, {})
 
 
 def rows(count, top=300, left=300, text='the river ran past the old mill'):

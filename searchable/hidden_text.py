@@ -210,8 +210,8 @@ class SplitWords:
 
 def _fixer(html, lang_code, log):
     try:
-        from calibre_plugins.pdf_ocr.repair.spelling import spell_fixer
-        fixer = spell_fixer(lang_code, html, log)
+        from calibre_plugins.pdf_ocr.repair.spelling import html_words, spell_fixer
+        fixer = spell_fixer(lang_code, html_words(html), log)
         if fixer is not None:
             fixer.count_words(re.split(r'<[^>]*>', html))
         return fixer

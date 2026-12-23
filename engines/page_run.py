@@ -43,6 +43,20 @@ def results(ex, read, jobs, title, failed, log):
         del result
 
 
+# What the book lacks after a failed search of a page.
+EFFECTS = {'table': 'their tables stay text', 'picture': 'some of their pictures can be missing', 'bold and italic': 'their words have no style'}
+
+
+def note_error(errors, what, e):
+    # The text of a page is a book also without tables, pictures and styles, so an error of these searches only goes to the log.
+    errors.setdefault(what, []).append(f'{type(e).__name__}: {e}')
+
+
+def log_errors(errors, log):
+    for what, found in errors.items():
+        log.warn(f'PDF OCR: the {what} search failed on {len(found)} pages, so {EFFECTS[what]}: {found[0]}')
+
+
 def run(read, jobs, title, add, log):
     # Calls add(page number, result) for each page; a page of the second try comes after all other pages.
     failed, workers, started = [], common.workers(), time.monotonic()

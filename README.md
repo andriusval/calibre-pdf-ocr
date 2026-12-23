@@ -276,8 +276,7 @@ calibre-pdf-ocr-<version>.zip
 │       ├── line_reread.py      # Second read of lines with unknown words, with the best model
 │       ├── second_read.py      # The read of small parts of the pages for these two
 │       ├── layout.py           # Footnote marks and OCR marks
-│       ├── binary.py           # Tesseract program and language models: search and downloads
-│       └── results.py          # Errors of the page searches of the last conversion, for the log
+│       └── binary.py           # Tesseract program and language models: search and downloads
 ├── model/                      # Book model, the same for the text layer and for each engine
 │   ├── book_model.py           # Pages, lines with roles, words with boxes, styles and confidence, and blocks
 │   ├── layer_model.py          # Book model from the lines of a text layer or of PaddleOCR

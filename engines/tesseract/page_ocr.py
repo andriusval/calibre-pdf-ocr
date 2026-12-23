@@ -8,9 +8,9 @@ from calibre_plugins.pdf_ocr.page import font_style
 from calibre_plugins.pdf_ocr.downloads import file_sha256
 from calibre_plugins.pdf_ocr.page.common import BODY_MAX, BODY_MIN, DPI, MIN_LOST_LINE_LETTERS, PAGE_TIMEOUT, median, open_image, render, run_tool
 from calibre_plugins.pdf_ocr.page.ink_pictures import ink_pictures, parse_pictures
-from calibre_plugins.pdf_ocr.page.picture_cut import _cut_pictures
+from calibre_plugins.pdf_ocr.page.picture_cut import cut_pictures, page_crop
 from calibre_plugins.pdf_ocr.page.turned import MARGIN_BAND
-from calibre_plugins.pdf_ocr.engines.tesseract.results import PICTURE_ERRORS, STYLE_ERRORS, TABLE_ERRORS
+from calibre_plugins.pdf_ocr.engines.page_run import note_error
 
 # Text on its side gives marks with a low confidence, so only a clear line counts as an upright margin line.
 MARGIN_MIN_CONF = 80
@@ -48,8 +48,8 @@ NUMBER_TOP = 0.15
 NUMBER_WIDTH = 2.5
 
 
-# What the read of one page needs; pictures tells if the book gets pictures, and osd_dir() gives the folder of the osd model.
-Job = collections.namedtuple('Job', 'pdftoppm tess tessdata lang page tmp dpi pictures osd_dir')
+# What the read of one page needs; osd_dir() gives the folder of the osd model, and all pages share errors, which note_error() fills.
+Job = collections.namedtuple('Job', 'pdftoppm tess tessdata lang page tmp dpi pictures osd_dir errors')
 
 
 def _body_line(line, height):
@@ -348,14 +348,14 @@ def _read_box(job, name, box, psm):
         return [], []
 
 
-def _styled_tsv(raw, page):
+def _styled_tsv(raw, page, errors):
     # The styles only make the book better, so a failed measure keeps the plain text.
     try:
         if isinstance(page, Exception):
             raise page
         return parse_tsv(raw, font_style.prepare(page))
     except Exception as e:
-        STYLE_ERRORS.append(f'{type(e).__name__}: {e}')
+        note_error(errors, 'bold and italic', e)
         return parse_tsv(raw)
 
 
@@ -393,7 +393,7 @@ def _tesseract_tsv(job, image):
     # The style measure and the picture search share one decoded page, because a page image is large.
     page = _open_page(path)
     try:
-        width, height, lines = _styled_tsv(raw, page)
+        width, height, lines = _styled_tsv(raw, page, job.errors)
         words = parse_words(raw)
         if not words:
             lines, words = _empty_page_lines(job, image)
@@ -405,7 +405,7 @@ def _tesseract_tsv(job, image):
             boxes = ink_pictures(path, words, job.dpi, image=None if isinstance(page, Exception) else page)
         except Exception as e:
             # The blocks of Tesseract still give pictures, and the conversion log tells the reason once.
-            PICTURE_ERRORS.append(f'{type(e).__name__}: {e}')
+            note_error(job.errors, 'picture', e)
             boxes = None
         if boxes is None:
             return PageRead(width, height, lines, parse_pictures(raw, job.dpi), False, words)
@@ -453,7 +453,7 @@ def _find_tables(job, image, words):
             return table_module.find(page, words, job.dpi, read)
     except Exception as e:
         # The table text stays as lines of the page, and the conversion log tells the reason once.
-        TABLE_ERRORS.append(f'{type(e).__name__}: {e}')
+        note_error(job.errors, 'table', e)
         return []
 
 
@@ -667,7 +667,7 @@ def ocr_page(job):
         lines = [line for line in lines if not (x <= line[0] + line[2] / 2 <= x + w and y <= line[1] + line[3] / 2 <= y + h)]
     boxes = table_module.without_pictures(boxes, tables)
     if job.pictures and boxes:
-        lines, pictures, removed = _cut_pictures(job.pdftoppm, job.page, job.tmp, job.dpi, boxes, lines, ink, turn, {})
+        lines, pictures, removed = cut_pictures(page_crop(job.pdftoppm, job.page, job.tmp, job.dpi, turn), job.dpi, boxes, lines, ink)
     # The gaps of a turned page are in the turned image, but a second read crops the page as it is in the PDF.
     if not state:
         areas = [pic[6] for pic in pictures] + [t[:4] for t in tables]

@@ -29,6 +29,8 @@ class Text(str):
     boxes = ()
     # The Tesseract confidence of each word, for the book model.
     confs = ()
+    # The index of the text layer line, which a line keeps when it loses some words.
+    source = None
 
 
 def styled(text, words):
@@ -53,6 +55,7 @@ def subset(text, keep):
     # Returns the words of a line at the indexes in keep, with their measures, styles and boxes.
     tokens = text.split(' ')
     out = Text(' '.join(tokens[i] for i in keep))
+    out.source = text.source
     if len(text.words) == len(tokens):
         out.words = [text.words[i] for i in keep]
     if len(text.boxes) == len(tokens):

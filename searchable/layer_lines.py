@@ -1,28 +1,26 @@
 # The lines of the text layer of a PDF, which fill the lines that an OCR engine did not read.
 
 import re
-from html import unescape
-from calibre_plugins.pdf_ocr.page.common import MIN_LOST_LINE_LETTERS, PAGE_XML_RE, median
+from calibre_plugins.pdf_ocr.page.common import MIN_LOST_LINE_LETTERS, median
 
 # A text layer line is in the OCR text when an OCR line covers this part of its height.
 LAYER_OVERLAP = 0.4
-TEXT_RE = re.compile(r'<text top="(-?\d+)" left="(-?\d+)" width="(\d+)" height="(\d+)"[^>]*>(.*?)</text>', re.S)
 
 
 def text_layer_lines(pdf_path, tmp):
     # Returns {page number: (width, height, lines)} of the text layer in pdftohtml units, or {} when pdftohtml fails.
     from calibre_plugins.pdf_ocr import conversion_cache
+    from calibre_plugins.pdf_ocr.model.layer_model import xml_pages
     from calibre_plugins.pdf_ocr.page.common import hidden_xml
     try:
         raw = conversion_cache.text(hidden_xml(pdf_path, tmp))
     except Exception:
         return {}
     pages = {}
-    for page in PAGE_XML_RE.finditer(raw):
+    for number, width, height, items in xml_pages(raw):
         rows = []
-        for m in TEXT_RE.finditer(page.group(4)):
-            top, left, w, h = (int(v) for v in m.groups()[:4])
-            text = unescape(re.sub(r'<[^>]+>', '', m.group(5))).strip()
+        for left, top, w, h, runs in items:
+            text = ''.join(t for t, _ in runs).strip()
             if not text:
                 continue
             # Parts of one line have about the same top; a wide gap between them separates two columns.
@@ -34,7 +32,7 @@ def text_layer_lines(pdf_path, tmp):
             else:
                 rows.append([left, top, left + w, top + h, [(left, text)]])
         lines = [(x0, y0, x1 - x0, y1 - y0, ' '.join(t for _, t in sorted(parts))) for x0, y0, x1, y1, parts in rows]
-        pages[int(page.group(1))] = (int(page.group(3)), int(page.group(2)), lines)
+        pages[number] = (width, height, lines)
     return pages
 
 

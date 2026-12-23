@@ -1,5 +1,4 @@
 # The pictures of a PDF with an OCR text layer: its page scans hold them, so the plugin cuts them from the page images.
-import io
 import os
 
 # On light paper, the light gray tones of a photo count as ink, so that the photo keeps its light parts.
@@ -26,7 +25,7 @@ def _words(texts, scale):
 
 
 def _lines(texts, scale):
-    # Returns (left, top, width, height, text, index) of each text line in pixels, with a box for each word for the caption search.
+    # Returns (left, top, width, height, text) of each text line in pixels, with a box for each word for the caption search.
     from calibre_plugins.pdf_ocr.page.font_style import Text
     out = []
     for n, (left, top, width, height, value) in enumerate(texts):
@@ -38,8 +37,8 @@ def _lines(texts, scale):
             for part in line.split(' '):
                 boxes.append((round(pos), y, max(1, round(len(part) * step)), h))
                 pos += (len(part) + 1) * step
-            words.boxes = boxes
-            out.append((x, y, w, h, words, n))
+            words.boxes, words.source = boxes, n
+            out.append((x, y, w, h, words))
     return out
 
 
@@ -54,7 +53,7 @@ def page_image(pdftoppm, tmp, number, dpi):
 
 
 def _page_pictures(job):
-    # Returns (page number, [(box in XML units, JPEG, caption)], [indexes of texts to remove], {text index: (left, width, text) in XML units}).
+    # Returns (page number, [(box, JPEG, caption, caption area)], [indexes of texts to remove], {text index: (left, width)}) in XML units.
     from calibre_plugins.pdf_ocr.page import common, ink_pictures, picture_cut, turned
     pdftoppm, tmp, texts, number, dpi, tables, turn = job
     scale = dpi / (72 * common.XML_ZOOM)
@@ -83,50 +82,20 @@ def _page_pictures(job):
         common.run_tool([pdftoppm, '-q', '-r', str(dpi), '-singlefile', '-f', str(number), '-l', str(number), 'src.pdf', f'l{number}'],
                timeout=common.PAGE_TIMEOUT, cwd=tmp)
         lines = _lines(texts, scale)
-        found, gone, changed = [], [], {}
-        height = common.median([line[3] for line in lines], 1)
-        left, right = common._page_edges([line[:5] for line in lines]) if lines else (0, 1)
         with common.open_image(path) as image:
             if turn:
                 image = turned.upright(image, turn)
-            for box in boxes:
-                plain = [line[:5] for line in lines]
-                text = sum(part[2] * part[3] for line in plain if common._word_line(line[4]) for part in [common._overlap(box, line[:4])] if part)
-                # A picture box from the ink can hold the text around the picture, which stays text and gets the paper colour.
-                cover = picture_cut._text_cover(box, plain, ink_pictures.PICTURE_EDGE * dpi)
-                if max(text, sum(w * h for _, _, w, h in cover)) > picture_cut.PICTURE_MAX_TEXT * box[2] * box[3]:
-                    continue
-                data = io.BytesIO()
-                crop = image.crop((box[0], box[1], box[0] + box[2], box[1] + box[3])).convert('RGB')
-                if cover:
-                    crop.save(data, 'PNG')
-                    data = picture_cut._cover_text(data.getvalue(), box, cover)
-                else:
-                    crop.save(data, 'JPEG', quality=common.PICTURE_JPEG_QUALITY)
-                    data = data.getvalue()
-                # A caption stays text after its picture, as in the OCR route, so that the reflow does not join it to a paragraph.
-                plain = [line[:5] for line in lines]
-                kept, caption, area = picture_cut._caption(box, plain, height, left, right - left)
-                if caption:
-                    # _caption keeps the order of the lines and gives a new line for a line that loses some words.
-                    known, j, out = {id(line) for line in plain}, 0, []
-                    for line, n in zip(plain, (line[5] for line in lines)):
-                        if j < len(kept) and kept[j] is line:
-                            out.append((*line, n))
-                            j += 1
-                        elif j < len(kept) and id(kept[j]) not in known:
-                            rest = kept[j]
-                            changed[n] = (round(rest[0] / scale), round(rest[2] / scale), str(rest[4]))
-                            out.append((*rest[:5], n))
-                            j += 1
-                        else:
-                            gone.append(n)
-                    lines = out
-                found.append((tuple(round(v / scale) for v in box), data, caption, tuple(round(v / scale) for v in area)))
-                # The OCR program reads marks in a picture as text, but a line with real words stays.
-                gone += [line[5] for line in lines if not common._word_line(line[4])
-                         and box[0] <= line[0] + line[2] / 2 <= box[0] + box[2] and box[1] <= line[1] + line[3] / 2 <= box[1] + box[3]]
-        return number, found, gone, changed
+            # The words of a text line have no exact boxes here, so no mark beside a word goes.
+            kept, pictures, _ = picture_cut.cut_pictures(picture_cut.image_crop(image), dpi, boxes, lines, marks=False)
+
+        def units(box):
+            return tuple(round(v / scale) for v in box)
+        found = [(units(box), data, caption, units(area)) for *box, data, caption, area in pictures]
+        left = {line[4].source: line for line in kept}
+        # A line that lost its caption words is a new object.
+        changed = {line[4].source: (round(left[line[4].source][0] / scale), round(left[line[4].source][2] / scale))
+                   for line in lines if left.get(line[4].source, line) is not line}
+        return number, found, [line[4].source for line in lines if line[4].source not in left], changed
     finally:
         for name in (path, gray_path):
             if os.path.exists(name):

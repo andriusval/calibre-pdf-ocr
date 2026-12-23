@@ -610,17 +610,6 @@ def write(index, text):
     os.replace(tmp, index)
 
 
-def _recognizer(fixer):
-    # A book asks for the same words many times, and each dictionary lookup is slow.
-    known = fixer.known
-
-    def recognized(word):
-        if word not in known:
-            known[word] = fixer.recognized(word)
-        return known[word]
-    return recognized
-
-
 def _join_only(index, html, recognized, log):
     # Without a dictionary, only the words of the book decide if a hyphen at a paragraph end goes, and a hyphen inside a line stays.
     html, joins = join_splits(html, recognized or (lambda word: False), inner_hyphens=recognized is not None)
@@ -639,10 +628,10 @@ def join_paragraphs(index, lang_code, log):
             html = f.read()
         if not script_traits(body_text(html))[1]:
             return False, None
-        from calibre_plugins.pdf_ocr.repair.spelling import SpellFixer, find_dictionary
+        from calibre_plugins.pdf_ocr.repair.spelling import SpellFixer, find_dictionary, html_words
         # The joins download the dictionary first, so that a hyphen at a page break can go on the first conversion.
-        d = find_dictionary(lang_code, WORD_RE.findall(re.sub(r'<[^>]*>', ' ', html)), log)
-        _join_only(index, html, _recognizer(SpellFixer(d)) if d is not None else None, log)
+        d = find_dictionary(lang_code, html_words(html), log)
+        _join_only(index, html, SpellFixer(d).recognized if d is not None else None, log)
         return True, d
     except Exception as e:
         # The book keeps the paragraphs of calibre when the join fails.
@@ -706,12 +695,12 @@ def repair_html(index, pdf_path, lang_code, log, line_splits=frozenset(), layer_
         if not spaced:
             log.info('PDF OCR: the script puts no spaces between words, so the plugin does not repair OCR words')
             return
-        from calibre_plugins.pdf_ocr.repair.spelling import VISUAL, has_mark, spell_fixer
-        fixer = spell_fixer(lang_code, html, log)
+        from calibre_plugins.pdf_ocr.repair.spelling import VISUAL, has_mark, html_words, spell_fixer
+        fixer = spell_fixer(lang_code, html_words(html), log)
         if fixer is None:
             log.info('PDF OCR: no spelling dictionary, so the plugin does not repair OCR words')
             return
-        recognized = _recognizer(fixer)
+        recognized = fixer.recognized
         html, counts['hyphens'] = join_capital_splits(html, recognized, line_splits)
         # Only a text layer puts spaces inside words, and OCR text can have a real pair of a fragment and a word.
         html, counts['spaces'] = join_layer_splits(html, recognized, scans) if layer_route else (html, 0)
