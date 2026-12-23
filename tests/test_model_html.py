@@ -102,13 +102,13 @@ class Columns(unittest.TestCase):
     def test_text_beside_a_picture_is_not_two_columns(self):
         # The lines beside a picture touch the lines below it at the edge of the picture, but not at the same height.
         lines = prose(400, 10, left=1180, right=2280, last_full=True) + prose(400 + 10 * PITCH, 10, first=3, left=200, right=1190)
-        boxes = [model_geometry._Line(None, ln, 72 / DPI) for ln in lines]
+        boxes = [model_geometry.LineMeasures(None, ln, 72 / DPI) for ln in lines]
         self.assertEqual(model_geometry._gutters(boxes, 10), [])
 
     def test_columns_with_a_wide_gap_stay_beside_pictures(self):
         # A picture in each column leaves few lines at the same height, but a wide gutter still shows two columns.
         lines = prose(400, 12, left=200, right=1180, last_full=True) + prose(400 + 8 * PITCH, 12, first=3, left=1300, right=2280)
-        boxes = [model_geometry._Line(None, ln, 72 / DPI) for ln in lines]
+        boxes = [model_geometry.LineMeasures(None, ln, 72 / DPI) for ln in lines]
         self.assertEqual(len(model_geometry._gutters(boxes, 10)), 1)
 
     def test_footnotes_over_the_gutter_leave_two_columns(self):
@@ -117,7 +117,7 @@ class Columns(unittest.TestCase):
         right = prose(400, 20, first=3, left=1300, right=2280)
         foot = [line(200, 400 + 21 * PITCH + k * 60, f'{k + 1} a long note about the text that goes over the whole page', height=LINE * 0.8, width=1500)
                 for k in range(8)]
-        boxes = [model_geometry._Line(None, ln, 72 / DPI) for ln in left + right + foot]
+        boxes = [model_geometry.LineMeasures(None, ln, 72 / DPI) for ln in left + right + foot]
         self.assertEqual(len(model_geometry._gutters(boxes, 10)), 1)
 
     def test_contents_with_numbers_is_not_two_columns(self):
@@ -126,7 +126,7 @@ class Columns(unittest.TestCase):
             y = 400 + k * 80
             lines.append(line(LEFT, y, f'chapter title number {k} of the book', width=900))
             lines.append(line(2050, y, str(10 + 20 * k), width=80))
-        self.assertEqual(model_geometry._gutters([model_geometry._Line(None, ln, 72 / DPI) for ln in lines], 10), [])
+        self.assertEqual(model_geometry._gutters([model_geometry.LineMeasures(None, ln, 72 / DPI) for ln in lines], 10), [])
 
 
 class Ornaments(unittest.TestCase):
@@ -295,7 +295,7 @@ class RaisedNoteMarks(unittest.TestCase):
 
     def test_numbered_notes_below_two_columns_are_footnotes(self):
         notes = [line(LEFT, 300 + k * (LINE - 4), f'{13 + k} The note text of this number goes here.', height=LINE - 4, width=900) for k in range(3)]
-        boxes = [model_geometry._Line(None, ln, 1) for ln in notes]
+        boxes = [model_geometry.LineMeasures(None, ln, 1) for ln in notes]
         self.assertEqual(model_html._notes(boxes, LINE, PITCH, 0), ([], boxes))
         self.assertEqual(model_html._notes(boxes, LINE, PITCH, 1000), (boxes, []))
 
@@ -1355,15 +1355,15 @@ class Paragraphs(unittest.TestCase):
 
     def test_one_letter_before_a_line_end_hyphen_keeps_the_hyphen(self):
         rules = model_html._Rules(9.6, 9.6, 14.4, {'laspartil': 3})
-        a = model_geometry._Line(None, line(LEFT, 400, 'the acid L-', width=1400), 72 / DPI)
-        b = model_geometry._Line(None, line(LEFT, 400 + PITCH, 'aspartil of the mill.', width=600), 72 / DPI)
+        a = model_geometry.LineMeasures(None, line(LEFT, 400, 'the acid L-', width=1400), 72 / DPI)
+        b = model_geometry.LineMeasures(None, line(LEFT, 400 + PITCH, 'aspartil of the mill.', width=600), 72 / DPI)
         self.assertFalse(rules.glue(a, b))
 
     def test_lower_case_after_a_wide_line_goes_on_only_in_prose(self):
         # Free verse has lower-case lines without marks too, so only a page of prose joins them.
         rules = model_html._Rules(9.6, 9.6, 14.4, {})
-        a = model_geometry._Line(None, line(LEFT, 400, 'the river ran past the old mill and', width=1400), 72 / DPI)
-        b = model_geometry._Line(None, line(LEFT, 400 + PITCH, 'the boys watched it.', width=600), 72 / DPI)
+        a = model_geometry.LineMeasures(None, line(LEFT, 400, 'the river ran past the old mill and', width=1400), 72 / DPI)
+        b = model_geometry.LineMeasures(None, line(LEFT, 400 + PITCH, 'the boys watched it.', width=600), 72 / DPI)
         a.part = b.part = 'page'
         left, right = LEFT * 72 / DPI, RIGHT * 72 / DPI
         self.assertFalse(rules.goes_on(a, b, left, right))
@@ -1578,19 +1578,19 @@ class FootOfPage(unittest.TestCase):
         return [ln.text for ln in model_html._notes(body + notes, LINE, PITCH)[1]]
 
     def lines(self, heights):
-        return [model_geometry._Line(None, line(LEFT, 2000 + k * 40, f'{k + 1} note text', height=h), 1.0) for k, h in enumerate(heights)]
+        return [model_geometry.LineMeasures(None, line(LEFT, 2000 + k * 40, f'{k + 1} note text', height=h), 1.0) for k, h in enumerate(heights)]
 
     def test_a_note_before_the_last_body_lines_is_found_by_its_place(self):
-        body = [model_geometry._Line(None, ln, 1.0) for ln in prose(300, 10)]
+        body = [model_geometry.LineMeasures(None, ln, 1.0) for ln in prose(300, 10)]
         notes = self.lines([30, 30])
         self.assertEqual([ln.text for ln in model_html._notes(body[:5] + notes + body[5:], LINE, PITCH)[1]], ['1 note text', '2 note text'])
 
     def test_a_higher_note_line_in_the_small_line_step_stays_a_note(self):
-        body = [model_geometry._Line(None, ln, 1.0) for ln in prose(300, 10)]
+        body = [model_geometry.LineMeasures(None, ln, 1.0) for ln in prose(300, 10)]
         self.assertEqual(self.note_lines(body, self.lines([30, 36, 30])), ['1 note text', '2 note text', '3 note text'])
 
     def test_body_lines_in_the_body_step_are_no_notes(self):
-        body = [model_geometry._Line(None, ln, 1.0) for ln in prose(300, 10)]
+        body = [model_geometry.LineMeasures(None, ln, 1.0) for ln in prose(300, 10)]
         self.assertEqual(self.note_lines(body, []), [])
 
 

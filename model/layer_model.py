@@ -185,7 +185,7 @@ def _page_lines(items):
     found, top, bottom = model_geometry.gutter_span(boxes, height) if height else ([], 0, 0)
     gutters = [(x, top, bottom) for x in found]
     rows = _absorb(_rows(items, max(reach, WORD_GAP_MAX), gutters, twins, walls) if reach > WORD_GAP_MAX or twins else near)
-    lines = [(x0, y0, x1 - x0, y1 - y0, _words(parts)) for x0, y0, x1, y1, parts, _ in rows]
+    lines = [(x0, y0, x1 - x0, y1 - y0, line_words(parts)) for x0, y0, x1, y1, parts, _ in rows]
     return [ln for ln in lines if ln[4]]
 
 
@@ -205,11 +205,6 @@ def _read(raw, texts, inside=False):
     joins = _soft_joins(pages, texts) if texts else 0
     _initials(pages)
     return pages, joins
-
-
-def parse(raw, texts=None):
-    # Gives {page number: (width, height, lines)}; each line is (left, top, width, height, words) and each word (text, box, style).
-    return {number: (width, height, lines) for number, width, height, lines in _read(raw, texts)[0]}
 
 
 def _soft_words(text):
@@ -334,7 +329,7 @@ def _kept(text):
     return keep
 
 
-def _words(parts):
+def line_words(parts):
     # The letters of a part share its width, so each word gets a box from the place of its letters.
     chars, end = [], None
     for left, w, h, runs, top in sorted(parts, key=lambda p: p[0]):
@@ -403,7 +398,9 @@ def _pictures(job):
         if whole:
             data = layer_pictures.page_image(pdftoppm, tmp, number, common.page_dpi(size if all(size) else None))
             return (number, [((0, 0, width, height), data, '', (0, 0, width, height))], range(len(lines)), {}), None
-        return layer_pictures._page_pictures((pdftoppm, tmp, texts, number, common.page_dpi(size if all(size) else None), [table[:4] for table in tables], turn)), None
+        failed = []
+        found = layer_pictures.page_pictures((pdftoppm, tmp, texts, number, common.page_dpi(size if all(size) else None), [table[:4] for table in tables], turn), failed)
+        return found, f'{type(failed[0]).__name__}: {failed[0]}' if failed else None
     except Exception as e:
         return (number, [], [], {}), f'{type(e).__name__}: {e}'
 
@@ -661,6 +658,7 @@ def book_from_lines(pdf_path, lang, pages, tmp, log, picture_dir, source, fill=N
     from calibre.ebooks.metadata.pdf import get_tools
     from calibre_plugins.pdf_ocr import report
     from calibre_plugins.pdf_ocr.page import common
+    from calibre_plugins.pdf_ocr.page.picture_cut import caption_line
     found, errors, tables, turns, states = {}, [], tables or {}, turns or {}, states or {}
     if picture_dir is not None:
         with ThreadPoolExecutor(common.workers()) as ex:
@@ -669,7 +667,7 @@ def book_from_lines(pdf_path, lang, pages, tmp, log, picture_dir, source, fill=N
                 if error:
                     errors.append(error)
     if errors:
-        log.warn(f'PDF OCR: the picture search failed on {len(errors)} pages, so they have no pictures: {errors[0]}')
+        log.warn(f'PDF OCR: the picture search failed on {len(errors)} pages, so some of their pictures can be missing: {errors[0]}')
     if fill is not None:
         pages, found = _filled(pages, found, fill, tables)
     # The model rules use the pixels of a page image, so the XML places get the scale of the OCR route.
@@ -693,10 +691,8 @@ def book_from_lines(pdf_path, lang, pages, tmp, log, picture_dir, source, fill=N
         for box, data, caption, area in cut:
             if not placed.picture(number, [round(v * scale) for v in box], data, caption) and caption:
                 # The caption is no longer a line, so it goes back as a line under the picture.
-                size = common.median([line[3] for line in lines], 1)
-                top = area[1] + area[3] - size
-                words = _words([(area[0], area[2], size, [(caption, '')], top)])
-                kept.insert(next((n for n, line in enumerate(kept) if line[1] >= top), len(kept)), (area[0], top, area[2], size, words))
+                x, y, w, h = caption_line(area, lines)
+                kept.insert(next((n for n, line in enumerate(kept) if line[1] >= y), len(kept)), (x, y, w, h, line_words([(x, w, h, [(caption, '')], y)])))
         for table in tables.get(number, ()):
             placed.table(number, [round(v * scale) for v in table[:4]], *table[4:])
         out.append((number, (round(width * scale), round(height * scale), kept)))

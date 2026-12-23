@@ -9,11 +9,11 @@ from calibre_plugins.pdf_ocr.page.common import (
     INDENT_ZONE,
     PICTURE_JPEG_QUALITY,
     median,
-    _overlap,
-    _page_edges,
+    overlap,
+    page_edges,
     open_image,
     render,
-    _word_line,
+    is_word_line,
 )
 from calibre_plugins.pdf_ocr.page.ink_pictures import PICTURE_EDGE
 
@@ -33,7 +33,7 @@ CAPTION_WIDTH = 0.8
 
 def _text_cover(box, lines, snap):
     # Returns the rectangles of the body text in a picture box; each line goes to the box edge when it is near that edge.
-    words = [line for line in lines if _word_line(line[4]) and _overlap(box, line[:4])]
+    words = [line for line in lines if is_word_line(line[4]) and overlap(box, line[:4])]
     body = [line for line in words if len(line[4].split()) >= PICTURE_TEXT_WORDS]
     out = []
     for x, y, w, h, _ in words:
@@ -43,7 +43,7 @@ def _text_cover(box, lines, snap):
         x0 = box[0] if x <= box[0] + snap else x
         x1 = box[0] + box[2] if x + w >= box[0] + box[2] - snap else x + w
         pad = round(PICTURE_TEXT_PAD * h)
-        part = _overlap(box, (x0, y - pad, x1 - x0, h + 2 * pad))
+        part = overlap(box, (x0, y - pad, x1 - x0, h + 2 * pad))
         if part:
             out.append(part)
     return out
@@ -101,11 +101,11 @@ def _caption(box, lines, height, left, width):
         # A caption has a column gap to the text beside it, and a whole line of a paragraph starts at the margin or the indent.
         apart = all(boxes[i][0] >= x1 + 2 * height or boxes[i][0] + boxes[i][2] <= x0 - 2 * height for i in rest) if rest else x0 - left > INDENT_ZONE * width
         # The last line of the text beside a picture has more text on its picture side, but a caption has only the picture there.
-        text_before = any(other is not line and _word_line(other[4]) and other[0] < x1 and x0 < other[0] + other[2]
+        text_before = any(other is not line and is_word_line(other[4]) and other[0] < x1 and x0 < other[0] + other[2]
                           and (y0 - CAPTION_GAP * height < other[1] + other[3] <= y0 if below else y1 <= other[1] < y1 + CAPTION_GAP * height)
                           for other in lines)
         if (not apart or text_before or len(part) > CAPTION_WORDS or x1 - x0 > CAPTION_WIDTH * bw
-                or not _word_line(' '.join(line[4].split(' ')[i] for i in part)) or median([boxes[i][3] for i in part]) > BODY_MAX * height):
+                or not is_word_line(' '.join(line[4].split(' ')[i] for i in part)) or median([boxes[i][3] for i in part]) > BODY_MAX * height):
             out.append(line)
             continue
         found.append((y0, x0, ' '.join(str(line[4]).split(' ')[i] for i in part), x1, y1))
@@ -116,6 +116,12 @@ def _caption(box, lines, height, left, width):
     return out, ' '.join(f[2] for f in sorted(found)), (x0, y0, x1 - x0, y1 - y0)
 
 
+def caption_line(area, lines):
+    # Returns the box of a caption line under its picture, for a picture that the plugin could not save.
+    height = median([line[3] for line in lines], 1)
+    return area[0], area[1] + area[3] - height, area[2], height
+
+
 def _without_marks(line, box):
     # Tesseract can join the marks of a picture and the text beside it in one line, so the marks inside the picture go.
     boxes = _word_boxes(line)
@@ -123,7 +129,7 @@ def _without_marks(line, box):
         return line
     # A mark can stand a little outside the box, which is cut close to the ink.
     inside = [i for i, (x, y, w, h) in enumerate(boxes) if box[0] - h / 2 <= x + w / 2 <= box[0] + box[2] + h / 2 and box[1] - h / 2 <= y + h / 2 <= box[1] + box[3] + h / 2]
-    if not inside or len(inside) == len(boxes) or _word_line(' '.join(line[4].split(' ')[i] for i in inside)):
+    if not inside or len(inside) == len(boxes) or is_word_line(' '.join(line[4].split(' ')[i] for i in inside)):
         return line
     keep = [i for i in range(len(boxes)) if i not in inside]
     # Picture marks are at one end of the line and apart from the text, but words inside the line are text across the box.
@@ -134,18 +140,18 @@ def _without_marks(line, box):
     return _keep_words(line, keep)
 
 
-def cut_pictures(crop, dpi, boxes, lines, ink=True, marks=True):
+def cut_pictures(crop, dpi, boxes, lines, failed, ink=True, marks=True):
     # Returns the lines without captions and picture marks, the pictures as (left, top, width, height, JPEG, caption, caption area), and the removed lines.
     def inside(line, box):
         cx, cy = line[0] + line[2] / 2, line[1] + line[3] / 2
         return box[0] <= cx <= box[0] + box[2] and box[1] <= cy <= box[1] + box[3]
     pictures, removed = [], 0
     height = median([line[3] for line in lines], 1)
-    left, right = _page_edges(lines) if lines else (0, 1)
+    left, right = page_edges(lines) if lines else (0, 1)
     for box in boxes:
         if ink:
             # A box with mostly text lines in it is a text block, such as a heading that OCR read with a low confidence.
-            text = sum(part[2] * part[3] for line in lines if _word_line(line[4]) for part in [_overlap(box, line[:4])] if part)
+            text = sum(part[2] * part[3] for line in lines if is_word_line(line[4]) for part in [overlap(box, line[:4])] if part)
             # A picture box from the ink can hold the text that goes around the picture, as at the start of a chapter.
             cover = _text_cover(box, lines, PICTURE_EDGE * dpi)
             if max(text, sum(w * h for _, _, w, h in cover)) > PICTURE_MAX_TEXT * box[2] * box[3]:
@@ -163,14 +169,15 @@ def cut_pictures(crop, dpi, boxes, lines, ink=True, marks=True):
         try:
             data = crop(box, bool(cover))
             pictures.append((*box, _cover_text(data, box, cover) if cover else data, caption, area))
-        except Exception:
+        except Exception as e:
             # The text of the page is more important than one picture, so its caption and its marks stay as lines.
+            failed.append(e)
             lines = before
             continue
         # A heading in an ornament frame is in the box too, so only the lines without real words go.
         near = (area[0] - height / 2, area[1] - height / 2, area[2] + height, area[3] + height)
         # Next to the picture, only a speck goes, because a short line such as a section break is text.
-        kept = [line for line in lines if _word_line(line[4])
+        kept = [line for line in lines if is_word_line(line[4])
                 or not (inside(line, box) or marks and inside(line, near) and len(re.sub(r'\s', '', str(line[4]))) <= 2)]
         removed += len(lines) - len(kept)
         lines = kept

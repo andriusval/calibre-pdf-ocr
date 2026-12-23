@@ -18,8 +18,13 @@ def xml(*texts, width=600, height=800):
     return f'<pdf2xml>{FONTS}<page number="1" position="absolute" top="0" left="0" height="{height}" width="{width}">{body}</page></pdf2xml>'
 
 
+def page_lines(raw, texts=None):
+    # Each line is (left, top, width, height, words) and each word (text, box, style).
+    return layer_model._read(raw, texts)[0][0][3]
+
+
 def words(raw):
-    return [[w[0] for w in ln[4]] for ln in layer_model.parse(raw)[1][2]]
+    return [[w[0] for w in ln[4]] for ln in page_lines(raw)]
 
 
 class Log:
@@ -35,13 +40,16 @@ class PictureCaptions(unittest.TestCase):
             text = font_style.Text(' '.join(t for _, t in words))
             text.boxes, text.source = [(x, y, 15 * len(t), 20) for x, t in words], n
             lines.append((200, y, words[-1][0] - 200 + 15 * len(words[-1][1]), 20, text))
-        kept, pictures, _ = picture_cut.cut_pictures(lambda box, lossless: b'data', 300, [(180, 100, 300, 200)], lines, marks=False)
+        kept, pictures, _ = picture_cut.cut_pictures(lambda box, lossless: b'data', 300, [(180, 100, 300, 200)], lines, [], marks=False)
         self.assertEqual([p[5] for p in pictures], ['The old mill of Anna'])
         self.assertEqual([(line[4].source, str(line[4])) for line in kept][4:], [(5, 'beside it')])
 
     def test_a_picture_without_an_image_keeps_all_lines(self):
         lines = layer_pictures._lines([(0, 20, 1000, 20, 'a whole line of the body text')], 1)
-        self.assertEqual(picture_cut.cut_pictures(mock.Mock(side_effect=OSError), 300, [(180, 100, 300, 200)], lines), (lines, [], 0))
+        failed = []
+        self.assertEqual(picture_cut.cut_pictures(mock.Mock(side_effect=OSError('disk full')), 300, [(180, 100, 300, 200)], lines, failed), (lines, [], 0))
+        # The log shows the reason, because the book has no sign of the lost picture.
+        self.assertEqual([str(e) for e in failed], ['disk full'])
 
 
 class PicturePlaces(unittest.TestCase):
@@ -124,28 +132,28 @@ class Lines(unittest.TestCase):
     def test_soft_hyphen_parts_join_only_as_the_plain_text_gives_them(self):
         # pdftohtml gives a space at a soft hyphen, but pdftotext keeps the word whole, so only its parts join.
         raw = xml((50, 100, 400, 18, 'todėl mo kyk los ir mo kyk la', 0))
-        found = [[w[0] for w in ln[4]] for ln in layer_model.parse(raw, ['todėl mo\xadkyk\xadlos ir mo kyk la'])[1][2]]
+        found = [[w[0] for w in ln[4]] for ln in page_lines(raw, ['todėl mo\xadkyk\xadlos ir mo kyk la'])]
         self.assertEqual(found, [['todėl', 'mokyklos', 'ir', 'mo', 'kyk', 'la']])
 
     def test_soft_hyphen_join_when_pdftohtml_kept_some_of_them(self):
         raw = xml((50, 100, 400, 18, 'reikia pa rodyti', 0))
-        found = [[w[0] for w in ln[4]] for ln in layer_model.parse(raw, ['reikia pa\xadro\xaddyti'])[1][2]]
+        found = [[w[0] for w in ln[4]] for ln in page_lines(raw, ['reikia pa\xadro\xaddyti'])]
         self.assertEqual(found, [['reikia', 'parodyti']])
 
     def test_soft_hyphen_parts_before_a_line_end_keep_the_end_hyphen(self):
         raw = xml((50, 100, 400, 18, 'tiesų ste buk\xad', 0))
-        found = [[w[0] for w in ln[4]] for ln in layer_model.parse(raw, ['tiesų ste\xadbuk\xad'])[1][2]]
+        found = [[w[0] for w in ln[4]] for ln in page_lines(raw, ['tiesų ste\xadbuk\xad'])]
         self.assertEqual(found, [['tiesų', 'stebuk-']])
 
     def test_soft_hyphen_parts_of_a_word_over_two_lines(self):
         # pdftotext joins the two lines into one word, so each line has a part of it.
         raw = xml((50, 100, 400, 18, 'tiesų ste buk\xad', 0), (50, 120, 400, 18, 'lin gas reginys', 0))
-        found = [[w[0] for w in ln[4]] for ln in layer_model.parse(raw, ['tiesų ste\xadbuklin\xadgas reginys'])[1][2]]
+        found = [[w[0] for w in ln[4]] for ln in page_lines(raw, ['tiesų ste\xadbuklin\xadgas reginys'])]
         self.assertEqual(found, [['tiesų', 'stebuk-'], ['lingas', 'reginys']])
 
     def test_soft_hyphen_at_a_line_end_joins_nothing(self):
         raw = xml((50, 100, 400, 18, 'plokš tel ės', 0))
-        found = [[w[0] for w in ln[4]] for ln in layer_model.parse(raw, ['plokš\xad'])[1][2]]
+        found = [[w[0] for w in ln[4]] for ln in page_lines(raw, ['plokš\xad'])]
         self.assertEqual(found, [['plokš', 'tel', 'ės']])
 
     def test_space_of_its_own_separates_two_words(self):
@@ -243,17 +251,17 @@ class Lines(unittest.TestCase):
         for k in range(8):
             texts.append((50, 100 + 20 * k, 220, 16, 'left column words of a line here', 0))
             texts.append((292, 100 + 20 * k, 220, 16, 'right column words of a line here', 0))
-        lines = layer_model.parse(xml(*texts))[1][2]
+        lines = page_lines(xml(*texts))
         self.assertEqual(len(lines), 16)
         self.assertTrue(all(ln[2] < 250 for ln in lines))
 
     def test_style_comes_from_tags_and_font_name(self):
-        lines = layer_model.parse(xml((50, 100, 400, 18, 'plain <b>bold</b> words', 0), (50, 122, 400, 18, 'all italic', 1)))[1][2]
+        lines = page_lines(xml((50, 100, 400, 18, 'plain <b>bold</b> words', 0), (50, 122, 400, 18, 'all italic', 1)))
         self.assertEqual([(w[0], w[3]) for w in lines[0][4]], [('plain', ''), ('bold', 'b'), ('words', '')])
         self.assertEqual([w[3] for w in lines[1][4]], ['i', 'i'])
 
     def test_model_lines_get_the_scale(self):
-        lines = layer_model.parse(xml((50, 100, 300, 18, 'two words', 0)))[1][2]
+        lines = page_lines(xml((50, 100, 300, 18, 'two words', 0)))
         out = layer_model.to_lines(lines, 2, 2)
         self.assertEqual(out[0].box, (100, 200, 600, 36))
         self.assertEqual(out[0].text, 'two words')

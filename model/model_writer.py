@@ -3,7 +3,7 @@
 import html
 import itertools
 import re
-from calibre_plugins.pdf_ocr.model.model_geometry import NOTE_START, _letters, median
+from calibre_plugins.pdf_ocr.model.model_geometry import NOTE_START, letters_of, median
 
 # The height of a note mark and the place of its foot as parts of the height of the words of its line.
 NOTE_MARK_HEIGHT = 0.8
@@ -279,12 +279,12 @@ def _contents_links(book, lines):
         if b.kind == 'section_header':
             texts = [lines[n][i].text for n, i, *_ in b.lines]
             name = f'page_{b.anchor}' if b.anchor is not None else f'heading_{k}'
-            heads.append((k, b, name, {_letters(' '.join(texts))} | {_letters(t) for t in texts}))
+            heads.append((k, b, name, {letters_of(' '.join(texts))} | {letters_of(t) for t in texts}))
     entries = []
     for k, b in enumerate(book.blocks):
         if b.kind != 'document_index' or not b.lines:
             continue
-        key = _letters(CONTENTS_END.sub('', ' '.join(lines[n][i].text for n, i, *_ in b.lines)))
+        key = letters_of(CONTENTS_END.sub('', ' '.join(lines[n][i].text for n, i, *_ in b.lines)))
         if len(key) >= 3:
             entries.append((k, b.lines[0][0], key))
     # The entries of near pages are one contents, because a book can have a short contents and a full one.
@@ -377,10 +377,10 @@ def plain(book, title):
     for page in book.pages:
         texts = [html.escape(ln.text) for ln in page.lines if ln.role == 'text' and ln.text.strip()]
         body.append(f'<span id="page_{page.number}"></span>' + ''.join(f'\n<p>{t}</p>' for t in texts))
-    return _document(title, '\n'.join(body))
+    return html_document(title, '\n'.join(body))
 
 
-def _document(title, body):
+def html_document(title, body):
     return ('<?xml version="1.0" encoding="UTF-8"?>\n<html xmlns="http://www.w3.org/1999/xhtml">\n<head>\n'
             f'<title>{html.escape(title)}</title>\n<meta content="PDF OCR own HTML" name="generator"/>\n</head>\n<body>\n'
             f'{body}\n</body>\n</html>\n')

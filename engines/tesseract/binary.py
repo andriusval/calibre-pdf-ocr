@@ -38,7 +38,7 @@ def tesseract_output(tess, flag):
     return _outputs[(tess, flag)]
 
 
-def _version(path):
+def program_version(path):
     try:
         out = tesseract_output(path, '--version')
     except (OSError, RuntimeError):
@@ -76,7 +76,7 @@ def find_tesseract(setting=''):
         return _found[setting]
     for i, path in enumerate(_candidates(setting)):
         if os.path.isfile(path):
-            version = _version(path)
+            version = program_version(path)
             if version and version[0] >= MIN_VERSION:
                 # Only a found program stays, so that a Tesseract installed later is found without a restart.
                 _found[setting] = (path, version, bool(setting) and i == 0)

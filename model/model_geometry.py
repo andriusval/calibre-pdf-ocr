@@ -37,12 +37,12 @@ NARROW_LETTERS, WIDE_LETTERS = set('IĮJ'), set('MW')
 SIDE_SHARE = 0.5
 
 
-def _quantile(values, q, default=0.0):
+def quantile(values, q, default=0.0):
     values = sorted(values)
     return values[min(len(values) - 1, int(q * len(values)))] if values else default
 
 
-def _letters(text):
+def letters_of(text):
     return ''.join(c.lower() for c in text if c.isalpha())
 
 
@@ -70,7 +70,7 @@ def same_type(a, b):
             and max(a.capital, b.capital) <= SWASH_TYPE * min(a.capital, b.capital))
 
 
-class _Line:
+class LineMeasures:
     # A text line of the model in points, with the facts that the paragraph rules use.
     def __init__(self, page, line, scale):
         x, y, w, h = line.box
@@ -93,7 +93,7 @@ class _Line:
         self.next = None
 
 
-def _stats(lines):
+def line_stats(lines):
     body = [ln for ln in lines if ln.words >= BODY_WORDS]
     height = median([ln.height for ln in body], 10.0)
     size = median([ln.size for ln in body], height)
@@ -211,7 +211,7 @@ def _side_by_side(left, right):
     return min(beside(left, right), beside(right, left))
 
 
-def _page_parts(page, lines, pictures, height, scale):
+def page_parts(page, lines, pictures, height, scale):
     # Gives the parts of a page in reading order: a band of lines over all columns, then each column below it.
     gutters = _gutters(lines, height)
     if not gutters:
@@ -261,9 +261,9 @@ def _page_parts(page, lines, pictures, height, scale):
     return [(page, part, sorted(pics, key=lambda item: item[0])) for page, part, pics in out]
 
 
-def _edges(lines, height):
+def body_edges(lines, height):
     # The margins of a page are the edges of most of its body lines, so a short or a centred line does not move them.
     body = [ln for ln in lines if ln.words >= BODY_WORDS]
     if len(body) < 3:
         return None, None
-    return _quantile([ln.left for ln in body], 0.2), _quantile([ln.right for ln in body], 0.8)
+    return quantile([ln.left for ln in body], 0.2), quantile([ln.right for ln in body], 0.8)

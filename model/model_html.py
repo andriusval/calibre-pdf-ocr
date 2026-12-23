@@ -5,13 +5,13 @@ import html
 import re
 import unicodedata
 from calibre_plugins.pdf_ocr.model.model_geometry import (
-    BODY_WORDS, HEAD_MAX_WORDS, HEAD_SIZE, NOTE_START, PAGE_BODY_LINES, PAGE_NUMBER, REPEAT_SPAN, SAME_TYPE, _edges, _quantile, _letters, _Line, median, _page_parts, _stats,
+    BODY_WORDS, HEAD_MAX_WORDS, HEAD_SIZE, NOTE_START, PAGE_BODY_LINES, PAGE_NUMBER, REPEAT_SPAN, SAME_TYPE, body_edges, quantile, letters_of, LineMeasures, median, page_parts, line_stats,
     same_type)
 from calibre_plugins.pdf_ocr.model import model_outline
 from calibre_plugins.pdf_ocr.model.model_furniture import mark_chapter_numbers, mark_furniture, mark_misread_numbers, mark_noise, mark_numbered_heads, mark_section_numbers
 from calibre_plugins.pdf_ocr.model.model_labels import CHAPTER_LABEL, LABEL_FIRST, label_order, label_word, label_words, number_order
 from calibre_plugins.pdf_ocr.model import book_model
-from calibre_plugins.pdf_ocr.model.model_writer import _document, write_html
+from calibre_plugins.pdf_ocr.model.model_writer import html_document, write_html
 from calibre_plugins.pdf_ocr.page.common import SAME_SHAPE
 
 # A heading has a gap of this many line pitches above and below it, unlike the short last line of a paragraph.
@@ -263,10 +263,10 @@ def _side_edges(lines, pictures, scale, height, pitch):
         after = [ln for ln in rows if ln.left >= x + w - height]
         # One line beside a picture is a caption or a mark, not a column of text.
         if len(before) >= 2:
-            edge = _quantile([ln.right for ln in before], 0.8)
+            edge = quantile([ln.right for ln in before], 0.8)
             out.update((id(ln), (out.get(id(ln), (None, None))[0], edge)) for ln in before)
         if len(after) >= 2:
-            edge = _quantile([ln.left for ln in after], 0.2)
+            edge = quantile([ln.left for ln in after], 0.2)
             out.update((id(ln), (edge, out.get(id(ln), (None, None))[1])) for ln in after)
     return out
 
@@ -301,13 +301,13 @@ def _contents_pages(pages, size, head_pages):
     titles = {key: list(numbers) for key, numbers in head_pages.items()}
     for page, lines, _ in pages:
         for ln in lines:
-            if ln.size >= HEAD_SIZE * size and ln.words <= HEAD_MAX_WORDS and _letters(ln.text):
-                titles.setdefault(_letters(ln.text), []).append(page.number)
+            if ln.size >= HEAD_SIZE * size and ln.words <= HEAD_MAX_WORDS and letters_of(ln.text):
+                titles.setdefault(letters_of(ln.text), []).append(page.number)
     # A title in the body type, such as a poem title, is a line of the page that the number of its contents line gives.
     shown = {}
     for page, lines, _ in pages:
         for ln in lines:
-            shown.setdefault(_letters(ln.text), set()).add(page.number)
+            shown.setdefault(letters_of(ln.text), set()).add(page.number)
     named_on, words_on = collections.Counter(), collections.Counter()
     for page, lines, _ in pages:
         entries = []
@@ -317,7 +317,7 @@ def _contents_pages(pages, size, head_pages):
                 continue
             # The page number of a contents line is at its end or its start, or OCR reads it as the next line.
             end = re.search(r'[\s.…·]*(\d{1,4})\s*$', ln.text) or re.match(r'\s*(\d{1,4})[\s.…·]+(?=[^\W\d_])', ln.text)
-            key = _letters(ln.text[:end.start()] + ln.text[end.end():] if end else ln.text)
+            key = letters_of(ln.text[:end.start()] + ln.text[end.end():] if end else ln.text)
             number = int(end.group(1)) if end else None
             if number is None and k + 1 < len(lines) and PAGE_NUMBER.fullmatch(lines[k + 1].text.strip()):
                 number = int(re.sub(r'\D', '', lines[k + 1].text))
@@ -425,7 +425,7 @@ def _short_files(blocks, lines):
         texts = [lines[n][i].text for n, i, *_ in b.lines]
         if b.kind == 'section_header' and b.level == 1 and b.page_break:
             # A line with the same words as the next title is a line of a short printed contents, which keeps its own screen.
-            if letters is not None and letters < MIN_FILE_LETTERS and _letters(' '.join(texts)) not in named:
+            if letters is not None and letters < MIN_FILE_LETTERS and letters_of(' '.join(texts)) not in named:
                 b.page_break = False
                 joined += 1
             else:
@@ -438,7 +438,7 @@ def _short_files(blocks, lines):
             letters = MIN_FILE_LETTERS
         elif b.kind not in ('page_anchor', 'section_header'):
             letters = (letters or 0) + sum(c.isalpha() for text in texts for c in text)
-            named.update(map(_letters, texts))
+            named.update(map(letters_of, texts))
     return joined
 
 
@@ -515,7 +515,7 @@ def _list_items(lines):
 
 def render(book, title, log, outline=()):
     classify(book, log, outline)
-    return _document(title, write_html(book))
+    return html_document(title, write_html(book))
 
 
 def _plain(text):
@@ -589,7 +589,7 @@ def classify(book, log, outline=()):
     capitals = _inner_capitals(book)
     pages, scales = _book_parts(book)
     every = [ln for _, lines, _ in pages for ln in lines]
-    height, size, pitch = _stats(every)
+    height, size, pitch = line_stats(every)
     rules = _Rules(height, size, pitch, _vocabulary(every), sections)
     rules.spaced = _spaced_book(pages, rules)
     log.info(f'PDF OCR: own HTML: body line height {height:.1f} pt, word height {size:.1f} pt, line pitch {pitch:.1f} pt, '
@@ -599,7 +599,7 @@ def classify(book, log, outline=()):
     body = []
     for page, lines, _ in pages:
         if page.number not in contents:
-            left, right = _edges(lines, height)
+            left, right = body_edges(lines, height)
             # Only body lines make a list, so a footnote or a heading with a number does not complete a run.
             body += [ln for ln in _notes(lines, height, pitch)[0] if not rules.heading(ln, left, right)]
     starts = _lowered_starts(pages, scales, pitch)
@@ -656,8 +656,8 @@ def _book_parts(book):
     scales = book.point_scales()
     # Many pages of larger type raise the median, so the size of the book comes again after each scale change.
     for _ in range(3):
-        every = [_Line(page, ln, scales[page.number]) for page in book.pages for ln in page.lines if ln.role == 'text' and ln.text.strip()]
-        size, changed = _stats(every)[1], False
+        every = [LineMeasures(page, ln, scales[page.number]) for page in book.pages for ln in page.lines if ln.role == 'text' and ln.text.strip()]
+        size, changed = line_stats(every)[1], False
         for page in book.pages:
             own = [ln.size for ln in every if ln.page is page and ln.words >= BODY_WORDS]
             ratio = size / median(own, size)
@@ -670,21 +670,21 @@ def _book_parts(book):
     pages = []
     for page in book.pages:
         scale = scales[page.number]
-        lines = [_Line(page, ln, scale) for ln in page.lines if ln.role == 'text' and ln.text.strip()]
+        lines = [LineMeasures(page, ln, scale) for ln in page.lines if ln.role == 'text' and ln.text.strip()]
         for a, b in zip(lines, lines[1:]):
             a.below = b.above = b.top - a.top
             a.next = b
         pages.append((page, lines, sorted(((p.box[1] * scale, p) for p in page.pictures), key=lambda item: item[0])))
-    height = _stats([ln for _, lines, _ in pages for ln in lines])[0]
+    height = line_stats([ln for _, lines, _ in pages for ln in lines])[0]
     # The model has the lines of a page from top to bottom, so the lines of each column must come together again.
-    return [part for page, lines, pictures in pages for part in _page_parts(page, lines, pictures, height, scales[page.number])], scales
+    return [part for page, lines, pictures in pages for part in page_parts(page, lines, pictures, height, scales[page.number])], scales
 
 
 def _spaced_book(pages, rules):
     # Compares the paragraphs that follow the line before without a gap with the paragraphs after an empty line.
     indents = ends = apart = inside = ragged = 0
     for _, lines, _ in pages:
-        left, right = _edges(lines, rules.height)
+        left, right = body_edges(lines, rules.height)
         for a, b in zip(lines, lines[1:]):
             step = b.top - a.top
             short = right is not None and not rules.full(a, right)
@@ -733,8 +733,8 @@ def _head_pages(book):
     for page in book.pages:
         for ln in page.lines:
             # Only a head above the text names a chapter, because a footnote can repeat at the foot of near pages.
-            if ln.role == 'running_head' and _letters(ln.text) and not NOTE_START.match(ln.text) and ln.box[1] < page.height / 2:
-                head_pages.setdefault(_letters(ln.text), []).append(page.number)
+            if ln.role == 'running_head' and letters_of(ln.text) and not NOTE_START.match(ln.text) and ln.box[1] < page.height / 2:
+                head_pages.setdefault(letters_of(ln.text), []).append(page.number)
     return head_pages
 
 
@@ -840,7 +840,7 @@ class _Classifier:
     def part(self, page, lines, pictures, contents, columns=1):
         rules, w = self.rules, self.w
         self.page, self.pictures, self.pic = page, pictures, 0
-        self.left, self.right = _edges(lines, rules.height)
+        self.left, self.right = body_edges(lines, rules.height)
         self.side = _side_edges(lines, pictures, self.scales[page.number], rules.height, rules.pitch)
         self.wrapped = _wrapped(lines, pictures, self.scales[page.number])
         body = [ln for ln in lines if ln.words >= BODY_WORDS]
@@ -967,7 +967,7 @@ class _Classifier:
         page = self.page.number
         named = ln.words <= HEAD_MAX_WORDS and _title(ln.text) and not ln.text.rstrip().endswith('.') and (
             self.last is None or bool(SENTENCE_END.search(self.last.text))) and any(
-            page < n <= page + REPEAT_SPAN for n in self.head_pages.get(_letters(ln.text), ()))
+            page < n <= page + REPEAT_SPAN for n in self.head_pages.get(letters_of(ln.text), ()))
         if id(ln) in self.caps_next:
             return self._join_group(ln)
         caps = None if named or title_line or ln.size >= HEAD_SIZE * size else rules.caps_title(ln, right)

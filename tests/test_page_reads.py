@@ -21,7 +21,7 @@ class PageReads(unittest.TestCase):
         def fake(job, name, box, psm):
             asked.append((name, psm))
             return '\n'.join(['header'] + ['5\t1\t1\t1\t1\t1\t' + '\t'.join(map(str, w)) for w in words]).encode()
-        with mock.patch.object(page_ocr, '_crop_tsv', fake):
+        with mock.patch.object(page_ocr, 'crop_tsv', fake):
             return call(), asked
 
     def test_a_lost_line_comes_back_at_its_place_on_the_page(self):

@@ -277,7 +277,7 @@ def choose_engine(options, log, plugin_path=None, tesseract_only=False):
     # Returns an Engine; Tesseract falls back to PaddleOCR only if it is not available, and with tesseract_only the answer is Tesseract or None.
     from calibre_plugins.pdf_ocr.engines import paddle
     from calibre_plugins.pdf_ocr.engines.tesseract import Tesseract
-    from calibre_plugins.pdf_ocr.engines.tesseract.binary import RECOMMENDED_VERSION, _version, bundled_tesseract, find_tesseract
+    from calibre_plugins.pdf_ocr.engines.tesseract.binary import RECOMMENDED_VERSION, program_version, bundled_tesseract, find_tesseract
     if paddle.chosen(options):
         if paddle.supported():
             return None if tesseract_only else paddle.Paddle()
@@ -288,7 +288,7 @@ def choose_engine(options, log, plugin_path=None, tesseract_only=False):
     # An old or missing Tesseract gives way to the plugin's own build, which exists only for Windows.
     if plugin_path and (not path or version[:2] < RECOMMENDED_VERSION):
         own = bundled_tesseract(plugin_path, log)
-        own_version = _version(own) if own else None
+        own_version = program_version(own) if own else None
         if own_version:
             if path:
                 log.info(f'PDF OCR: Tesseract {version[2]} at {path} is older than 5.5 and drops some text lines, '

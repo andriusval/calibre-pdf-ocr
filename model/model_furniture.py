@@ -3,10 +3,10 @@
 import collections
 import difflib
 import re
-from calibre_plugins.pdf_ocr.page.common import BODY_MIN, MIN_PAGE_LINES, WORD_RE, _word_line
+from calibre_plugins.pdf_ocr.page.common import BODY_MIN, MIN_PAGE_LINES, WORD_RE, is_word_line
 from calibre_plugins.pdf_ocr.model.book_model import Word, point_scale
 from calibre_plugins.pdf_ocr.model.model_geometry import (
-    BODY_WORDS, HEAD_SIZE, NOTE_START, PAGE_BODY_LINES, PAGE_NUMBER, REPEAT_SPAN, _letters, median)
+    BODY_WORDS, HEAD_SIZE, NOTE_START, PAGE_BODY_LINES, PAGE_NUMBER, REPEAT_SPAN, letters_of, median)
 
 PUNCTUATION = '.,;:!?…"\'`“”„‘’‚«»()[]-–—*©'
 # A first or last line whose letters repeat at the same edge of this many pages, inside the span, is a running head.
@@ -174,7 +174,7 @@ class _Furniture:
             scale = self.scales[page.number]
             text = [ln for ln in page.lines if ln.role == 'text' and ln.text.strip()]
             edge = EDGE_ROWS * EDGE_LINES
-            self.inner.update({_letters(ln.text) for ln in sorted(text, key=lambda ln: ln.box[1])[edge:-edge]})
+            self.inner.update({letters_of(ln.text) for ln in sorted(text, key=lambda ln: ln.box[1])[edge:-edge]})
             tops = sorted(ln.box[1] * scale for ln in text)
             # Only body lines give the step of the page, so a contents line beside its page number does not make it small.
             body = sorted(ln.box[1] * scale for ln in text if len(ln.text.split()) >= BODY_WORDS)
@@ -200,15 +200,15 @@ class _Furniture:
 
     def candidate(self, ln, scale, page):
         # Only words of two letters or more count, because a separator, a page number and a spaced word add short tokens.
-        return (_letters(ln.text) and sum(len(w) >= 2 for w in WORD_RE.findall(ln.text)) <= FURNITURE_MAX_WORDS
+        return (letters_of(ln.text) and sum(len(w) >= 2 for w in WORD_RE.findall(ln.text)) <= FURNITURE_MAX_WORDS
                 and len(ln.text.split()) <= 2 * FURNITURE_MAX_WORDS and self.small(ln, scale, page))
 
     def pages_of(self, ln, place):
-        head = self.found.get((_letters(ln.text), place))
+        head = self.found.get((letters_of(ln.text), place))
         return head.pages if head else ()
 
     def note(self, ln, place, page, lead=False):
-        head = self.found.setdefault((_letters(ln.text), place), _Head(ln.text))
+        head = self.found.setdefault((letters_of(ln.text), place), _Head(ln.text))
         head.pages.append(page.number)
         head.numbers[page.number] = [int(n) for n in re.findall(r'\d+', ln.text)]
         if lead:
@@ -231,7 +231,7 @@ class _Furniture:
                 self.firsts.setdefault((place, page.number % 2), []).extend(self.place_of(head, place, page) for head in ln)
                 # A head that the page head search already removed counts too, so a head on few pages is found.
                 for head in ln:
-                    if head.role == 'running_head' and _letters(head.text):
+                    if head.role == 'running_head' and letters_of(head.text):
                         self.note(head, place, page)
             lines = sorted((ln for ln in shown if ln.role == 'text'), key=lambda ln: ln.box[1])
             if len(lines) < 2:
@@ -256,11 +256,11 @@ class _Furniture:
                     rows.append((row, apart))
                     # A head has a large gap or smaller type, and a next row needs a longer word, so dialogue and footnotes stay text.
                     heads_here = [ln for ln in row if (apart or self.small_type(ln, scale)) and self.candidate(ln, scale, page)
-                                  and (before is None or len(_letters(ln.text)) >= 3)]
+                                  and (before is None or len(letters_of(ln.text)) >= 3)]
                     for ln in heads_here:
                         self.note(ln, place, page, lead=True)
                         if before is not None:
-                            self.below.setdefault((_letters(before.text), _letters(ln.text), place), set()).add(page.number)
+                            self.below.setdefault((letters_of(before.text), letters_of(ln.text), place), set()).add(page.number)
                     # The next row is a part of the head only after a row of small head lines with letters, so the body text stays out.
                     if not row or not heads_here or len(heads_here) < len(row):
                         break
@@ -293,7 +293,7 @@ class _Furniture:
     def known_of(self, row, place, page, scale):
         # OCR gives one head different heights on different pages, so a known head can be taller, but not as tall as a heading.
         def key(ln):
-            return self.alias.get((_letters(ln.text), place), (_letters(ln.text), place))
+            return self.alias.get((letters_of(ln.text), place), (letters_of(ln.text), place))
         step = self.step
 
         def opens(ln):
@@ -361,7 +361,7 @@ class _Furniture:
                 row, _ = _edge_row(rest, step, scale)
                 # A row goes on the head only where it stood below the same row on other pages, so a title below a head stays text.
                 if (len(self.known_of(row, place, page, scale)) < len(row) or abs(row[0].box[1] - last.box[1]) * scale >= 1.5 * step
-                        or not all(self.below.get((_letters(last.text), _letters(ln.text), place), set()) - {page.number} for ln in row)
+                        or not all(self.below.get((letters_of(last.text), letters_of(ln.text), place), set()) - {page.number} for ln in row)
                         or any(NOTE_START.match(ln.text) for ln in row)):
                     break
                 for ln in row:
@@ -598,7 +598,7 @@ ROMAN_VALUES = (('M', 1000), ('CM', 900), ('D', 500), ('CD', 400), ('C', 100), (
 HEAD_MATCH = 0.7
 
 
-def _footers(pages):
+def find_footers(pages):
     # A footer is the last line of a page that is only a number, or whose words without the numbers end two or more pages.
     def key(line):
         return ' '.join(re.sub(r'\d+', ' ', line[4]).split()).casefold()
@@ -651,13 +651,13 @@ def _capitals(text):
 
 def _numbered_heads(pages):
     # Returns the lines of the running heads and page numbers, the counts of heads and numbers, and the page offset with its last page.
-    tops, numbers, ends, footers = {}, {}, {}, _footers(pages)
+    tops, numbers, ends, footers = {}, {}, {}, find_footers(pages)
     for number, (_, _, lines) in pages:
         if len(lines) < MIN_PAGE_LINES:
             continue
         first = min(lines, key=lambda line: line[1])
         row = sorted((line for line in lines if line[1] < first[1] + first[3] / 2), key=lambda line: line[0])
-        below = [line[1] for line in lines if line[1] >= first[1] + first[3] / 2 and _word_line(line[4])]
+        below = [line[1] for line in lines if line[1] >= first[1] + first[3] / 2 and is_word_line(line[4])]
         text = ' '.join(str(line[4]) for line in row)
         if len(text.split()) <= NUMBERED_HEAD_WORDS and below:
             tops[number] = (row, text, min(below) - first[1])
@@ -694,7 +694,7 @@ def _numbered_heads(pages):
         if number in heads:
             row = tops[number][0]
             # The marks just under the head, as a rule, go with it, but a short first line of text with many quotes stays.
-            out += [line for line in lines if any(line is r for r in row) or line[1] < row[0][1] + HEAD_MATCH * gap and not _word_line(line[4])]
+            out += [line for line in lines if any(line is r for r in row) or line[1] < row[0][1] + HEAD_MATCH * gap and not is_word_line(line[4])]
     # The page list stops at the last page with a printed number, because the back matter after it often has no numbers.
     numbered = set() if offset is None else sure | {n for n in feet if numbers[n][1] == n - offset} | {n for n, found in ends.items() if n - offset in found}
     romans, roman = _front_numbers(pages, min(numbered, default=None))

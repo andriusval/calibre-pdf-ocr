@@ -370,7 +370,7 @@ def _fill(pdf_path, tmp, pages, pictures, turns, log):
     out = []
     for (n, w, h, lines), (_, (_, _, new)) in zip(pages, filled):
         own = {(*ln[:4], text(ln[4])): ln for ln in lines}
-        out.append((n, w, h, [own.get(ln) or (*ln[:4], layer_model._words([(ln[0], ln[2], ln[3], [(ln[4], '')], ln[1])])) for ln in new]))
+        out.append((n, w, h, [own.get(ln) or (*ln[:4], layer_model.line_words([(ln[0], ln[2], ln[3], [(ln[4], '')], ln[1])])) for ln in new]))
     log.info(f'PDF OCR: the text layer filled {added} lines that PaddleOCR did not read')
     report.note('PaddleOCR text layer lines', f'{added} added')
     return out

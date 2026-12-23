@@ -11,7 +11,7 @@ MARK_CHARS = 3
 NOTE_MARK = re.compile(r'^(\d{1,3}|[*†‡§])[ .)]*[^\W\d_]')
 
 
-def _mark_lines(lines, line_height):
+def mark_lines(lines, line_height):
     # A raised footnote mark gives a line of OCR marks with few letters, which lies on a longer text line and inside its width.
     def junk(a):
         letters, chars = sum(c.isalpha() for c in a[4]), len(a[4].replace(' ', ''))
@@ -26,7 +26,7 @@ def _char_width(line):
     return line[2] / max(1, len(line[4]))
 
 
-def _note_marks(lines, line_height, footer):
+def note_marks(lines, line_height, footer):
     # Returns the marks of the footnotes: small lines at the page bottom, above the footer and below a gap, that start with a mark.
     lines = sorted(lines, key=lambda line: line[1])
     body = lines[:-1] if footer else lines
@@ -51,7 +51,7 @@ def _note_marks(lines, line_height, footer):
     return [NOTE_MARK.match(line[4]).group(1) for line in notes if NOTE_MARK.match(line[4])]
 
 
-def _strip_marks(lines, marks, opened):
+def strip_marks(lines, marks, opened):
     # OCR reads a raised footnote mark as a sign, a digit or a quote after the word, but a closing quote stays.
     signs = sorted(set(marks), key=len, reverse=True) + list('“”™*¹²³')
     left, out = len(marks), []

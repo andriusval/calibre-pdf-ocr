@@ -114,13 +114,13 @@ def is_text(page, alone=False):
 def _fit_type(layer, scans):
     # OCR gives the ink height of the words and the text layer the higher font box, but the heading and footnote rules need one measure.
     from calibre_plugins.pdf_ocr.model.book_model import point_scale
-    from calibre_plugins.pdf_ocr.model.model_geometry import BODY_WORDS, PAGE_BODY_LINES, _Line, _stats
+    from calibre_plugins.pdf_ocr.model.model_geometry import BODY_WORDS, PAGE_BODY_LINES, LineMeasures, line_stats
     stats = []
     for pages in (layer, scans):
-        lines = [_Line(p, ln, point_scale(p.dpi)) for p in pages for ln in p.lines if ln.text.strip()]
+        lines = [LineMeasures(p, ln, point_scale(p.dpi)) for p in pages for ln in p.lines if ln.text.strip()]
         if sum(ln.words >= BODY_WORDS for ln in lines) < PAGE_BODY_LINES:
             return
-        stats.append(_stats(lines)[:2])
+        stats.append(line_stats(lines)[:2])
     (height, size), (ocr_height, ocr_size) = stats
 
     def fit(box, ratio):

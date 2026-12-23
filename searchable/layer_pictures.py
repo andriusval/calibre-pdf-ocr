@@ -52,16 +52,14 @@ def page_image(pdftoppm, tmp, number, dpi):
         os.remove(path)
 
 
-def _page_pictures(job):
-    # Returns (page number, [(box, JPEG, caption, caption area)], [indexes of texts to remove], {text index: (left, width)}) in XML units.
+def page_pictures(job, failed):
+    # Returns (page number, [(box, JPEG, caption, caption area)], [indexes of texts to remove], {text index: (left, width)}) in XML units, and adds errors to failed.
     from calibre_plugins.pdf_ocr.page import common, ink_pictures, picture_cut, turned
     pdftoppm, tmp, texts, number, dpi, tables, turn = job
     scale = dpi / (72 * common.XML_ZOOM)
     # The search needs only a gray image, which is a third of the size of a colour image, and most pages have no picture.
-    common.run_tool([pdftoppm, '-q', '-gray', '-r', str(dpi), '-singlefile', '-f', str(number), '-l', str(number), 'src.pdf', f'g{number}'],
-           timeout=common.PAGE_TIMEOUT, cwd=tmp)
+    gray_path = os.path.join(tmp, common.render(pdftoppm, number, tmp, f'g{number}', dpi=dpi))
     path = os.path.join(tmp, f'l{number}.ppm')
-    gray_path = os.path.join(tmp, f'g{number}.pgm')
     try:
         with common.open_image(gray_path) as gray:
             gray.load()
@@ -79,14 +77,13 @@ def _page_pictures(job):
             # Without pictures, the scan of the page has nothing for the book.
             return number, [], [], {}
         # A lossless colour image, so that each picture gets only one JPEG compression.
-        common.run_tool([pdftoppm, '-q', '-r', str(dpi), '-singlefile', '-f', str(number), '-l', str(number), 'src.pdf', f'l{number}'],
-               timeout=common.PAGE_TIMEOUT, cwd=tmp)
+        common.render(pdftoppm, number, tmp, f'l{number}', dpi=dpi, colour=True)
         lines = _lines(texts, scale)
         with common.open_image(path) as image:
             if turn:
                 image = turned.upright(image, turn)
             # The words of a text line have no exact boxes here, so no mark beside a word goes.
-            kept, pictures, _ = picture_cut.cut_pictures(picture_cut.image_crop(image), dpi, boxes, lines, marks=False)
+            kept, pictures, _ = picture_cut.cut_pictures(picture_cut.image_crop(image), dpi, boxes, lines, failed, marks=False)
 
         def units(box):
             return tuple(round(v / scale) for v in box)

@@ -95,15 +95,15 @@ def hidden_xml(pdf_path, tmp=None):
     return conversion_cache.pdf_output('pdftohtml -hidden', pdf_path, make)
 
 
-def render(pdftoppm, page, tmp, base, box=None, dpi=DPI, jpeg=False):
+def render(pdftoppm, page, tmp, base, box=None, dpi=DPI, jpeg=False, colour=False):
     # Relative names avoid problems with non-ASCII paths on Windows, and PGM has no slow compression as PNG has.
     cmd = [pdftoppm, '-q', '-r', str(dpi), '-singlefile', '-f', str(page), '-l', str(page)]
     # OCR needs only gray, but a picture of the book keeps its colours.
-    cmd += ['-jpeg', '-jpegopt', f'quality={PICTURE_JPEG_QUALITY}'] if jpeg else ['-gray']
+    cmd += ['-jpeg', '-jpegopt', f'quality={PICTURE_JPEG_QUALITY}'] if jpeg else [] if colour else ['-gray']
     if box:
         cmd += ['-x', str(box[0]), '-y', str(box[1]), '-W', str(box[2]), '-H', str(box[3])]
     run_tool(cmd + ['src.pdf', base], timeout=PAGE_TIMEOUT, cwd=tmp)
-    return base + ('.jpg' if jpeg else '.pgm')
+    return base + ('.jpg' if jpeg else '.ppm' if colour else '.pgm')
 
 
 def page_count(folder):
@@ -138,7 +138,7 @@ def without_signs(text):
     return ''.join(c for c in text if not unicodedata.category(c).startswith('M'))
 
 
-def _word_line(text):
+def is_word_line(text):
     # Real text has mostly letters and a long word, and marks that Tesseract reads from a picture have neither.
     text = without_signs(text)
     chars = re.sub(r'\s', '', text)
@@ -146,7 +146,7 @@ def _word_line(text):
     return bool(chars) and letters >= 0.7 * len(chars) and re.search(r'[^\W\d_]{4,}', text) is not None
 
 
-def _overlap(a, b):
+def overlap(a, b):
     # Returns the part of box b that is in box a, as (left, top, width, height), or None.
     x0, y0 = max(a[0], b[0]), max(a[1], b[1])
     x1, y1 = min(a[0] + a[2], b[0] + b[2]), min(a[1] + a[3], b[1] + b[3])
@@ -166,7 +166,7 @@ def median(values, default=0):
     return values[len(values) // 2] if values else default
 
 
-def _page_edges(lines):
+def page_edges(lines):
     # The margin is the leftmost edge of two or more lines, as the most common left on a dialogue page is the indent.
     lefts, rights = {}, {}
     for x, _, w, _, _ in lines:

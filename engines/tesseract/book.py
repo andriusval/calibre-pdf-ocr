@@ -8,12 +8,13 @@ import threading
 from calibre_plugins.pdf_ocr import conversion_cache, report
 from calibre_plugins.pdf_ocr.engines import page_run
 from calibre_plugins.pdf_ocr.page import font_style
+from calibre_plugins.pdf_ocr.page.picture_cut import caption_line
 from calibre_plugins.pdf_ocr.model import book_model
 from calibre_plugins.pdf_ocr.engines.tesseract.binary import tess_lang, tessdata_dir
 from calibre_plugins.pdf_ocr.page.common import BODY_MAX, BODY_MIN, DPI, WORD_RE, median, render, page_count, page_dpi, page_sizes, workers as common_workers
-from calibre_plugins.pdf_ocr.engines.tesseract.layout import _mark_lines, _note_marks, _strip_marks
-from calibre_plugins.pdf_ocr.model.model_furniture import _footers, numbered_lines
-from calibre_plugins.pdf_ocr.engines.tesseract.page_ocr import Job, _crop_tsv, ocr_page, osd, parse_words, with_first_letter
+from calibre_plugins.pdf_ocr.engines.tesseract.layout import mark_lines, note_marks, strip_marks
+from calibre_plugins.pdf_ocr.model.model_furniture import find_footers, numbered_lines
+from calibre_plugins.pdf_ocr.engines.tesseract.page_ocr import Job, crop_tsv, ocr_page, osd, parse_words, with_first_letter
 from calibre_plugins.pdf_ocr.searchable.layer_lines import fill_from_text_layer, text_layer_lines
 
 # A word that the book has twice or more is a word, but one use can be the OCR error itself.
@@ -41,7 +42,7 @@ def reader(plugin_path, tess, pdf_path, lang_code, tmp, last, log, variant='fast
     def read(n):
         lines, confs = {}, []
         job = Job(get_tools()[1], tess, tessdata, lang, n, tmp, page_dpi(sizes.get(n)), False, None, {})
-        for word in parse_words(_crop_tsv(job, 's', None, 3)):
+        for word in parse_words(crop_tsv(job, 's', None, 3)):
             lines.setdefault(word[6], []).append(word[5])
             confs.append(word[4])
         return '\n'.join(' '.join(line) for line in lines.values()), sum(confs) / len(confs) if confs else 0.0
@@ -94,14 +95,14 @@ def _clean_lines(pages):
     # Returns the lines without the raised footnote marks by line id, and the ids of the lines of OCR marks.
     line_height = median([line[3] for _, (_, _, lines) in pages for line in lines])
     # The open quotes go from page to page, because a quote can close on the next page.
-    footers, quotes, replace, junk = _footers(pages), {'„': 0, '“': 0}, {}, set()
+    footers, quotes, replace, junk = find_footers(pages), {'„': 0, '“': 0}, {}, set()
     for number, (_, _, lines) in pages:
         if not lines:
             continue
-        kept = _mark_lines(lines, line_height)
+        kept = mark_lines(lines, line_height)
         junk.update(id(line) for line in lines if not any(line is k for k in kept))
         ordered = sorted(kept, key=lambda line: line[1])
-        for old, new in zip(ordered, _strip_marks(ordered, _note_marks(ordered, line_height, number in footers), quotes)):
+        for old, new in zip(ordered, strip_marks(ordered, note_marks(ordered, line_height, number in footers), quotes)):
             replace[id(old)] = new
     return replace, junk
 
@@ -148,8 +149,7 @@ class _Results:
                     self.captioned.setdefault(number, []).append((*area, ''))
             elif caption:
                 # The caption is no longer an OCR line, so it goes back as a line under the picture.
-                lh = median([line[3] for line in page[2]], 1)
-                page[2].append((area[0], area[1] + area[3] - lh, area[2], lh, caption))
+                page[2].append((*caption_line(area, page[2]), caption))
                 page[2].sort(key=lambda line: (line[1], line[0]))
         for x, y, w, h, rows, ruled in tabs:
             self.placed.table(number, (x, y, w, h), rows, ruled)

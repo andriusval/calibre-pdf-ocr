@@ -327,7 +327,7 @@ def _page_tsv(job, image, psm):
     return tsv(job.tess, job.tessdata, job.lang, image, psm, job.tmp)
 
 
-def _crop_tsv(job, name, box, psm):
+def crop_tsv(job, name, box, psm):
     # The image of a part of the page is only for this read, so it goes at once, also after an error.
     image = None
     try:
@@ -341,7 +341,7 @@ def _crop_tsv(job, name, box, psm):
 def _read_box(job, name, box, psm):
     # Gives the words and the lines of a part of the page, with their places in the image of that part.
     try:
-        raw = _crop_tsv(job, name, box, psm)
+        raw = crop_tsv(job, name, box, psm)
         return parse_words(raw), parse_tsv(raw)[2]
     except Exception:
         # The page keeps the text of the first read when the read of a part fails.
@@ -667,7 +667,10 @@ def ocr_page(job):
         lines = [line for line in lines if not (x <= line[0] + line[2] / 2 <= x + w and y <= line[1] + line[3] / 2 <= y + h)]
     boxes = table_module.without_pictures(boxes, tables)
     if job.pictures and boxes:
-        lines, pictures, removed = cut_pictures(page_crop(job.pdftoppm, job.page, job.tmp, job.dpi, turn), job.dpi, boxes, lines, ink)
+        failed = []
+        lines, pictures, removed = cut_pictures(page_crop(job.pdftoppm, job.page, job.tmp, job.dpi, turn), job.dpi, boxes, lines, failed, ink)
+        if failed:
+            note_error(job.errors, 'picture', failed[0])
     # The gaps of a turned page are in the turned image, but a second read crops the page as it is in the PDF.
     if not state:
         areas = [pic[6] for pic in pictures] + [t[:4] for t in tables]

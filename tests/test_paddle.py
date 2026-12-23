@@ -143,8 +143,8 @@ class LineBoxTest(unittest.TestCase):
 class SignTest(unittest.TestCase):
     def test_a_word_with_vowel_signs_is_text(self):
         self.assertTrue(ink_pictures._text_word((0, 0, 90, 30, 99.0, 'తెలుగు', (0,))))
-        self.assertTrue(common._word_line('ద్రావిడభాషా కుటుంబంలో'))
-        self.assertFalse(common._word_line('.- |'))
+        self.assertTrue(common.is_word_line('ద్రావిడభాషా కుటుంబంలో'))
+        self.assertFalse(common.is_word_line('.- |'))
 
 
 class OnnxTest(unittest.TestCase):
