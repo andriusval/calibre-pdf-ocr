@@ -123,7 +123,7 @@ If the plugin does not find Tesseract, the option help, the Convert dialog and t
 
 Tesseract is more accurate than PaddleOCR on our test pages. We converted 65 pages of 14 Lithuanian books with the plugin, without autocorrect. The character error rate was 4.7 % with Tesseract (`tessdata_fast`) and 5.6 % with PaddleOCR (PP-OCRv6 small). The word error rate was 9.1 % and 14.4 %.
 
-- **OCR cache.** The plugin keeps the Tesseract output of each page, so that a second conversion of the same PDF does not read the pages again. This helps after a preview, or for a conversion to a second format. The key is the page image, the language model and the Tesseract version, so a change of one of them reads the page again. After each conversion, the plugin removes the oldest entries until the cache has 300 MB or less. A large book can make the cache larger during its conversion. Set the environment variable `PDF_OCR_CACHE=0` to switch it off, or `PDF_OCR_CACHE_MB` to give another limit in MB. You can delete the folder (see "Key paths at runtime") at any time.
+- **OCR cache.** The plugin keeps the OCR output of each page, for both engines. Thus a second conversion of the same PDF does not read the pages again. This helps after a preview, or for a conversion to a second format. The key is the page image, the language model and the version of the OCR program. A change of one of them reads the page again. For PaddleOCR, a change of the plugin rules that make the words does this too. After each conversion, the plugin removes the oldest entries until the cache has 300 MB or less. A large book can make the cache larger during its conversion. Set the environment variable `PDF_OCR_CACHE=0` to switch it off, or `PDF_OCR_CACHE_MB` to give another limit in MB. You can delete the folder (see "Key paths at runtime") at any time.
 - **Book model.** For a review of the OCR, set the environment variable `PDF_OCR_DUMP_MODEL` to a folder. Each conversion then writes `<PDF name>.model.json` there. For each page, the file gives the size, the DPI and the state, such as a turned page. It also gives each line with its role (text, running head, page number or OCR marks), and each word with its box, style and Tesseract confidence. The pictures and the tables follow, with their captions and table cells. The blocks follow last: headings, paragraphs, list items, verse, contents, footnotes, pictures and tables in reading order. Each block names its lines. The blocks use the label names of Docling where Docling has a label. The cut pictures go into the folder `<PDF name>.pictures`. The book does not change. For a test of the HTML, set `PDF_OCR_LOAD_MODEL` to such a folder. Then a conversion takes the model and the pictures from there and runs no OCR.
 - **Windows download.** Without Tesseract 5.5 or newer, the plugin downloads a portable Tesseract (about 39 MB) from [andriusval/tesseract](https://github.com/andriusval/tesseract/releases) once. `tesseract_bin.json` pins it with a SHA-256. The official Windows build of Tesseract makes it, with one added step (branch `nsis-portable-zip`). This step puts the files of the installer into a ZIP archive, because the official releases have only an installer. Older versions lose some text lines: in a test book, Tesseract 5.3 and 5.4 lost 4 lines, and 5.5.5 lost none. Tesseract 5.5.6 lost text on a title page and on a contents page that 5.5.5 read, so the plugin downloads 5.5.5. After the extraction, the plugin removes the files that OCR does not use. These are the training tools and their DLL files, the HTML documentation and the ScrollView files. Then the folder has about 47 MB instead of 98 MB. The license files stay.
 - **Install Tesseract 4 or newer, best 5.5.** Windows: not necessary, see above; or the installer from the [Tesseract releases](https://github.com/tesseract-ocr/tesseract/releases). macOS: `brew install tesseract` (Homebrew has 5.5). Linux: `sudo apt install tesseract-ocr` (Debian, Ubuntu), `sudo dnf install tesseract` (Fedora) or `sudo pacman -S tesseract` (Arch). Ubuntu 24.04 has 5.3; for 5.5, use `conda install -c conda-forge tesseract=5.5.5` or a newer release of the distribution. You need no language packages (`tesseract-ocr-lit`, `tesseract-lang`): the plugin downloads the language models. The tool tip of the Tesseract engine and the status line of the Convert dialog give the same steps. The plugin finds it in PATH, in `C:\Program Files\Tesseract-OCR`, in `/opt/homebrew/bin` and in `/usr/local/bin`.
@@ -255,6 +255,7 @@ calibre-pdf-ocr-<version>.zip
 ├── route.py                    # Text layer check, engine choice, OCR language, preview copy
 ├── downloads.py                # Download of a pinned file, download locks
 ├── conversion_cache.py         # PDF tool output and spelling dictionary of one conversion
+├── ocr_cache.py                # Disk cache of the OCR output of each page, for both engines
 ├── language.py                 # Language of a book without one, from the frequent words of a text
 ├── quality.py                  # Quality check of the finished book for the log; it changes nothing
 ├── report.py                   # Report in the conversion log
@@ -269,7 +270,6 @@ calibre-pdf-ocr-<version>.zip
 │   └── tesseract/              # Tesseract engine
 │       ├── book.py             # Whole PDF: page images, parallel page jobs, language search
 │       ├── page_ocr.py         # One page: Tesseract TSV, turned or unreadable pages, lost lines, drop caps
-│       ├── ocr_cache.py        # Disk cache of the Tesseract output of each page
 │       ├── word_reread.py      # Second read of words with digits among letters
 │       ├── line_reread.py      # Second read of lines with unknown words, with the best model
 │       ├── second_read.py      # The read of small parts of the pages for these two
@@ -318,7 +318,7 @@ calibre-pdf-ocr-<version>.zip
 | `{calibre_config}/plugins/pdf_ocr_deps/ocr_models/{lang}/` | Per-language rec.onnx, inference.yml and the dict.txt that the plugin writes from it |
 | `{calibre_config}/plugins/pdf_ocr_deps/tessdata_fast/`, `tessdata_best/` | Tesseract language models (`<lang>.traineddata`) of each engine choice |
 | `{calibre_config}/plugins/pdf_ocr_deps/tesseract/tesseract-ocr-w64-portable-<version>/` | The plugin's own Tesseract on Windows; a conversion removes the folders of older versions one day after the new version came |
-| `{calibre_config}/plugins/pdf_ocr_deps/ocr_cache/` | The OCR cache: the Tesseract output of each page, at most 300 MB |
+| `{calibre_config}/plugins/pdf_ocr_deps/ocr_cache/` | The OCR cache: the OCR output of each page, at most 300 MB |
 
 Up to 1.7.0, the name of the plugin was "PDF Oxide Converter", and it used `pdf_oxide_deps/`. You can delete that directory. Copy `ocr_models/` from it first, so that the plugin does not download the models again. `install.sh` moves the old `PDF Oxide Converter.zip` aside.
 
@@ -376,7 +376,7 @@ The report does not have the title, the author or the full path of the PDF.
 - **Bold and italics that the plugin does not find** — a two-letter italic word, such as "me", is italic only next to another italic word. A word in capitals is never italic. The book model of a PDF with a text layer keeps the styles of the text layer only. The PaddleOCR book has no bold and italics.
 - **Captions that the plugin does not find** — a caption with more than 8 words, or wider than 80 % of its picture, stays in the text. A caption beside a picture, not above or below it, stays in the text too.
 - **Chapter titles that the plugin does not find** — a title that is a part of a picture, as in some old books, is not text. A title in the middle of a page needs a blank line above it and the look of the other titles.
-- **PaddleOCR** — it needs up to 1.5 GB of memory during OCR. The book has no raised note marks inside a line. In short Arabic lines, the model sometimes misses digits and brackets. It reads Vietnamese badly.
+- **PaddleOCR** — a conversion needs up to 2.3 GB of memory. The book has no raised note marks inside a line. In short Arabic lines, the model sometimes misses digits and brackets. It reads Vietnamese badly.
 - **Word repairs need a dictionary** — the plugin downloads the dictionary of the book language. If the download fails, or the LibreOffice dictionaries have no dictionary for the language, the word repairs after OCR do not run.
 
 ## Contributing

@@ -3,8 +3,9 @@
 import collections
 import os
 import re
+from calibre_plugins.pdf_ocr import ocr_cache
 from calibre_plugins.pdf_ocr.page import font_style
-from calibre_plugins.pdf_ocr.engines.tesseract import ocr_cache
+from calibre_plugins.pdf_ocr.downloads import file_sha256
 from calibre_plugins.pdf_ocr.page.common import BODY_MAX, BODY_MIN, DPI, MIN_LOST_LINE_LETTERS, PAGE_TIMEOUT, median, open_image, render, run_tool
 from calibre_plugins.pdf_ocr.page.ink_pictures import ink_pictures, parse_pictures
 from calibre_plugins.pdf_ocr.page.picture_cut import _cut_pictures
@@ -277,6 +278,36 @@ def parse_words(raw):
     return out
 
 
+def _version(tess):
+    from calibre_plugins.pdf_ocr.engines.tesseract.binary import tesseract_output
+    out = tesseract_output(tess, '--version')
+    return out.splitlines()[0].strip() if out.strip() else ''
+
+
+def _system_folder(tess):
+    from calibre_plugins.pdf_ocr.engines.tesseract.binary import tesseract_output
+    out = tesseract_output(tess, '--list-langs')
+    m = re.search(r'"(.+?)"', out.splitlines()[0] if out else '')
+    # Tesseract 4 does not give the folder in this line, but TESSDATA_PREFIX often names it.
+    return m.group(1) if m else os.environ.get('TESSDATA_PREFIX')
+
+
+def _cache_key(tess, tessdata, lang, image, args, tmp):
+    if not ocr_cache.enabled():
+        return None
+    try:
+        models = tessdata and os.path.join(tmp, tessdata) or _system_folder(tess)
+        if not models:
+            ocr_cache.off['reason'] = 'Tesseract does not give the folder of its models'
+            return None
+        hashes = [ocr_cache.model_sha(os.path.join(models, name + '.traineddata')) for name in lang.split('+')]
+        # One joined text gives the keys of 1.27.0 and older, so an update of the plugin keeps the cache.
+        return ocr_cache.digest(''.join([_version(tess), *hashes, '\0'.join(args), file_sha256(os.path.join(tmp, image))]))
+    except (OSError, RuntimeError) as e:
+        ocr_cache.off['reason'] = str(e)
+        return None
+
+
 def tsv(tess, tessdata, lang, image, psm, tmp):
     cmd = [tess, image, 'stdout', '-l', lang, '--psm', str(psm)]
     if tessdata:
@@ -285,7 +316,7 @@ def tsv(tess, tessdata, lang, image, psm, tmp):
     env = dict(os.environ, OMP_THREAD_LIMIT='1')
     # The tsv config file is not in a downloaded tessdata folder, so the TSV output is set with variables.
     cmd += ['-c', 'tessedit_create_tsv=1', '-c', 'tessedit_create_txt=0']
-    k = ocr_cache.key(tess, tessdata, lang, image, ['tsv', str(psm)] + cmd[cmd.index('-c'):], tmp)
+    k = _cache_key(tess, tessdata, lang, image, ['tsv', str(psm)] + cmd[cmd.index('-c'):], tmp)
     out = ocr_cache.get(k)
     if out is None:
         out = run_tool(cmd, timeout=PAGE_TIMEOUT, env=env, cwd=tmp)
@@ -460,7 +491,7 @@ def osd(tess, tessdata, image, tmp):
     cmd = [tess, image, 'stdout', '--psm', '0', '-l', 'osd']
     if tessdata:
         cmd[3:3] = ['--tessdata-dir', tessdata]
-    k = ocr_cache.key(tess, tessdata, 'osd', image, ['osd'], tmp)
+    k = _cache_key(tess, tessdata, 'osd', image, ['osd'], tmp)
     out = ocr_cache.get(k)
     if out is None:
         try:

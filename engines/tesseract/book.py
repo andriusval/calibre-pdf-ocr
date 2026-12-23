@@ -7,9 +7,8 @@ import tempfile
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from calibre_plugins.pdf_ocr import conversion_cache, report
+from calibre_plugins.pdf_ocr import conversion_cache, ocr_cache, report
 from calibre_plugins.pdf_ocr.page import font_style
-from calibre_plugins.pdf_ocr.engines.tesseract import ocr_cache
 from calibre_plugins.pdf_ocr.model import book_model
 from calibre_plugins.pdf_ocr.engines.tesseract.binary import tess_lang, tessdata_dir
 from calibre_plugins.pdf_ocr.page.common import BODY_MAX, BODY_MIN, DPI, WORD_RE, median, render, page_count, page_dpi, page_sizes, workers as common_workers
@@ -236,19 +235,14 @@ class _Results:
 
 def _start_counts():
     # The counts and the errors of the last conversion must not go into the log of this one.
-    ocr_cache.counts.update(hit=0, miss=0)
-    ocr_cache.off.clear()
+    ocr_cache.start()
     PICTURE_ERRORS.clear()
     TABLE_ERRORS.clear()
     STYLE_ERRORS.clear()
 
 
 def _log_read(log):
-    if ocr_cache.counts['hit']:
-        log.info(f"PDF OCR: {ocr_cache.counts['hit']} of {sum(ocr_cache.counts.values())} Tesseract runs came from the OCR cache "
-                 f"({ocr_cache.folder()}); set {ocr_cache.ENV_SWITCH}=0 to read all pages again")
-    elif ocr_cache.off and ocr_cache.enabled():
-        log.info(f"PDF OCR: no OCR cache for this conversion: {ocr_cache.off['reason']}")
+    ocr_cache.finish(log, 'Tesseract')
     if TABLE_ERRORS:
         log.warn(f'PDF OCR: the table search failed on {len(TABLE_ERRORS)} pages, so their tables stay text: {TABLE_ERRORS[0]}')
     if PICTURE_ERRORS:
@@ -308,8 +302,6 @@ def _read_pages(plugin_path, tess, pdf_path, lang_code, log, use_layer, variant,
         results.pages.sort(key=lambda p: p[0])
         seconds = time.monotonic() - started
         _log_read(log)
-        # The limit applies after the OCR, so that a large cache does not delay the first page.
-        ocr_cache.trim()
         layer = text_layer_lines(pdf_path, tmp) if use_layer else {}
         # The text layer of a turned page has the coordinates of the page as it is in the PDF.
         for number in results.states.get('turned', []):

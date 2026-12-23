@@ -2,6 +2,7 @@
 
 import re
 import struct
+import threading
 import unicodedata
 
 from calibre_plugins.pdf_ocr.engines.paddle import onnx
@@ -191,14 +192,22 @@ class Reader:
         self.right_to_left = model in RIGHT_TO_LEFT
         self.grow = GROW_TALL if model in TALL else GROW
         self.dictionary, self.chars = dictionary, None
-        self.search, self.read = self.runtime.load(search), self.runtime.load(read)
-        self.best = self.runtime.load(onnx.best_model())
+        self.models, self.lock = (search, read, onnx.best_model()), threading.Lock()
+        self.search = self.read = self.best = None
 
     def close(self):
         self.runtime.close()
 
+    def _load(self):
+        # A book that comes from the cache needs no models, so the first page that needs them loads them.
+        with self.lock:
+            if self.models:
+                self.search, self.read, self.best = (self.runtime.load(model) for model in self.models)
+                self.models = None
+
     def lines(self, page):
         # Returns (box, words, confidence) of the lines of a gray page image, in its pixels.
+        self._load()
         out = []
         for box in self._boxes(page):
             found = self._line(page, box)

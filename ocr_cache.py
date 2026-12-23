@@ -1,14 +1,13 @@
-# A disk cache of Tesseract output, so that a second conversion of the same pages does not run the OCR again.
+# A disk cache of the OCR output of each page, for all engines, so that a second conversion of the same pages does not run the OCR again.
 
 import gzip
 import hashlib
 import os
-import re
 import threading
 import uuid
 from calibre_plugins.pdf_ocr.downloads import file_sha256
 
-# About 10 KB of compressed TSV per page, so the cache keeps the OCR of about 30,000 pages.
+# About 10 KB of compressed Tesseract output per page, so the cache keeps the OCR of about 30,000 pages.
 MAX_BYTES = 300 * 1024 * 1024
 # Set PDF_OCR_CACHE=0 to measure the speed of the OCR itself, or to look for a cache fault.
 ENV_SWITCH = 'PDF_OCR_CACHE'
@@ -17,14 +16,30 @@ ENV_SIZE = 'PDF_OCR_CACHE_MB'
 
 _lock = threading.Lock()
 _memo = {}
-# The conversion log shows the number of Tesseract runs that came from the cache.
+# The conversion log shows the number of reads that came from the cache.
 counts = {'hit': 0, 'miss': 0}
-# The reason why the cache cannot work with this Tesseract, for the conversion log.
+# The reason why the cache cannot work, for the conversion log.
 off = {}
 
 
 def enabled():
     return os.environ.get(ENV_SWITCH, '1') != '0'
+
+
+def start():
+    # The counts of the last conversion must not go into the log of this one.
+    counts.update(hit=0, miss=0)
+    off.clear()
+
+
+def finish(log, title):
+    if counts['hit']:
+        log.info(f"PDF OCR: {counts['hit']} of {sum(counts.values())} {title} reads came from the OCR cache "
+                 f"({folder()}); set {ENV_SWITCH}=0 to read all pages again")
+    elif off and enabled():
+        log.info(f"PDF OCR: no OCR cache for this conversion: {off['reason']}")
+    # The limit applies after the OCR, so that a large cache does not delay the first page.
+    trim()
 
 
 def folder():
@@ -42,45 +57,15 @@ def _memoized(key, make):
     return value
 
 
-def _model_sha(path):
+def model_sha(path):
     # Only the model files keep their hash in memory, because the plugin writes new page images with the same name.
     st = os.stat(path)
     return _memoized(('model', os.path.realpath(path), st.st_size, st.st_mtime_ns), lambda: file_sha256(path))
 
 
-def _version(tess):
-    from calibre_plugins.pdf_ocr.engines.tesseract.binary import tesseract_output
-    out = tesseract_output(tess, '--version')
-    return out.splitlines()[0].strip() if out.strip() else ''
-
-
-def _system_folder(tess):
-    from calibre_plugins.pdf_ocr.engines.tesseract.binary import tesseract_output
-    out = tesseract_output(tess, '--list-langs')
-    m = re.search(r'"(.+?)"', out.splitlines()[0] if out else '')
-    # Tesseract 4 does not give the folder in this line, but TESSDATA_PREFIX often names it.
-    return m.group(1) if m else os.environ.get('TESSDATA_PREFIX')
-
-
-def key(tess, tessdata, lang, image, args, tmp):
-    # The key holds the page image, the model files and the Tesseract version, so a change of any of them reads the page again.
-    if not enabled():
-        return None
-    try:
-        models = tessdata and os.path.join(tmp, tessdata) or _system_folder(tess)
-        if not models:
-            off['reason'] = 'Tesseract does not give the folder of its models'
-            return None
-        h = hashlib.sha256()
-        h.update(_version(tess).encode('utf-8'))
-        for name in lang.split('+'):
-            h.update(_model_sha(os.path.join(models, name + '.traineddata')).encode('ascii'))
-        h.update('\0'.join(args).encode('utf-8'))
-        h.update(file_sha256(os.path.join(tmp, image)).encode('ascii'))
-        return h.hexdigest()
-    except (OSError, RuntimeError) as e:
-        off['reason'] = str(e)
-        return None
+def digest(*parts):
+    # The parts are all that the output depends on, so a change of any of them reads the page again.
+    return hashlib.sha256('\0'.join(parts).encode('utf-8')).hexdigest() if enabled() else None
 
 
 def _path(k):
@@ -97,7 +82,7 @@ def get(k):
     except FileNotFoundError:
         return None
     except Exception:
-        # A damaged file gives zlib or gzip errors, so Tesseract reads the page again and its output replaces the file.
+        # A damaged file gives zlib or gzip errors, so the engine reads the page again and its output replaces the file.
         try:
             os.remove(path)
         except OSError:

@@ -10,10 +10,10 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_engines  # noqa: E402,F401
-from calibre_plugins.pdf_ocr import route  # noqa: E402
+from calibre_plugins.pdf_ocr import ocr_cache, route  # noqa: E402
 from calibre_plugins.pdf_ocr.engines import paddle, tesseract  # noqa: E402
 from calibre_plugins.pdf_ocr.engines.tesseract import binary  # noqa: E402
-from calibre_plugins.pdf_ocr.engines.paddle import onnx, reading  # noqa: E402
+from calibre_plugins.pdf_ocr.engines.paddle import ocr, onnx, reading  # noqa: E402
 from calibre_plugins.pdf_ocr.page import common, ink_pictures  # noqa: E402
 
 
@@ -159,6 +159,27 @@ class PageImageTest(unittest.TestCase):
             image.load()
             self.assertIsNone(getattr(image, 'map', None))
             self.assertEqual(image.size, (800, 1200))
+
+
+class CacheTest(unittest.TestCase):
+    def test_a_second_read_of_a_page_uses_no_model(self):
+        # The words come back from JSON as lists, and the page model takes them in the same way.
+        lines = [((1, 2, 30, 12), [('žodis', 1, 30)], 0.9)]
+        reader = mock.Mock(identity=['paddle', 'latin'], lines=mock.Mock(return_value=lines))
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(ocr_cache, 'folder', return_value=os.path.join(tmp, 'cache')):
+            path = os.path.join(tmp, 'page')
+            for data, reads in ((b'one', 1), (b'one', 1), (b'two', 2)):
+                with open(path, 'wb') as f:
+                    f.write(data)
+                (box, words, sure), = ocr._read_lines(reader, None, path)
+                self.assertEqual((tuple(box), [tuple(w) for w in words], sure), lines[0])
+                self.assertEqual(reader.lines.call_count, reads)
+            reader.identity = ['paddle', 'eslav']
+            ocr._read_lines(reader, None, path)
+            self.assertEqual(reader.lines.call_count, 3)
+            with mock.patch.dict(os.environ, {ocr_cache.ENV_SWITCH: '0'}):
+                ocr._read_lines(reader, None, path)
+            self.assertEqual(reader.lines.call_count, 4)
 
 
 class ChoiceTest(unittest.TestCase):

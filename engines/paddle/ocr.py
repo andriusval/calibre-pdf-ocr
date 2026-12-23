@@ -1,7 +1,10 @@
 # OCR with the PaddleOCR models in the ONNX Runtime of calibre: the lines of each page as a book model.
 
+import hashlib
+import json
 import os
 import tempfile
+import zipfile
 from concurrent.futures import ThreadPoolExecutor
 
 
@@ -13,6 +16,10 @@ def library():
     if path is None:
         raise RuntimeError('PDF OCR: calibre has no ONNX Runtime library, so the PaddleOCR models cannot run')
     return path
+
+
+# The files that decide which words come out of a page image.
+RULES = ('engines/paddle/reading.py', 'engines/paddle/onnx.py', 'page/ink_pictures.py')
 
 
 def make_reader(plugin_path, lang, log):
@@ -29,6 +36,10 @@ def make_reader(plugin_path, lang, log):
     downloads.prune_versions(downloads.deps_dir(), 'pdf_oxide-', None, paths[0], log)
     search, read = (open_bytes(path) for path in paths[:2])
     out = Reader(path, search, read, open_bytes(paths[2]).decode('utf-8'), model)
+    with zipfile.ZipFile(plugin_path) as z:
+        # The cache keeps finished words, so a new version of these rules must read the pages again.
+        rules = [z.read(name) for name in RULES]
+    out.identity = ['paddle', model, out.runtime.version] + [hashlib.sha256(data).hexdigest() for data in [search, read, open_bytes(paths[2])] + rules]
     log.info(f'PDF OCR: PaddleOCR model {model} for the language {lang}, ONNX Runtime {out.runtime.version}')
     report.note('PaddleOCR', f'{model}, ONNX Runtime {out.runtime.version} at {path}')
     report.note('PaddleOCR models', model_hashes(plugin_path, model))
@@ -40,6 +51,17 @@ def open_bytes(path):
         return f.read()
 
 
+def _read_lines(reader, page, path):
+    from calibre_plugins.pdf_ocr import downloads, ocr_cache
+    key = ocr_cache.digest(*reader.identity, downloads.file_sha256(path))
+    data = ocr_cache.get(key)
+    if data is not None:
+        return json.loads(data)
+    lines = reader.lines(page)
+    ocr_cache.put(key, json.dumps(lines, ensure_ascii=False).encode('utf-8'))
+    return lines
+
+
 def page_lines(reader, tmp, number, size):
     # Returns (width, height, lines) of a page in XML units, with the exact place of each word.
     from calibre.ebooks.metadata.pdf import get_tools
@@ -48,11 +70,12 @@ def page_lines(reader, tmp, number, size):
     path = os.path.join(tmp, common.render(get_tools()[1], number, tmp, f'paddle{number}', dpi=dpi))
     try:
         page = common.open_image(path).convert('L')
+        found = _read_lines(reader, page, path)
     finally:
         os.remove(path)
     unit = 72 * common.XML_ZOOM / dpi
     lines = []
-    for (x0, y0, x1, y1), words, _ in reader.lines(page):
+    for (x0, y0, x1, y1), words, _ in found:
         top, height = y0 * unit, (y1 - y0) * unit
         lines.append((x0 * unit, top, (x1 - x0) * unit, height,
                       [(text, (a * unit, height), (b - a) * unit, '', (top, height)) for text, a, b in words]))
@@ -100,8 +123,9 @@ def book(plugin, pdf_path, log, lang, picture_dir, fill=False, numbers=None):
 def _read_pages(reader, tmp, numbers, log):
     # Returns the pages as (number, width, height, lines) in XML units.
     import time
-    from calibre_plugins.pdf_ocr import report
+    from calibre_plugins.pdf_ocr import ocr_cache, report
     from calibre_plugins.pdf_ocr.page import common
+    ocr_cache.start()
     started, sizes = time.monotonic(), common.page_sizes(tmp, numbers[-1])
     pages, failed = [], []
 
@@ -122,6 +146,7 @@ def _read_pages(reader, tmp, numbers, log):
                 log.info(f'OCR page {number}/{numbers[-1]}...')
             pages.append((number, *page))
     seconds = time.monotonic() - started
+    ocr_cache.finish(log, 'PaddleOCR')
     report.note('PaddleOCR pages', f"{len(numbers)} pages, {seconds:.1f} s ({seconds / len(numbers):.1f} s per page), "
                 f"failed: {', '.join(map(str, failed)) or 'none'}")
     if len(failed) == len(numbers):
