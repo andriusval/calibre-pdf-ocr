@@ -20,6 +20,10 @@ FULL_LINE = 0.6
 GAP_MIN, GAP_MAX = 1.7, 2.6
 # The cut edge of a line gives marks with a low confidence, but Tesseract reads a dropped line clearly.
 LOST_LINE_MIN_CONF = 60
+# Most marks from the texture of an empty page are below this confidence, and large type alone on a page is far above it.
+EMPTY_MIN_CONF = 80
+EMPTY_MIN_LETTERS = 3
+EMPTY_CLEAR_SHARE = 0.5
 # A page with text words but this low mean confidence is not text: a rotated page, a map or handwriting.
 UNREADABLE_CONF = 50
 UNREADABLE_MIN_WORDS = 10
@@ -321,6 +325,22 @@ def _open_page(path):
 PageRead = collections.namedtuple('PageRead', 'width height lines pictures ink words')
 
 
+def _empty_page_lines(tess, tessdata, lang, image, tmp):
+    # Mode 3 can find no text on a page with only a short title, but mode 11 reads it.
+    try:
+        raw = tsv(tess, tessdata, lang, image, 11, tmp)
+    except Exception:
+        # The page stays empty, as in the first read, when its second read fails.
+        return [], []
+    words = parse_words(raw)
+    lines = [line for line in parse_tsv(raw)[2]
+             if len(re.findall(r'[^\W\d_]', line[4])) >= EMPTY_MIN_LETTERS and _line_confidence(line[:4], words) >= EMPTY_MIN_CONF]
+    # The marks of the texture must not make the page unreadable, so only the words of the clear lines stay.
+    inside = [w for w in words if any(x <= w[0] + w[2] / 2 <= x + lw and y <= w[1] + w[3] / 2 <= y + lh for x, y, lw, lh, _ in lines)]
+    # Thousands of marks from a texture can have a clear one by chance, but on a title page almost all words are clear.
+    return (lines, inside) if len(inside) >= EMPTY_CLEAR_SHARE * len(words) else ([], [])
+
+
 def _tesseract_tsv(tess, tessdata, lang, image, tmp, picture_dpi=None):
     raw = tsv(tess, tessdata, lang, image, 3, tmp)
     path = os.path.join(tmp, image)
@@ -329,6 +349,8 @@ def _tesseract_tsv(tess, tessdata, lang, image, tmp, picture_dpi=None):
     try:
         width, height, lines = _styled_tsv(raw, page)
         words = parse_words(raw)
+        if not words:
+            lines, words = _empty_page_lines(tess, tessdata, lang, image, tmp)
         if not picture_dpi:
             return PageRead(width, height, lines, [], False, words)
         # The page image shows the pictures better than the blocks of Tesseract, which cut a line picture into parts.
