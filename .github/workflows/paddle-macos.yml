@@ -1,0 +1,70 @@
+name: paddle-macos
+
+# A temporary test of the Paddle engine on macOS, because no maintainer has such a computer.
+on:
+  push:
+    branches: [paddle-engine]
+
+permissions:
+  contents: read
+
+jobs:
+  pdfs:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash -el {0}
+    steps:
+      - uses: actions/checkout@v7
+      - run: sudo apt-get update -q && sudo apt-get install -y -q fonts-liberation
+      - uses: mamba-org/setup-micromamba@v3
+        with:
+          environment-name: e2e
+          create-args: tesseract=5.5.5 python=3.12 pillow pyphen rapidfuzz
+          cache-environment: true
+      - run: python3 tests/make_pdfs.py "$RUNNER_TEMP/pdfs"
+      - run: python3 build.py
+      - uses: actions/upload-artifact@v7
+        with:
+          name: input
+          path: |
+            ${{ runner.temp }}/pdfs
+            dist/*.zip
+          retention-days: 1
+  macos:
+    needs: pdfs
+    strategy:
+      fail-fast: false
+      matrix:
+        # The first is ARM and the second is Intel, because the library has other machine code on each.
+        os: [macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with:
+          name: input
+          path: input
+      - run: brew install --cask calibre
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install pillow pyphen rapidfuzz
+      - name: Conversions with the Paddle engine
+        run: |
+          find input -name "*.zip" -o -name "*.json"
+          python tests/run_e2e.py "$(dirname "$(find "$PWD/input" -name knyga.json)")" --engine paddle \
+            --calibre /Applications/calibre.app/Contents/MacOS --plugin "$(find "$PWD/input" -name "calibre-pdf-ocr-*.zip")" \
+            --work "$RUNNER_TEMP/work" --report "$GITHUB_STEP_SUMMARY"
+      - name: Library and speed
+        if: always()
+        run: grep -h "PaddleOCR" "$RUNNER_TEMP"/work/*.log | sort | uniq -c
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: work-${{ matrix.os }}
+          path: |
+            ${{ runner.temp }}/work/*.log
+            ${{ runner.temp }}/work/*.md
+          retention-days: 3
