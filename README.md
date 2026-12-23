@@ -271,6 +271,7 @@ calibre-pdf-ocr-<version>.zip
 │       ├── ocr_cache.py        # Disk cache of the Tesseract output of each page
 │       ├── word_reread.py      # Second read of words with digits among letters
 │       ├── line_reread.py      # Second read of lines with unknown words, with the best model
+│       ├── second_read.py      # The read of small parts of the pages for these two
 │       ├── layout.py           # Footnote marks and OCR marks
 │       ├── binary.py           # Tesseract program and language models: search and downloads
 │       └── results.py          # Errors of the page searches of the last conversion, for the log

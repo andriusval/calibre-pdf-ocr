@@ -2,12 +2,11 @@
 
 import re
 from html import unescape
-from calibre_plugins.pdf_ocr.page.common import MIN_LOST_LINE_LETTERS, _median
+from calibre_plugins.pdf_ocr.page.common import MIN_LOST_LINE_LETTERS, PAGE_XML_RE, _median
 
 # A text layer line is in the OCR text when an OCR line covers this part of its height.
 LAYER_OVERLAP = 0.4
 TEXT_RE = re.compile(r'<text top="(-?\d+)" left="(-?\d+)" width="(\d+)" height="(\d+)"[^>]*>(.*?)</text>', re.S)
-PAGE_RE = re.compile(r'<page number="(\d+)"[^>]*height="(\d+)" width="(\d+)">(.*?)</page>', re.S)
 
 
 def text_layer_lines(pdf_path, tmp):
@@ -19,7 +18,7 @@ def text_layer_lines(pdf_path, tmp):
     except Exception:
         return {}
     pages = {}
-    for page in PAGE_RE.finditer(raw):
+    for page in PAGE_XML_RE.finditer(raw):
         rows = []
         for m in TEXT_RE.finditer(page.group(4)):
             top, left, w, h = (int(v) for v in m.groups()[:4])

@@ -2,10 +2,10 @@
 
 import collections
 import difflib
-import os
 import re
 import tempfile
 import unicodedata
+from calibre_plugins.pdf_ocr.page.common import CORE_RE, word_core, workers as common_workers
 
 # Tesseract reads these pages first, and only a layer that lost marks on them gets a Tesseract reading of all pages.
 SAMPLE_PAGES = 5
@@ -17,14 +17,9 @@ MIN_PAIRS = 2
 MIN_PAIR_SHARE = 0.5
 # Pages with fewer layer words are title pages or pictures, which tell little about the text.
 MIN_PAGE_WORDS = 50
-CORE_RE = re.compile(r'^(\W*)(.*?)(\W*)$', re.S)
 # A text layer can join the parts of a date, such as "19421101" for "1942 11 01", so a digit run gets a check.
 DIGIT_RUN = re.compile(r'\d{6,8}')
 DIGIT_PART = re.compile(r'\d+(?:[-–.]\d+)*')
-
-
-def _core(word):
-    return CORE_RE.match(word).group(2)
 
 
 def _base(word):
@@ -81,7 +76,7 @@ def digit_splits(layer_words, ocr_words):
 
 
 def apply_splits(page, splits):
-    refs = [(ln, wd) for ln in page.lines for wd in ln.words if _core(wd.text)]
+    refs = [(ln, wd) for ln in page.lines for wd in ln.words if word_core(wd.text)]
     for i, text in splits:
         ln, wd = refs[i]
         m = CORE_RE.match(wd.text)
@@ -133,13 +128,12 @@ def apply(pages, best):
 
 
 def _layer_words(page):
-    return [c for ln in page.lines for c in (_core(w.text) for w in ln.words) if c]
+    return [c for ln in page.lines for c in (word_core(w.text) for w in ln.words) if c]
 
 
 def vote(model, engine, plugin_path, pdf_path, lang_code, log):
     # Gives the marks that the OCR engine reads to the layer words that lost them, only when a sample shows such a loss.
     from calibre_plugins.pdf_ocr import report
-    from calibre_plugins.pdf_ocr.page.common import MAX_WORKERS
     if not lang_code:
         return 0
     if engine is None:
@@ -150,12 +144,12 @@ def vote(model, engine, plugin_path, pdf_path, lang_code, log):
         return 0
     middle = max(0, len(pages) // 2 - SAMPLE_PAGES // 2)
     sample = pages[middle:middle + SAMPLE_PAGES]
-    workers = max(1, min(MAX_WORKERS, (os.cpu_count() or 2) - 1))
+    workers = common_workers()
     with tempfile.TemporaryDirectory(prefix='pdf_ocr_marks_') as tmp:
         read = engine.reader(plugin_path, pdf_path, lang_code, tmp, max(p.number for p in pages), log)
 
         def compare(page):
-            layer, ocr = _layer_words(page), [c for c in map(_core, read(page.number)[0].split()) if c]
+            layer, ocr = _layer_words(page), [c for c in map(word_core, read(page.number)[0].split()) if c]
             seen, found = pairs(layer, ocr)
             return seen, found, digit_splits(layer, ocr)
         done = dict(zip((p.number for p in sample), engine.run(compare, sample, workers)))

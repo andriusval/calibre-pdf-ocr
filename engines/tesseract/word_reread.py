@@ -1,14 +1,11 @@
 # Words with digits among letters, such as "2y/7" for "myli", read again alone, because a page read often fails on short italic words.
 
 import collections
-import os
 import re
-import tempfile
-from concurrent.futures import ThreadPoolExecutor
+from calibre_plugins.pdf_ocr.page.common import CORE_RE, word_core
 
 # A digit beside a small letter is a misread, but a code such as "LT-01102", "41B" or "1-ame" has a capital or a hyphen there.
 MIXED = re.compile(r'\d[^\W\d_]|[^\W\d_]\d')
-CORE_RE = re.compile(r'^(\W*)(.*?)(\W*)$', re.S)
 WORD_RE = re.compile(r'[^\W\d_]+')
 # The word box grows by this part of its height on each side, so that the read sees the whole letters.
 PAD = 0.5
@@ -19,7 +16,7 @@ MAX_LENGTH_CHANGE = 1
 MIN_KEPT = 0.5
 
 
-def _kept(a, b):
+def kept_letters(a, b):
     # The length of the longest common subsequence of a and b.
     row = [0] * (len(b) + 1)
     for x in a:
@@ -36,7 +33,7 @@ def candidates(model):
             if ln.role != 'text':
                 continue
             for k, wd in enumerate(ln.words):
-                core = CORE_RE.match(wd.text).group(2)
+                core = word_core(wd.text)
                 if wd.box and MIXED.search(core) and any(c.islower() for c in core):
                     out.append((page, ln, k))
     return out
@@ -47,16 +44,16 @@ def choose(old, read, before, counts, forms):
     tokens = sorted(read.split(), key=lambda t: sum(c.isalpha() for c in t), reverse=True)
     if not tokens:
         return None
-    core = CORE_RE.match(tokens[0]).group(2)
+    core = word_core(tokens[0])
     if not core.isalpha() or counts[core.lower()] < MIN_COUNT:
         return None
-    old_core = CORE_RE.match(old).group(2)
+    old_core = word_core(old)
     letters = ''.join(c for c in old_core.lower() if c.isalpha())
     # A read that only drops the digits loses a number or a note mark, such as "1961metų" or "pridengti3".
     if core.lower() == letters:
         return None
     # A read of the same word has about its length and keeps most of its letters in order.
-    if abs(len(core) - len(old_core)) > MAX_LENGTH_CHANGE or _kept(letters, core.lower()) < MIN_KEPT * len(letters):
+    if abs(len(core) - len(old_core)) > MAX_LENGTH_CHANGE or kept_letters(letters, core.lower()) < MIN_KEPT * len(letters):
         return None
     # A word inside a sentence takes the most usual form of the book, such as "labai" for a read "Labai".
     if before and not re.search(r'[.!?…:]["»”“)]*$', before):
@@ -67,12 +64,9 @@ def choose(old, read, before, counts, forms):
 
 
 def reread(model, plugin_path, tess, pdf_path, lang_code, log, variant='fast'):
-    from calibre.ebooks.metadata.pdf import get_tools
     from calibre_plugins.pdf_ocr import report
     from calibre_plugins.pdf_ocr.engines.tesseract.binary import tess_lang, tessdata_dir
-    from calibre_plugins.pdf_ocr.engines.tesseract.book import work_copy
-    from calibre_plugins.pdf_ocr.page.common import DPI, MAX_WORKERS, render
-    from calibre_plugins.pdf_ocr.engines.tesseract.page_ocr import tsv, parse_words
+    from calibre_plugins.pdf_ocr.engines.tesseract.second_read import read_parts
     found = candidates(model)
     if not found:
         return 0
@@ -82,27 +76,12 @@ def reread(model, plugin_path, tess, pdf_path, lang_code, log, variant='fast'):
     for w in words:
         forms[w.lower()][w] += 1
     lang = tess_lang(lang_code)
-    with tempfile.TemporaryDirectory(prefix='pdf_ocr_words_') as tmp:
-        tessdata = work_copy(tmp, pdf_path, tessdata_dir(plugin_path, tess, lang, log, variant), lang)
-
-        def read(job):
-            n, (page, ln, k) = job
-            x, y, w, h = ln.words[k].box
-            pad = int(PAD * h)
-            box = (max(0, x - pad), max(0, y - pad), w + 2 * pad, h + 2 * pad)
-            image = render(get_tools()[1], page.number, tmp, f'w{n}', box, DPI)
-            try:
-                # Mode 8 reads the image as one word.
-                return ' '.join(wd[5] for wd in parse_words(tsv(tess, tessdata, lang, image, 8, tmp)))
-            except Exception:
-                return ''
-            finally:
-                os.remove(os.path.join(tmp, image))
-        workers = max(1, min(MAX_WORKERS, (os.cpu_count() or 2) - 1))
-        with ThreadPoolExecutor(workers) as ex:
-            reads = list(ex.map(read, enumerate(found)))
+    tessdata = tessdata_dir(plugin_path, tess, lang, log, variant)
+    # Mode 8 reads the image as one word.
+    reads = read_parts([(page, ln.words[k].box) for page, ln, k in found], pdf_path, tess, tessdata, lang, 8, PAD)
     changed = 0
-    for (page, ln, k), text in zip(found, reads):
+    for (_, ln, k), words in zip(found, reads):
+        text = ' '.join(wd[5] for wd in words or ())
         wd = ln.words[k]
         before = ' '.join(w.text for w in ln.words[:k])
         new = choose(wd.text, text, before, counts, forms)

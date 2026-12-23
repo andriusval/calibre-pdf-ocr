@@ -3,11 +3,9 @@
 import collections
 import dataclasses
 import difflib
-import os
-import tempfile
 import time
-from concurrent.futures import ThreadPoolExecutor
-from calibre_plugins.pdf_ocr.engines.tesseract.word_reread import CORE_RE, WORD_RE, _kept
+from calibre_plugins.pdf_ocr.engines.tesseract.word_reread import WORD_RE, kept_letters
+from calibre_plugins.pdf_ocr.page.common import CORE_RE, word_core
 
 # A word that the book has this many times is a name or a term, not an OCR error.
 BOOK_WORD = 3
@@ -25,10 +23,6 @@ MIN_KEPT = 0.5
 HYPHENS = '-' + chr(0xad) + chr(0xac) + chr(0x2010)
 
 
-def _core(text):
-    return CORE_RE.match(text).group(2)
-
-
 def candidates(model, known):
     # Gives the unknown words as lists of parts (page, line, word index), because a hyphen at a line end cuts a word into two parts.
     rows, counts = [], collections.Counter()
@@ -39,7 +33,7 @@ def candidates(model, known):
         lines = [ln for ln in page.lines if ln.role == 'text' and ln.words and all(wd.box and wd.text for wd in ln.words)]
         rows += [(page, ln, lines[k + 1] if k + 1 < len(lines) else None) for k, ln in enumerate(lines)]
     for _, ln, _ in rows:
-        counts.update(_core(wd.text).lower() for wd in ln.words)
+        counts.update(word_core(wd.text).lower() for wd in ln.words)
 
     def unknown(core):
         return core.isalpha() and len(core) > 1 and counts[core.lower()] < BOOK_WORD and not known(core)
@@ -55,13 +49,13 @@ def candidates(model, known):
         found = []
         strange = 0
         for k, wd in enumerate(ln.words):
-            core = _core(wd.text)
+            core = word_core(wd.text)
             total += core.isalpha()
             if (id(ln), k) in second:
                 continue
             if k == len(ln.words) - 1 and wd.text[-1] in HYPHENS and below is not None and below.words[0].text[:1].islower():
                 second.add((id(below), 0))
-                rest = _core(below.words[0].text)
+                rest = word_core(below.words[0].text)
                 if core.isalpha() and rest.isalpha() and not known(core + rest) and not known(f'{core}-{rest}'):
                     strange += 1
                     if not sure(wd, below.words[0]) and whole(ln, k) and whole(below, 0):
@@ -103,13 +97,13 @@ def match(old, new):
 
 def _similar(old, new):
     longest = max(len(old), len(new))
-    return abs(len(old) - len(new)) <= MAX_LENGTH_CHANGE and _kept(old.lower(), new.lower()) >= MIN_KEPT * longest
+    return abs(len(old) - len(new)) <= MAX_LENGTH_CHANGE and kept_letters(old.lower(), new.lower()) >= MIN_KEPT * longest
 
 
 def choose(parts, reads, known, counts):
     # Gives the new texts of the parts of a word, or None when the new read is no better.
     old = [CORE_RE.match(text).groups() for text in parts]
-    cores = [[_core(word) for word in read or ()] for read in reads]
+    cores = [[word_core(word) for word in read or ()] for read in reads]
     if not all(read and all(core.isalpha() for core in read) for read in cores):
         return None
     before, after = [core for _, core, _ in old], [''.join(read) for read in cores]
@@ -161,12 +155,9 @@ def split_words(ln):
 
 
 def reread(model, plugin_path, tess, pdf_path, lang_code, log):
-    from calibre.ebooks.metadata.pdf import get_tools
     from calibre_plugins.pdf_ocr import report
     from calibre_plugins.pdf_ocr.engines.tesseract.binary import tess_lang, tessdata_dir
-    from calibre_plugins.pdf_ocr.engines.tesseract.book import work_copy
-    from calibre_plugins.pdf_ocr.engines.tesseract.page_ocr import parse_words, tsv
-    from calibre_plugins.pdf_ocr.page.common import DPI, MAX_WORKERS, open_image, render
+    from calibre_plugins.pdf_ocr.engines.tesseract.second_read import read_parts
     from calibre_plugins.pdf_ocr.repair.spelling import SpellFixer, find_dictionary
     from calibre_plugins.pdf_ocr.repair.word_repair import script_traits
     text = ' '.join(ln.text for page in model.pages for ln in page.lines if ln.role == 'text')
@@ -180,59 +171,27 @@ def reread(model, plugin_path, tess, pdf_path, lang_code, log):
     found, counts = candidates(model, known)
     if not found:
         return 0
-    pages = {}
-    for parts in found:
-        for page, ln, _ in parts:
-            pages.setdefault(page.number, (page, {}))[1][id(ln)] = ln
     lang = tess_lang(lang_code)
-    with tempfile.TemporaryDirectory(prefix='pdf_ocr_lines_') as tmp:
-        folder = tessdata_dir(plugin_path, tess, lang, log, 'best', 'Tesseract second read model')
-        # The installed model of Tesseract can be the model of the page read, and then a second read gives nothing new.
-        if folder is None:
-            report.note('Tesseract unknown words', 'no second read, because the best model could not download')
-            return 0
-        tessdata = work_copy(tmp, pdf_path, folder, lang)
-
-        def read(job):
-            page, lines = job
-            out, dpi = {}, page.dpi or DPI
-            try:
-                # One image of the page serves all its lines, because each render decodes the whole scan again.
-                name = render(get_tools()[1], page.number, tmp, f'l{page.number}', dpi=dpi)
-                image = open_image(os.path.join(tmp, name))
-                os.remove(os.path.join(tmp, name))
-            except Exception:
-                return out
-            with image:
-                for key, ln in lines.items():
-                    # The boxes of the model are at DPI, also for a very large page that renders at a lower one.
-                    x, y, w, h = (v * dpi / DPI for v in ln.box)
-                    pad = PAD * h
-                    try:
-                        box = (max(0, int(x - pad)), max(0, int(y - pad)), min(image.width, int(x + w + pad)), min(image.height, int(y + h + pad)))
-                        image.crop(box).save(os.path.join(tmp, name))
-                        # Mode 7 reads the image as one line, and the words beside a word help the model.
-                        words = parse_words(tsv(tess, tessdata, lang, name, 7, tmp))
-                        out[key] = match([wd.text for wd in ln.words], [wd[5] for wd in words])
-                    except Exception:
-                        # The line keeps the text of the page read when its second read fails.
-                        continue
-            return out
-        workers = max(1, min(MAX_WORKERS, (os.cpu_count() or 2) - 1))
-        start = time.monotonic()
-        with ThreadPoolExecutor(workers) as ex:
-            reads = {key: words for page in ex.map(read, pages.values()) for key, words in page.items()}
-        seconds = time.monotonic() - start
+    tessdata = tessdata_dir(plugin_path, tess, lang, log, 'best', 'Tesseract second read model')
+    # The installed model of Tesseract can be the model of the page read, and then a second read gives nothing new.
+    if tessdata is None:
+        report.note('Tesseract unknown words', 'no second read, because the best model could not download')
+        return 0
+    lines = {id(ln): (page, ln) for parts in found for page, ln, _ in parts}
+    start = time.monotonic()
+    # Mode 7 reads the image as one line, and the words beside a word help the model.
+    reads = read_parts([(page, ln.box) for page, ln in lines.values()], pdf_path, tess, tessdata, lang, 7, PAD)
+    seconds = time.monotonic() - start
+    reads = {key: match([wd.text for wd in ln.words], [wd[5] for wd in words or ()]) for (key, (_, ln)), words in zip(lines.items(), reads)}
     changed = 0
     for parts in found:
-        new = choose([ln.words[k].text for _, ln, k in parts], [reads.get(id(ln), {}).get(k) for _, ln, k in parts], known, counts)
+        new = choose([ln.words[k].text for _, ln, k in parts], [reads[id(ln)].get(k) for _, ln, k in parts], known, counts)
         for (_, ln, k), word in zip(parts, new or ()):
             ln.words[k].text = word
         changed += bool(new)
     # The split comes after all changes, because it moves the places of the words.
-    for _, lines in pages.values():
-        for ln in lines.values():
-            split_words(ln)
+    for _, ln in lines.values():
+        split_words(ln)
     report.note('Tesseract unknown words', f'{changed} of {len(found)} words that the dictionary does not have changed, '
-                f'after a second read of {sum(len(lines) for _, lines in pages.values())} lines with the best model, {seconds:.1f} s')
+                f'after a second read of {len(lines)} lines with the best model, {seconds:.1f} s')
     return changed

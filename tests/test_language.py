@@ -1,21 +1,11 @@
 # The unit tests of the language search for a book without a language, with an engine that gives fixed texts.
 
-import os
-import sys
-import types
 import unittest
 from unittest import mock
-
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-for name, path in (('calibre_plugins', []), ('calibre_plugins.pdf_ocr', [ROOT])):
-    if name not in sys.modules:
-        module = types.ModuleType(name)
-        module.__path__ = path
-        sys.modules[name] = module
-
-from calibre_plugins.pdf_ocr import conversion_cache, language  # noqa: E402
-from calibre_plugins.pdf_ocr.engines import Engine  # noqa: E402
-from calibre_plugins.pdf_ocr.page import common  # noqa: E402
+import load_plugin  # noqa: F401
+from calibre_plugins.pdf_ocr import conversion_cache, language
+from calibre_plugins.pdf_ocr.engines import Engine
+from calibre_plugins.pdf_ocr.page import common
 
 LT = 'ir jis buvo labai geras bet ji ne taip kaip mes jau dabar ' * 4
 RU = 'и он не был так что она как его но я с это по все ' * 4

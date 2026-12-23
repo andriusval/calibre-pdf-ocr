@@ -1,20 +1,9 @@
 # Unit tests of the second read of a page where Tesseract finds no text, on TSV texts that the tests make.
 
-import os
-import sys
-import types
 import unittest
 from unittest import mock
-
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-# calibre loads the plugin as calibre_plugins.pdf_ocr, so the tests give the same package name to the repository folder.
-if 'calibre_plugins.pdf_ocr' not in sys.modules:
-    sys.modules['calibre_plugins'] = types.ModuleType('calibre_plugins')
-    sys.modules['calibre_plugins'].__path__ = []
-    sys.modules['calibre_plugins.pdf_ocr'] = types.ModuleType('calibre_plugins.pdf_ocr')
-    sys.modules['calibre_plugins.pdf_ocr'].__path__ = [ROOT]
-
-from calibre_plugins.pdf_ocr.engines.tesseract import page_ocr  # noqa: E402
+import load_plugin
+from calibre_plugins.pdf_ocr.engines.tesseract import page_ocr
 
 
 def tsv(*words):
@@ -34,7 +23,7 @@ class EmptyPage(unittest.TestCase):
                 raise out
             return out
         with mock.patch.object(page_ocr, 'tsv', fake), mock.patch.object(page_ocr, 'STYLE_ERRORS', []):
-            page = page_ocr._tesseract_tsv('tesseract', None, 'eng', 'missing.pgm', ROOT)
+            page = page_ocr._tesseract_tsv('tesseract', None, 'eng', 'missing.pgm', load_plugin.ROOT)
         return [str(line[4]) for line in page.lines], [w[5] for w in page.words], modes
 
     def test_large_type_alone_on_a_page_is_read_again(self):

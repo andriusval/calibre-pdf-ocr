@@ -1,21 +1,11 @@
 # Unit tests of the removal of older download versions, in a temporary folder.
 
 import os
-import sys
 import tempfile
 import time
-import types
 import unittest
-
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-# calibre loads the plugin as calibre_plugins.pdf_ocr, so the tests give the same package name to the repository folder.
-if 'calibre_plugins.pdf_ocr' not in sys.modules:
-    sys.modules['calibre_plugins'] = types.ModuleType('calibre_plugins')
-    sys.modules['calibre_plugins'].__path__ = []
-    sys.modules['calibre_plugins.pdf_ocr'] = types.ModuleType('calibre_plugins.pdf_ocr')
-    sys.modules['calibre_plugins.pdf_ocr'].__path__ = [ROOT]
-
-from calibre_plugins.pdf_ocr import downloads  # noqa: E402
+import load_plugin  # noqa: F401
+from calibre_plugins.pdf_ocr import downloads
 
 
 class Log:

@@ -11,6 +11,7 @@ from calibre_plugins.pdf_ocr.model import model_outline
 from calibre_plugins.pdf_ocr.model.model_furniture import _number_rows, mark_chapter_numbers, mark_furniture, mark_misread_numbers, mark_noise, mark_numbered_heads, mark_section_numbers
 from calibre_plugins.pdf_ocr.model import book_model
 from calibre_plugins.pdf_ocr.model.model_writer import _document, write_html
+from calibre_plugins.pdf_ocr.page.common import SAME_SHAPE
 
 # A heading has a gap of this many line pitches above and below it, unlike the short last line of a paragraph.
 HEAD_SPACE = 1.3
@@ -30,8 +31,6 @@ X_LETTERS = set('acemnorsuvwxz')
 MARK_RISE = 0.1
 # The rise of the marks needs this many real capitals after a sentence end, so one odd box does not decide.
 MARK_SAMPLES = 5
-# Capitals with a mark that have the shape of their small letter, as "Ž", "Č" and "Š".
-SAME_SHAPE = 'COSVWXZ'
 INNER_WORD_RE = re.compile(r'([^\W\d_]{3,})([.,;:!?…)»“”"]*)')
 # A line this much below the body height at the foot of a page, after a gap, is a footnote.
 NOTE_TYPE_SCALE = 0.82

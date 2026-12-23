@@ -1,21 +1,12 @@
 # The unit tests of the pages without text in a PDF with a text layer, on small models that the tests make.
 
 import os
-import sys
 import tempfile
-import types
 import unittest
 from unittest import mock
-
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-for name, path in (('calibre_plugins', []), ('calibre_plugins.pdf_ocr', [ROOT])):
-    if name not in sys.modules:
-        module = types.ModuleType(name)
-        module.__path__ = path
-        sys.modules[name] = module
-
-from calibre_plugins.pdf_ocr.model import book_model  # noqa: E402
-from calibre_plugins.pdf_ocr.searchable import scan_pages  # noqa: E402
+import load_plugin  # noqa: F401
+from calibre_plugins.pdf_ocr.model import book_model
+from calibre_plugins.pdf_ocr.searchable import scan_pages
 
 TEXT = 'a line of the body text with some words'
 

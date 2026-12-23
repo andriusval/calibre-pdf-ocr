@@ -7,24 +7,18 @@ import threading
 import types
 import unittest
 from unittest import mock
-
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-for name, path in (('calibre_plugins', []), ('calibre_plugins.pdf_ocr', [ROOT])):
-    if name not in sys.modules:
-        module = types.ModuleType(name)
-        module.__path__ = path
-        sys.modules[name] = module
+import load_plugin  # noqa: F401
 
 # The flow needs only the name of calibre's PDF Input here, and the other tests must not see this stand-in.
 CALIBRE = 'calibre.ebooks.conversion.plugins.pdf_input'
 stand_in = {CALIBRE.rsplit('.', n)[0]: types.ModuleType('calibre') for n in range(5)}
 stand_in[CALIBRE].PDFInput = object
 with mock.patch.dict(sys.modules, stand_in), mock.patch.object(sys.modules['calibre_plugins.pdf_ocr'], 'OCR_PDF_ENGINES', (), create=True):
-    from calibre_plugins.pdf_ocr import convert_flow  # noqa: E402
-from calibre_plugins.pdf_ocr import language, report  # noqa: E402
-from calibre_plugins.pdf_ocr.engines import Engine, pdfoxide, tesseract  # noqa: E402
-from calibre_plugins.pdf_ocr.model import book_model  # noqa: E402
-from calibre_plugins.pdf_ocr.model import convert as model_convert  # noqa: E402
+    from calibre_plugins.pdf_ocr import convert_flow
+from calibre_plugins.pdf_ocr import language, report
+from calibre_plugins.pdf_ocr.engines import Engine, pdfoxide, tesseract
+from calibre_plugins.pdf_ocr.model import book_model
+from calibre_plugins.pdf_ocr.model import convert as model_convert
 
 
 class Failing(Engine):

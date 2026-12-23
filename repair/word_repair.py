@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unicodedata
+from calibre_plugins.pdf_ocr.page.common import SAME_SHAPE
 
 # A test on 65 book pages with EPUB text and on a full book allowed only small repairs; larger ones changed names.
 MAX_EDITS = 2
@@ -248,8 +249,7 @@ START_HYPHEN_RE = re.compile(r'(<(?:p|li|div|h[1-6]|br)\b[^>]*>(?:\s|<(?:[bi]|sp
 # These languages set the em dash, and most other languages, such as Lithuanian, German and Polish, set the en dash.
 EM_DASH_LANGS = {'ru', 'rus', 'uk', 'ukr', 'be', 'bel', 'bg', 'bul', 'sr', 'srp', 'mk', 'mkd', 'es', 'spa', 'pt', 'por'}
 CAPITAL_SPLIT_RE = re.compile(r'(?<![\w-])([^\W\d_]+)-([^\W\d_])([^\W\d_]+)(?![\w-])', re.UNICODE)
-# These capitals have the shape of their small letter in Latin script, also with any accent, such as Č, Ś, Ç, Ö or Ż.
-SAME_SHAPE = 'COSVWXZ'
+# These capitals have the shape of their small letter too, but their accent is a part of the letter.
 SAME_SHAPE_OTHER = 'ØŒ'
 # A word of letters only, so that a part of a split word has no digit or hyphen.
 LAYER_WORD_RE = re.compile(r'(?<![\w-])[^\W\d_]+(?![\w-])', re.UNICODE)

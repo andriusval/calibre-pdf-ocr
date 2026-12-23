@@ -24,6 +24,24 @@ INDENT_ZONE = 0.15
 MIN_PAGE_LINES = 5
 
 
+# The XML of pdftohtml for one page: number, height, width and content.
+PAGE_XML_RE = re.compile(r'<page number="(\d+)"[^>]*height="(\d+)" width="(\d+)">(.*?)</page>', re.S)
+# A word with the marks before and after it.
+CORE_RE = re.compile(r'^(\W*)(.*?)(\W*)$', re.S)
+# The large and the small form of these letters have the same shape in Latin script, also with any accent, such as "Č" or "Ö".
+SAME_SHAPE = 'COSVWXZ'
+
+
+def word_core(word):
+    # The letters of a word without the marks around it, as "i" in "i," and "a" in "„a".
+    return CORE_RE.match(word).group(2)
+
+
+def workers():
+    # calibre can run more than one conversion at a time, so one conversion uses at most MAX_WORKERS processors.
+    return max(1, min(MAX_WORKERS, (os.cpu_count() or 2) - 1))
+
+
 def open_image(path):
     # Pillow maps a PGM file into memory, and Windows cannot delete a mapped file, so Pillow gets a copy of the bytes.
     import io

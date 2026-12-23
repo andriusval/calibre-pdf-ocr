@@ -129,7 +129,7 @@ def is_ocr_text_layer(pdf_path, log=None):
         cmd.remove('-nodrm')
     from concurrent.futures import ThreadPoolExecutor
     from calibre_plugins.pdf_ocr.repair.word_repair import wait
-    from calibre_plugins.pdf_ocr.page.common import MAX_WORKERS, TOOL_TIMEOUT
+    from calibre_plugins.pdf_ocr.page.common import TOOL_TIMEOUT, workers
     deadline = time.monotonic() + TOOL_TIMEOUT
 
     def sample_page(number):
@@ -150,8 +150,7 @@ def is_ocr_text_layer(pdf_path, log=None):
         except OSError:
             return False
         # pdftohtml writes each page scan as a PNG file, which is slow, so the sample pages run in parallel processes.
-        workers = max(1, min(MAX_WORKERS, (os.cpu_count() or 2) - 1))
-        with ThreadPoolExecutor(workers) as ex:
+        with ThreadPoolExecutor(workers()) as ex:
             raw = b''.join(ex.map(sample_page, range(first, last + 1)))
     text_pages = scans = 0
     for page in re.finditer(rb'<page\b[^>]*height="(\d+)" width="(\d+)"[^>]*>(.*?)</page>', raw, re.S):

@@ -123,7 +123,6 @@ class SpellFixer:
         from calibre.spell.dictionary import load_dictionary
         self.name = dictionary.name or dictionary.dicpath
         self.doc_counts = {}
-        self.doc_words = []
         obj = _shared(dictionary, 'hunspell', lambda: load_dictionary(dictionary).obj)
         self._recognized = obj.recognized
         self._suggest = obj.suggest
@@ -134,7 +133,7 @@ class SpellFixer:
         self.rank = {ch: i for i, ch in enumerate(dict.fromkeys(letters))}
         self.alternatives = self._alternatives(letters)
         self.cache = {}
-        self.fixed = self.unknown = self.ambiguous = self.suggested = 0
+        self.fixed = self.unknown = 0
 
     def recognized(self, word):
         # A word with a character that the dictionary encoding cannot hold is simply unknown.
@@ -217,7 +216,6 @@ class SpellFixer:
             return None
         best = sorted(scored, key=scored.get)
         if len(best) > 1 and scored[best[0]] == scored[best[1]]:
-            self.ambiguous += 1
             return TIE
         return best[0]
 
@@ -271,8 +269,6 @@ class SpellFixer:
             best = self._best(word)
             if best is None:
                 best = self._suggestion(word)
-                if best is not None:
-                    self.suggested += 1
             if best is not None and best is not TIE:
                 self.fixed += 1
                 ans = best
@@ -297,7 +293,6 @@ class SpellFixer:
             for w in WORD_RE.findall(t) + HYPHENATED_RE.findall(t):
                 counts[w.lower()] = counts.get(w.lower(), 0) + 1
         self.doc_counts = counts
-        self.doc_words = sorted(counts)
 
 
 

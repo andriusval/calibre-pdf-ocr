@@ -2,23 +2,14 @@
 
 import os
 import re
-import sys
 import types
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-# calibre loads the plugin as calibre_plugins.pdf_ocr, so the tests give the same package name to the repository folder.
-if 'calibre_plugins.pdf_ocr' not in sys.modules:
-    sys.modules['calibre_plugins'] = types.ModuleType('calibre_plugins')
-    sys.modules['calibre_plugins'].__path__ = []
-    sys.modules['calibre_plugins.pdf_ocr'] = types.ModuleType('calibre_plugins.pdf_ocr')
-    sys.modules['calibre_plugins.pdf_ocr'].__path__ = [ROOT]
-
-from calibre_plugins.pdf_ocr.model import book_model, model_furniture, model_geometry, model_html, model_outline, model_writer  # noqa: E402
-from calibre_plugins.pdf_ocr.engines.tesseract import book, page_ocr  # noqa: E402
-from calibre_plugins.pdf_ocr.page import font_style  # noqa: E402
-from calibre_plugins.pdf_ocr.searchable import layer_lines  # noqa: E402
+import load_plugin  # noqa: F401
+from calibre_plugins.pdf_ocr.model import book_model, model_furniture, model_geometry, model_html, model_outline, model_writer
+from calibre_plugins.pdf_ocr.engines.tesseract import book, page_ocr
+from calibre_plugins.pdf_ocr.page import font_style
+from calibre_plugins.pdf_ocr.searchable import layer_lines
 
 WIDTH, HEIGHT, DPI = 2480, 3508, 300
 LEFT, RIGHT = 300, 2180

@@ -98,12 +98,23 @@ def _first_word(text):
     return next((k for k, t in enumerate(tokens) if re.search(r'\w', t)), 0)
 
 
+def _touches(box, areas):
+    x, y, w, h = box
+    return any(a[0] < x + w and x < a[0] + a[2] and a[1] < y + h and y < a[1] + a[3] for a in areas)
+
+
+def _move_boxes(text, box):
+    # A read of a part of the page gives the word boxes in the image of that part, but the page needs its own places.
+    if getattr(text, 'boxes', None):
+        text.boxes = [(x + box[0], y + box[1], w, h) for x, y, w, h in text.boxes]
+
+
 def _drop_caps(pdftoppm, tess, tessdata, lang, page, tmp, dpi, base, lines, areas=()):
     # Puts the large first letter of a paragraph before its first word, because Tesseract often skips a letter of other size.
     lines = list(lines)
     for n, (i, box) in enumerate(_drop_cap_places(lines)):
         # A picture beside the text is no letter, and a read of it can give a letter with a high confidence.
-        if any(a[0] < box[0] + box[2] and box[0] < a[0] + a[2] and a[1] < box[1] + box[3] and box[1] < a[1] + a[3] for a in areas):
+        if _touches(box, areas):
             continue
         try:
             # Mode 10 reads the image as one character.
@@ -157,8 +168,7 @@ def _chapter_mark(pdftoppm, tess, tessdata, lang, page, tmp, dpi, base, lines, h
     if len(marks) != 1 or marks[0][3] < NUMBER_SIZE * size or len(str(marks[0][4]).replace(' ', '')) > NUMBER_CHARS:
         return lines
     x, y, w, h, text = marks[0]
-    if getattr(text, 'boxes', None):
-        text.boxes = [(bx + box[0], by + box[1], bw, bh) for bx, by, bw, bh in text.boxes]
+    _move_boxes(text, box)
     # The model reads the number of each mark from the order of the chapters, because the read of one large digit is often wrong.
     text.chapter_mark = True
     kept = [line for line in lines if line not in above]
@@ -187,7 +197,7 @@ def _section_numbers(pdftoppm, tess, tessdata, lang, page, tmp, dpi, base, lines
     # The page read often skips one digit alone in the middle, so each wide gap gets a read of its middle.
     found = []
     for n, box in enumerate(_number_places(lines, height)):
-        if any(a[0] < box[0] + box[2] and box[0] < a[0] + a[2] and a[1] < box[1] + box[3] and box[1] < a[1] + a[3] for a in areas):
+        if _touches(box, areas):
             continue
         try:
             raw = _crop_tsv(pdftoppm, tess, tessdata, lang, page, tmp, dpi, f'{base}s{n}', box, 7)
@@ -199,8 +209,7 @@ def _section_numbers(pdftoppm, tess, tessdata, lang, page, tmp, dpi, base, lines
         if len(words) != 1 or len(band) != 1 or not re.fullmatch(r'\d{1,3}', str(band[0][4]).strip()) or words[0][4] < LOST_LINE_MIN_CONF:
             continue
         x, y, w, h, text = band[0]
-        if getattr(text, 'boxes', None):
-            text.boxes = [(bx + box[0], by + box[1], bw, bh) for bx, by, bw, bh in text.boxes]
+        _move_boxes(text, box)
         # The model keeps the number only when it has its place in the order of the chapters.
         text.section_mark = True
         found.append((x + box[0], y + box[1], w, h, text))
@@ -608,9 +617,7 @@ def ocr_page(job):
         for x, y, w, h, t in band:
             if (len(re.findall(r'\w', t)) >= MIN_LOST_LINE_LETTERS and BODY_MIN * line_height <= h <= BODY_MAX * line_height
                     and _line_confidence((x, y, w, h), words) >= LOST_LINE_MIN_CONF):
-                # The word boxes of a band read are in the band image, but the drop cap search needs them on the page.
-                if getattr(t, 'boxes', None):
-                    t.boxes = [(bx + box[0], by + box[1], bw, bh) for bx, by, bw, bh in t.boxes]
+                _move_boxes(t, box)
                 found.append((x + box[0], y + box[1], w, h, t))
     if found:
         lines = sorted(lines + found, key=lambda line: (line[1], line[0]))

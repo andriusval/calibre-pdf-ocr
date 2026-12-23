@@ -8,11 +8,10 @@ import tempfile
 import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from calibre_plugins.pdf_ocr.model import book_model, model_geometry
-from calibre_plugins.pdf_ocr.page.common import DPI, XML_ZOOM as ZOOM
+from calibre_plugins.pdf_ocr.page.common import DPI, PAGE_XML_RE, XML_ZOOM as ZOOM, word_core
 from calibre_plugins.pdf_ocr import conversion_cache
 
 FONT_RE = re.compile(r'<fontspec id="(\d+)" size="(-?\d+)" family="([^"]*)"')
-PAGE_RE = re.compile(r'<page number="(\d+)"[^>]*height="(\d+)" width="(\d+)">(.*?)</page>', re.S)
 TEXT_RE = re.compile(r'<text top="(-?\d+)" left="(-?\d+)" width="(\d+)" height="(\d+)" font="(\d+)">(.*?)</text>', re.S)
 TAG_RE = re.compile(r'<(/?)([bi])>|<[^>]+>|([^<]+)')
 # Parts of one line overlap by this part of the lower part, and a gap of three letter heights separates two columns.
@@ -193,7 +192,7 @@ def _page_lines(items):
 def _pages(raw, inside=False):
     # Gives (number, width, height, items) of each page of the pdftohtml XML.
     fonts = {m.group(1): _font_style(m.group(3)) for m in FONT_RE.finditer(raw)}
-    pages = [(int(p.group(1)), int(p.group(3)), int(p.group(2)), _items(p.group(4), fonts)) for p in PAGE_RE.finditer(raw)]
+    pages = [(int(p.group(1)), int(p.group(3)), int(p.group(2)), _items(p.group(4), fonts)) for p in PAGE_XML_RE.finditer(raw)]
     if not inside:
         return pages
     # A printer note outside the trim of a born-digital page is not shown, but an OCR layer follows the scan, which can be larger.
@@ -512,11 +511,6 @@ def _bbox_words(pdf_path, tmp, log):
     return out.decode('utf-8', 'replace')
 
 
-def _core(text):
-    # The letters of a word without the marks around it, as "i" in "i," and "a" in "„a".
-    return re.sub(r'^\W+|\W+$', '', text)
-
-
 def _even_parts(chain):
     # Spaced letters stand at even gaps, but some text layers give a short word close to the letters of the next word, as "į j o".
     gaps = [b[0] - a[2] for a, b in zip(chain, chain[1:])]
@@ -546,7 +540,7 @@ def _spaced_words(raw):
         # The usual word gap comes from the gaps between real words, so many spaced letters do not lower it.
         normal = collections.defaultdict(list)
         for a, b in zip(words, words[1:]):
-            if place[id(a)] == place[id(b)] and len(_core(a[4])) >= 2 and len(_core(b[4])) >= 2:
+            if place[id(a)] == place[id(b)] and len(word_core(a[4])) >= 2 and len(word_core(b[4])) >= 2:
                 normal[place[id(a)]].append(b[0] - a[2])
         height = model_geometry._median([w[3] - w[1] for w in words], 0)
         usual = model_geometry._median([g for gaps in normal.values() for g in gaps], WORD_GAP * height)
@@ -556,15 +550,15 @@ def _spaced_words(raw):
                 chain = [a]
             # A mark after the letters ends the word, and a mark before them can only start it.
             close = (b is not None and place[id(a)] == place[id(b)] and 0 <= b[0] - a[2] <= SPACED_GAP * usual
-                     and SPACED_PART.fullmatch(_core(a[4])) and SPACED_PART.fullmatch(_core(b[4]))
-                     and _core(a[4]) == a[4].lstrip('„“"\'«(') and _core(b[4]) == b[4].rstrip('.,;:!?…"“”»)\''))
+                     and SPACED_PART.fullmatch(word_core(a[4])) and SPACED_PART.fullmatch(word_core(b[4]))
+                     and word_core(a[4]) == a[4].lstrip('„“"\'«(') and word_core(b[4]) == b[4].rstrip('.,;:!?…"“”»)\''))
             if close:
                 chain.append(b)
             else:
                 chains += _even_parts(chain)
                 chain = []
         def spaced(c):
-            ones = sum(len(_core(w[4])) == 1 for w in c)
+            ones = sum(len(word_core(w[4])) == 1 for w in c)
             gaps = [b[0] - a[2] for a, b in zip(c, c[1:])]
             line = normal.get(place[id(c[0])])
             # The gaps of spaced letters are clearly smaller than the word gaps of the same line, unlike labels such as "A B C".
@@ -575,7 +569,7 @@ def _spaced_words(raw):
         first = {id(c[0]) for c in found}
         extra = []
         for k, c in enumerate(chains):
-            if id(c[0]) in first or len(c) < 2 or not all(len(_core(w[4])) == 1 for w in c):
+            if id(c[0]) in first or len(c) < 2 or not all(len(word_core(w[4])) == 1 for w in c):
                 continue
             for j in (k - 1, k + 1):
                 if 0 <= j < len(chains) and id(chains[j][0]) in first and place[id(chains[j][0])] == place[id(c[0])]:
@@ -591,7 +585,7 @@ def _spaced_words(raw):
         # Only emphasis in a line of mostly normal words joins, because pdftohtml joins a spaced head, and many words make it no running head.
         found = [c for c in found if letters[place[id(c[0])], False] > letters[place[id(c[0])], True]]
         if found:
-            out[number] = [(''.join(_core(w[4]) for w in c), (c[0][0], min(w[1] for w in c), c[-1][2], max(w[3] for w in c))) for c in found]
+            out[number] = [(''.join(word_core(w[4]) for w in c), (c[0][0], min(w[1] for w in c), c[-1][2], max(w[3] for w in c))) for c in found]
     return out
 
 
@@ -610,11 +604,11 @@ def _join_spaced(book, spaced):
                     continue
                 part = [words[k] for k in inside]
                 # The words between the first and the last are bare letters, so no mark inside the word is lost.
-                if any(_core(w.text) != w.text for w in part[1:-1]) or ''.join(_core(w.text) for w in part) != letters:
+                if any(word_core(w.text) != w.text for w in part[1:-1]) or ''.join(word_core(w.text) for w in part) != letters:
                     continue
-                head = part[0].text[:part[0].text.index(_core(part[0].text))]
+                head = part[0].text[:part[0].text.index(word_core(part[0].text))]
                 last = part[-1].text
-                tail = last[last.index(_core(last)) + len(_core(last)):]
+                tail = last[last.index(word_core(last)) + len(word_core(last)):]
                 boxes = [w.box for w in part]
                 left, top = min(b[0] for b in boxes), min(b[1] for b in boxes)
                 joined = (left, top, max(b[0] + b[2] for b in boxes) - left, max(b[1] + b[3] for b in boxes) - top)
@@ -667,8 +661,7 @@ def book_from_lines(pdf_path, lang, pages, tmp, log, picture_dir, source, fill=N
     from calibre_plugins.pdf_ocr.searchable import layer_pictures
     found, errors = {}, []
     if picture_dir is not None:
-        workers = max(1, min(common.MAX_WORKERS, (os.cpu_count() or 2) - 1))
-        with ThreadPoolExecutor(workers) as ex:
+        with ThreadPoolExecutor(common.workers()) as ex:
             for (number, cut, gone, changed), error in ex.map(_pictures, [(get_tools()[1], tmp, *page) for page in pages]):
                 found[number] = (cut, set(gone), changed)
                 if error:

@@ -13,7 +13,7 @@ from calibre_plugins.pdf_ocr.page import font_style
 from calibre_plugins.pdf_ocr.engines.tesseract import ocr_cache
 from calibre_plugins.pdf_ocr.model import book_model
 from calibre_plugins.pdf_ocr.engines.tesseract.binary import tess_lang, tessdata_dir
-from calibre_plugins.pdf_ocr.page.common import BODY_MAX, BODY_MIN, DPI, MAX_WORKERS, _median, render, page_count, page_dpi, page_sizes
+from calibre_plugins.pdf_ocr.page.common import BODY_MAX, BODY_MIN, DPI, _median, render, page_count, page_dpi, page_sizes, workers as common_workers
 from calibre_plugins.pdf_ocr.engines.tesseract.layout import _mark_lines, _note_marks, _strip_marks
 from calibre_plugins.pdf_ocr.model.model_furniture import _footers, numbered_lines
 from calibre_plugins.pdf_ocr.engines.tesseract.page_ocr import _crop_tsv, ocr_page, osd, parse_words, with_first_letter
@@ -159,8 +159,7 @@ def ocr_model(plugin_path, tess, pdf_path, lang_code, log, use_layer=False, vari
     from calibre.ebooks.metadata.pdf import get_tools
     lang = tess_lang(lang_code)
     tessdata = tessdata_dir(plugin_path, tess, lang, log, variant)
-    # calibre can run more than one conversion at a time, so one conversion uses at most MAX_WORKERS processors.
-    workers = max(1, min(MAX_WORKERS, (os.cpu_count() or 2) - 1))
+    workers = common_workers()
     with tempfile.TemporaryDirectory(prefix='pdf_ocr_tess_') as tmp:
         tessdata = work_copy(tmp, pdf_path, tessdata, lang)
         total = page_count(tmp)

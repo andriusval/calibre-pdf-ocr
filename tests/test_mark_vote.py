@@ -1,20 +1,9 @@
 # Unit tests of the mark vote between an OCR text layer and Tesseract, on word lists that the tests make.
 
-import os
-import sys
-import types
 import unittest
-
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-# calibre loads the plugin as calibre_plugins.pdf_ocr, so the tests give the same package name to the repository folder.
-if 'calibre_plugins.pdf_ocr' not in sys.modules:
-    sys.modules['calibre_plugins'] = types.ModuleType('calibre_plugins')
-    sys.modules['calibre_plugins'].__path__ = []
-    sys.modules['calibre_plugins.pdf_ocr'] = types.ModuleType('calibre_plugins.pdf_ocr')
-    sys.modules['calibre_plugins.pdf_ocr'].__path__ = [ROOT]
-
-from calibre_plugins.pdf_ocr.model import book_model  # noqa: E402
-from calibre_plugins.pdf_ocr.searchable import mark_vote  # noqa: E402
+import load_plugin  # noqa: F401
+from calibre_plugins.pdf_ocr.model import book_model
+from calibre_plugins.pdf_ocr.searchable import mark_vote
 
 
 class Vote(unittest.TestCase):
