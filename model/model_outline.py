@@ -6,7 +6,7 @@ import os
 import re
 import shutil
 import tempfile
-from calibre_plugins.pdf_ocr.page.common import _run
+from calibre_plugins.pdf_ocr.page.common import run_tool
 
 # A book has fewer chapters than half its pages, so a bookmark on most pages marks the scans, not the chapters.
 CHAPTER_RATE = 0.5
@@ -37,7 +37,7 @@ def read(pdf_path):
         cmd = [PDFTOHTML, '-f', '1', '-l', '1', '-xml', '-i', '-enc', 'UTF-8', '-noframes', '-nomerge', '-nodrm', '-q', path, 'outline']
         if isbsd:
             cmd.remove('-nodrm')
-        _run(cmd, cwd=tmp)
+        run_tool(cmd, cwd=tmp)
         with open(os.path.join(tmp, 'outline.xml'), 'rb') as f:
             raw = f.read()
         found = re.search(rb'<outline>.*</outline>', raw, re.S)

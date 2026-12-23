@@ -231,7 +231,7 @@ def _image_spans(pdf_oxide, doc, engine, pdftoppm, tmp, number, size):
     # Returns the OCR spans and the box of the page image; a PDF of the image alone has no text layer to give instead.
     from calibre_plugins.pdf_ocr.page import common
     name = f'oxide{number}'
-    common._run([pdftoppm, '-q', '-gray', '-jpeg', '-r', str(common.page_dpi(size)), '-singlefile', '-f', str(number), '-l', str(number),
+    common.run_tool([pdftoppm, '-q', '-gray', '-jpeg', '-r', str(common.page_dpi(size)), '-singlefile', '-f', str(number), '-l', str(number),
                  'src.pdf', name], timeout=common.PAGE_TIMEOUT, cwd=tmp)
     path = os.path.join(tmp, name + '.jpg')
     try:

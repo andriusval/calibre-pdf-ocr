@@ -3,7 +3,7 @@
 import re
 import unicodedata
 
-from calibre_plugins.pdf_ocr.page.common import _median
+from calibre_plugins.pdf_ocr.page.common import median
 
 # A line whose words are this many times as high as the words of the body text, with few words, is a heading.
 HEAD_SIZE = 1.25
@@ -81,11 +81,11 @@ class _Line:
         self.words = len(self.text.split())
         # The median word height ignores a single tall letter, such as Į, that makes the box of a body line taller.
         heights = [wd.box[3] * scale for wd in line.words if wd.box and re.search(r'[^\W\d_]{2,}', wd.text)]
-        self.size = _median(heights, self.height)
+        self.size = median(heights, self.height)
         words = [wd for wd in line.words if wd.box and re.search(r'[^\W\d_]{2,}', wd.text)]
         # A text layer gives each word the box of its line, so then the letters of the whole line count.
         whole = len({(wd.box[1], wd.box[3]) for wd in words}) == 1
-        self.capital = _median([wd.box[3] * scale / _extent(self.text if whole else wd.text) for wd in words], self.size)
+        self.capital = median([wd.box[3] * scale / _extent(self.text if whole else wd.text) for wd in words], self.size)
         self.edges = (None, None)
         # The part of the page, a column or a band of full lines, that the line is in.
         self.part = page
@@ -95,14 +95,14 @@ class _Line:
 
 def _stats(lines):
     body = [ln for ln in lines if ln.words >= BODY_WORDS]
-    height = _median([ln.height for ln in body], 10.0)
-    size = _median([ln.size for ln in body], height)
+    height = median([ln.height for ln in body], 10.0)
+    size = median([ln.size for ln in body], height)
     pitches = []
     for a, b in zip(body, body[1:]):
         step = b.top - a.top
         if a.page is b.page and 0 < step < 3 * height:
             pitches.append(step)
-    return height, size, _median(pitches, 1.4 * height)
+    return height, size, median(pitches, 1.4 * height)
 
 
 def _gutters(lines, height):
@@ -149,7 +149,7 @@ def gutter_span(lines, height):
         return none
     band, rest = body[:top] + body[foot:], body[top:foot]
     # Footnotes have smaller type and a title larger type, but text below a picture has the type of the body.
-    size = lambda lines: _median([getattr(ln, 'size', ln.bottom - ln.top) for ln in lines], 0)
+    size = lambda lines: median([getattr(ln, 'size', ln.bottom - ln.top) for ln in lines], 0)
     if not rest or abs(size(band) - size(rest)) < BAND_SIZE * size(rest):
         return none
     edges = {id(ln) for ln in band}

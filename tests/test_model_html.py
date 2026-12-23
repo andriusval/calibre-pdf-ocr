@@ -6,7 +6,7 @@ import types
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 import load_plugin  # noqa: F401
-from calibre_plugins.pdf_ocr.model import book_model, model_furniture, model_geometry, model_html, model_outline, model_writer
+from calibre_plugins.pdf_ocr.model import book_model, model_furniture, model_geometry, model_html, model_labels, model_outline, model_writer
 from calibre_plugins.pdf_ocr.engines.tesseract import book, page_ocr
 from calibre_plugins.pdf_ocr.page import font_style
 from calibre_plugins.pdf_ocr.searchable import layer_lines
@@ -377,7 +377,7 @@ class ChapterNumberOrder(unittest.TestCase):
         book.blocks = [book_model.Block('section_header', None, [[1 + k, 0, 'start', None]], level=1) for k in range(len(titles))]
         for p in book.pages:
             p.number = book.pages.index(p) + 1
-        changed = model_html._number_order(book)
+        changed = model_labels.number_order(book)
         return changed, [p.lines[0].text for p in book.pages]
 
     def test_letters_between_numbers_take_the_number_of_their_place(self):
@@ -442,10 +442,10 @@ class ChapterLabels(unittest.TestCase):
         self.assertEqual({p.lines[0].role for p in classify(pages).pages}, {'running_head'})
 
     def test_number_alone_is_not_a_label(self):
-        self.assertIsNone(model_html.CHAPTER_LABEL.fullmatch('12'))
-        self.assertIsNone(model_html.CHAPTER_LABEL.fullmatch('Vilnius'))
-        self.assertIsNotNone(model_html.CHAPTER_LABEL.fullmatch('IV'))
-        self.assertIsNotNone(model_html.CHAPTER_LABEL.fullmatch('4 skyrius.'))
+        self.assertIsNone(model_labels.CHAPTER_LABEL.fullmatch('12'))
+        self.assertIsNone(model_labels.CHAPTER_LABEL.fullmatch('Vilnius'))
+        self.assertIsNotNone(model_labels.CHAPTER_LABEL.fullmatch('IV'))
+        self.assertIsNotNone(model_labels.CHAPTER_LABEL.fullmatch('4 skyrius.'))
 
 
 def lowered_page(number, lower=False):
@@ -804,7 +804,7 @@ class Dashes(unittest.TestCase):
 
     def test_wide_hyphens_are_em_dashes(self):
         pages = [body_page(n) for n in range(1, 4)]
-        letter = model_html._median([w.box[2] / len(w.text) for p in pages for ln in p.lines for w in ln.words
+        letter = model_html.median([w.box[2] / len(w.text) for p in pages for ln in p.lines for w in ln.words
                                      if len(w.text) >= 4 and w.text.isalpha() and w.text.islower()])
         for p in pages:
             for ln in p.lines:

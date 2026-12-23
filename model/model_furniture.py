@@ -3,12 +3,11 @@
 import collections
 import difflib
 import re
-from calibre_plugins.pdf_ocr.page.common import BODY_MIN, MIN_PAGE_LINES, _word_line
+from calibre_plugins.pdf_ocr.page.common import BODY_MIN, MIN_PAGE_LINES, WORD_RE, _word_line
 from calibre_plugins.pdf_ocr.model.book_model import Word, point_scale
 from calibre_plugins.pdf_ocr.model.model_geometry import (
-    BODY_WORDS, HEAD_SIZE, NOTE_START, PAGE_BODY_LINES, PAGE_NUMBER, REPEAT_SPAN, _letters, _median)
+    BODY_WORDS, HEAD_SIZE, NOTE_START, PAGE_BODY_LINES, PAGE_NUMBER, REPEAT_SPAN, _letters, median)
 
-WORD_RE = re.compile(r'[^\W\d_]+')
 PUNCTUATION = '.,;:!?…"\'`“”„‘’‚«»()[]-–—*©'
 # A first or last line whose letters repeat at the same edge of this many pages, inside the span, is a running head.
 REPEAT_PAGES = 2
@@ -168,9 +167,9 @@ class _Furniture:
             steps += [b - a for a, b in zip(tops, tops[1:])]
             heights += page_heights
             if len(page_steps) >= PAGE_BODY_LINES:
-                self.own[page.number] = (_median(page_steps, 1), _median(page_heights, 1))
+                self.own[page.number] = (median(page_steps, 1), median(page_heights, 1))
         # The line step of the whole book, because a page with a table or a picture has few lines.
-        self.step, self.height = _median(steps, 1), _median(heights, 1)
+        self.step, self.height = median(steps, 1), median(heights, 1)
 
     def small(self, ln, scale, page):
         # A chapter title has larger type than a running head, but a page of another book can have larger type with its page number.
@@ -255,7 +254,7 @@ class _Furniture:
 
     def decide(self):
         # A head stands at the edge where the pages usually start or end, so a chapter label lower on its first page stays text.
-        self.edge = {key: _median(values, 0) for key, values in self.firsts.items()}
+        self.edge = {key: median(values, 0) for key, values in self.firsts.items()}
         # The page numbers give one offset on many pages, but a chapter or a picture number gives another offset on each page.
         counts = collections.Counter(d for diffs in self.offsets.values() for d in diffs)
         strong = {d for d, n in counts.items() if n >= max(OFFSET_PAGES, max(counts.values()) * OFFSET_SHARE)}
@@ -283,7 +282,7 @@ class _Furniture:
             # With an even count, the higher of the two middle places counts, because half of the pages of one side can start short chapters.
             return place == 'top' and bool(side) and self.place_of(ln, place, page) > side[(len(side) - 1) // 2] + HEAD_LOWER * step
         return [ln for ln in row if key(ln) in self.heads and not opens(ln) and ln.box[3] * scale < HEAD_SIZE * self.height
-                and abs(self.place_of(ln, place, page) - _median(self.found[key(ln)].places, 0)) <= HEAD_PLACE * step
+                and abs(self.place_of(ln, place, page) - median(self.found[key(ln)].places, 0)) <= HEAD_PLACE * step
                 and self.place_of(ln, place, page) <= self.edge.get((place, page.number % 2), 0) + HEAD_PLACE * step]
 
     def mark(self):
@@ -358,11 +357,11 @@ def mark_misread_numbers(book):
     foot = 2 * sum(ln.box[1] > page.height / 2 for page, ln in numbers) > len(numbers)
     numbers = [(page, ln) for page, ln in numbers if (ln.box[1] > page.height / 2) == foot]
     # The page numbers of a book stand at one height, and at one place across the page for the odd and for the even pages.
-    middle = _median([(ln.box[1] + ln.box[3] / 2) / page.height for page, ln in numbers])
-    size = _median([ln.box[3] / page.height for page, ln in numbers])
+    middle = median([(ln.box[1] + ln.box[3] / 2) / page.height for page, ln in numbers])
+    size = median([ln.box[3] / page.height for page, ln in numbers])
     middles = {side: [(ln.box[0] + ln.box[2] / 2) / page.width for page, ln in numbers if page.number % 2 == side] for side in (0, 1)}
     # A book with numbers only on one side of the spread gives that place to the other side too.
-    across = {side: _median(middles[side] or middles[1 - side]) for side in (0, 1)}
+    across = {side: median(middles[side] or middles[1 - side]) for side in (0, 1)}
     marked = 0
     for page in book.pages:
         want = str(page.number - book.page_offset)
@@ -405,7 +404,7 @@ def mark_chapter_numbers(book):
     return len(marks) if order else sum(n is not None for n in reads)
 
 
-def _number_rows(found):
+def number_rows(found):
     # Gives the rows of rising numbers as lists of places, the longest first, because each part of a book can start again at 1.
     best = []
     for k, (n, _, _) in enumerate(found):
@@ -419,7 +418,7 @@ def _number_rows(found):
     # A page number goes up with its page, but the chapters have more than one page.
     offsets = collections.Counter(found[k][0] - found[k][1] for k in chain)
     rows = [chain] if max(offsets.values()) * 2 <= len(chain) else []
-    return rows + _number_rows(found[:first]) + [[k + last for k in row] for row in _number_rows(found[last:])]
+    return rows + number_rows(found[:first]) + [[k + last for k in row] for row in number_rows(found[last:])]
 
 
 def mark_section_numbers(book):
@@ -427,7 +426,7 @@ def mark_section_numbers(book):
     steps = [b.box[1] - a.box[1] for page in book.pages for a, b in zip(page.lines, page.lines[1:])
              if len(a.text.split()) >= BODY_WORDS and len(b.text.split()) >= BODY_WORDS and b.box[1] > a.box[1]]
     found, reads = [], []
-    step = _median(steps, 0)
+    step = median(steps, 0)
     for page in book.pages:
         shown = sorted((ln for ln in page.lines if ln.role in ('text', 'section_mark') and ln.text.strip()), key=lambda ln: ln.box[1])
         reads += [ln for ln in shown if ln.role == 'section_mark']
@@ -442,7 +441,7 @@ def mark_section_numbers(book):
                     and (k == 0 or ln.box[1] - shown[k - 1].box[1] >= SECTION_GAP * step)):
                 found.append((n, page.number, ln))
     ids = set()
-    for chain in _number_rows(found):
+    for chain in number_rows(found):
         ids.update(id(found[k][2]) for k in chain)
         for a, b in zip(chain, chain[1:]):
             # One misread number between two neighbours, such as "1" for "11", takes the number that the order lacks.
@@ -460,13 +459,13 @@ def mark_section_numbers(book):
 
 
 def _confidence(line):
-    return _median([w.conf for w in line.words if w.conf >= 0], None)
+    return median([w.conf for w in line.words if w.conf >= 0], None)
 
 
 def mark_noise(book):
     # A pattern or a frame that Tesseract read as text has a low confidence and repeats very few letters.
     marked = 0
-    height = _median([ln.box[3] for page in book.pages for ln in page.lines if ln.role == 'text' and ln.text.strip()])
+    height = median([ln.box[3] for page in book.pages for ln in page.lines if ln.role == 'text' and ln.text.strip()])
     words = collections.Counter(w.lower() for page in book.pages for ln in page.lines if ln.role == 'text' for w in WORD_RE.findall(ln.text))
     for page in book.pages:
         for ln in page.lines:
@@ -474,7 +473,7 @@ def mark_noise(book):
                 ln.role = 'marks'
                 marked += 1
         texts = [ln for ln in page.lines if ln.role == 'text' and ln.text.strip()]
-        middle = _median([ln.box[0] + ln.box[2] / 2 for ln in texts], page.width / 2)
+        middle = median([ln.box[0] + ln.box[2] / 2 for ln in texts], page.width / 2)
         for ln in texts:
             if _attach_quote(ln, texts, height):
                 ln.role = 'marks'
@@ -628,7 +627,7 @@ def _numbered_heads(pages):
         last = max(lines, key=lambda line: line[1] + line[3])
         if re.fullmatch(r'\W*\d{1,4}\W*', str(last[4])):
             # A small number under the text, as the signature mark of the printer, is not text either.
-            small = last[3] < BODY_MIN * _median([line[3] for line in lines])
+            small = last[3] < BODY_MIN * median([line[3] for line in lines])
             numbers[number] = (last, int(re.sub(r'\D', '', str(last[4]))), small)
         elif number in footers and len(str(last[4]).split()) <= NUMBERED_HEAD_WORDS:
             # A footer that repeats, with the series name and the page number at one end, gives the offset too; a footnote does not repeat.
@@ -643,10 +642,10 @@ def _numbered_heads(pages):
     sure = {number for number, (_, text, _) in tops.items() if offset is not None and number - offset in _end_numbers(text)}
     heads, gap = set(), 0
     if offset is not None and len(sure) >= MIN_HEADS:
-        y = _median([tops[n][0][0][1] for n in sure])
-        height = _median([tops[n][0][0][3] for n in sure])
-        gap = _median([tops[n][2] for n in sure])
-        caps = _median([_capitals(tops[n][1]) for n in sure])
+        y = median([tops[n][0][0][1] for n in sure])
+        height = median([tops[n][0][0][3] for n in sure])
+        gap = median([tops[n][2] for n in sure])
+        caps = median([_capitals(tops[n][1]) for n in sure])
         # OCR can misread the small page number, so a line at the same place, gap and case as the sure heads is a head too.
         heads = sure | {n for n, (row, text, below) in tops.items()
                         if abs(row[0][1] - y) <= height and abs(row[0][3] - height) <= HEAD_MATCH * height and below >= HEAD_MATCH * gap and _capitals(text) == caps}
@@ -672,7 +671,7 @@ def _front_numbers(pages, first):
         # A part title page has few lines, and its large number is a heading, so only a page of text with a small number counts.
         if first is None or number >= first or len(lines) < MIN_PAGE_LINES:
             continue
-        height = _median([line[3] for line in lines])
+        height = median([line[3] for line in lines])
         for line in (min(lines, key=lambda line: line[1]), max(lines, key=lambda line: line[1] + line[3])):
             values = roman_values(str(line[4]))
             if values and line[3] <= height:

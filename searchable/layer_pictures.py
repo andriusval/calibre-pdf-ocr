@@ -51,7 +51,7 @@ def _page_pictures(job):
     pdftoppm, tmp, texts, number, dpi = job
     scale = dpi / (72 * common.XML_ZOOM)
     # The search needs only a gray image, which is a third of the size of a colour image, and most pages have no picture.
-    common._run([pdftoppm, '-q', '-gray', '-r', str(dpi), '-singlefile', '-f', str(number), '-l', str(number), 'src.pdf', f'g{number}'],
+    common.run_tool([pdftoppm, '-q', '-gray', '-r', str(dpi), '-singlefile', '-f', str(number), '-l', str(number), 'src.pdf', f'g{number}'],
            timeout=common.PAGE_TIMEOUT, cwd=tmp)
     path = os.path.join(tmp, f'l{number}.ppm')
     gray_path = os.path.join(tmp, f'g{number}.pgm')
@@ -66,11 +66,11 @@ def _page_pictures(job):
             # Without pictures, the scan of the page has nothing for the book.
             return number, [], [], {}
         # A lossless colour image, so that each picture gets only one JPEG compression.
-        common._run([pdftoppm, '-q', '-r', str(dpi), '-singlefile', '-f', str(number), '-l', str(number), 'src.pdf', f'l{number}'],
+        common.run_tool([pdftoppm, '-q', '-r', str(dpi), '-singlefile', '-f', str(number), '-l', str(number), 'src.pdf', f'l{number}'],
                timeout=common.PAGE_TIMEOUT, cwd=tmp)
         lines = _lines(texts, scale)
         found, gone, changed = [], [], {}
-        height = common._median([line[3] for line in lines], 1)
+        height = common.median([line[3] for line in lines], 1)
         left, right = common._page_edges([line[:5] for line in lines]) if lines else (0, 1)
         with common.open_image(path) as image:
             for box in boxes:

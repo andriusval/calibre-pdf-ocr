@@ -283,6 +283,7 @@ calibre-pdf-ocr-<version>.zip
 │   ├── model_outline.py        # PDF bookmarks and their headings
 │   ├── model_geometry.py       # Line measures, margins and columns of a page
 │   ├── model_furniture.py      # Running heads, page numbers, page offset and OCR noise
+│   ├── model_labels.py         # Order of the chapter numbers and the chapter labels
 │   └── model_writer.py         # HTML of the blocks
 ├── page/
 │   ├── common.py               # Values and small helpers for the pages of a PDF

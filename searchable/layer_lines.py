@@ -2,7 +2,7 @@
 
 import re
 from html import unescape
-from calibre_plugins.pdf_ocr.page.common import MIN_LOST_LINE_LETTERS, PAGE_XML_RE, _median
+from calibre_plugins.pdf_ocr.page.common import MIN_LOST_LINE_LETTERS, PAGE_XML_RE, median
 
 # A text layer line is in the OCR text when an OCR line covers this part of its height.
 LAYER_OVERLAP = 0.4
@@ -50,7 +50,7 @@ def fill_from_text_layer(pages, layer, pictures=None):
             continue
         sx, sy = width / layer_width, height / layer_height
         # The text layer box is the full font height; an added line gets the height of the OCR lines of the page.
-        line_height = _median(line[3] for line in lines)
+        line_height = median(line[3] for line in lines)
         found = []
         # A number that the engine read in a gap is unsure, so it does not cover the line of the text layer.
         sure = [line for line in lines if not getattr(line[4], 'section_mark', False)]

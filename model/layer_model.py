@@ -99,7 +99,7 @@ def _rows(items, gap, gutters=None, twins=False, walls=None):
 
 def _walls(items):
     # Elements of whole lines show the gutters before any join, because a narrow gutter is no wider than a word gap.
-    height = model_geometry._median(item[3] for item in items) if items else 0
+    height = model_geometry.median(item[3] for item in items) if items else 0
     if not height:
         return ()
     # A table or a title over the columns crosses a gutter, so each band of the page looks for its own gutters.
@@ -115,7 +115,7 @@ def _walls(items):
 
 def _inside_part(row, y):
     # A tall row can hold a large initial beside lines below its top line, so only a part of normal height takes the word.
-    normal = model_geometry._median([p[2] for p in row[4]], 0)
+    normal = model_geometry.median([p[2] for p in row[4]], 0)
     return any(p[4] <= y <= p[4] + p[2] and p[2] <= TALL_PART * normal for p in row[4])
 
 
@@ -172,12 +172,12 @@ def _spaces(items):
 def _page_lines(items):
     items = [item for item in _spaces(items) if ''.join(t for t, _ in item[4]).strip() and item[2] > 0]
     # A layer with an element for each word comes from an OCR program, which gives the words of a line the same top and height.
-    twins = model_geometry._median(len(''.join(t for t, _ in item[4]).split()) for item in items) <= 1
+    twins = model_geometry.median(len(''.join(t for t, _ in item[4]).split()) for item in items) <= 1
     # Only a layer of whole lines has walls, and only there a large initial stands beside its lines.
     walls = None if twins else _walls(items)
     # Parts close together are one line of a column, and the gutters between them stop the wider joins.
     near = _rows(items, WORD_GAP_MAX, walls=walls)
-    height = model_geometry._median(r[3] - r[1] for r in near) if near else 0
+    height = model_geometry.median(r[3] - r[1] for r in near) if near else 0
     boxes = [_Box(r[0], r[1], r[2], r[3], sum(len(''.join(t for t, _ in p[3]).split()) for p in r[4])) for r in near]
     # pdftohtml joins the words of a normal line, so the word gaps of the page set how far the wider join goes.
     gaps = sorted(_part_gaps(near))
@@ -287,11 +287,11 @@ def _initials(pages):
     # A large initial is a line of one letter beside its paragraph, and the words of the book tell if it starts the first word.
     counts = collections.Counter(t for _, _, _, lines in pages for ln in lines for w in ln[4] for t in re.findall(r'[^\W\d_]+', w[0].lower()))
     for _, _, _, lines in pages:
-        height = model_geometry._median([ln[3] for ln in lines], 0)
+        height = model_geometry.median([ln[3] for ln in lines], 0)
         for k, ln in enumerate(lines):
             words = ln[4]
             # A large initial close to its line is the first word of that line, with a gap after it.
-            if len(words) > 1 and re.fullmatch(r'[^\W\d_]', words[0][0]) and words[0][1][1] > TALL_PART * model_geometry._median([w[1][1] for w in words[1:]], 0):
+            if len(words) > 1 and re.fullmatch(r'[^\W\d_]', words[0][0]) and words[0][1][1] > TALL_PART * model_geometry.median([w[1][1] for w in words[1:]], 0):
                 rest = re.match(r'[^\W\d_]+', words[1][0])
                 if rest and (rest.group(0).islower() or rest.group(0).isupper()) and _starts(words[0][0], rest.group(0), counts):
                     joined = (words[0][0] + words[1][0], (words[0][1][0], words[1][1][1]), words[1][1][0] + words[1][2] - words[0][1][0]) + tuple(words[1][3:])
@@ -410,7 +410,7 @@ def _plain_pages(pdf_path, tmp, log):
     from calibre.ebooks.pdf.pdftohtml import PDFTOTEXT
     from calibre_plugins.pdf_ocr.page import common
     try:
-        out = conversion_cache.pdf_output('pdftotext', pdf_path, lambda: common._run([PDFTOTEXT, '-q', '-enc', 'UTF-8', 'src.pdf', '-'], cwd=tmp))
+        out = conversion_cache.pdf_output('pdftotext', pdf_path, lambda: common.run_tool([PDFTOTEXT, '-q', '-enc', 'UTF-8', 'src.pdf', '-'], cwd=tmp))
     except Exception as e:
         log.warn(f'PDF OCR: pdftotext failed, so the words with a soft hyphen can stay split: {e}')
         return []
@@ -447,7 +447,7 @@ def _script_signs(raw):
     out = {}
     for number, page in enumerate(raw.split('<page ')[1:], 1):
         words = [(float(a), float(b), float(c), float(d), html.unescape(t)) for a, b, c, d, t in BBOX_WORD.findall(page)]
-        usual = model_geometry._median([w[3] - w[1] for w in words], 0)
+        usual = model_geometry.median([w[3] - w[1] for w in words], 0)
         k = 0
         while k < len(words) - 1:
             (_, y0, x1, y1, before), (u0, v0, u1, v1, sign) = words[k], words[k + 1]
@@ -504,7 +504,7 @@ def _bbox_words(pdf_path, tmp, log):
     from calibre.ebooks.pdf.pdftohtml import PDFTOTEXT
     from calibre_plugins.pdf_ocr.page import common
     try:
-        out = conversion_cache.pdf_output('pdftotext-bbox', pdf_path, lambda: common._run([PDFTOTEXT, '-q', '-bbox', '-enc', 'UTF-8', 'src.pdf', '-'], cwd=tmp))
+        out = conversion_cache.pdf_output('pdftotext-bbox', pdf_path, lambda: common.run_tool([PDFTOTEXT, '-q', '-bbox', '-enc', 'UTF-8', 'src.pdf', '-'], cwd=tmp))
     except Exception as e:
         log.warn(f'PDF OCR: pdftotext -bbox failed, so the raised and lowered signs stay on the line and spaced letters stay apart: {e}')
         return ''
@@ -542,8 +542,8 @@ def _spaced_words(raw):
         for a, b in zip(words, words[1:]):
             if place[id(a)] == place[id(b)] and len(word_core(a[4])) >= 2 and len(word_core(b[4])) >= 2:
                 normal[place[id(a)]].append(b[0] - a[2])
-        height = model_geometry._median([w[3] - w[1] for w in words], 0)
-        usual = model_geometry._median([g for gaps in normal.values() for g in gaps], WORD_GAP * height)
+        height = model_geometry.median([w[3] - w[1] for w in words], 0)
+        usual = model_geometry.median([g for gaps in normal.values() for g in gaps], WORD_GAP * height)
         chains, chain = [], []
         for a, b in zip(words, words[1:] + [None]):
             if not chain:
@@ -563,7 +563,7 @@ def _spaced_words(raw):
             line = normal.get(place[id(c[0])])
             # The gaps of spaced letters are clearly smaller than the word gaps of the same line, unlike labels such as "A B C".
             return (ones >= SPACED_LETTERS and 2 * ones >= len(c) and gaps
-                    and (not line or max(gaps) <= SPACED_GAP * model_geometry._median(line, usual)))
+                    and (not line or max(gaps) <= SPACED_GAP * model_geometry.median(line, usual)))
         found = [c for c in chains if spaced(c)]
         # A short word of a spaced line, such as "I R" in a spaced head, stands close beside a spaced word in the same row.
         first = {id(c[0]) for c in found}

@@ -8,7 +8,7 @@ from calibre_plugins.pdf_ocr.page.common import (
     BODY_MAX,
     INDENT_ZONE,
     PICTURE_JPEG_QUALITY,
-    _median,
+    median,
     _overlap,
     _page_edges,
     open_image,
@@ -105,7 +105,7 @@ def _caption(box, lines, height, left, width):
                           and (y0 - CAPTION_GAP * height < other[1] + other[3] <= y0 if below else y1 <= other[1] < y1 + CAPTION_GAP * height)
                           for other in lines)
         if (not apart or text_before or len(part) > CAPTION_WORDS or x1 - x0 > CAPTION_WIDTH * bw
-                or not _word_line(' '.join(line[4].split(' ')[i] for i in part)) or _median([boxes[i][3] for i in part]) > BODY_MAX * height):
+                or not _word_line(' '.join(line[4].split(' ')[i] for i in part)) or median([boxes[i][3] for i in part]) > BODY_MAX * height):
             out.append(line)
             continue
         found.append((y0, x0, ' '.join(str(line[4]).split(' ')[i] for i in part), x1, y1))
@@ -129,7 +129,7 @@ def _without_marks(line, box):
     # Picture marks are at one end of the line and apart from the text, but words inside the line are text across the box.
     ends = inside == list(range(len(inside))) or inside == list(range(len(boxes) - len(inside), len(boxes)))
     a, b = (boxes[inside[-1]], boxes[keep[0]]) if inside[0] == 0 else (boxes[keep[-1]], boxes[inside[0]])
-    if not ends or b[0] - (a[0] + a[2]) < _median([h for _, _, _, h in boxes]):
+    if not ends or b[0] - (a[0] + a[2]) < median([h for _, _, _, h in boxes]):
         return line
     return _keep_words(line, keep)
 
@@ -140,7 +140,7 @@ def _cut_pictures(pdftoppm, page, tmp, dpi, boxes, lines, ink=False, rotate=0, c
         cx, cy = line[0] + line[2] / 2, line[1] + line[3] / 2
         return box[0] <= cx <= box[0] + box[2] and box[1] <= cy <= box[1] + box[3]
     pictures, removed = [], 0
-    height = _median([line[3] for line in lines], 1)
+    height = median([line[3] for line in lines], 1)
     left, right = _page_edges(lines) if lines else (0, 1)
     for n, box in enumerate(boxes):
         within = [line for line in lines if inside(line, box)]

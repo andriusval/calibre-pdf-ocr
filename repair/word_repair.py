@@ -99,7 +99,7 @@ def read_text_layer(pdf_path):
     # pdftotext also gives invisible text, which is the usual form of an OCR text layer.
     from calibre.ebooks.pdf.pdftohtml import PDFTOTEXT
     from calibre_plugins.pdf_ocr import conversion_cache
-    from calibre_plugins.pdf_ocr.page.common import _run
+    from calibre_plugins.pdf_ocr.page.common import run_tool
 
     def run():
         with tempfile.TemporaryDirectory() as tdir:
@@ -107,7 +107,7 @@ def read_text_layer(pdf_path):
             conversion_cache.place_pdf(pdf_path, tdir)
             # pdftotext gives the same bytes on its standard output and in a file, so one run serves the route and this repair.
             try:
-                return _run([PDFTOTEXT, '-q', '-enc', 'UTF-8', 'src.pdf', '-'], cwd=tdir)
+                return run_tool([PDFTOTEXT, '-q', '-enc', 'UTF-8', 'src.pdf', '-'], cwd=tdir)
             except RuntimeError:
                 return None
     raw = conversion_cache.pdf_output('pdftotext', pdf_path, run)

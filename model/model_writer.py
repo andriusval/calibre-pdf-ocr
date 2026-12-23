@@ -3,7 +3,7 @@
 import html
 import itertools
 import re
-from calibre_plugins.pdf_ocr.model.model_geometry import NOTE_START, _letters, _median
+from calibre_plugins.pdf_ocr.model.model_geometry import NOTE_START, _letters, median
 
 # The height of a note mark and the place of its foot as parts of the height of the words of its line.
 NOTE_MARK_HEIGHT = 0.8
@@ -102,8 +102,8 @@ def _raised(word, words):
     letters = [w.box for w in words if w is not word and w.box and re.search(r'[^\W\d_]{2,}', w.text)]
     if not word.box or not letters:
         return False
-    top = _median([b[1] for b in letters], 0)
-    height = _median([b[1] + b[3] for b in letters], 0) - top
+    top = median([b[1] for b in letters], 0)
+    height = median([b[1] + b[3] for b in letters], 0) - top
     return height > 0 and word.box[3] <= NOTE_MARK_HEIGHT * height and word.box[1] + word.box[3] <= top + NOTE_FOOT * height
 
 

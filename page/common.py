@@ -26,6 +26,8 @@ MIN_PAGE_LINES = 5
 
 # The XML of pdftohtml for one page: number, height, width and content.
 PAGE_XML_RE = re.compile(r'<page number="(\d+)"[^>]*height="(\d+)" width="(\d+)">(.*?)</page>', re.S)
+# A word of letters only.
+WORD_RE = re.compile(r'[^\W\d_]+')
 # A word with the marks before and after it.
 CORE_RE = re.compile(r'^(\W*)(.*?)(\W*)$', re.S)
 # The large and the small form of these letters have the same shape in Latin script, also with any accent, such as "Č" or "Ö".
@@ -50,7 +52,7 @@ def open_image(path):
         return Image.open(io.BytesIO(f.read()))
 
 
-def _run(cmd, timeout=TOOL_TIMEOUT, **kw):
+def run_tool(cmd, timeout=TOOL_TIMEOUT, **kw):
     # calibre's popen hides the console window of a child process on Windows.
     from calibre.ebooks.pdf.pdftohtml import popen
     p = popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, **kw)
@@ -77,7 +79,7 @@ def hidden_xml(pdf_path, tmp=None):
         cmd.remove('-nodrm')
 
     def run(folder):
-        _run(cmd, cwd=folder)
+        run_tool(cmd, cwd=folder)
         with open(os.path.join(folder, 'layer.xml'), 'rb') as f:
             return f.read()
 
@@ -99,14 +101,14 @@ def render(pdftoppm, page, tmp, base, box=None, dpi=DPI, jpeg=False):
     cmd += ['-jpeg', '-jpegopt', f'quality={PICTURE_JPEG_QUALITY}'] if jpeg else ['-gray']
     if box:
         cmd += ['-x', str(box[0]), '-y', str(box[1]), '-W', str(box[2]), '-H', str(box[3])]
-    _run(cmd + ['src.pdf', base], timeout=PAGE_TIMEOUT, cwd=tmp)
+    run_tool(cmd + ['src.pdf', base], timeout=PAGE_TIMEOUT, cwd=tmp)
     return base + ('.jpg' if jpeg else '.pgm')
 
 
 def page_count(folder):
     # pdfinfo reads src.pdf in the folder, by its relative name.
     from calibre.ebooks.metadata.pdf import get_tools
-    out = _run([get_tools()[0], '-enc', 'UTF-8', 'src.pdf'], cwd=folder).decode('utf-8', 'replace')
+    out = run_tool([get_tools()[0], '-enc', 'UTF-8', 'src.pdf'], cwd=folder).decode('utf-8', 'replace')
     m = re.search(r'^Pages:\s+(\d+)', out, re.M)
     if not m:
         raise RuntimeError('PDF OCR: pdfinfo gave no page count')
@@ -117,7 +119,7 @@ def page_sizes(folder, count):
     # Returns {page number: (width, height)} in points; a page that pdfinfo does not list gets the usual DPI.
     from calibre.ebooks.metadata.pdf import get_tools
     try:
-        out = _run([get_tools()[0], '-box', '-enc', 'UTF-8', '-f', '1', '-l', str(count), 'src.pdf'], cwd=folder)
+        out = run_tool([get_tools()[0], '-box', '-enc', 'UTF-8', '-f', '1', '-l', str(count), 'src.pdf'], cwd=folder)
     except RuntimeError:
         return {}
     sizes = {}
@@ -152,7 +154,7 @@ def page_dpi(size):
     return DPI if pixels <= MAX_PAGE_PIXELS else max(1, int(DPI * (MAX_PAGE_PIXELS / pixels) ** 0.5))
 
 
-def _median(values, default=0):
+def median(values, default=0):
     values = sorted(values)
     return values[len(values) // 2] if values else default
 

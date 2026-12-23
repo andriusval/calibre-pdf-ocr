@@ -6,7 +6,7 @@ import os
 import re
 import shutil
 import zipfile
-from calibre_plugins.pdf_ocr.page.common import _run
+from calibre_plugins.pdf_ocr.page.common import run_tool
 
 # Book language (ISO 639-1) to the Tesseract language model.
 LANG_TO_TESS = {
@@ -34,7 +34,7 @@ _outputs = {}
 def tesseract_output(tess, flag):
     # The engine choice, the model search and the OCR cache all ask for the version and the models, and the answer stays the same.
     if (tess, flag) not in _outputs:
-        _outputs[(tess, flag)] = _run([tess, flag]).decode('utf-8', 'replace')
+        _outputs[(tess, flag)] = run_tool([tess, flag]).decode('utf-8', 'replace')
     return _outputs[(tess, flag)]
 
 

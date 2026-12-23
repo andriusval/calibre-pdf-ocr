@@ -6,7 +6,7 @@ import os
 import re
 import threading
 import uuid
-from calibre_plugins.pdf_ocr.downloads import _sha256
+from calibre_plugins.pdf_ocr.downloads import file_sha256
 
 # About 10 KB of compressed TSV per page, so the cache keeps the OCR of about 30,000 pages.
 MAX_BYTES = 300 * 1024 * 1024
@@ -45,7 +45,7 @@ def _memoized(key, make):
 def _model_sha(path):
     # Only the model files keep their hash in memory, because the plugin writes new page images with the same name.
     st = os.stat(path)
-    return _memoized(('model', os.path.realpath(path), st.st_size, st.st_mtime_ns), lambda: _sha256(path))
+    return _memoized(('model', os.path.realpath(path), st.st_size, st.st_mtime_ns), lambda: file_sha256(path))
 
 
 def _version(tess):
@@ -76,7 +76,7 @@ def key(tess, tessdata, lang, image, args, tmp):
         for name in lang.split('+'):
             h.update(_model_sha(os.path.join(models, name + '.traineddata')).encode('ascii'))
         h.update('\0'.join(args).encode('utf-8'))
-        h.update(_sha256(os.path.join(tmp, image)).encode('ascii'))
+        h.update(file_sha256(os.path.join(tmp, image)).encode('ascii'))
         return h.hexdigest()
     except (OSError, RuntimeError) as e:
         off['reason'] = str(e)

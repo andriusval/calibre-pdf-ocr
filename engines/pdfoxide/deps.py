@@ -120,16 +120,16 @@ def pdf_oxide_status(plugin_path):
 
 
 def _download_wheel(wheel, log):
-    from calibre_plugins.pdf_ocr.downloads import _sha256, deps_dir
+    from calibre_plugins.pdf_ocr.downloads import file_sha256, deps_dir
     path = os.path.join(deps_dir('downloads'), wheel['file'])
-    if os.path.exists(path) and _sha256(path) == wheel['sha256']:
+    if os.path.exists(path) and file_sha256(path) == wheel['sha256']:
         return path
     log.info(f"PDF OCR: download of {wheel['url']}")
     tmp = path + '.part-%d' % os.getpid()
     try:
         with urllib.request.urlopen(wheel['url'], timeout=120) as r, open(tmp, 'wb') as f:
             shutil.copyfileobj(r, f)
-        digest = _sha256(tmp)
+        digest = file_sha256(tmp)
         # The hash from requirements.txt protects against a changed or damaged download.
         if digest != wheel['sha256']:
             raise RuntimeError(f"PDF OCR: SHA-256 mismatch for {wheel['file']}: {digest}")

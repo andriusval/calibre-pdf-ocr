@@ -2,11 +2,10 @@
 
 import collections
 import re
-from calibre_plugins.pdf_ocr.page.common import CORE_RE, word_core
+from calibre_plugins.pdf_ocr.page.common import CORE_RE, WORD_RE, word_core
 
 # A digit beside a small letter is a misread, but a code such as "LT-01102", "41B" or "1-ame" has a capital or a hyphen there.
 MIXED = re.compile(r'\d[^\W\d_]|[^\W\d_]\d')
-WORD_RE = re.compile(r'[^\W\d_]+')
 # The word box grows by this part of its height on each side, so that the read sees the whole letters.
 PAD = 0.5
 # The new word must be a word that the book has this many times, because a read of a lone word can give any letters.

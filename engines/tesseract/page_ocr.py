@@ -5,7 +5,7 @@ import os
 import re
 from calibre_plugins.pdf_ocr.page import font_style
 from calibre_plugins.pdf_ocr.engines.tesseract import ocr_cache
-from calibre_plugins.pdf_ocr.page.common import BODY_MAX, BODY_MIN, DPI, MIN_LOST_LINE_LETTERS, PAGE_TIMEOUT, _median, open_image, render, _run
+from calibre_plugins.pdf_ocr.page.common import BODY_MAX, BODY_MIN, DPI, MIN_LOST_LINE_LETTERS, PAGE_TIMEOUT, median, open_image, render, run_tool
 from calibre_plugins.pdf_ocr.page.ink_pictures import ink_pictures, parse_pictures
 from calibre_plugins.pdf_ocr.page.picture_cut import _cut_pictures
 from calibre_plugins.pdf_ocr.engines.tesseract.results import PICTURE_ERRORS, STYLE_ERRORS, TABLE_ERRORS
@@ -56,7 +56,7 @@ def _drop_cap_places(lines):
     body = [line for line in lines if line[2] >= FULL_LINE * full]
     if len(body) < 3:
         return []
-    height = _median(line[3] for line in body)
+    height = median(line[3] for line in body)
     left = min(line[0] for line in body)
 
     def text_line(line):
@@ -116,12 +116,8 @@ def _drop_caps(pdftoppm, tess, tessdata, lang, page, tmp, dpi, base, lines, area
         # A picture beside the text is no letter, and a read of it can give a letter with a high confidence.
         if _touches(box, areas):
             continue
-        try:
-            # Mode 10 reads the image as one character.
-            words = parse_words(_crop_tsv(pdftoppm, tess, tessdata, lang, page, tmp, dpi, f'{base}d{n}', box, 10))
-        except Exception:
-            # The line keeps the text of the first read when the read of the letter fails.
-            continue
+        # Mode 10 reads the image as one character.
+        words, _ = _read_box(pdftoppm, tess, tessdata, lang, page, tmp, dpi, f'{base}d{n}', box, 10)
         # The edge of the next letter can come with the large letter as a mark, such as "D)".
         letter = re.sub(r'[\W\d_]', '', ''.join(w[5] for w in words))
         if len(words) != 1 or len(letter) != 1 or words[0][4] < DROP_MIN_CONF:
@@ -148,7 +144,7 @@ def _chapter_mark(pdftoppm, tess, tessdata, lang, page, tmp, dpi, base, lines, h
     body = [line for line in lines if line[2] >= FULL_LINE * full]
     if len(body) < NUMBER_LINES:
         return lines
-    size = _median(line[3] for line in body)
+    size = median(line[3] for line in body)
     first = min(line[1] for line in body)
     above = [line for line in lines if line[1] + line[3] <= first]
     # A title or a running head above the text was read already, but a misread number is a short mark.
@@ -158,11 +154,8 @@ def _chapter_mark(pdftoppm, tess, tessdata, lang, page, tmp, dpi, base, lines, h
     box = (left, 0, right - left, round(first - size / 2))
     if any(a[1] < box[3] and a[0] < right and left < a[0] + a[2] for a in areas):
         return lines
-    try:
-        # Mode 7 reads the band as one line, which reads a large digit that mode 3 skips.
-        _, _, band = parse_tsv(_crop_tsv(pdftoppm, tess, tessdata, lang, page, tmp, dpi, f'{base}n', box, 7))
-    except Exception:
-        return lines
+    # Mode 7 reads the band as one line, which reads a large digit that mode 3 skips.
+    _, band = _read_box(pdftoppm, tess, tessdata, lang, page, tmp, dpi, f'{base}n', box, 7)
     # An empty band gives one mark over the whole band, but a number is narrow and has white space around it.
     marks = [line for line in band if str(line[4]).strip() and 0 < line[1] and line[1] + line[3] < box[3] and line[2] < box[2] / 2]
     if len(marks) != 1 or marks[0][3] < NUMBER_SIZE * size or len(str(marks[0][4]).replace(' ', '')) > NUMBER_CHARS:
@@ -182,7 +175,7 @@ def _number_places(lines, height):
     steps = [b[1] - a[1] for a, b in zip(body, body[1:]) if 0 < b[1] - a[1] <= 1.6 * a[3]]
     if len(body) < NUMBER_LINES or len(steps) < 3:
         return []
-    pitch, size = _median(steps), _median(line[3] for line in body)
+    pitch, size = median(steps), median(line[3] for line in body)
     middle = (min(line[0] for line in body) + max(line[0] + line[2] for line in body)) / 2
     rows = sorted(lines, key=lambda line: line[1])
     ends = [(a[1] + a[3], b[1]) for a, b in zip(rows, rows[1:])]
@@ -199,13 +192,7 @@ def _section_numbers(pdftoppm, tess, tessdata, lang, page, tmp, dpi, base, lines
     for n, box in enumerate(_number_places(lines, height)):
         if _touches(box, areas):
             continue
-        try:
-            raw = _crop_tsv(pdftoppm, tess, tessdata, lang, page, tmp, dpi, f'{base}s{n}', box, 7)
-            words = parse_words(raw)
-            _, _, band = parse_tsv(raw)
-        except Exception:
-            # The page keeps the lines of the first read when the read of a gap fails.
-            continue
+        words, band = _read_box(pdftoppm, tess, tessdata, lang, page, tmp, dpi, f'{base}s{n}', box, 7)
         if len(words) != 1 or len(band) != 1 or not re.fullmatch(r'\d{1,3}', str(band[0][4]).strip()) or words[0][4] < LOST_LINE_MIN_CONF:
             continue
         x, y, w, h, text = band[0]
@@ -295,7 +282,7 @@ def tsv(tess, tessdata, lang, image, psm, tmp):
     k = ocr_cache.key(tess, tessdata, lang, image, ['tsv', str(psm)] + cmd[cmd.index('-c'):], tmp)
     out = ocr_cache.get(k)
     if out is None:
-        out = _run(cmd, timeout=PAGE_TIMEOUT, env=env, cwd=tmp)
+        out = run_tool(cmd, timeout=PAGE_TIMEOUT, env=env, cwd=tmp)
         ocr_cache.put(k, out)
     return out
 
@@ -309,6 +296,16 @@ def _crop_tsv(pdftoppm, tess, tessdata, lang, page, tmp, dpi, base, box, psm):
     finally:
         if image and os.path.exists(os.path.join(tmp, image)):
             os.remove(os.path.join(tmp, image))
+
+
+def _read_box(pdftoppm, tess, tessdata, lang, page, tmp, dpi, base, box, psm):
+    # Gives the words and the lines of a part of the page, with their places in the image of that part.
+    try:
+        raw = _crop_tsv(pdftoppm, tess, tessdata, lang, page, tmp, dpi, base, box, psm)
+        return parse_words(raw), parse_tsv(raw)[2]
+    except Exception:
+        # The page keeps the text of the first read when the read of a part fails.
+        return [], []
 
 
 def _styled_tsv(raw, page):
@@ -387,7 +384,7 @@ def _missing_line_bands(lines):
     if len(pitches) < 3:
         return [], 0
     pitch = pitches[len(pitches) // 2]
-    height = _median(line[3] for line in body)
+    height = median(line[3] for line in body)
     left = min(line[0] for line in body)
     right = max(line[0] + line[2] for line in body)
 
@@ -460,7 +457,7 @@ def osd(tess, tessdata, image, tmp):
     out = ocr_cache.get(k)
     if out is None:
         try:
-            out = _run(cmd, timeout=PAGE_TIMEOUT, env=dict(os.environ, OMP_THREAD_LIMIT='1'), cwd=tmp)
+            out = run_tool(cmd, timeout=PAGE_TIMEOUT, env=dict(os.environ, OMP_THREAD_LIMIT='1'), cwd=tmp)
         except (OSError, RuntimeError):
             return 0, 0.0, None, 0.0
         ocr_cache.put(k, out)
@@ -524,7 +521,7 @@ def _upright_margins(lines, words, height):
 def _without_margins(lines, margins, rotate, size):
     # The upright lines are marks in the turned read, so they go out, and the first read gives them.
     places = [_turn_box(line[:4], rotate, *size) for line, _ in margins]
-    pad = _median([line[3] for line, _ in margins], 0)
+    pad = median([line[3] for line, _ in margins], 0)
 
     def near(line):
         cx, cy = line[0] + line[2] / 2, line[1] + line[3] / 2
@@ -605,14 +602,8 @@ def ocr_page(job):
     # The gap of a cut picture is like a dropped line, but a second read of it gives only marks.
     bands = [b for b in bands if not any(p[1] < b[1] + b[3] and b[1] < p[1] + p[3] for p in [pic[6] for pic in pictures] + tables)]
     for n, box in enumerate(bands):
-        try:
-            # Mode 6 reads the band as one block, so it also reads a line that mode 3 did not read.
-            raw = _crop_tsv(pdftoppm, tess, tessdata, lang, page, tmp, dpi, f'{base}b{n}', box, 6)
-            _, _, band = parse_tsv(raw)
-            words = parse_words(raw)
-        except Exception:
-            # The text of the first read stays when the second read of a gap fails.
-            continue
+        # Mode 6 reads the band as one block, so it also reads a line that mode 3 did not read.
+        words, band = _read_box(pdftoppm, tess, tessdata, lang, page, tmp, dpi, f'{base}b{n}', box, 6)
         # A speck in an empty gap has few letters, and a box of another height is not a text line.
         for x, y, w, h, t in band:
             if (len(re.findall(r'\w', t)) >= MIN_LOST_LINE_LETTERS and BODY_MIN * line_height <= h <= BODY_MAX * line_height

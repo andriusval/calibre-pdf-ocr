@@ -80,7 +80,7 @@ def deps_dir(*parts):
     return path
 
 
-def _sha256(path):
+def file_sha256(path):
     h = hashlib.sha256()
     with open(path, 'rb') as f:
         for block in iter(lambda: f.read(1 << 20), b''):
@@ -111,7 +111,7 @@ def download(model, dest, log):
     if _verified(dest, model):
         return dest
     if os.path.exists(dest):
-        if _sha256(dest) == model['sha256']:
+        if file_sha256(dest) == model['sha256']:
             _mark_verified(dest, model)
             return dest
         log.warn(f"PDF OCR: {dest} differs from the pinned SHA-256, so the plugin downloads it again.")
@@ -120,7 +120,7 @@ def download(model, dest, log):
     try:
         with urllib.request.urlopen(model['url'], timeout=60) as r, open(tmp, 'wb') as f:
             shutil.copyfileobj(r, f)
-        digest = _sha256(tmp)
+        digest = file_sha256(tmp)
         if digest != model['sha256']:
             raise RuntimeError(f"PDF OCR: SHA-256 mismatch for {model['url']}: {digest}")
         os.replace(tmp, dest)

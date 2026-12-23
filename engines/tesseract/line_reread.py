@@ -4,8 +4,8 @@ import collections
 import dataclasses
 import difflib
 import time
-from calibre_plugins.pdf_ocr.engines.tesseract.word_reread import WORD_RE, kept_letters
-from calibre_plugins.pdf_ocr.page.common import CORE_RE, word_core
+from calibre_plugins.pdf_ocr.engines.tesseract.word_reread import kept_letters
+from calibre_plugins.pdf_ocr.page.common import CORE_RE, WORD_RE, word_core
 
 # A word that the book has this many times is a name or a term, not an OCR error.
 BOOK_WORD = 3

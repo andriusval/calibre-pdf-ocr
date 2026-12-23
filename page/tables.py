@@ -3,7 +3,7 @@
 import html
 import re
 
-from calibre_plugins.pdf_ocr.page.common import _median
+from calibre_plugins.pdf_ocr.page.common import median
 
 # Text is darker than the gray fill of a shaded table, so this limit keeps the text and removes the fill.
 INK_GRAY = 120
@@ -101,7 +101,7 @@ def _bands(page, paper, dpi):
     for top, bottom, left, right in bands:
         # A photo has many tones in each line, but a row of a shaded table has one tone, also when two rows touch.
         step = max(1, (bottom - top) // 8)
-        if _median([_spread(page.crop((left, y, right, y + 1)).histogram()) for y in range(top, bottom, step)], 255) <= BAND_MAX_SPREAD:
+        if median([_spread(page.crop((left, y, right, y + 1)).histogram()) for y in range(top, bottom, step)], 255) <= BAND_MAX_SPREAD:
             out.append((top, bottom, left, right))
     return out
 
@@ -134,7 +134,7 @@ def _shaded(bands, dpi):
 
 def _rows(words):
     # Words of one row have different heights, but the centres of their heights are near.
-    rows, height = [], _median([w[3] for w in words], 1)
+    rows, height = [], median([w[3] for w in words], 1)
     for word in sorted(words, key=lambda w: w[1] + w[3] / 2):
         mid = word[1] + word[3] / 2
         if rows and mid - rows[-1][0] <= 0.5 * height:
@@ -162,7 +162,7 @@ def _short(cells):
 def _plain(words, ink, dpi):
     # Three or more rows of short cells in two or more columns, with the same gaps in all rows, are a table without lines.
     words = [w for w in words if re.search(r'[^\W_]', w[5])]
-    height = _median([w[3] for w in words], 1)
+    height = median([w[3] for w in words], 1)
     gap, found = COLUMN_GAP * height, []
     rows = _rows(words)
 
@@ -214,7 +214,7 @@ def _cells(row, cuts):
 
 def _extend(box, words, dpi):
     # The last row of a shaded table can be white, so a row of words just below the table and inside its width joins it.
-    height = _median([w[3] for w in words], 1)
+    height = median([w[3] for w in words], 1)
     left, top, right, bottom = box
     tol = round(0.05 * dpi)
     below = [w for w in words if left - tol <= w[0] and w[0] + w[2] <= right + tol and bottom <= w[1] + w[3] / 2 <= bottom + 2 * height]
@@ -267,7 +267,7 @@ def find(page, words, dpi, read):
         if ys is not None:
             rows = [[[w for w in found if y0 <= w[1] + w[3] / 2 < y1 and x0 <= w[0] + w[2] / 2 < x1] for x0, x1 in zip(xs, xs[1:])] for y0, y1 in zip(ys, ys[1:])]
         else:
-            gap = COLUMN_GAP * _median([w[3] for w in found], 1)
+            gap = COLUMN_GAP * median([w[3] for w in found], 1)
             cuts = _gaps(found, gap)
             rows = [_cells(r, cuts) for r in _rows(found)]
         cells = [c for r in rows for c in r]

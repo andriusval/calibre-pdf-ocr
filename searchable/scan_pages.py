@@ -5,7 +5,7 @@ import re
 import shutil
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
-from calibre_plugins.pdf_ocr.page.common import _median
+from calibre_plugins.pdf_ocr.page.common import median
 
 # A page has text with this many characters, as in the text layer check of the whole PDF.
 MIN_TEXT = 50
@@ -61,7 +61,7 @@ def _inked(model, pdf_path, numbers, log):
             conversion_cache.place_pdf(pdf_path, tmp)
 
             def check(n):
-                common._run([get_tools()[1], '-q', '-gray', '-r', str(INK_DPI), '-singlefile', '-f', str(n), '-l', str(n), 'src.pdf', f'i{n}'],
+                common.run_tool([get_tools()[1], '-q', '-gray', '-r', str(INK_DPI), '-singlefile', '-f', str(n), '-l', str(n), 'src.pdf', f'i{n}'],
                             timeout=common.PAGE_TIMEOUT, cwd=tmp)
                 with open(os.path.join(tmp, f'i{n}.pgm'), 'rb') as f:
                     page = pages[n]
@@ -82,7 +82,7 @@ def is_text(page, alone=False):
     if letters < (LINE_LETTERS if alone else MIN_TEXT) or page.state in ('picture', 'unreadable'):
         return False
     confs = [w.conf for ln in lines for w in ln.words if w.conf >= 0]
-    if confs and _median(confs) < MIN_CONF:
+    if confs and median(confs) < MIN_CONF:
         return False
     if alone:
         # The short lines of a title page look like the labels of a map, but the picture search found no map here.

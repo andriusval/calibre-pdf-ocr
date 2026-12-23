@@ -5,21 +5,17 @@ import html
 import re
 import unicodedata
 from calibre_plugins.pdf_ocr.model.model_geometry import (
-    BODY_WORDS, HEAD_MAX_WORDS, HEAD_SIZE, NOTE_START, PAGE_BODY_LINES, PAGE_NUMBER, REPEAT_SPAN, SAME_TYPE, _edges, _quantile, _letters, _Line, _median, _page_parts, _stats,
+    BODY_WORDS, HEAD_MAX_WORDS, HEAD_SIZE, NOTE_START, PAGE_BODY_LINES, PAGE_NUMBER, REPEAT_SPAN, SAME_TYPE, _edges, _quantile, _letters, _Line, median, _page_parts, _stats,
     same_type)
 from calibre_plugins.pdf_ocr.model import model_outline
-from calibre_plugins.pdf_ocr.model.model_furniture import _number_rows, mark_chapter_numbers, mark_furniture, mark_misread_numbers, mark_noise, mark_numbered_heads, mark_section_numbers
+from calibre_plugins.pdf_ocr.model.model_furniture import mark_chapter_numbers, mark_furniture, mark_misread_numbers, mark_noise, mark_numbered_heads, mark_section_numbers
+from calibre_plugins.pdf_ocr.model.model_labels import CHAPTER_LABEL, LABEL_FIRST, label_order, label_word, label_words, number_order
 from calibre_plugins.pdf_ocr.model import book_model
 from calibre_plugins.pdf_ocr.model.model_writer import _document, write_html
 from calibre_plugins.pdf_ocr.page.common import SAME_SHAPE
 
 # A heading has a gap of this many line pitches above and below it, unlike the short last line of a paragraph.
 HEAD_SPACE = 1.3
-# A chapter number of one to three figures or letters that look like figures, with a full stop or a dash.
-NUMBER_HEAD = re.compile(r'([0-9ilIjoO]{1,3})([.\-–])')
-NUMBER_SHAPES = str.maketrans('ilIoO', '11100')
-# The order of the chapter numbers needs this many numbers read as figures.
-NUMBER_HEADS = 3
 # A title in capitals has at most this many lines.
 CAPS_LINES = 3
 # A title with an end mark is in a type this much larger than the body, such as a chapter title "Pabaiga."
@@ -48,8 +44,6 @@ INDENT_MAX = 6
 SHORT_END = 2.0
 # A gap of this many line pitches between two lines is a break between paragraphs.
 GAP_BREAK = 1.6
-# A chapter label is a roman number alone, or a number with the word for a chapter, but not a page number.
-CHAPTER_LABEL = re.compile(r'\W*(?:[IVX]{1,6}|(?:\d{1,3}|[IVX]{1,6})\.?\s+(?:skyrius|dalis|knyga|chapter|part|book|kapitel|teil|chapitre|partie))\W*', re.I)
 # A sentence ends with one of these marks, perhaps with a quote or a bracket after it.
 SENTENCE_END = re.compile(r'[.!?…:]["»”’)\]]*$')
 SPLIT_END = re.compile(r'([^\W\d_]+)-$')
@@ -92,14 +86,6 @@ RAGGED_LINES = 2
 RAGGED_WIDE = 0.75
 # A line at the right edge is a date or an address only when it is shorter than this share of the text width.
 RIGHT_SHARE = 0.5
-# English and other languages put the label word before the chapter number.
-LABEL_FIRST = re.compile(r'\W*(?:chapter|part|book|kapitel|teil|chapitre|partie)\s+(?:\d{1,3}|[IVXLC]{1,6})\b', re.I)
-# A label of the book has a short number, perhaps with an ending, and one word after it.
-LABEL_WORD = re.compile(r'(\W*?)([\dIVXLOilS$]{1,5}|[I1l$]\s[\dIOilS$]{1,2})((?:[.-]\s?[^\W\d_]{0,3})?\.?)\s+([^\W\d_]{3,})\W*')
-# This step is larger than the numbers that OCR can lose between two labels.
-UNREAD_STEP = 100
-LABEL_SHAPES = str.maketrans('ilIoOS$', '1110055', ' ')
-LABEL_PAGES = 3
 SUBHEAD_STEP = 1.25
 # A list item starts with its number, and the next item comes within this many lines.
 LIST_START = re.compile(r'^\(?(\d{1,2})[.)]\s+\S')
@@ -287,7 +273,7 @@ def _centered(lines, left, height):
     # True when most lines share one middle and start right of the left edge, as centered poem lines do, but full lines do not.
     if len(lines) < 3 or left is None:
         return False
-    middle = _median([(ln.left + ln.right) / 2 for ln in lines], 0)
+    middle = median([(ln.left + ln.right) / 2 for ln in lines], 0)
     on = [ln for ln in lines if abs((ln.left + ln.right) / 2 - middle) <= CENTER_MIN * height and ln.left - left >= INDENT_MIN * height]
     # Dialogue lines start at one indent and full lines end at one edge, but centered lines of other lengths start and end at other places.
     return (len(on) >= CENTER_SHARE * len(lines) and max(ln.left for ln in on) - min(ln.left for ln in on) > CENTER_MIN * height
@@ -359,91 +345,6 @@ def _bold(ln):
     return ln.words <= HEAD_MAX_WORDS and bool(words) and all('b' in (w.style or '') for w in words)
 
 
-def _number_order(book):
-    # Old-style figures of chapter numbers can read as letters, so the order of the chapters gives the number.
-    lines = book.lines_by_page()
-    found = []
-    for b in book.blocks:
-        if b.kind != 'section_header' or b.level != 1 or not b.lines:
-            continue
-        n, i = b.lines[0][:2]
-        ln = lines[n][i]
-        m = ln.words and NUMBER_HEAD.fullmatch(ln.words[0].text)
-        if m and len(ln.words) > 1:
-            found.append([ln, m.group(1), m.group(2)])
-    numbers = [int(t) for _, t, _ in found if t.isdigit()]
-    if len(numbers) < NUMBER_HEADS:
-        return 0
-    seps = collections.Counter(s for _, t, s in found if t.isdigit())
-    main = seps.most_common(1)[0][0]
-    values = [int(t) if t.isdigit() else None for _, t, _ in found]
-    changed = 0
-    for k, (ln, token, sep) in enumerate(found):
-        value = values[k]
-        if value is None:
-            before = next((v for v in reversed(values[:k]) if v is not None), None)
-            after = next((v for v in values[k + 1:] if v is not None), None)
-            guess = token.translate(NUMBER_SHAPES)
-            guess = int(guess) if guess.isdigit() else None
-            if before is not None and after is not None and after - before == 2:
-                value = before + 1
-            elif guess is not None and (before is None or guess == before + 1) and (after is None or guess < after):
-                value = guess
-            if value is None:
-                continue
-            values[k] = value
-        if str(value) != token or sep != main:
-            ln.words[0].text = f'{value}{main}'
-            ln.text = ' '.join(w.text for w in ln.words)
-            changed += 1
-    return changed
-
-
-def _label_order(book, labels):
-    # The numbers of the labels go up by one, so the order shows which old-style figures OCR read as letters, as in "$I-A" for "51-A".
-    lines, words = book.lines_by_page(), collections.defaultdict(list)
-    for b in book.blocks:
-        if b.kind == 'section_header' and b.lines:
-            n, i = b.lines[0][:2]
-            ln = lines[n][i]
-            if ln.words and _label_word(ln.text) in labels:
-                # Parts and chapters have their own numbers, so each label word has its own order.
-                words[_label_word(ln.text)].append((n, ln, LABEL_WORD.fullmatch(ln.text.strip())))
-    return sum(_order_labels(found) for found in words.values())
-
-
-def _order_labels(found):
-    # Labels with Roman numbers have no figures, and their letters stay.
-    if sum(any(c.isdigit() for c in m.group(2)) for _, _, m in found) * 2 < len(found):
-        return 0
-    values = [m.group(2).translate(LABEL_SHAPES) for _, _, m in found]
-    # A number that falls from label to label joins no row, so a label that nobody can read takes its number only from its neighbours.
-    values = [int(v) if v.isdigit() and int(v) else -UNREAD_STEP * (k + 1) for k, v in enumerate(values)]
-    numbers = {}
-    for row in _number_rows([(v, n, ln) for v, (n, ln, _) in zip(values, found)]):
-        numbers.update((k, values[k]) for k in row)
-        for a, b in zip(row, row[1:]):
-            # Labels between two sure numbers get theirs only when no label is lost there.
-            if b - a == values[b] - values[a]:
-                numbers.update((k, values[a] + k - a) for k in range(a + 1, b))
-    changed = 0
-    for k, number in numbers.items():
-        _, ln, m = found[k]
-        place = next((j for j, w in enumerate(ln.words) if m.group(4) in w.text), 0)
-        if m.group(2) == str(number) or not place:
-            continue
-        # A Roman number can stand before the first figure of another part, so a label without figures needs both neighbours.
-        beside = [numbers.get(j) == number + j - k for j in (k - 1, k + 1) if 0 <= j < len(found)]
-        if not any(c.isdigit() for c in m.group(2)) and not all(beside):
-            continue
-        # A space inside the number, as in "I 3-A", makes two words, so the first word takes the whole number.
-        ln.words[0].text = f'{m.group(1)}{number}{"".join(m.group(3).split())}'
-        ln.words[1:place] = []
-        ln.text = ' '.join(w.text for w in ln.words)
-        changed += 1
-    return changed
-
-
 def _title(text):
     # A title has three letters, or it is a chapter number, such as "4" or "IV".
     return len(re.findall(r'[^\W\d_]', text)) >= 3 or re.fullmatch(r'\W*(\d{1,3}|[IVXLC]{1,6})\W*', text) is not None
@@ -482,28 +383,12 @@ def _title_pages(book):
     return changed
 
 
-def _label_word(text):
-    # Gives the word of a chapter label such as "3-IA SAVAITĖ"; OCR can read its old-style figures as letters.
-    m = LABEL_WORD.fullmatch(text.strip())
-    return m.group(4).lower() if m else None
-
-
-def _label_words(pages):
-    # A word with a number at the top of many pages is the chapter label of this book, in any language.
-    found, seen = collections.Counter(), set()
-    for page, lines, _ in pages:
-        if lines and page.number not in seen:
-            found[_label_word(lines[0].text)] += 1
-        seen.add(page.number)
-    return frozenset(w for w, n in found.items() if w and n >= LABEL_PAGES)
-
-
 def _levels(blocks, pages):
     # Chapters are rare, so headings on most pages, such as the dates of a diary, are subheadings below the largest titles.
     chapters = [b for b in blocks if b.kind == 'section_header' and b.level == 1]
     if len(chapters) <= HEAD_RATE * pages:
         return 0
-    top = SUBHEAD_STEP * _median([b.size for b in chapters])
+    top = SUBHEAD_STEP * median([b.size for b in chapters])
     if not any(b.size >= top for b in chapters):
         # Titles of one size on most pages, such as the poems of a collection, all stay chapters.
         return 0
@@ -624,7 +509,7 @@ def _inner_capitals(book):
     found, sure = [], []
     for page in book.pages:
         # A line can have no word of small letters only, so the page gives the x-height.
-        x = _median([w.box[3] for ln in page.lines for w in ln.words if w.box and w.text.strip('.,;:!?…()«»„“”"').isalpha()
+        x = median([w.box[3] for ln in page.lines for w in ln.words if w.box and w.text.strip('.,;:!?…()«»„“”"').isalpha()
                      and set(w.text.strip('.,;:!?…()«»„“”"')) <= X_LETTERS], 0)
         for ln in page.lines:
             words = [w for w in ln.words if w.box and w.text]
@@ -633,7 +518,7 @@ def _inner_capitals(book):
             # A text layer gives each word the box of its line, and then the boxes do not show the marks.
             if ln.role != 'text' or not tops or not x or any(w.conf < 0 for w in words) or len({w.box[1] for w in words}) == 1:
                 continue
-            top = _median(tops, 0)
+            top = median(tops, 0)
             for before, w in zip(words, words[1:]):
                 m = INNER_WORD_RE.fullmatch(w.text)
                 if not m or not _marked_capital(m.group(1)):
@@ -645,7 +530,7 @@ def _inner_capitals(book):
                 elif re.search(r'[^\W\d_,;]$|[,;]$', before.text):
                     found.append((ln, w, m, rise))
     # OCR can leave a mark out of the word box, and then a real capital does not rise either.
-    if len(sure) < MARK_SAMPLES or _median(sure, 0) < 2 * MARK_RISE:
+    if len(sure) < MARK_SAMPLES or median(sure, 0) < 2 * MARK_RISE:
         return 0
     fixed = 0
     for ln, w, m, rise in found:
@@ -693,7 +578,7 @@ def classify(book, log, outline=()):
             body += [ln for ln in _notes(lines, height, pitch)[0] if not rules.heading(ln, left, right)]
     starts = _lowered_starts(pages, scales, pitch)
     c = _Classifier(book, rules, head_pages, _list_items(body), scales, starts)
-    c.labels = _label_words(pages)
+    c.labels = label_words(pages)
     for page, lines, pictures in pages:
         # The parts beside a part are the other columns, so a column is a part of the page width.
         columns = sum(1 for p, other, _ in pages if p is page and other and lines and other[0].top < lines[-1].bottom and lines[0].top < other[-1].bottom
@@ -709,7 +594,7 @@ def classify(book, log, outline=()):
         found, made, extra = model_outline.apply(book, outline)
         log.info(f'PDF OCR: own HTML: of {len(outline)} PDF bookmarks, {found} are headings, {made} made new headings and {extra} go only to the contents')
     _runs(book.blocks)
-    numbered = _number_order(book) + _label_order(book, c.labels)
+    numbered = number_order(book) + label_order(book, c.labels)
     log.info(f'PDF OCR: own HTML: {titles} title page lines are text, {demoted} frequent small headings are subheadings, '
              f'{numbered} chapter numbers repaired by their order')
     log.info(f'PDF OCR: own HTML: {c.heads} headings, {c.notes} footnote lines, {c.joins} paragraphs joined across a page break, '
@@ -732,7 +617,7 @@ def dash_mark(book):
                     letters.append(w.box[2] / len(w.text))
     if len(widths) < DASH_SAMPLES or not letters:
         return None
-    return '—' if _median(widths) >= EM_DASH_WIDTH * _median(letters) else '–'
+    return '—' if median(widths) >= EM_DASH_WIDTH * median(letters) else '–'
 
 
 def _span(lines):
@@ -748,7 +633,7 @@ def _book_parts(book):
         size, changed = _stats(every)[1], False
         for page in book.pages:
             own = [ln.size for ln in every if ln.page is page and ln.words >= BODY_WORDS]
-            ratio = size / _median(own, size)
+            ratio = size / median(own, size)
             # A page from another book, or a scan with a wrong resolution, has larger type, and its body lines are not headings.
             if len(own) >= PAGE_BODY_LINES and ratio < 1 / TYPE_CHANGE:
                 scales[page.number] *= ratio
@@ -805,7 +690,7 @@ def _lowered_starts(pages, scales, pitch):
     # The last page of a book with text is its colophon, not a chapter.
     found.pop(max(found, default=None), None)
     tops = [v[0] for v in found.values() if v]
-    usual = _median(tops)
+    usual = median(tops)
     low = sorted((v[0], n, v[1]) for n, v in found.items() if v and v[0] - usual >= LOWERED_START)
     starts = set()
     for top, n, step in low:
@@ -1041,7 +926,7 @@ class _Classifier:
         title_line = (group and rules.one_title(group[-1], ln) and ln.top - group[-1].bottom < pitch
                       and ln.size >= HEAD_SIZE * size and ln.words <= HEAD_MAX_WORDS and not rules.full(ln, right))
         # A chapter label at the top of a page goes into one heading with the title after it, but a page number before text stays.
-        if (ln is text_lines[0] and not group and ln.words <= 3 and (CHAPTER_LABEL.fullmatch(ln.text.strip()) or _label_word(ln.text) in self.labels)
+        if (ln is text_lines[0] and not group and ln.words <= 3 and (CHAPTER_LABEL.fullmatch(ln.text.strip()) or label_word(ln.text) in self.labels)
                 and len(text_lines) > 1
                 and text_lines[1].top - ln.bottom < 3 * pitch
                 and (text_lines[1].size >= HEAD_SIZE * size or rules.heading(text_lines[1], left, right) or _bold(text_lines[1])

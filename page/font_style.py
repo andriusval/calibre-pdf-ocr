@@ -2,7 +2,7 @@
 
 import operator
 
-from calibre_plugins.pdf_ocr.page.common import _median
+from calibre_plugins.pdf_ocr.page.common import median
 
 # Italic letters lean by about 12 degrees, so their strokes stand upright after a shear of this size.
 SLANT = 0.22
@@ -125,16 +125,16 @@ def decide(pages, body_min, body_max):
     all_strokes = []
     page_strokes = {}
     for number, (_, _, lines) in pages:
-        heights = _median([line[3] for line in lines])
+        heights = median([line[3] for line in lines])
         strokes = [m[0] for line in lines if isinstance(line[4], Text) and body_min * heights <= line[3] <= body_max * heights
                    for word, m in line[4].words if m and _letters(word) >= MIN_LETTERS]
         page_strokes[number] = strokes
         all_strokes += strokes
-    book = _median(all_strokes)
+    book = median(all_strokes)
     for number, (_, _, lines) in pages:
         strokes = page_strokes[number]
-        regular = _median(strokes) if len(strokes) >= MIN_PAGE_WORDS else book
-        heights = _median([line[3] for line in lines])
+        regular = median(strokes) if len(strokes) >= MIN_PAGE_WORDS else book
+        heights = median([line[3] for line in lines])
         for line in lines:
             text = line[4]
             if not isinstance(text, Text):
