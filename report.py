@@ -11,6 +11,19 @@ import time
 PDFINFO_FIELDS = ('Producer', 'Creator', 'Pages', 'Encrypted', 'Page size', 'Page rot', 'PDF version', 'Tagged',
                   'Form', 'Optimized')
 
+# The text for the log, and the texts for the user about one page and about more pages.
+PAGE_STATES = {
+    'turned': ('turned upright',
+               'was upside down or on its side; the plugin turned it, so make sure that its text, pictures and tables are in the correct order',
+               'were upside down or on their side; the plugin turned them, so make sure that their text, pictures and tables are in the correct order'),
+    'picture': ('not text, so they stay as pictures',
+                'is not text, for example handwriting or a map, so the book shows it as a picture',
+                'are not text, for example handwriting or a map, so the book shows them as pictures'),
+    'unreadable': ('not text, but the book has no pictures, so they keep the OCR marks',
+                   'is not text, and the book has the marks that OCR read, because the conversion makes no pictures',
+                   'are not text, and the book has the marks that OCR read, because the conversion makes no pictures'),
+}
+
 _current = None
 
 
@@ -46,6 +59,17 @@ def set_page_base(base):
 
 def pdf_page(number):
     return number + (_current.page_base if _current is not None else 0)
+
+
+def page_states(title, states, whole, log):
+    # The caller of some pages decides which of them stay in the book, so only a whole book gives the user a list to check.
+    for state, (text, one, many) in PAGE_STATES.items():
+        if states.get(state):
+            numbers = ', '.join(str(pdf_page(n)) for n in sorted(states[state]))
+            log.info(f'PDF OCR: {len(states[state])} pages {text}: {numbers}')
+            note(f'{title} pages {state}', numbers)
+            if whole:
+                check(f'PDF pages {numbers} {many}.' if len(states[state]) > 1 else f'PDF page {numbers} {one}.')
 
 
 def _pdf_info(pdf_path):

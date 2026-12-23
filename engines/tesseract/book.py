@@ -26,18 +26,6 @@ from calibre_plugins.pdf_ocr.engines.tesseract.results import (
 DROP_SWAP_MIN = 2
 # After this many pages in a row fail again, the other failed pages get no second try.
 RETRY_LOST = 3
-# The text for the log, and the texts for the user about one page and about more pages.
-PAGE_STATES = {
-    'turned': ('turned upright',
-               'was upside down or on its side; the plugin turned it, so make sure that its text, pictures and tables are in the correct order',
-               'were upside down or on their side; the plugin turned them, so make sure that their text, pictures and tables are in the correct order'),
-    'picture': ('not text, so they stay as pictures',
-                'is not text, for example handwriting or a map, so the book shows it as a picture',
-                'are not text, for example handwriting or a map, so the book shows them as pictures'),
-    'unreadable': ('not text, but the book has no pictures, so they keep the OCR marks',
-                   'is not text, and the book has the marks that OCR read, because the conversion makes no pictures',
-                   'are not text, and the book has the marks that OCR read, because the conversion makes no pictures'),
-}
 
 
 def work_copy(tmp, pdf_path, tessdata, lang):
@@ -250,17 +238,6 @@ def _log_read(log):
                  f'{PICTURE_ERRORS[0]}')
 
 
-def _report_states(states, whole, log):
-    # The caller of some pages decides which of them stay in the book, so only a whole book gives the user a list to check.
-    for state, (text, one, many) in PAGE_STATES.items():
-        if states.get(state):
-            numbers = ', '.join(str(report.pdf_page(n)) for n in sorted(states[state]))
-            log.info(f'PDF OCR: {len(states[state])} pages {text}: {numbers}')
-            report.note(f'Tesseract pages {state}', numbers)
-            if whole:
-                report.check(f'PDF pages {numbers} {many}.' if len(states[state]) > 1 else f'PDF page {numbers} {one}.')
-
-
 def _find_styles(pages, log):
     try:
         found = font_style.decide(pages, BODY_MIN, BODY_MAX)
@@ -315,7 +292,7 @@ def ocr_model(plugin_path, tess, pdf_path, lang_code, log, use_layer=False, vari
     # Returns the book model of all or only these pages; its pictures go to picture_dir, and with no folder the book gets no pictures.
     read, dpis, layer = _read_pages(plugin_path, tess, pdf_path, lang_code, log, use_layer, variant, picture_dir, numbers)
     report.note('Tesseract lost lines', f'{read.recovered} read again from the gaps they left')
-    _report_states(read.states, numbers is None, log)
+    report.page_states('Tesseract', read.states, numbers is None, log)
     report.note('Tesseract tables', f'{len(read.tables)} found')
     if picture_dir is not None:
         pages_with = sum(1 for items in read.placed.values() if any(name not in read.tables for *_, name in items))

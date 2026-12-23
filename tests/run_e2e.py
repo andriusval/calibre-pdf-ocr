@@ -50,6 +50,7 @@ PADDLE_CASES = (
     ('nodiac', 'paddle', []),
     ('scan', 'paddle', ['nolang']),
     ('scan', 'paddle', []),
+    ('mixed', 'paddle', []),
     ('searchable', 'paddle', ['--pdf-ocr-force-ocr']),
     # Settings saved with 1.27.0 or older have this name of the engine.
     ('nodiac', 'pdf_oxide', ['--pdf-ocr-force-ocr']),

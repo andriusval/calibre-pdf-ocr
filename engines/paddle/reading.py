@@ -25,6 +25,8 @@ MAX_LINES = 1000
 LINE_HEIGHT, MAX_LINE_WIDTH = 48, 3200
 # PaddleOCR drops the lines below this confidence, which are mostly parts of pictures.
 MIN_LINE = 0.5
+# A box this many times as high as wide is a line on its side.
+TALL_BOX = 1.5
 SEARCH_SCALES = tuple((1 / 255 / spread, -mean / spread) for mean, spread in ((0.485, 0.229), (0.456, 0.224), (0.406, 0.225)))
 READ_SCALES = ((1 / 127.5, -1.0),) * 3
 # This part of the box height at the top and at the bottom is mostly the margin that the search adds.
@@ -227,14 +229,16 @@ class Reader:
                 raise RuntimeError(f'the PaddleOCR models could not load: {self.error}')
 
     def lines(self, page):
-        # Returns (box, words, confidence) of the lines of a gray page image, in its pixels.
+        # Returns [(box, words, confidence)] of a gray page image in its pixels, the count of the upright boxes without a read, and of all boxes.
         self._load()
-        out = []
-        for box in self._boxes(page):
+        out, tall, boxes = [], 0, self._boxes(page)
+        for box in boxes:
             found = self._line(page, box)
             if found and found[1] >= MIN_LINE:
                 out.append((box, *found))
-        return out
+            elif box[3] - box[1] > TALL_BOX * (box[2] - box[0]):
+                tall += 1
+        return out, tall, len(boxes)
 
     def _boxes(self, page):
         from PIL import Image

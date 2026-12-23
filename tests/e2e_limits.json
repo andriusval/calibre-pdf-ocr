@@ -345,6 +345,22 @@
     "footnotes_missing_max": 0,
     "_note": "PaddleOCR finds Lithuanian from the frequent words of its sample pages."
   },
+  "book mixed paddle": {
+    "cer_max": 3,
+    "wer_max": 8,
+    "empty_pages_max": 0,
+    "split_paragraphs_max": 0,
+    "pictures_missing_max": 0,
+    "pictures_extra_max": 1,
+    "table_errors_max": 0,
+    "cell_cer_max": 4,
+    "styles_kept_min": 100,
+    "styles_extra_max": 2,
+    "headings_missing_max": 0,
+    "headings_extra_max": 1,
+    "footnotes_missing_max": 0,
+    "_note": "The pages 3 and 8 are turned, and the page of handwriting stays a picture."
+  },
   "prose searchable force paddle": {
     "cer_max": 2,
     "wer_max": 6,

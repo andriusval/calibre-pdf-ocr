@@ -45,10 +45,20 @@ def _lines(texts, scale):
     return out
 
 
+def page_image(pdftoppm, tmp, number, dpi):
+    from calibre_plugins.pdf_ocr.page import common
+    path = os.path.join(tmp, common.render(pdftoppm, number, tmp, f'w{number}', dpi=dpi, jpeg=True))
+    try:
+        with open(path, 'rb') as f:
+            return f.read()
+    finally:
+        os.remove(path)
+
+
 def _page_pictures(job):
     # Returns (page number, [(box in XML units, JPEG, caption)], [indexes of texts to remove], {text index: (left, width, text) in XML units}).
-    from calibre_plugins.pdf_ocr.page import common, ink_pictures, picture_cut
-    pdftoppm, tmp, texts, number, dpi, tables = job
+    from calibre_plugins.pdf_ocr.page import common, ink_pictures, picture_cut, turned
+    pdftoppm, tmp, texts, number, dpi, tables, turn = job
     scale = dpi / (72 * common.XML_ZOOM)
     # The search needs only a gray image, which is a third of the size of a colour image, and most pages have no picture.
     common.run_tool([pdftoppm, '-q', '-gray', '-r', str(dpi), '-singlefile', '-f', str(number), '-l', str(number), 'src.pdf', f'g{number}'],
@@ -58,6 +68,8 @@ def _page_pictures(job):
     try:
         with common.open_image(gray_path) as gray:
             gray.load()
+            if turn:
+                gray = turned.upright(gray, turn)
             light = ink_pictures.paper_level(gray) >= LIGHT_PAPER
             for left, top, width, height in tables:
                 # The lines of a table look like a picture, and the book has the table as text.
@@ -76,6 +88,8 @@ def _page_pictures(job):
         height = common.median([line[3] for line in lines], 1)
         left, right = common._page_edges([line[:5] for line in lines]) if lines else (0, 1)
         with common.open_image(path) as image:
+            if turn:
+                image = turned.upright(image, turn)
             for box in boxes:
                 plain = [line[:5] for line in lines]
                 text = sum(part[2] * part[3] for line in plain if common._word_line(line[4]) for part in [common._overlap(box, line[:4])] if part)

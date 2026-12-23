@@ -14,7 +14,7 @@ from calibre_plugins.pdf_ocr import ocr_cache, route  # noqa: E402
 from calibre_plugins.pdf_ocr.engines import paddle, tesseract  # noqa: E402
 from calibre_plugins.pdf_ocr.engines.tesseract import binary  # noqa: E402
 from calibre_plugins.pdf_ocr.engines.paddle import ocr, onnx, reading  # noqa: E402
-from calibre_plugins.pdf_ocr.page import common, ink_pictures, tables  # noqa: E402
+from calibre_plugins.pdf_ocr.page import common, ink_pictures, tables, turned  # noqa: E402
 try:
     from PIL import Image
 except ImportError:
@@ -174,10 +174,10 @@ class CacheTest(unittest.TestCase):
     def test_a_second_read_of_a_page_uses_no_model(self):
         # The words come back from JSON as lists, and the page model takes them in the same way.
         lines = [((1, 2, 30, 12), [('žodis', 1, 30)], 0.9)]
-        reader = mock.Mock(identity=['paddle', 'latin'], lines=mock.Mock(return_value=lines))
+        reader = mock.Mock(identity=['paddle', 'latin'], lines=mock.Mock(return_value=(lines, 0, 1)))
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(ocr_cache, 'folder', return_value=os.path.join(tmp, 'cache')):
             for page, reads in ((Image.new('L', (9, 9)), 1), (Image.new('L', (9, 9)), 1), (Image.new('L', (9, 9), 5), 2), (Image.new('L', (3, 27)), 3)):
-                (box, words, sure), = ocr._read_lines(reader, page)
+                (box, words, sure), = ocr._read_lines(reader, page)[0]
                 self.assertEqual((tuple(box), [tuple(w) for w in words], sure), lines[0])
                 self.assertEqual(reader.lines.call_count, reads)
             reader.identity = ['paddle', 'eslav']
@@ -231,7 +231,7 @@ class LayoutTest(unittest.TestCase):
         table = (450, 0, 400, 400, [['cell'], ['more']], True)
         calibre = {name: mock.MagicMock() for name in ('calibre', 'calibre.ebooks', 'calibre.ebooks.metadata', 'calibre.ebooks.metadata.pdf')}
         with (tempfile.TemporaryDirectory() as tmp, mock.patch.dict(sys.modules, calibre), mock.patch.object(common, 'render', return_value='p.pgm'), mock.patch.object(common, 'open_image', return_value=page),
-                mock.patch.object(ocr, '_read_lines', return_value=found), mock.patch.object(ocr, '_find_tables', return_value=[table])):
+                mock.patch.object(ocr, '_read_lines', return_value=(found, 0, 2)), mock.patch.object(ocr, '_find_tables', return_value=[table])):
             open(os.path.join(tmp, 'p.pgm'), 'w').close()
             out = ocr.read_page(None, tmp, 1, (216, 120))
         self.assertEqual([[w[0] for w in ln[4]] for ln in out.lines], [['text']])
@@ -261,6 +261,46 @@ class FirstLetterTest(unittest.TestCase):
     def test_a_letter_above_the_text_or_of_its_size_stays_a_line(self):
         self.assertEqual(self.join((200, 10, 50, 60, 'I'), (10, 100, 400, 20, 'the text'))[0], ['I', 'the text'])
         self.assertEqual(self.join((10, 10, 20, 20, 'I'), (35, 10, 400, 20, 'was there'))[0], ['I', 'was there'])
+
+
+class TurnedPageTest(unittest.TestCase):
+    TEXT = [((10, 20 + 30 * n, 400, 45 + 30 * n), [('eilutė', 10, 200), ('teksto', 210, 400)], 0.97) for n in range(10)]
+    MARKS = [(box, [('a|ə', 10, 200)], 0.6) for box, _, _ in TEXT]
+    HEAD = ((10, 5, 200, 25), [('Skyrius', 10, 200)], 0.95)
+
+    def read(self, first, *turned_reads):
+        page = Image.new('L', (500, 700), 255)
+        with mock.patch.object(ocr, '_read_lines', side_effect=[first] + [(found, 0, len(found)) for found in turned_reads]) as asked:
+            found, image, turn, readable = ocr._read_upright(None, page)
+        return found, turn and turn.angle, image.size, asked.call_count, readable
+
+    def test_a_clear_page_has_one_read(self):
+        self.assertEqual(self.read((self.TEXT, 0, 10)), (self.TEXT, None, (500, 700), 1, True))
+        # A picture with a few marks and an empty page are no turned pages.
+        self.assertEqual(self.read(([], 0, 2))[1:], (None, (500, 700), 1, True))
+
+    def test_an_upside_down_page_turns(self):
+        self.assertEqual(self.read((self.MARKS, 0, 10), self.TEXT), (self.TEXT, 180, (500, 700), 2, True))
+
+    def test_a_page_on_its_side_tries_both_turns_and_keeps_its_head(self):
+        found, angle, size, reads, _ = self.read(([self.HEAD], 10, 11), [self.HEAD] + self.MARKS, [self.HEAD] + self.TEXT)
+        self.assertEqual((len(found), angle, size, reads), (11, 270, (700, 525), 3))
+
+    def test_a_page_that_no_turn_makes_clear_is_no_text(self):
+        marks = [(box, words * 3, sure) for box, words, sure in self.MARKS]
+        self.assertEqual(self.read((marks, 0, 10), marks), (marks, None, (500, 700), 2, False))
+        # A few marks in a picture do not make the whole page a picture.
+        self.assertEqual(self.read((self.MARKS[:3], 0, 3), self.MARKS[:3])[4], True)
+
+    def test_the_upright_image_keeps_the_places_of_the_margins(self):
+        page = Image.new('L', (100, 200), 255)
+        page.paste(0, (20, 4, 40, 10))
+        page.paste(50, (20, 190, 40, 196))
+        page.paste(100, (90, 50, 100, 60))
+        out = turned.upright(page, turned.Turn(90, [(0.2, 0.02, 0.4, 0.05), (0.2, 0.95, 0.4, 0.98)]))
+        self.assertEqual(out.size, (200, 10 + 100 + 10))
+        self.assertEqual((out.getpixel((75, 6)), out.getpixel((75, 112)), out.getpixel((145, 105))), (0, 50, 100))
+        self.assertEqual(out.histogram()[0], 120)
 
 
 class LoadTest(unittest.TestCase):

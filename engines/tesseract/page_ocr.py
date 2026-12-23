@@ -9,10 +9,9 @@ from calibre_plugins.pdf_ocr.downloads import file_sha256
 from calibre_plugins.pdf_ocr.page.common import BODY_MAX, BODY_MIN, DPI, MIN_LOST_LINE_LETTERS, PAGE_TIMEOUT, median, open_image, render, run_tool
 from calibre_plugins.pdf_ocr.page.ink_pictures import ink_pictures, parse_pictures
 from calibre_plugins.pdf_ocr.page.picture_cut import _cut_pictures
+from calibre_plugins.pdf_ocr.page.turned import MARGIN_BAND
 from calibre_plugins.pdf_ocr.engines.tesseract.results import PICTURE_ERRORS, STYLE_ERRORS, TABLE_ERRORS
 
-# The top and the bottom share of a page where a running head or a page number can stay upright on a turned page.
-MARGIN_BAND = 0.12
 # Text on its side gives marks with a low confidence, so only a clear line counts as an upright margin line.
 MARGIN_MIN_CONF = 80
 # A line at least this part of the widest line on the page is a full line, which gives the line pitch.

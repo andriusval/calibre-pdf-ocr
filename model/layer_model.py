@@ -394,13 +394,16 @@ def to_lines(lines, sx, sy):
 def _pictures(job):
     # The picture search reads the plain text of each element, and a failed search leaves the page without pictures.
     from calibre_plugins.pdf_ocr.searchable import layer_pictures
-    pdftoppm, tmp, tables, number, width, height, lines = job
+    pdftoppm, tmp, tables, turn, whole, number, width, height, lines = job
     from calibre_plugins.pdf_ocr.page import common
     size = (width / ZOOM, height / ZOOM)
     # The search measures the text near a picture by its lines, as in the reflow route, so it gets whole lines.
     texts = [(left, top, w, h, ' '.join(word[0] for word in words)) for left, top, w, h, words in lines]
     try:
-        return layer_pictures._page_pictures((pdftoppm, tmp, texts, number, common.page_dpi(size if all(size) else None), [table[:4] for table in tables])), None
+        if whole:
+            data = layer_pictures.page_image(pdftoppm, tmp, number, common.page_dpi(size if all(size) else None))
+            return (number, [((0, 0, width, height), data, '')], range(len(lines)), {}), None
+        return layer_pictures._page_pictures((pdftoppm, tmp, texts, number, common.page_dpi(size if all(size) else None), [table[:4] for table in tables], turn)), None
     except Exception as e:
         return (number, [], [], {}), f'{type(e).__name__}: {e}'
 
@@ -653,16 +656,16 @@ def _filled(pages, found, fill, tables):
     return new, out
 
 
-def book_from_lines(pdf_path, lang, pages, tmp, log, picture_dir, source, fill=None, tables=None):
-    # Pages are (number, width, height, lines) in XML units, and tables has (left, top, width, height, rows, ruled) by page number.
+def book_from_lines(pdf_path, lang, pages, tmp, log, picture_dir, source, fill=None, tables=None, turns=None, states=None):
+    # The lines and the tables (left, top, width, height, rows, ruled) of a page have XML units, on a turned page in its upright image.
     from calibre.ebooks.metadata.pdf import get_tools
     from calibre_plugins.pdf_ocr import report
     from calibre_plugins.pdf_ocr.page import common
     from calibre_plugins.pdf_ocr.searchable import layer_pictures
-    found, errors, tables = {}, [], tables or {}
+    found, errors, tables, turns, states = {}, [], tables or {}, turns or {}, states or {}
     if picture_dir is not None:
         with ThreadPoolExecutor(common.workers()) as ex:
-            for (number, cut, gone, changed), error in ex.map(_pictures, [(get_tools()[1], tmp, tables.get(page[0], ()), *page) for page in pages]):
+            for (number, cut, gone, changed), error in ex.map(_pictures, [(get_tools()[1], tmp, tables.get(page[0], ()), turns.get(page[0]), page[0] in states.get('picture', ()), *page) for page in pages]):
                 found[number] = (cut, set(gone), changed)
                 if error:
                     errors.append(error)
@@ -709,7 +712,7 @@ def book_from_lines(pdf_path, lang, pages, tmp, log, picture_dir, source, fill=N
             placed[number].sort(key=lambda p: (p[1], p[0]))
         out.append((number, (round(width * scale), round(height * scale), kept)))
     book = book_model.build(lang, [(number, (w, h, [])) for number, (w, h, _) in out], {number: common.DPI for number, _ in out},
-                            {}, placed, captions, rows, pdf_bytes=os.path.getsize(pdf_path))
+                            states, placed, captions, rows, pdf_bytes=os.path.getsize(pdf_path))
     book.source = source
     for page, (_, (_, _, lines)) in zip(book.pages, out):
         page.lines = to_lines(lines, scale, scale)

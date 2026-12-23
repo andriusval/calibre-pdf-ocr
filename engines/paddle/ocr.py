@@ -22,6 +22,14 @@ def library():
 
 # A large first letter is this many times as high as the line beside it.
 FIRST_LETTER = 1.8
+# The mean confidence of a text page is above 0.85 in our tests, and of an upside-down page or handwriting it is near 0.6.
+TEXT_SURE = 0.7
+# A picture can have a few marks that read as letters, so only a page with more of them is an unreadable text page.
+UNREADABLE_LETTERS = 30
+# A turned page counts only with this many new letters in clear lines, and with this part of its letters in them.
+CLEAR_LINE, TURN_LETTERS, CLEAR_PART = 0.8, 20, 0.7
+# A picture with one or two marks is no page on its side.
+TURN_BOXES = 3
 # The files that decide which words come out of a page image.
 RULES = ('engines/paddle/reading.py', 'engines/paddle/onnx.py', 'page/ink_pictures.py')
 
@@ -102,9 +110,45 @@ def _find_tables(reader, page, found, boxes, dpi):
         return [(*box, 100 * sure, text) for (_, words, sure), line in zip(found, boxes) for (text, _, _), box in zip(words, line)]
 
     def read(clean):
-        lines = _read_lines(reader, clean)
+        lines = _read_lines(reader, clean)[0]
         return flat(lines, _boxes(font_style.prepare(clean), lines))
     return tables.find(page, flat(found, boxes), dpi, read)
+
+
+def _letters(found, least=0.0):
+    return sum(sum(map(str.isalnum, word[0])) for _, words, sure in found if sure >= least for word in words)
+
+
+def _heads(found, size):
+    # The clear lines at the page edges, because a running head can stay upright beside a table on its side.
+    from calibre_plugins.pdf_ocr.page.turned import MARGIN_BAND
+    out = []
+    for box, words, sure in found:
+        text = ' '.join(word[0] for word in words)
+        edge = box[3] < MARGIN_BAND * size[1] or box[1] > (1 - MARGIN_BAND) * size[1]
+        if edge and sure >= CLEAR_LINE and re.search(r'[^\W\d_]{2}|^\d{1,4}$', text):
+            out.append(tuple(v / side for v, side in zip(box, size * 2)))
+    return out
+
+
+def _read_upright(reader, page):
+    # Returns (lines, image, turn, readable) of a page; only a page with a bad read gets a read of its turned image.
+    from calibre_plugins.pdf_ocr.page import turned
+    found, tall, count = _read_lines(reader, page)
+    letters = _letters(found)
+    sure = sum(_letters([line]) * line[2] for line in found) / max(1, letters)
+    if count < TURN_BOXES or sure >= TEXT_SURE and 2 * tall <= count:
+        return found, page, None, True
+    # A running head on an upside-down page is upside down too.
+    turns = [turned.Turn(angle, _heads(found, page.size)) for angle in (90, 270)] if 2 * tall > count else [turned.Turn(180, [])]
+    for turn in turns:
+        image = turned.upright(page, turn)
+        again = _read_lines(reader, image)[0]
+        clear = _letters(again, CLEAR_LINE)
+        # The upright lines are clear in both reads, so only new clear letters show the correct turn.
+        if clear >= _letters(found, CLEAR_LINE) + TURN_LETTERS and clear >= CLEAR_PART * _letters(again):
+            return again, image, turn, True
+    return found, page, None, sure >= TEXT_SURE or letters < UNREADABLE_LETTERS
 
 
 def _inside(box, tables):
@@ -113,7 +157,7 @@ def _inside(box, tables):
 
 
 # A page in XML units with the exact place of each word, and the measures of the words of each line for the styles.
-PageRead = collections.namedtuple('PageRead', 'width height lines measures tables errors')
+PageRead = collections.namedtuple('PageRead', 'width height lines measures tables errors turn readable')
 
 
 def read_page(reader, tmp, number, size, layout=True):
@@ -125,9 +169,9 @@ def read_page(reader, tmp, number, size, layout=True):
         page = common.open_image(path).convert('L')
     finally:
         os.remove(path)
-    found, measures, tables, errors = _read_lines(reader, page), {}, [], {}
+    (found, page, turn, readable), measures, tables, errors = _read_upright(reader, page), {}, [], {}
     boxes = [[(a, y0, b - a, y1 - y0) for _, a, b in words] for (_, y0, _, y1), words, _ in found]
-    if layout:
+    if layout and readable:
         # The text is a book also without its styles and tables, so an error in these searches keeps it.
         try:
             ink = font_style.prepare(page)
@@ -155,7 +199,7 @@ def read_page(reader, tmp, number, size, layout=True):
         lines.append((item, styles))
     lines.sort(key=lambda item: (item[0][1], item[0][0]))
     return PageRead(page.width * unit, page.height * unit, [line for line, _ in lines], [m for _, m in lines],
-                    [(*(v * unit for v in table[:4]), *table[4:]) for table in tables], errors)
+                    [(*(v * unit for v in table[:4]), *table[4:]) for table in tables], errors, turn, readable)
 
 
 def _first_letter_line(lines, letter):
@@ -223,7 +267,7 @@ def text_reader(plugin_path, pdf_path, lang, tmp, last, log):
 
 def book(plugin, pdf_path, log, lang, picture_dir, fill=False, numbers=None):
     # Returns the book model of all or only these pages; its pictures go to picture_dir, and with no folder the book gets no pictures.
-    from calibre_plugins.pdf_ocr import conversion_cache
+    from calibre_plugins.pdf_ocr import conversion_cache, report
     from calibre_plugins.pdf_ocr.engines.paddle.models import OLD_CALIBRE, supported
     from calibre_plugins.pdf_ocr.model import layer_model
     from calibre_plugins.pdf_ocr.page import common
@@ -233,26 +277,29 @@ def book(plugin, pdf_path, log, lang, picture_dir, fill=False, numbers=None):
                          f'and {OLD_CALIBRE}. ' + tesseract_install_hint())
     with tempfile.TemporaryDirectory(prefix='pdf_ocr_paddle_') as tmp:
         conversion_cache.place_pdf(pdf_path, tmp)
-        numbers = numbers or list(range(1, common.page_count(tmp) + 1))
+        whole, numbers = numbers is None, numbers or list(range(1, common.page_count(tmp) + 1))
         if not numbers:
             raise ValueError(f'PDF OCR: the PDF has no pages: {pdf_path}')
         reader = make_reader(plugin.plugin_path, lang, log)
         try:
-            pages, tables = _read_pages(reader, tmp, numbers, log)
+            pages, tables, turns, marks = _read_pages(reader, tmp, numbers, log)
         finally:
             reader.close()
-        add = (lambda pages, pictures: _fill(pdf_path, tmp, pages, pictures, log)) if fill else None
-        return layer_model.book_from_lines(pdf_path, lang, pages, tmp, log, picture_dir, 'paddle', add, tables)
+        # The book shows handwriting or a map as a picture, and a book without pictures keeps the letters that OCR read.
+        states = {'turned': list(turns), 'unreadable' if picture_dir is None else 'picture': marks}
+        report.page_states('PaddleOCR', states, whole, log)
+        add = (lambda pages, pictures: _fill(pdf_path, tmp, pages, pictures, turns, log)) if fill else None
+        return layer_model.book_from_lines(pdf_path, lang, pages, tmp, log, picture_dir, 'paddle', add, tables, turns, states)
 
 
 def _read_pages(reader, tmp, numbers, log):
-    # Returns the pages as (number, width, height, lines) in XML units, and their tables by page number.
+    # Returns the pages as (number, width, height, lines) in XML units, and tables and turns by page number, and the unreadable pages.
     import time
     from calibre_plugins.pdf_ocr import ocr_cache, report
     from calibre_plugins.pdf_ocr.page import common
     ocr_cache.start()
     started, sizes = time.monotonic(), common.page_sizes(tmp, numbers[-1])
-    pages, measures, tables, errors, failed = [], [], {}, {}, []
+    pages, measures, tables, turns, marks, errors, failed = [], [], {}, {}, [], {}, []
 
     def read(number):
         try:
@@ -266,12 +313,16 @@ def _read_pages(reader, tmp, numbers, log):
                 log.error(f'OCR failed on page {number}: {error}')
                 failed.append(number)
                 width, height = (side * common.XML_ZOOM for side in sizes.get(number, (0, 0)))
-                page = PageRead(width, height, [], [], [], {})
+                page = PageRead(width, height, [], [], [], {}, None, True)
             else:
                 log.info(f'OCR page {number}/{numbers[-1]}...')
             pages.append((number, *page[:3]))
             measures.append(page.measures)
             tables[number] = page.tables
+            if page.turn:
+                turns[number] = page.turn
+            if not page.readable:
+                marks.append(number)
             for what, e in page.errors.items():
                 errors.setdefault(what, []).append(f'{type(e).__name__}: {e}')
     seconds = time.monotonic() - started
@@ -289,10 +340,10 @@ def _read_pages(reader, tmp, numbers, log):
     report.note('PaddleOCR styles', f"{count['b']} bold and {count['i']} italic words")
     report.note('PaddleOCR drop caps', f'{letters} large first letters joined to their words')
     report.note('PaddleOCR tables', f'{sum(map(len, tables.values()))} found')
-    return pages, tables
+    return pages, tables, turns, marks
 
 
-def _fill(pdf_path, tmp, pages, pictures, log):
+def _fill(pdf_path, tmp, pages, pictures, turns, log):
     # The text layer fills the lines that OCR did not read, with the same rules as for Tesseract.
     from calibre_plugins.pdf_ocr import report
     from calibre_plugins.pdf_ocr.model import layer_model
@@ -301,7 +352,9 @@ def _fill(pdf_path, tmp, pages, pictures, log):
     def text(words):
         return ' '.join(word[0] for word in words)
     plain = [(n, (w, h, [(*ln[:4], text(ln[4])) for ln in lines])) for n, w, h, lines in pages]
-    filled, added = layer_lines.fill_from_text_layer(plain, layer_lines.text_layer_lines(pdf_path, tmp), pictures)
+    # The text layer of a turned page has the coordinates of the page as it is in the PDF.
+    layer = {n: page for n, page in layer_lines.text_layer_lines(pdf_path, tmp).items() if n not in turns}
+    filled, added = layer_lines.fill_from_text_layer(plain, layer, pictures)
     out = []
     for (n, w, h, lines), (_, (_, _, new)) in zip(pages, filled):
         own = {(*ln[:4], text(ln[4])): ln for ln in lines}
