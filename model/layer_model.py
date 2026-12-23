@@ -394,13 +394,13 @@ def to_lines(lines, sx, sy):
 def _pictures(job):
     # The picture search reads the plain text of each element, and a failed search leaves the page without pictures.
     from calibre_plugins.pdf_ocr.searchable import layer_pictures
-    pdftoppm, tmp, number, width, height, lines = job
+    pdftoppm, tmp, tables, number, width, height, lines = job
     from calibre_plugins.pdf_ocr.page import common
     size = (width / ZOOM, height / ZOOM)
     # The search measures the text near a picture by its lines, as in the reflow route, so it gets whole lines.
     texts = [(left, top, w, h, ' '.join(word[0] for word in words)) for left, top, w, h, words in lines]
     try:
-        return layer_pictures._page_pictures((pdftoppm, tmp, texts, number, common.page_dpi(size if all(size) else None))), None
+        return layer_pictures._page_pictures((pdftoppm, tmp, texts, number, common.page_dpi(size if all(size) else None), [table[:4] for table in tables])), None
     except Exception as e:
         return (number, [], [], {}), f'{type(e).__name__}: {e}'
 
@@ -640,9 +640,9 @@ def layer_book(pdf_path, lang, log, picture_dir=None, born_digital=False):
     return book
 
 
-def _filled(pages, found, fill):
-    # The fill gets the picture boxes, so that it adds no text layer line in a picture; the kept lines are the same objects.
-    pictures = {n: [(*box, '') for box, _, _ in cut] for n, (cut, _, _) in found.items()}
+def _filled(pages, found, fill, tables):
+    # The fill gets the picture and table boxes, so that it adds no line in them; the kept lines are the same objects.
+    pictures = {n: [(*box, '') for box, _, _ in found.get(n, ((),))[0]] + [(*table[:4], '') for table in tables.get(n, ())] for n, *_ in pages}
     new = fill(pages, pictures)
     out = {}
     for (number, _, _, old), (_, _, _, lines) in zip(pages, new):
@@ -653,26 +653,26 @@ def _filled(pages, found, fill):
     return new, out
 
 
-def book_from_lines(pdf_path, lang, pages, tmp, log, picture_dir, source, fill=None):
-    # Pages are (number, width, height, lines) in XML units, and tmp holds src.pdf for the picture search in the page images.
+def book_from_lines(pdf_path, lang, pages, tmp, log, picture_dir, source, fill=None, tables=None):
+    # Pages are (number, width, height, lines) in XML units, and tables has (left, top, width, height, rows, ruled) by page number.
     from calibre.ebooks.metadata.pdf import get_tools
     from calibre_plugins.pdf_ocr import report
     from calibre_plugins.pdf_ocr.page import common
     from calibre_plugins.pdf_ocr.searchable import layer_pictures
-    found, errors = {}, []
+    found, errors, tables = {}, [], tables or {}
     if picture_dir is not None:
         with ThreadPoolExecutor(common.workers()) as ex:
-            for (number, cut, gone, changed), error in ex.map(_pictures, [(get_tools()[1], tmp, *page) for page in pages]):
+            for (number, cut, gone, changed), error in ex.map(_pictures, [(get_tools()[1], tmp, tables.get(page[0], ()), *page) for page in pages]):
                 found[number] = (cut, set(gone), changed)
                 if error:
                     errors.append(error)
     if errors:
         log.warn(f'PDF OCR: the picture search failed on {len(errors)} pages, so they have no pictures: {errors[0]}')
     if fill is not None:
-        pages, found = _filled(pages, found, fill)
+        pages, found = _filled(pages, found, fill, tables)
     # The model rules use the pixels of a page image, so the XML places get the scale of the OCR route.
     scale = common.DPI / (72 * ZOOM)
-    placed, captions, out, count = {}, {}, [], 0
+    placed, captions, rows, out, count = {}, {}, {}, [], 0
     for number, width, height, lines in pages:
         cut, gone, changed = found.get(number, ((), (), {}))
         kept = []
@@ -700,9 +700,16 @@ def book_from_lines(pdf_path, lang, pages, tmp, log, picture_dir, source, fill=N
             if caption:
                 captions[name] = caption
             count += 1
+        for i, table in enumerate(tables.get(number, ()), 1):
+            # The name only identifies the table in the model, because the book shows the table as HTML without a file.
+            name = f'ocr-table-{number}-{i}.jpg'
+            rows[name] = table[4:]
+            placed.setdefault(number, []).append(tuple(round(v * scale) for v in table[:4]) + (name,))
+        if tables.get(number):
+            placed[number].sort(key=lambda p: (p[1], p[0]))
         out.append((number, (round(width * scale), round(height * scale), kept)))
     book = book_model.build(lang, [(number, (w, h, [])) for number, (w, h, _) in out], {number: common.DPI for number, _ in out},
-                            {}, placed, captions, {}, pdf_bytes=os.path.getsize(pdf_path))
+                            {}, placed, captions, rows, pdf_bytes=os.path.getsize(pdf_path))
     book.source = source
     for page, (_, (_, _, lines)) in zip(book.pages, out):
         page.lines = to_lines(lines, scale, scale)

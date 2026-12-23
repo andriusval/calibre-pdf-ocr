@@ -14,7 +14,11 @@ from calibre_plugins.pdf_ocr import ocr_cache, route  # noqa: E402
 from calibre_plugins.pdf_ocr.engines import paddle, tesseract  # noqa: E402
 from calibre_plugins.pdf_ocr.engines.tesseract import binary  # noqa: E402
 from calibre_plugins.pdf_ocr.engines.paddle import ocr, onnx, reading  # noqa: E402
-from calibre_plugins.pdf_ocr.page import common, ink_pictures  # noqa: E402
+from calibre_plugins.pdf_ocr.page import common, ink_pictures, tables  # noqa: E402
+try:
+    from PIL import Image
+except ImportError:
+    raise unittest.SkipTest('this test needs Pillow')
 
 
 def line(text, step=10):
@@ -96,6 +100,11 @@ class WordTest(unittest.TestCase):
         found = reading.words(line('ab cd'), columns((2, 19)))
         self.assertEqual(found[1][2], 46)
 
+    def test_a_very_wide_gap_is_a_space(self):
+        self.assertEqual([w[0] for w in reading.words([('i', 1.0, 5), ('i', 1.0, 15), ('3', 1.0, 90)], columns((2, 20), (85, 95)), 30)], ['ii', '3'])
+        self.assertEqual([w[0] for w in reading.words(line('ab'), columns((2, 8), (12, 18)), 30)], ['ab'])
+        self.assertEqual([w[0] for w in reading.words([('。', 1.0, 5), ('这', 1.0, 90)], columns((2, 8), (80, 99)), 30)], ['。这'])
+
     def test_a_line_without_dark_ink_keeps_its_words(self):
         self.assertEqual([w[0] for w in reading.words(line('ab cd'), columns())], ['ab', 'cd'])
         self.assertEqual(reading.words([], columns((2, 5))), [])
@@ -167,19 +176,79 @@ class CacheTest(unittest.TestCase):
         lines = [((1, 2, 30, 12), [('žodis', 1, 30)], 0.9)]
         reader = mock.Mock(identity=['paddle', 'latin'], lines=mock.Mock(return_value=lines))
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(ocr_cache, 'folder', return_value=os.path.join(tmp, 'cache')):
-            path = os.path.join(tmp, 'page')
-            for data, reads in ((b'one', 1), (b'one', 1), (b'two', 2)):
-                with open(path, 'wb') as f:
-                    f.write(data)
-                (box, words, sure), = ocr._read_lines(reader, None, path)
+            for page, reads in ((Image.new('L', (9, 9)), 1), (Image.new('L', (9, 9)), 1), (Image.new('L', (9, 9), 5), 2), (Image.new('L', (3, 27)), 3)):
+                (box, words, sure), = ocr._read_lines(reader, page)
                 self.assertEqual((tuple(box), [tuple(w) for w in words], sure), lines[0])
                 self.assertEqual(reader.lines.call_count, reads)
             reader.identity = ['paddle', 'eslav']
-            ocr._read_lines(reader, None, path)
-            self.assertEqual(reader.lines.call_count, 3)
-            with mock.patch.dict(os.environ, {ocr_cache.ENV_SWITCH: '0'}):
-                ocr._read_lines(reader, None, path)
+            ocr._read_lines(reader, page)
             self.assertEqual(reader.lines.call_count, 4)
+            with mock.patch.dict(os.environ, {ocr_cache.ENV_SWITCH: '0'}):
+                ocr._read_lines(reader, page)
+            self.assertEqual(reader.lines.call_count, 5)
+
+
+class LayoutTest(unittest.TestCase):
+    def ink(self, *boxes, size=(200, 60)):
+        image = Image.new('L', size)
+        for box in boxes:
+            image.paste(255, box)
+        return image
+
+    def test_a_word_box_ends_at_its_ink(self):
+        # The ink at the edges of the line box belongs to the lines above and below.
+        ink = self.ink((10, 0, 60, 6), (10, 20, 60, 40), (30, 14, 34, 17), (80, 28, 120, 40), (10, 55, 60, 60))
+        found = [((5, 0, 130, 60), [('Šone', 10, 60), ('mano', 80, 120)], 0.9)]
+        self.assertEqual(ocr._boxes(ink, found), [[(10, 14, 50, 26), (80, 28, 40, 12)]])
+
+    def test_a_line_without_ink_keeps_its_box(self):
+        self.assertEqual(ocr._boxes(self.ink(), [((0, 5, 90, 50), [('a', 0, 90)], 0.9)]), [[(0, 5, 90, 45)]])
+
+    def test_only_scripts_with_italics_have_styles(self):
+        self.assertTrue(all(map(ocr._has_styles, ('žodis', 'слово', 'λέξη'))))
+        self.assertFalse(any(map(ocr._has_styles, ('العدد', '世界人权', 'ข้อความ', '12'))))
+
+    def test_the_styles_go_to_the_words(self):
+        words = [(f'žodis{n}', (n * 50, 20), 40, '', (0, 20)) for n in range(50)]
+        measures = [(6.0 if n == 7 else 4.0, 1.5 if n == 9 else 0.8) for n in range(50)]
+        (page,), count = ocr._with_styles([(1, 900, 900, [(0, 0, 800, 20, words)])], [[measures]])
+        self.assertEqual({n: w[3] for n, w in enumerate(page[3][0][4]) if w[3]}, {7: 'b', 9: 'i'})
+        self.assertEqual([w[0] for w in page[3][0][4]], [w[0] for w in words])
+        self.assertEqual(count, {'b': 1, 'i': 1})
+
+    def test_the_lines_of_a_grid_go_before_the_read(self):
+        page = Image.new('L', (900, 500), 255)
+        for x in (50, 300, 550, 800):
+            page.paste(0, (x, 50, x + 4, 404))
+        for y in (50, 167, 284, 400):
+            page.paste(0, (50, y, 804, y + 4))
+        clean = []
+        tables.find(page, [], 300, lambda image: clean.append(image) or [])
+        self.assertEqual([image.histogram()[0] for image in clean], [0])
+
+
+class LoadTest(unittest.TestCase):
+    def reader(self, load):
+        with mock.patch.object(reading.onnx, 'Runtime') as runtime:
+            runtime.return_value.load = load
+            return reading.Reader('', b'1', b'2', 'a\n', 'latin')
+
+    def test_the_models_load_for_the_first_page_only(self):
+        load = mock.Mock()
+        reader = self.reader(load)
+        self.assertEqual(load.call_count, 0)
+        reader._load()
+        reader._load()
+        self.assertEqual(load.call_count, 3)
+
+    def test_a_model_that_cannot_load_gives_one_error_for_all_pages(self):
+        load = mock.Mock(side_effect=[1, MemoryError('full')])
+        reader = self.reader(load)
+        for _ in range(3):
+            with self.assertRaisesRegex(RuntimeError, 'full'):
+                reader._load()
+        self.assertEqual(load.call_count, 2)
+        reader.runtime.close.assert_called_once()
 
 
 class ChoiceTest(unittest.TestCase):

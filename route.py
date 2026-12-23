@@ -310,7 +310,7 @@ def choose_engine(options, log, plugin_path=None, tesseract_only=False):
         log.warn(f'PDF OCR: Tesseract 4 or newer is not available, and {paddle.OLD_CALIBRE}. ' + tesseract_install_hint())
         return paddle.Paddle()
     log.warn("PDF OCR: Tesseract 4 or newer is not available, so PaddleOCR reads the pages. Tesseract makes fewer "
-             "word errors and finds tables, bold and italic words. " + tesseract_install_hint()
+             "word errors in Latin-script languages. " + tesseract_install_hint()
              + " Use Tesseract 5.5 or later, because older versions drop some text lines. "
              + tesseract_install_hint(upgrade=True))
     return paddle.Paddle()

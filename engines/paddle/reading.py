@@ -13,6 +13,8 @@ SEARCH_SIDE = 960
 MIN_INK, MIN_SCORE = 0.3, 0.6
 # The lines of a magazine page become too thin at the normal size, so a large page keeps this part of its size.
 SEARCH_PART = 0.4
+# The memory of the search grows with the image and several pages go at the same time, so a very large page gets this limit.
+SEARCH_PIXELS = 4_000_000
 # PaddleOCR grows a box by 1.5, but then the model loses spaces and marks at the cut edges of the letters.
 GROW = 2.0
 # Signs above and below the letters of these scripts reach into the next line, so a smaller box reads them better.
@@ -25,6 +27,12 @@ LINE_HEIGHT, MAX_LINE_WIDTH = 48, 3200
 MIN_LINE = 0.5
 SEARCH_SCALES = tuple((1 / 255 / spread, -mean / spread) for mean, spread in ((0.485, 0.229), (0.456, 0.224), (0.406, 0.225)))
 READ_SCALES = ((1 / 127.5, -1.0),) * 3
+# This part of the box height at the top and at the bottom is mostly the margin that the search adds.
+EDGE = 6
+# A gap of this part of the box height, which is almost the height of the letters, is never inside a word.
+WIDE_GAP = 0.6
+# From this character on, the signs of Chinese, Japanese and Korean have wide margins of their own.
+WIDE_SIGNS = chr(0x2E80)
 # A column of a line is empty when at most 4 of 255 parts of it have ink.
 EMPTY_COLUMNS = re.compile(b'[\x00-\x04]+')
 # The marks inside a number, the signs after a number, and the pairs of brackets, for the reading order of a right-to-left line.
@@ -160,15 +168,21 @@ def logical(letters):
     return [letter for part in reversed(parts) for letter in part]
 
 
-def words(letters, columns):
+def _gap(columns, low, high):
+    return max((m.end() - m.start() for m in EMPTY_COLUMNS.finditer(columns[low:high])), default=0)
+
+
+def words(letters, columns, wide=None):
     # Returns (text, left, right) of the words of a line; columns has the ink of each pixel column of the line image.
     parts, cur = [], []
     for char, _, x in letters + [(' ', 1.0, 0)]:
-        if not char.isspace():
+        # The model can miss the space in a very wide gap, for example before a page number.
+        split = wide and cur and max(char, cur[-1][0]) < WIDE_SIGNS and not char.isspace() and _gap(columns, *sorted((int(cur[-1][1]), int(x)))) >= wide
+        if not char.isspace() and not split:
             cur.append((char, x))
         elif cur:
             parts.append((''.join(c for c, _ in cur), min(x for _, x in cur), max(x for _, x in cur)))
-            cur = []
+            cur = [(char, x)] if split else []
     ink = [x for x, v in enumerate(columns) if v > 4]
     if not ink or not parts:
         return [(text, int(a), int(b) + 1) for text, a, b in parts]
@@ -193,7 +207,7 @@ class Reader:
         self.grow = GROW_TALL if model in TALL else GROW
         self.dictionary, self.chars = dictionary, None
         self.models, self.lock = (search, read, onnx.best_model()), threading.Lock()
-        self.search = self.read = self.best = None
+        self.search = self.read = self.best = self.error = None
 
     def close(self):
         self.runtime.close()
@@ -202,8 +216,15 @@ class Reader:
         # A book that comes from the cache needs no models, so the first page that needs them loads them.
         with self.lock:
             if self.models:
-                self.search, self.read, self.best = (self.runtime.load(model) for model in self.models)
-                self.models = None
+                models, self.models = self.models, None
+                try:
+                    self.search, self.read, self.best = (self.runtime.load(model) for model in models)
+                except Exception as e:
+                    # Another try would load the first model again for each page, so all pages get this error.
+                    self.error = e
+                    self.runtime.close()
+            if self.error:
+                raise RuntimeError(f'the PaddleOCR models could not load: {self.error}')
 
     def lines(self, page):
         # Returns (box, words, confidence) of the lines of a gray page image, in its pixels.
@@ -217,7 +238,7 @@ class Reader:
 
     def _boxes(self, page):
         from PIL import Image
-        scale = min(1.0, max(SEARCH_PART, SEARCH_SIDE / max(page.size)))
+        scale = min(1.0, max(SEARCH_PART, SEARCH_SIDE / max(page.size)), (SEARCH_PIXELS / (page.width * page.height)) ** 0.5)
         small = page if scale == 1 else page.resize([max(1, int(side * scale)) for side in page.size], Image.Resampling.LANCZOS)
         small = _padded(small, 32)
         shape, data = self.runtime.run(self.search, _channels(small, SEARCH_SCALES), (1, 3, small.height, small.width))
@@ -244,8 +265,11 @@ class Reader:
         pixel = image.width / shape[1] * crop.width / width
         letters = [(char, p, (step + 0.5) * pixel) for char, p, step in letters]
         dark = paper_level(crop) - INK_CONTRAST
-        columns = crop.point([255 if v < dark else 0 for v in range(256)]).resize((crop.width, 1), Image.Resampling.BOX).tobytes()
+        # The edges of the box can have ink of other lines or of a gray band, which hides the gaps between the words.
+        edge = crop.height // EDGE
+        middle = crop.crop((0, edge, crop.width, crop.height - edge))
+        columns = middle.point([255 if v < dark else 0 for v in range(256)]).resize((crop.width, 1), Image.Resampling.BOX).tobytes()
         if self.right_to_left:
             letters = logical(letters)
-        found = [(text, box[0] + a, box[0] + b) for text, a, b in words(letters, columns)]
+        found = [(text, box[0] + a, box[0] + b) for text, a, b in words(letters, columns, WIDE_GAP * crop.height)]
         return (found, sum(p for _, p, _ in letters) / len(letters)) if found else None

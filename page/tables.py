@@ -255,7 +255,7 @@ def find(page, words, dpi, read):
         clean.paste(0, mask=ink.crop((left, top, right, bottom)))
         draw = ImageDraw.Draw(clean)
         # The ruled lines go, because Tesseract reads them as letters and they hide the words beside them.
-        for t, b, l, r in across + [(v[2], v[3], v[0], v[1]) for v in down]:
+        for t, b, l, r in across + down:
             if _overlaps((l, t, r, b), (left, top, right, bottom)):
                 draw.rectangle((l - left - 1, t - top - 1, r - left, b - top), fill=255)
         if clean.histogram()[0] > MAX_INK * clean.width * clean.height:

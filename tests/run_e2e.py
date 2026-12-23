@@ -497,7 +497,7 @@ def main():
             except Exception as e:
                 failed.append('%s: cannot read the book: %r' % (case, e))
                 continue
-            # PaddleOCR finds no tables and styles, so its limits are only for the text.
+            # PaddleOCR makes other errors than Tesseract, so it has its own limits.
             suffix = variant + label + ('' if engine.startswith('tesseract') else ' paddle')
             # A limit for one text overrides the limit for its kind of text.
             case_limits = dict(limits.get('%s %s' % (expected['kind'], suffix), {}), **limits.get('%s %s' % (name, suffix), {}))

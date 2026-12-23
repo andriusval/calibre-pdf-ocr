@@ -42,8 +42,8 @@ OLD_ENGINES = {'pdf_oxide': 'paddle'}
 
 # Both Tesseract choices run the same program, so they share the text about it.
 TESSERACT_TIP = ('Tesseract: more accurate for Latin-script languages. In our test of 65 Lithuanian book pages, it had '
-                 '4.7 % character errors and 9.1 % word errors, against 5.6 % and 14.4 % for PaddleOCR. It also finds '
-                 'tables, bold and italic words. On Windows, the plugin downloads '
+                 '4.7 % character errors and 9.1 % word errors, against 5.2 % and 14.0 % for PaddleOCR. '
+                 'On Windows, the plugin downloads '
                  'Tesseract if Tesseract 5.5 or newer is not installed. On macOS and Linux, you install it.')
 
 # The strong and weak points of each engine, for the option help and the tool tips of the Convert dialog.
@@ -56,8 +56,8 @@ ENGINE_TIPS = {
                        'Try it when the fast models give too many errors. ' + TESSERACT_TIP),
     'paddle': ('PaddleOCR: also for scripts such as Cyrillic, Greek, Arabic, Chinese and Thai. '
                'The plugin downloads only its models, and calibre has the program that runs them. Its lines go into the same book model '
-               'as the lines of Tesseract, so the book gets paragraphs, headings and pictures. Weak points: more '
-               'word errors for Latin-script languages, and no tables, bold or italic words. It needs calibre 9.0 or newer.'),
+               'as the lines of Tesseract, so the book gets paragraphs, headings and pictures. Weak point: more '
+               'word errors for Latin-script languages. It needs calibre 9.0 or newer.'),
 }
 
 

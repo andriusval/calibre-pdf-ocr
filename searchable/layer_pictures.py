@@ -48,7 +48,7 @@ def _lines(texts, scale):
 def _page_pictures(job):
     # Returns (page number, [(box in XML units, JPEG, caption)], [indexes of texts to remove], {text index: (left, width, text) in XML units}).
     from calibre_plugins.pdf_ocr.page import common, ink_pictures, picture_cut
-    pdftoppm, tmp, texts, number, dpi = job
+    pdftoppm, tmp, texts, number, dpi, tables = job
     scale = dpi / (72 * common.XML_ZOOM)
     # The search needs only a gray image, which is a third of the size of a colour image, and most pages have no picture.
     common.run_tool([pdftoppm, '-q', '-gray', '-r', str(dpi), '-singlefile', '-f', str(number), '-l', str(number), 'src.pdf', f'g{number}'],
@@ -59,6 +59,9 @@ def _page_pictures(job):
         with common.open_image(gray_path) as gray:
             gray.load()
             light = ink_pictures.paper_level(gray) >= LIGHT_PAPER
+            for left, top, width, height in tables:
+                # The lines of a table look like a picture, and the book has the table as text.
+                gray.paste(255, tuple(round(v * scale) for v in (left, top, left + width, top + height)))
             words = _words(texts, scale)
             options = {'contrast': INK_CONTRAST, 'max_gray': 250} if light else {}
             boxes = ink_pictures.ink_pictures(gray_path, words, dpi, image=gray, **options) or []

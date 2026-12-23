@@ -1,8 +1,10 @@
 # OCR with the PaddleOCR models in the ONNX Runtime of calibre: the lines of each page as a book model.
 
+import collections
 import hashlib
 import json
 import os
+import re
 import tempfile
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
@@ -51,9 +53,9 @@ def open_bytes(path):
         return f.read()
 
 
-def _read_lines(reader, page, path):
-    from calibre_plugins.pdf_ocr import downloads, ocr_cache
-    key = ocr_cache.digest(*reader.identity, downloads.file_sha256(path))
+def _read_lines(reader, page):
+    from calibre_plugins.pdf_ocr import ocr_cache
+    key = ocr_cache.digest(*reader.identity, str(page.size), hashlib.sha256(page.tobytes()).hexdigest())
     data = ocr_cache.get(key)
     if data is not None:
         return json.loads(data)
@@ -62,24 +64,102 @@ def _read_lines(reader, page, path):
     return lines
 
 
-def page_lines(reader, tmp, number, size):
-    # Returns (width, height, lines) of a page in XML units, with the exact place of each word.
+def _ink_rows(ink, box, inside=False):
+    # The box of a line reaches into the lines above and below, so the parts of their letters at its edges do not count.
+    from PIL import Image
+    rows = ink.crop(box).resize((1, box[3] - box[1]), Image.Resampling.BOX).tobytes()
+    runs = [m.span() for m in re.finditer(b'[^\0]+', rows)]
+    if not runs:
+        return box[1], box[3]
+    text = max(runs, key=lambda run: sum(rows[slice(*run)]))
+    if not inside:
+        runs = [run for run in runs if run == text or run[0] > 0 and run[1] < len(rows)]
+    return box[1] + runs[0][0], box[1] + runs[-1][1]
+
+
+def _boxes(ink, found):
+    # Returns the pixel box of each word of the lines; the rules of the book model expect boxes that end at the ink.
+    out = []
+    for box, words, _ in found:
+        top, bottom = _ink_rows(ink, box)
+        rows = [_ink_rows(ink, (a, top, b, bottom), inside=True) for _, a, b in words]
+        out.append([(a, y0, b - a, y1 - y0) for (_, a, b), (y0, y1) in zip(words, rows)])
+    return out
+
+
+def _has_styles(word):
+    # Bold and italics have these measures only in Latin, Greek and Cyrillic letters.
+    from calibre_plugins.pdf_ocr.page import font_style
+    return font_style.needs(word) and all(ord(c) < 0x530 or 0x1E00 <= ord(c) < 0x2100 for c in word)
+
+
+def _find_tables(reader, page, found, boxes, dpi):
+    from calibre_plugins.pdf_ocr.page import font_style, tables
+
+    def flat(found, boxes):
+        return [(*box, 100 * sure, text) for (_, words, sure), line in zip(found, boxes) for (text, _, _), box in zip(words, line)]
+
+    def read(clean):
+        lines = _read_lines(reader, clean)
+        return flat(lines, _boxes(font_style.prepare(clean), lines))
+    return tables.find(page, flat(found, boxes), dpi, read)
+
+
+# A page in XML units with the exact place of each word, and the measures of the words of each line for the styles.
+PageRead = collections.namedtuple('PageRead', 'width height lines measures tables errors')
+
+
+def read_page(reader, tmp, number, size, layout=True):
     from calibre.ebooks.metadata.pdf import get_tools
-    from calibre_plugins.pdf_ocr.page import common
+    from calibre_plugins.pdf_ocr.page import common, font_style
     dpi = common.page_dpi(size)
     path = os.path.join(tmp, common.render(get_tools()[1], number, tmp, f'paddle{number}', dpi=dpi))
     try:
         page = common.open_image(path).convert('L')
-        found = _read_lines(reader, page, path)
     finally:
         os.remove(path)
-    unit = 72 * common.XML_ZOOM / dpi
-    lines = []
-    for (x0, y0, x1, y1), words, _ in found:
+    found, measures, tables, errors = _read_lines(reader, page), {}, [], {}
+    boxes = [[(a, y0, b - a, y1 - y0) for _, a, b in words] for (_, y0, _, y1), words, _ in found]
+    if layout:
+        # The text is a book also without its styles and tables, so an error in these searches keeps it.
+        try:
+            ink = font_style.prepare(page)
+            boxes = _boxes(ink, found)
+            measures = {n: font_style.measure_line(ink, line, [_has_styles(word[0]) for word in found[n][1]]) for n, line in enumerate(boxes)}
+        except Exception as e:
+            errors['bold and italic'] = e
+        else:
+            try:
+                tables = _find_tables(reader, page, found, boxes, dpi)
+            except Exception as e:
+                errors['table'] = e
+    unit, lines = 72 * common.XML_ZOOM / dpi, []
+    for n, ((_, words, _), line) in enumerate(zip(found, boxes)):
+        x0, y0 = min(b[0] for b in line), min(b[1] for b in line)
+        x1, y1 = max(b[0] + b[2] for b in line), max(b[1] + b[3] for b in line)
+        # The table gives its text as cells, so the text lines inside its area go.
+        if any(x <= (x0 + x1) / 2 <= x + w and y <= (y0 + y1) / 2 <= y + h for x, y, w, h, _, _ in tables):
+            continue
         top, height = y0 * unit, (y1 - y0) * unit
-        lines.append((x0 * unit, top, (x1 - x0) * unit, height,
-                      [(text, (a * unit, height), (b - a) * unit, '', (top, height)) for text, a, b in words]))
-    return page.width * unit, page.height * unit, sorted(lines, key=lambda ln: (ln[1], ln[0]))
+        item = (x0 * unit, top, (x1 - x0) * unit, height, [(text, (a * unit, height), (b - a) * unit, '', (y * unit, h * unit)) for (text, a, b), (_, y, _, h) in zip(words, line)])
+        lines.append((item, measures.get(n) or [None] * len(words)))
+    lines.sort(key=lambda item: (item[0][1], item[0][0]))
+    return PageRead(page.width * unit, page.height * unit, [line for line, _ in lines], [m for _, m in lines],
+                    [(*(v * unit for v in table[:4]), *table[4:]) for table in tables], errors)
+
+
+def _with_styles(pages, measures):
+    # Returns the pages with the styles of the words, and the number of the bold and the italic words.
+    from calibre_plugins.pdf_ocr.page import common, font_style
+    texts = []
+    for (number, width, height, lines), found in zip(pages, measures):
+        texts.append((number, (width, height, [(*line[:4], font_style.styled(' '.join(word[0] for word in line[4]), [(word[0], m) for word, m in zip(line[4], values)]))
+                                               for line, values in zip(lines, found)])))
+    count = font_style.decide(texts, common.BODY_MIN, common.BODY_MAX)
+    out = []
+    for (number, width, height, lines), (_, (_, _, styled)) in zip(pages, texts):
+        out.append((number, width, height, [(*line[:4], [(*word[:3], new[2], word[4]) for word, new in zip(line[4], text[4].words)]) for line, text in zip(lines, styled)]))
+    return out, count
 
 
 def text_reader(plugin_path, pdf_path, lang, tmp, last, log):
@@ -91,7 +171,7 @@ def text_reader(plugin_path, pdf_path, lang, tmp, last, log):
     sizes = page_sizes(tmp, last)
 
     def read(number):
-        lines = page_lines(reader, tmp, number, sizes.get(number))[2]
+        lines = read_page(reader, tmp, number, sizes.get(number), layout=False).lines
         return '\n'.join(' '.join(word[0] for word in line[4]) for line in lines), None
     return read
 
@@ -113,25 +193,25 @@ def book(plugin, pdf_path, log, lang, picture_dir, fill=False, numbers=None):
             raise ValueError(f'PDF OCR: the PDF has no pages: {pdf_path}')
         reader = make_reader(plugin.plugin_path, lang, log)
         try:
-            pages = _read_pages(reader, tmp, numbers, log)
+            pages, tables = _read_pages(reader, tmp, numbers, log)
         finally:
             reader.close()
         add = (lambda pages, pictures: _fill(pdf_path, tmp, pages, pictures, log)) if fill else None
-        return layer_model.book_from_lines(pdf_path, lang, pages, tmp, log, picture_dir, 'paddle', add)
+        return layer_model.book_from_lines(pdf_path, lang, pages, tmp, log, picture_dir, 'paddle', add, tables)
 
 
 def _read_pages(reader, tmp, numbers, log):
-    # Returns the pages as (number, width, height, lines) in XML units.
+    # Returns the pages as (number, width, height, lines) in XML units, and their tables by page number.
     import time
     from calibre_plugins.pdf_ocr import ocr_cache, report
     from calibre_plugins.pdf_ocr.page import common
     ocr_cache.start()
     started, sizes = time.monotonic(), common.page_sizes(tmp, numbers[-1])
-    pages, failed = [], []
+    pages, measures, tables, errors, failed = [], [], {}, {}, []
 
     def read(number):
         try:
-            return page_lines(reader, tmp, number, sizes.get(number)), None
+            return read_page(reader, tmp, number, sizes.get(number)), None
         except Exception as e:
             # One bad page must not discard the text of all other pages.
             return None, e
@@ -141,10 +221,14 @@ def _read_pages(reader, tmp, numbers, log):
                 log.error(f'OCR failed on page {number}: {error}')
                 failed.append(number)
                 width, height = (side * common.XML_ZOOM for side in sizes.get(number, (0, 0)))
-                page = width, height, []
+                page = PageRead(width, height, [], [], [], {})
             else:
                 log.info(f'OCR page {number}/{numbers[-1]}...')
-            pages.append((number, *page))
+            pages.append((number, *page[:3]))
+            measures.append(page.measures)
+            tables[number] = page.tables
+            for what, e in page.errors.items():
+                errors.setdefault(what, []).append(f'{type(e).__name__}: {e}')
     seconds = time.monotonic() - started
     ocr_cache.finish(log, 'PaddleOCR')
     report.note('PaddleOCR pages', f"{len(numbers)} pages, {seconds:.1f} s ({seconds / len(numbers):.1f} s per page), "
@@ -153,7 +237,12 @@ def _read_pages(reader, tmp, numbers, log):
         raise ValueError(f'PDF OCR: OCR failed on all {len(numbers)} pages, see the log for the errors.')
     if failed:
         report.check(f"PaddleOCR failed on PDF pages {', '.join(str(report.pdf_page(n)) for n in failed)}, so their text is not in the book.")
-    return pages
+    for what, found in errors.items():
+        log.warn(f'PDF OCR: the {what} search failed on {len(found)} pages, so their text has none: {found[0]}')
+    pages, count = _with_styles(pages, measures)
+    report.note('PaddleOCR styles', f"{count['b']} bold and {count['i']} italic words")
+    report.note('PaddleOCR tables', f'{sum(map(len, tables.values()))} found')
+    return pages, tables
 
 
 def _fill(pdf_path, tmp, pages, pictures, log):
