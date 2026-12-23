@@ -37,6 +37,9 @@ OCR_ENGINES = (
     ('pdf_oxide', 'PDFOxide (PaddleOCR models, also for non-Latin scripts)'),
 )
 
+# The command line accepts this engine before the Convert dialog shows it, because its tests are not complete.
+TEST_ENGINES = ('paddle',)
+
 # Both Tesseract choices run the same program, so they share the text about it.
 TESSERACT_TIP = ('Tesseract: more accurate for Latin-script languages. In our test of 65 Lithuanian book pages, it had '
                  '4.8 % character errors and 9.3 % word errors, against 5.8 % and 16.2 % for PDFOxide. It also finds '
@@ -130,7 +133,7 @@ class PDFOCRPlugin(PDFInput):
         OptionRecommendation(
             name='pdf_ocr_engine',
             recommended_value='tesseract',
-            choices=[k for k, _ in OCR_ENGINES],
+            choices=[k for k, _ in OCR_ENGINES] + list(TEST_ENGINES),
             help='The OCR engine. "tesseract": Tesseract with the fast models, best accuracy for Latin-script '
                  'languages. "tesseract_best": Tesseract with the best models, slow. "pdf_oxide": PaddleOCR models, '
                  'also for non-Latin scripts.\n' + ENGINE_TIPS['tesseract'] + '\n'

@@ -11,6 +11,8 @@ class Engine:
     source = ''
     # The model that reads a book without a language, as the user sees it.
     default_model = 'English'
+    # Another engine reads the book after a failure only when this one needs a program that can be missing or old.
+    needs_program = False
 
     def __str__(self):
         return self.title

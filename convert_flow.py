@@ -296,7 +296,7 @@ def _convert(plugin, stream, options, file_ext, log, accelerators, report):
         from calibre_plugins.pdf_ocr.engines.pdfoxide import PDFOxide
         engine = engine or choose_engine(options, log, plugin.plugin_path)
         # PDFOxide needs no installed program, so it is the last engine for a PDF without a text layer.
-        backup = None if has_layer or isinstance(engine, PDFOxide) else PDFOxide()
+        backup = None if has_layer or not engine.needs_program else PDFOxide()
         result = _ocr(plugin, stream, options, log, report, engine, lang, fill, has_layer, backup)
         # A failed engine keeps the language that it found, so the next routes use it too.
         lang = lang or plugin.found_language

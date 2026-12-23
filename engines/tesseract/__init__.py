@@ -9,6 +9,7 @@ def variant(options):
 
 class Tesseract(Engine):
     title = 'Tesseract'
+    needs_program = True
     source = 'tesseract'
 
     def __init__(self, path, options):

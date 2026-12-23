@@ -3,13 +3,19 @@
 import contextlib
 
 from calibre_plugins.pdf_ocr.engines import Engine
-from calibre_plugins.pdf_ocr.engines.pdfoxide.deps import LANG_TO_OCR, OLD_CALIBRE, models_installed, ocr_model_for, pdf_oxide_status, supported
+from calibre_plugins.pdf_ocr.engines.pdfoxide.deps import (LANG_TO_OCR, OLD_CALIBRE, models_installed, ocr_model_for, ocr_model_paths,
+                                                          onnxruntime_paths, pdf_oxide_status, supported)
 
-__all__ = ('LANG_TO_OCR', 'OLD_CALIBRE', 'PDFOxide', 'chosen', 'models_installed', 'ocr_model_for', 'pdf_oxide_status', 'supported')
+__all__ = ('LANG_TO_OCR', 'OLD_CALIBRE', 'PDFOxide', 'chosen', 'fill_lines', 'models_installed', 'ocr_model_for', 'ocr_model_paths', 'onnxruntime_paths',
+           'pdf_oxide_status', 'supported')
 
 
 def chosen(options):
     return (getattr(options, 'pdf_ocr_engine', 'tesseract') or 'tesseract') == 'pdf_oxide'
+
+
+def installed(plugin_path, lang_code):
+    return bool(pdf_oxide_status(plugin_path)[1]) and models_installed(lang_code)
 
 
 @contextlib.contextmanager
@@ -45,3 +51,11 @@ class PDFOxide(Engine):
         from calibre_plugins.pdf_ocr.engines.pdfoxide.ocr import book
         with panics('the PDF'):
             return book(plugin, pdf_path, options, log, lang, picture_dir, fill, numbers, images)
+
+
+def fill_lines(*args):
+    from calibre_plugins.pdf_ocr.engines.pdfoxide.ocr import _fill
+    return _fill(*args)
+
+
+ENGINE = PDFOxide

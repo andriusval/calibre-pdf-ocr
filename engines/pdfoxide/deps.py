@@ -202,7 +202,7 @@ def _install_wheel(wheel, log):
 
 # ── onnxruntime from Calibre ──────────────────────────────────────────
 
-def _calibre_onnxruntime_candidates():
+def onnxruntime_paths():
     if sys.platform == 'win32':
         app_dir = getattr(sys, 'app_dir', None)
         if app_dir:
@@ -223,7 +223,7 @@ def _calibre_onnxruntime_candidates():
 def _preload_calibre_onnxruntime(log):
     # pdf_oxide reads ORT_DYLIB_PATH, and older wheels load onnxruntime by name, so a preload by full path serves both.
     import ctypes
-    for path in _calibre_onnxruntime_candidates():
+    for path in onnxruntime_paths():
         if not os.path.exists(path):
             continue
         try:

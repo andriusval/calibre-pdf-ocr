@@ -439,10 +439,10 @@ def main():
     ap.add_argument('--work', default='e2e-work')
     ap.add_argument('--limits', default=os.path.join(HERE, 'e2e_limits.json'))
     ap.add_argument('--report', help='append a Markdown report to this file')
-    ap.add_argument('--engine', choices=['tesseract', 'pdf_oxide'], default='tesseract',
-                    help='pdf_oxide: the scans, and Force OCR on the PDFs with a text layer')
+    ap.add_argument('--engine', choices=['tesseract', 'pdf_oxide', 'paddle'], default='tesseract',
+                    help='pdf_oxide and paddle: the scans, and Force OCR on the PDFs with a text layer')
     args = ap.parse_args()
-    cases = CASES if args.engine == 'tesseract' else OXIDE_CASES
+    cases = CASES if args.engine == 'tesseract' else [(variant, args.engine, extra) for variant, _, extra in OXIDE_CASES]
     tool = lambda name: os.path.join(args.calibre, name) if args.calibre else name
     env = dict(os.environ, CALIBRE_CONFIG_DIRECTORY=os.path.abspath(os.path.join(args.work, 'config')))
     os.makedirs(args.work, exist_ok=True)
@@ -497,7 +497,7 @@ def main():
                 failed.append('%s: cannot read the book: %r' % (case, e))
                 continue
             # PDFOxide gives no layout, so its limits only show that the book has the text.
-            suffix = variant + label + (' oxide' if engine == 'pdf_oxide' else '')
+            suffix = variant + label + (' oxide' if engine in ('pdf_oxide', 'paddle') else '')
             # A limit for one text overrides the limit for its kind of text.
             case_limits = dict(limits.get('%s %s' % (expected['kind'], suffix), {}), **limits.get('%s %s' % (name, suffix), {}))
             bad = check(m, case_limits)

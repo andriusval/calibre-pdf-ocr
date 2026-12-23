@@ -249,7 +249,7 @@ def _scaled(items, sx, sy):
     return [(left * sx, top * sy, w * sx, h * sy, runs) for left, top, w, h, runs in items]
 
 
-def _fill(pdf_path, tmp, pages, pictures, log):
+def _fill(pdf_path, tmp, pages, pictures, log, title='PDFOxide'):
     # The text layer fills the lines that OCR did not read, with the same rules as for Tesseract.
     from calibre_plugins.pdf_ocr import report
     from calibre_plugins.pdf_ocr.model import layer_model
@@ -263,8 +263,8 @@ def _fill(pdf_path, tmp, pages, pictures, log):
     for (n, w, h, lines), (_, (_, _, new)) in zip(pages, filled):
         own = {(*ln[:4], text(ln[4])): ln for ln in lines}
         out.append((n, w, h, [own.get(ln) or (*ln[:4], layer_model._words([(ln[0], ln[2], ln[3], [(ln[4], '')], ln[1])])) for ln in new]))
-    log.info(f'PDF OCR: the text layer filled {added} lines that PDFOxide did not read')
-    report.note('PDFOxide text layer lines', f'{added} added')
+    log.info(f'PDF OCR: the text layer filled {added} lines that {title} did not read')
+    report.note(f'{title} text layer lines', f'{added} added')
     return out
 
 
