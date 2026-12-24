@@ -52,7 +52,7 @@ jobs:
       # Only one computer gets Tesseract, so the test has a book with the second read of the unknown words and one without it.
       - if: matrix.os == 'macos-latest'
         run: brew install tesseract
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - run: pip install pillow pyphen rapidfuzz
