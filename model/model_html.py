@@ -47,6 +47,17 @@ RAISED_START = re.compile(r'(?:\d{1,3}|[*†‡§])[\'‘“„"«]?[^\W\d_]')
 # A start this far right of the margin is an indent; much farther is text in the middle of the line.
 INDENT_MIN = 0.8
 INDENT_MAX = 6
+# Two lines start at the same place when their left ends differ by less than this part of the line height.
+SAME_LEFT = 0.4
+# A line that ends with a mark, or with a quote or OCR noise in its place, can be the last one of its paragraph.
+BLOCK_END = re.compile(
+    r'(?:[.!?…:;。！？।؟](?:\s?["»”“’‹›«)\]\'])*|[^\W\d_][.!?…]["»”“’)]?\s?(?:\d{1,3}|\[\d{1,3}\]|[*†‡¹²³⁴-⁹]+)|["»”“‹›«|]|—)$')
+# Verse has a capital at the start of this share of the lines that go on with a sentence.
+VERSE_SHARE = 0.8
+# On a whole page of verse, a few of these lines are the ends of long lines.
+VERSE_PAGE = 0.6
+# An item of a list or a line of dialogue starts a paragraph also after a full line.
+BLOCK_ITEM = re.compile(r'[-–—•·▪*●○■‣◦]|\(?(?:\d{1,3}|[^\W\d_]|[ivxIVX]{1,5})[.)*]\s|\d{1,3}\*|\d{1,3}(?:\.\d{1,3})+\.\s')
 # A line that ends this far left of the right margin ends its paragraph.
 SHORT_END = 2.0
 # A gap of this many line pitches between two lines is a break between paragraphs.
@@ -996,6 +1007,12 @@ class _Classifier:
         # The next line of a title has a small gap and a similar size, but a full body line after a title is text.
         title_line = (group and rules.one_title(group[-1], ln) and ln.top - group[-1].bottom < pitch
                       and ln.size >= HEAD_SIZE * size and ln.words <= HEAD_MAX_WORDS and not rules.full(ln, right))
+        # A bold title of the body size goes on in the next bold line when that line starts in lower case.
+        title_line = title_line or bool(group) and (
+            _bold(group[-1]) and _bold(ln) and ln.text[:1].islower() and len(group) < CAPS_LINES and not rules.full(ln, right)
+            and not BLOCK_ITEM.match(ln.text) and not re.search(r'[.:;]$', ln.text)
+            and (ln.words > 1 or SECTION_NUMBER.match(group[0].text)) and not SENTENCE_END.search(group[-1].text)
+            and group[-1].part is ln.part and ln.top - group[-1].top <= PLAIN_STEP * pitch)
         # A chapter label at the top of a page goes into one heading with the title after it, but a page number before text stays.
         if (ln is text_lines[0] and not group and ln.words <= 3 and (CHAPTER_LABEL.fullmatch(ln.text.strip()) or label_word(ln.text) in self.labels)
                 and len(text_lines) > 1
@@ -1204,9 +1221,43 @@ class _Classifier:
                 and not self.rules.indented(b, self.left) and b.top - a.top <= GAP_BREAK * self.rules.pitch
                 and a.width >= RAGGED_WIDE * (self.right - self.left)):
             return True
+        # The title of a section in body type can take two lines, and the second one goes on in lower case.
+        if (self.w.lines() == 1 and SECTION_NUMBER.match(a.text) and b.text[:1].islower() and re.search(r'[^\W\d_]$|,$', a.text) and not self.verse
+                and a.part is b.part and skip == 0 and abs(a.left - b.left) <= SAME_LEFT * rules.height and b.top - a.top <= PLAIN_STEP * rules.pitch):
+            return True
+        if left is None and self._in_block(a, b, skip, right):
+            return True
         # Only an indented quote gets the fit check, because the lines of the body keep the join rule of a wide line.
         return self.rules.goes_on(a, b, self.left if left is None else left, self.right if right is None else right, skip, length,
                                   self.prose and not fits)
+
+    def _in_block(self, a, b, skip, right):
+        # An indented block, such as the examples of a rule, has its own left edge, so a start there is no indent.
+        rules, same = self.rules, a.part is b.part
+        edge = (self.right if right is None else right) if same else a.edges[1]
+        if (self.verse or self.centered or not self.prose or skip or id(b) in self.wrapped or not rules.indented(b, self.left) or edge is None
+                or not rules.full(a, edge) or same and b.top - a.top > GAP_BREAK * rules.pitch or BLOCK_ITEM.match(b.text)):
+            return False
+        # A line that starts far to the right is a side note or the signature of a letter.
+        if a.left - (self.left if same else a.edges[0] or 0) > INDENT_MAX * rules.height:
+            return False
+        # After an abbreviation, a lower-case line further left than the first line goes on with it.
+        ended = BLOCK_END.search(a.text) and (not b.text[:1].islower() or a.text[-1:] in '.!?…' and b.left > a.left - SAME_LEFT * rules.height)
+        if ended and b.text[:1] in '"„«»“‘‹›' and not a.text.endswith(';') or not b.text[:1].islower() and self._capital_lines(a):
+            return False
+        if self.w.lines() >= 2:
+            # The later lines of a paragraph show its left edge, and at a page break each page has its own margin.
+            return abs(a.left - b.left) <= SAME_LEFT * rules.height if same else not ended and rules.indented(a, a.edges[0])
+        # A first line that is full and ends inside a sentence goes on in the next line.
+        return not ended
+
+    def _capital_lines(self, a):
+        # Verse has a capital at the start of each line, also inside a sentence, and prose has one there only now and then.
+        def share(lines):
+            inside = [y.text[:1].isupper() for x, y in zip(lines, lines[1:]) if not SENTENCE_END.search(x.text)]
+            return sum(inside) / len(inside) if len(inside) >= 2 else 0
+        near = sorted(self._near(a, indented=True), key=lambda ln: ln.top) if a in self.text_lines else []
+        return share(near) >= VERSE_SHARE or share(self.text_lines) >= VERSE_PAGE
 
     def _block(self, a, b):
         # Gives the lines of the indented block of a and b, without the lines after a paragraph gap, or None for body lines.

@@ -223,6 +223,63 @@ class SceneBreaks(unittest.TestCase):
         self.assertEqual(model_writer.write_html(book).count('<hr class="ocr-scene"/>'), 1)
 
 
+class IndentedBlocks(unittest.TestCase):
+    def page_with(self, *lines):
+        # A page of prose, with these lines between two paragraphs.
+        above, below = prose(300, 10), prose(300 + (10 + len(lines)) * PITCH, 10, first=3)
+        block = [line(LEFT + x, 300 + (10 + k) * PITCH, text, width=w or RIGHT - LEFT - x) for k, (x, text, w) in enumerate(lines)]
+        texts = [b[2] for b in blocks(classify([body_page(1), page(2, above + block + below), body_page(3)]))]
+        first = next(k for k, t in enumerate(texts) if lines[0][1] in t)
+        return texts[first:first + len(lines)]
+
+    def test_the_lines_of_an_indented_block_stay_together(self):
+        # The first line of the block hangs out to the left, and names and brackets start the next lines.
+        lines = [(0, '1.2. The names of the towns are written with a capital, such as', 0), (60, 'London, Paris, Vilnius, Oslo, Madrid, Berlin and Prague;', 0),
+                 (60, 'Geneva (Switzerland), Riga (Latvia), Tallinn (Estonia),', 0), (60, '(also) Bern.', 400)]
+        self.assertEqual(self.page_with(*lines)[0], ' '.join(t for _, t, _ in lines))
+
+    def test_a_list_item_and_dialogue_start_a_paragraph_in_the_block(self):
+        for mark in ('– Where are you going now', '2. The second rule of the book', 'b) the second case', '„And who are you“', '● The next rule', '1.2. The next rule'):
+            lines = [(60, 'The first rule of the book has one line that is full,', 0), (60, mark, 900)]
+            texts = self.page_with((60, 'The first rule of the book has one line that is full.', 0), lines[1])
+            self.assertEqual(texts[0], 'The first rule of the book has one line that is full.', mark)
+
+    def test_a_full_line_with_an_end_mark_ends_its_paragraph(self):
+        for end in ('house. »', 'house«', 'house.12', 'house.*', 'house.[12]', 'house。', 'house.)³', 'house —'):
+            first = 'The old man said that he will never come back to this ' + end
+            self.assertEqual(self.page_with((60, first, 0), (60, 'The man went home.', 700))[0], first)
+
+    def test_an_indented_paragraph_after_a_full_last_line_is_new(self):
+        lines = [(60, 'The man went to the river in the morning and he looked at', 0), (0, 'the water for a long time because he was so very tired', 0),
+                 (60, 'Then he went home.', 600)]
+        texts = self.page_with(*lines)
+        self.assertEqual(texts[1], 'Then he went home.')
+
+    def test_the_signature_of_a_letter_stays_alone(self):
+        lines = [(1000, 'With all my love, your friend Pandora', 0), (60, 'P.S. I am at home', 700)]
+        self.assertEqual(self.page_with(*lines)[0], lines[0][1])
+
+    def test_verse_in_an_indented_block_keeps_its_lines(self):
+        verse = ['He took the oxen to the altar on the shore and then', 'The others held the water and the holy flour for him', 'And in the water of the sea they both went down and',
+                 'The king gave his old place to him and to his wife']
+        texts = self.page_with(*[(60, t, 0) for t in verse])
+        self.assertNotIn(' '.join(verse[:2]), ' '.join(texts[:1]))
+
+    def test_the_title_of_a_section_can_take_two_lines(self):
+        lines = [(0, '1.2. The system of the', 700), (0, 'letters and the signs', 650)]
+        self.assertEqual(self.page_with(*lines)[0], '1.2. The system of the letters and the signs')
+
+    def test_a_bold_title_can_take_two_lines(self):
+        def bold(x, y, text):
+            return line(x, y, text, width=700, style='b')
+        lines = prose(300, 8) + [bold(LEFT, 900, 'The names of the people'), bold(LEFT, 960, 'and of the animals')] + prose(1140, 10, first=3)
+        self.assertIn('The names of the people and of the animals', [b[2] for b in blocks(classify([body_page(1), page(2, lines), body_page(3)]))])
+        # The items of a list in bold type are no second line of the title.
+        for item in ('a) names of kings', 'river'):
+            lines = prose(300, 8) + [bold(LEFT, 900, 'The names of the people'), bold(LEFT, 960, item)] + prose(1140, 10, first=3)
+            self.assertIn('The names of the people', [b[2] for b in blocks(classify([body_page(1), page(2, lines), body_page(3)]))], item)
+
+
 class ScriptTags(unittest.TestCase):
     def test_raised_and_lowered_letters_get_their_tags(self):
         words = [book_model.Word('area', None), book_model.Word('m2', None, '', -1.0, ' ^'), book_model.Word('H2O', None, 'i', -1.0, ' _ ')]
