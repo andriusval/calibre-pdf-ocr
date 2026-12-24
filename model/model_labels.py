@@ -2,13 +2,19 @@
 
 import collections
 import re
+from calibre_plugins.pdf_ocr.model.book_model import Word
 from calibre_plugins.pdf_ocr.model.model_furniture import number_rows
+from calibre_plugins.pdf_ocr.model.model_geometry import median
 
 # A chapter number of one to three figures or letters that look like figures, with a full stop or a dash.
 NUMBER_HEAD = re.compile(r'([0-9ilIjoO]{1,3})([.\-–])')
 NUMBER_SHAPES = str.maketrans('ilIoO', '11100')
 # The order of the chapter numbers needs this many numbers read as figures.
 NUMBER_HEADS = 3
+# OCR reads a number alone as one letter, as figures with a letter or as upright strokes, but not as a word.
+MISREAD_NUMBER = re.compile(r'\S|(?=.*\d)\S{2,3}|[ilI|/!]{2,3}')
+# A title that starts with a figure, a roman number or a chapter label has its number already.
+OWN_NUMBER = re.compile(r'\W*(?:\d|[IVXLC]+\b|(?:chapter|part|book|kapitel|teil|chapitre|partie|skyrius|dalis|knyga)\b)', re.I)
 # A chapter label is a roman number alone, or a number with the word for a chapter, but not a page number.
 CHAPTER_LABEL = re.compile(r'\W*(?:[IVX]{1,6}|(?:\d{1,3}|[IVX]{1,6})\.?\s+(?:skyrius|dalis|knyga|chapter|part|book|kapitel|teil|chapitre|partie))\W*', re.I)
 # English and other languages put the label word before the chapter number.
@@ -77,6 +83,50 @@ def number_order(book):
     return changed
 
 
+def title_numbers(book):
+    # A chapter number above a title can be lost or misread, and the numbers of the chapters before and after give it.
+    lines, pages = book.lines_by_page(), {p.number: p for p in book.pages}
+    heads = [[lines[ln[0]][ln[1]] for ln in b.lines] for b in book.blocks if b.kind == 'section_header' and b.level == 1 and b.lines]
+    places = [b.lines[0][0] for b in book.blocks if b.kind == 'section_header' and b.level == 1 and b.lines]
+    reads = [re.fullmatch(r'\W*(\d{1,3})\W*', head[0].text.strip()) if len(head) > 1 else None for head in heads]
+    values = [int(m.group(1)) if m else -UNREAD_STEP * (k + 1) for k, m in enumerate(reads)]
+    numbers = _ordered(values, places, heads)
+    sure = [k for k in numbers if reads[k] and values[k] == numbers[k]]
+    if len(sure) < NUMBER_HEADS:
+        return 0
+    # The numbers of the book can have a mark, such as a full stop, and a number from the order gets the same mark.
+    shown = collections.Counter(re.sub(r'\d+', '#', heads[k][0].text.strip()) for k in sure).most_common(1)[0][0]
+    top = median([heads[k][0].box[1] / pages[places[k]].height for k in sure])
+    title_top = median([heads[k][1].box[1] / pages[places[k]].height for k in sure])
+    changed = 0
+    for k, number in numbers.items():
+        if values[k] == number:
+            continue
+        first, page = heads[k][0], pages[places[k]]
+        near, text = first.box[3] / page.height / 2, shown.replace('#', str(number))
+        if len(heads[k]) > 1 and MISREAD_NUMBER.fullmatch(first.text.strip()) and abs(first.box[1] / page.height - top) <= near:
+            first.words[:] = [Word(text, first.box, first.words[0].style if first.words else '')]
+        elif not OWN_NUMBER.match(first.text) and abs(first.box[1] / page.height - title_top) <= near and title_top - top > near:
+            # The title stands as low as the titles under a number, so the page has a number above it.
+            first.words.insert(0, Word(text, None, first.words[0].style if first.words else ''))
+        else:
+            continue
+        first.text = ' '.join(w.text for w in first.words)
+        changed += 1
+    return changed
+
+
+def _ordered(values, places, items):
+    # Gives {index: number} for the numbers that go up in their order, and for those between two sure numbers when none is lost there.
+    numbers = {}
+    for row in number_rows([(v, n, item) for v, n, item in zip(values, places, items)]):
+        numbers.update((k, values[k]) for k in row)
+        for a, b in zip(row, row[1:]):
+            if b - a == values[b] - values[a]:
+                numbers.update((k, values[a] + k - a) for k in range(a + 1, b))
+    return numbers
+
+
 def label_order(book, labels):
     # The numbers of the labels go up by one, so the order shows which old-style figures OCR read as letters, as in "$I-A" for "51-A".
     lines, words = book.lines_by_page(), collections.defaultdict(list)
@@ -97,13 +147,7 @@ def _order_labels(found):
     values = [m.group(2).translate(LABEL_SHAPES) for _, _, m in found]
     # A number that falls from label to label joins no row, so a label that nobody can read takes its number only from its neighbours.
     values = [int(v) if v.isdigit() and int(v) else -UNREAD_STEP * (k + 1) for k, v in enumerate(values)]
-    numbers = {}
-    for row in number_rows([(v, n, ln) for v, (n, ln, _) in zip(values, found)]):
-        numbers.update((k, values[k]) for k in row)
-        for a, b in zip(row, row[1:]):
-            # Labels between two sure numbers get theirs only when no label is lost there.
-            if b - a == values[b] - values[a]:
-                numbers.update((k, values[a] + k - a) for k in range(a + 1, b))
+    numbers = _ordered(values, [n for n, _, _ in found], found)
     changed = 0
     for k, number in numbers.items():
         _, ln, m = found[k]

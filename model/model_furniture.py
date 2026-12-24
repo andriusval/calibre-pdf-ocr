@@ -6,8 +6,12 @@ import re
 from calibre_plugins.pdf_ocr.page.common import BODY_MIN, MIN_PAGE_LINES, WORD_RE, is_word_line
 from calibre_plugins.pdf_ocr.model.book_model import Book, Word, point_scale
 from calibre_plugins.pdf_ocr.model.model_geometry import (
-    BODY_WORDS, HEAD_SIZE, NOTE_START, PAGE_BODY_LINES, PAGE_NUMBER, REPEAT_SPAN, letters_of, median)
+    BODY_WORDS, HEAD_MAX_WORDS, HEAD_SIZE, NOTE_START, PAGE_BODY_LINES, PAGE_NUMBER, REPEAT_SPAN, letters_of, median)
 
+# The number of a chapter and the marks beside it are at most this many lines above the title.
+TITLE_ROW = 3
+# A chapter title in display type is at least this much larger than the body.
+TITLE_SIZE = 1.5
 PUNCTUATION = '.,;:!?…"\'`“”„‘’‚«»()[]-–—*©'
 # A first or last line whose letters repeat at the same edge of this many pages, inside the span, is a running head.
 REPEAT_PAGES = 2
@@ -447,6 +451,41 @@ def mark_chapter_numbers(book):
         # A mark without a number, such as "J" for a large 3, is no text of the book.
         ln.role = 'text' if order or n is not None else 'marks'
     return len(marks) if order else sum(n is not None for n in reads)
+
+
+def mark_title_numbers(book):
+    # Gives the ids of the chapter numbers right above a title in large type, and removes the marks beside them.
+    height = median([ln.box[3] for page in book.pages for ln in page.lines if ln.role == 'text' and len(ln.text.split()) >= BODY_WORDS], 0)
+    found = set()
+    for page in book.pages:
+        shown = [ln for ln in page.lines if ln.role == 'text' and ln.text.strip()]
+        k = next((k for k, ln in enumerate(shown[:TITLE_ROW + 1]) if sum(c.isalpha() for c in ln.text) > 1), 0)
+        top, title = shown[:k], shown[k] if shown else None
+        numbers = [ln for ln in top if _chapter_number(ln.text)]
+        if len(numbers) != 1 or not height or title.box[3] < TITLE_SIZE * height or len(title.text.split()) > HEAD_MAX_WORDS:
+            continue
+        number, (left, y, width, h) = numbers[0], title.box
+        x, number_top, w, number_height = number.box
+        # A number at a corner, far above the title or in the lower half of the page is no chapter number.
+        if y > page.height / 2 or abs(x + w / 2 - left - width / 2) > h or not 0 < y - number_top <= h:
+            continue
+        # Without a known offset, a number above the count of the pages so far can only be a page number.
+        value = _chapter_number(number.text)
+        if value > page.number if book.page_offset is None else value == page.number - book.offset_at(page.number):
+            continue
+        others = [ln for ln in top if ln is not number]
+        # A stray mark is a small letter in the row of the number but far from it, because "5 A" or a year is text.
+        if not all(re.fullmatch(r'\W*\w?\W*', ln.text) and not re.search(r'\d', ln.text) and ln.text.lower() == ln.text and ln.text.isascii()
+                   and min(ln.box[1] + ln.box[3], number_top + number_height) > max(ln.box[1], number_top)
+                   and max(ln.box[0] - x - w, x - ln.box[0] - ln.box[2]) > h for ln in others):
+            continue
+        for ln in others:
+            ln.role = 'marks'
+        if number_height < h / 2:
+            # A text layer can give a number in large type a small box on its title, and the number then looks like body text.
+            number.box = (x, y - h, w, h)
+        found.add(id(number))
+    return frozenset(found)
 
 
 def number_rows(found):

@@ -107,6 +107,10 @@ def _find_blocks(book, items, starts):
 
     def same(title, block, part=False):
         texts = [text(block)]
+        if len(block.lines) > 1 and re.fullmatch(r'\W*\d{1,3}\W*', lines[block.lines[0][0]][block.lines[0][1]].text):
+            # The bookmark of a title with a year can lack the chapter number, but all its own numbers are in the title.
+            bare = ' '.join(lines[n][i].text for n, i, *_ in block.lines[1:])
+            texts += [bare] if _numbers(title) and _numbers(title) == _numbers(bare) else []
         nxt = after.get(id(block))
         if block.kind == 'section_header' and nxt is not None and _title_block(nxt):
             # A long title can go on in a short block below its heading, so the bookmark can have the text of both.

@@ -390,6 +390,70 @@ class ChapterNumberOrder(unittest.TestCase):
         self.assertEqual(self.heads(['i. KGB', 'j. Flat', '3. Ray']), (0, ['i. KGB', 'j. Flat', '3. Ray']))
 
 
+class TitleNumbers(unittest.TestCase):
+    TITLES = ['Alpha Road', 'Blue River', 'Cold Water', 'Dark Forest', 'Early Train', 'First Snow', 'Green Door', 'High Tower']
+
+    def heads(self, numbers, tops=None, titles=TITLES):
+        # A number of None leaves only the title on the first page of the chapter.
+        pages = []
+        for k, (number, title) in enumerate(zip(numbers, titles)):
+            top = (tops or {}).get(k, 420)
+            lines = [line(700, top, title, height=120, width=1000)] + prose(800, 18)
+            pages.append(page(10 * k + 1, ([line(1180, 300, number, height=110, width=60)] if number else []) + lines))
+            pages += [body_page(10 * k + n) for n in range(2, 11)]
+        return [b[2] for b in blocks(classify(pages)) if b[0] == 'section_header']
+
+    def numbered(self, *numbers):
+        return [f'{n} {t}' if n else t for n, t in zip(numbers, self.TITLES)]
+
+    def test_a_lost_or_misread_number_comes_from_its_neighbours(self):
+        self.assertEqual(self.heads(['1', '2', None, '4', 'B', '6', '1', '8']), self.numbered(1, 2, 3, 4, 5, 6, 7, 8))
+        self.assertEqual(self.heads(['1', '2', None, None, '5', '6']), self.numbered(1, 2, 3, 4, 5, 6))
+
+    def test_a_title_without_room_for_a_number_gets_none(self):
+        self.assertEqual(self.heads(['1', '2', None, '4', '5'], {2: 300}), self.numbered(1, 2, None, 4, 5))
+
+    def test_the_order_must_have_a_place_for_the_number(self):
+        for numbers in (['1', '2', None, '3', '4'], ['1', '2', None, '5', '6'], [None, '2', '3', '4', None], ['1', None, '3']):
+            self.assertEqual(self.heads(numbers), self.numbered(*numbers))
+
+    def test_a_title_with_its_own_number_or_a_short_word_stays(self):
+        for title in ('3 Cold Water', 'III. Cold Water', 'Chapter 3', '1984 in Town'):
+            titles = [*self.TITLES[:2], title, *self.TITLES[3:5]]
+            self.assertEqual(self.heads(['1', '2', None, '4', '5'], titles=titles)[2], title)
+        self.assertEqual(self.heads(['1', '2', 'Eve', '4', '5'])[2], 'Eve Cold Water')
+
+    def test_a_number_from_the_order_has_the_mark_of_the_book(self):
+        self.assertEqual(self.heads(['1.', '2.', None, '4.', 'B', '6.']), [f'{k + 1}. {t}' for k, t in enumerate(self.TITLES[:6])])
+
+    def chapter(self, number, title, *marks):
+        pages = [body_page(n) for n in range(1, 60)]
+        pages[49] = page(50, [*marks, number, title] + prose(800, 18))
+        book = classify(pages)
+        return [b[2] for b in blocks(book) if b[0] == 'section_header'], [ln.text for p in book.pages for ln in p.lines if ln.role == 'marks']
+
+    def test_a_stray_mark_beside_the_number_goes(self):
+        title = line(700, 420, 'GREEN DOOR', height=120, width=1000)
+        self.assertEqual(self.chapter(line(1180, 385, '41', height=40, width=60), title, line(500, 385, 'v', height=40, width=60)), (['41 GREEN DOOR'], ['v']))
+
+    def test_text_beside_the_number_stays(self):
+        title = line(700, 420, 'GREEN DOOR', height=120, width=1000)
+        for text, left in (('1941-1944', 500), ('A', 1270), ('a', 1270), ('第', 500)):
+            self.assertEqual(self.chapter(line(1180, 300, '5', height=110, width=60), title, line(left, 300, text, height=110, width=60))[1], [])
+
+    def test_a_number_above_the_count_of_the_pages_is_a_page_number(self):
+        title = line(700, 420, 'GREEN DOOR', height=120, width=1000)
+        self.assertEqual(self.chapter(line(1180, 385, '87', height=40, width=60), title)[0], [])
+
+    def test_a_number_above_a_caption_at_the_foot_is_no_chapter(self):
+        lines = [line(1180, 2900, '70', height=40, width=60), line(700, 2960, 'The square of the town', height=120, width=1000)]
+        self.assertEqual([b[2] for b in blocks(classify([body_page(1), page(2, lines), body_page(3)])) if b[2].startswith('70') and b[0] == 'section_header'], [])
+
+    def test_a_title_that_fills_the_line_joins_its_number(self):
+        title = line(LEFT, 420, 'THE BLUE RIVER AND THE GREEN DOOR', height=120, width=RIGHT - LEFT)
+        self.assertEqual(self.chapter(line((LEFT + RIGHT) // 2 - 30, 300, '5', height=110, width=60), title)[0], ['5 THE BLUE RIVER AND THE GREEN DOOR'])
+
+
 class ChapterLabels(unittest.TestCase):
     def test_label_and_title_make_one_heading(self):
         lines = [line(1000, 600, '1 SKYRIUS', height=30, width=300), line(700, 720, 'Kodėl mes einame', height=80, width=1000)]
@@ -1616,6 +1680,12 @@ class Outline(unittest.TestCase):
         self.assertTrue(model_outline._same('Home', '1 HOME'))
         self.assertFalse(model_outline._same('Home', '1 RAIN'))
         self.assertFalse(model_outline._same('3', '4'))
+
+    def test_a_bookmark_of_a_title_with_a_year_can_lack_the_chapter_number(self):
+        title = [line(1180, 300, '7', height=110, width=60), line(700, 420, '1984 in the City', height=120, width=1000)]
+        for name, found in (('1984 in the City', (1, 0, 0)), ('1985 in the City', (0, 0, 1))):
+            book = classify([body_page(n) if n != 9 else page(9, title + prose(800, 18)) for n in range(1, 12)])
+            self.assertEqual(model_outline.apply(book, [(0, name, 9)]), found)
 
     def test_part_label_goes_into_the_new_heading(self):
         # The part label stays above its chapter title, so the chapter keeps its page break.

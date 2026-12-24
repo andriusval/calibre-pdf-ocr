@@ -8,8 +8,8 @@ from calibre_plugins.pdf_ocr.model.model_geometry import (
     BODY_WORDS, HEAD_MAX_WORDS, HEAD_SIZE, NOTE_START, PAGE_BODY_LINES, PAGE_NUMBER, REPEAT_SPAN, SAME_TYPE, body_edges, quantile, letters_of, LineMeasures, median, page_parts, line_stats,
     same_type)
 from calibre_plugins.pdf_ocr.model import model_outline
-from calibre_plugins.pdf_ocr.model.model_furniture import mark_chapter_numbers, mark_furniture, mark_misread_numbers, mark_noise, mark_numbered_heads, mark_section_numbers
-from calibre_plugins.pdf_ocr.model.model_labels import CHAPTER_LABEL, LABEL_FIRST, label_order, label_word, label_words, number_order
+from calibre_plugins.pdf_ocr.model.model_furniture import mark_chapter_numbers, mark_furniture, mark_misread_numbers, mark_noise, mark_numbered_heads, mark_section_numbers, mark_title_numbers
+from calibre_plugins.pdf_ocr.model.model_labels import CHAPTER_LABEL, LABEL_FIRST, label_order, label_word, label_words, number_order, title_numbers
 from calibre_plugins.pdf_ocr.model import book_model
 from calibre_plugins.pdf_ocr.model.model_writer import html_document, write_html
 from calibre_plugins.pdf_ocr.page.common import SAME_SHAPE
@@ -620,7 +620,9 @@ def classify(book, log, outline=()):
     noise = mark_noise(book)
     furniture += mark_misread_numbers(book)
     numbers = mark_chapter_numbers(book)
+    titled = mark_title_numbers(book)
     sections, strays = mark_section_numbers(book)
+    sections |= titled - strays
     capitals = _inner_capitals(book)
     pages, scales = _book_parts(book)
     every = [ln for _, lines, _ in pages for ln in lines]
@@ -656,7 +658,7 @@ def classify(book, log, outline=()):
         log.info(f'PDF OCR: own HTML: of {len(outline)} PDF bookmarks, {found} are headings, {made} made new headings and {extra} go only to the contents')
     _runs(book.blocks)
     short = _short_files(book.blocks, book.lines_by_page())
-    numbered = number_order(book) + label_order(book, c.labels)
+    numbered = number_order(book) + title_numbers(book) + label_order(book, c.labels)
     log.info(f'PDF OCR: own HTML: {titles} title page lines are text, {demoted} frequent small headings are subheadings, '
              f'{numbered} chapter numbers repaired by their order, {short} titles share the screen of a short text')
     log.info(f'PDF OCR: own HTML: {c.heads} headings, {c.notes} footnote lines, {c.joins} paragraphs joined across a page break, '

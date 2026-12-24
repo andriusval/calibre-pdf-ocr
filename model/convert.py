@@ -18,8 +18,8 @@ def convert(stream, options, log, lang_code, source, make):
         preview = getattr(options, 'pdf_ocr_preview', False)
         loaded = None if preview else book_model.load(stream.name, lang_code, log, pictures, source)
         model = loaded or make(pictures)
-        # The HTML step changes roles and moves quote marks, but the saved model keeps the OCR result, so that new rules can use it.
-        roles = [[(ln.role, ln.text, list(ln.words), [wd.text for wd in ln.words]) for ln in page.lines] for page in model.pages]
+        # The HTML step changes roles, boxes and quote marks, but the saved model keeps the OCR result, so that new rules can use it.
+        roles = [[(ln.role, ln.box, ln.text, list(ln.words), [wd.text for wd in ln.words]) for ln in page.lines] for page in model.pages]
         title = os.path.splitext(os.path.basename(stream.name))[0]
         # A preview copy has only some pages, so the bookmarks of the whole PDF point to wrong pages.
         outline = [] if preview else model_outline.useful(model_outline.read(stream.name), max((p.number for p in model.pages), default=0))
@@ -37,8 +37,8 @@ def convert(stream, options, log, lang_code, source, make):
                 log.exception('PDF OCR: the page offset search failed, so the book has no page list')
         if loaded is None and not preview:
             for page, page_roles in zip(model.pages, roles):
-                for ln, (role, line_text, words, word_texts) in zip(page.lines, page_roles):
-                    ln.role, ln.text, ln.words = role, line_text, words
+                for ln, (role, box, line_text, words, word_texts) in zip(page.lines, page_roles):
+                    ln.role, ln.box, ln.text, ln.words = role, box, line_text, words
                     for wd, t in zip(words, word_texts):
                         wd.text = t
             # The model goes to the disk after the HTML step, so that it has the blocks, and before the pictures move.
