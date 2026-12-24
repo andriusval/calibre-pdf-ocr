@@ -571,6 +571,38 @@ class SectionNumbers(unittest.TestCase):
             pages += [page(3 * k, prose(300, 8) + [mark, title] + prose(300 + 17 * PITCH, 8, first=5)), body_page(3 * k + 1), body_page(3 * k + 2)]
         self.assertEqual(self.heads(pages), [f'{k} The Storm' for k in range(1, 5)])
 
+    def top_pages(self, numbers, title=None, height=LINE):
+        # A number high above the text of each second page, with a title below it when there is one.
+        pages = []
+        for k, n in enumerate(numbers):
+            head = [line(1205, 300, str(n), height, 70)] + ([line(LEFT + 100, 300 + 2 * PITCH, title, width=RIGHT - LEFT - 100)] if title else [])
+            pages += [page(2 * k + 1, head + prose(300 + 8 * PITCH, 12)), body_page(2 * k + 2)]
+        for p in pages:
+            p.lines.append(line(LEFT, 300 + 24 * PITCH + 120, str(20 + p.number), height=30, width=60))
+        return pages
+
+    def test_title_below_a_chapter_number_joins_it(self):
+        self.assertEqual(self.heads(self.top_pages([1, 2, 3], 'THE LONG WAY HOME')), [f'{n} THE LONG WAY HOME' for n in (1, 2, 3)])
+
+    def test_text_below_a_chapter_number_stays_text(self):
+        self.assertEqual(self.heads(self.top_pages([1, 2, 3], 'He came home late')), ['1', '2', '3'])
+
+    def test_ornaments_read_as_numbers_are_no_chapters(self):
+        self.assertEqual(self.heads(self.top_pages([2, 4, 4, 3, 44, 4, 4, 4, 4, 5, 4, 4], height=70)), [])
+        # Numbers that OCR misread are still chapters when they do not repeat.
+        self.assertEqual(self.heads(self.top_pages([1, 7, 5, 20], height=70)), ['1', '7', '5', '20'])
+
+    def test_chapters_among_ornaments_stay(self):
+        numbers = [1, 4, 4, 2, 4, 4, 4, 3, 4, 4, 4, 4, 4, 4, 5, 4]
+        self.assertEqual(self.heads(section_pages(numbers, role='section_mark')), ['1', '2', '3', '4', '5'])
+
+    def test_short_parts_with_the_same_numbers_keep_their_chapters(self):
+        for numbers in ([1, 2] * 4, [1, 2, 3] * 3, [1] * 4):
+            self.assertEqual(self.heads(self.top_pages(numbers, height=70)), [str(n) for n in numbers])
+
+    def test_salutation_in_capitals_below_a_chapter_number_stays_text(self):
+        self.assertEqual(self.heads(self.top_pages([1, 2, 3], 'DEAR SIR,')), ['1', '2', '3'])
+
     def test_number_place_above_a_low_text_reaches_far_up(self):
         rows = [tuple(ln.box) + (ln.text,) for ln in prose(700, 16)]
         x, y, w, h = page_ocr._number_places(rows, HEIGHT)[0]
@@ -751,6 +783,9 @@ class PageNumbers(unittest.TestCase):
         # The scan has two pages of the book on each page, or the head names the first chapter of each page.
         self.assertEqual(self.top_roles([f'The Old Mill {18 + 2 * n}' for n in range(1, 9)], 'The Old Mill'), ['running_head'] * 8)
         self.assertEqual(self.top_roles(['Genesis 3', 'Genesis 5', 'Genesis 6', 'Genesis 9']), ['running_head'] * 4)
+
+    def test_running_heads_with_spaces_in_the_page_numbers_go(self):
+        self.assertEqual(self.top_roles(['The Old Mill 1 2 1', '', 'The Old Mill 123', '', 'The Old Mill 1 25', '', 'The Old Mill 12 7'], 'The Old Mill'), ['running_head'] * 4)
 
     def test_chapter_number_at_the_top_of_a_page_with_a_page_number_stays(self):
         pages = []
@@ -958,6 +993,28 @@ class Dashes(unittest.TestCase):
         out, count = word_repair.fix_marks(html, known.__contains__, {'zodis', 'Itaka', 'metų', 'nežinia', 'Mara'}, clear.get)
         # A word that OCR read well, a known word, a word without a clear form and a possible name stay.
         self.assertEqual((out, count), ('<body><p>Įtaka ir žodis, Rasyti metų nežinia, įtaka. Mara.</p>', 2))
+
+    def test_short_word_before_a_full_stop_keeps_its_letters(self):
+        from calibre_plugins.pdf_ocr.repair import word_repair
+        html = '<body><p>Zr. op. ost., p. 5, ost ir ost. Jis</p>'
+        out, count = word_repair.fix_marks(html, {'ošt'}.__contains__, {'ost'}, {'ost': 'ošt'}.get)
+        # At the end of a sentence, a short word is a usual word.
+        self.assertEqual((out, count), ('<body><p>Zr. op. ost., p. 5, ošt ir ošt. Jis</p>', 2))
+
+    def test_text_layer_word_with_a_new_capital_does_not_replace_a_word(self):
+        from calibre_plugins.pdf_ocr.repair import word_repair
+        known = {'jis', 'Kure', 'kūrė', 'namus', 'Išėjo'}
+        # OCR can read the capital "I" as a small "l", and that word takes the capital back.
+        self.assertEqual(word_repair.layer_repairs(['jis', 'kurė', 'namuss', 'lšėjo'], ['jis', 'Kure', 'namus', 'Išėjo'], known.__contains__), {2: 'namus', 3: 'Išėjo'})
+
+    def test_lost_mark_is_repaired_before_the_word_splits(self):
+        from types import SimpleNamespace
+        from calibre_plugins.pdf_ocr.repair import word_repair
+        known = {'tak', 'ze', 'także', 'jest'}
+        fixer = SimpleNamespace(recognized=known.__contains__, valid={'takze': 'także'}.get, suggest=lambda w: [])
+        html = '<body><p>' + 'jest tak ze jest ' * 5 + 'jest takze jest</p></body>'
+        out, _, marks, splits = word_repair._repair_words(html, None, fixer, {'takze'})
+        self.assertEqual((out.count('także'), marks, splits), (1, 1, 0))
 
     def test_lone_letter_that_ocr_misread_is_repaired(self):
         from calibre_plugins.pdf_ocr.repair import word_repair
@@ -1466,6 +1523,11 @@ class Outline(unittest.TestCase):
         found = model_outline.apply(book, [(0, 'Chapter Five', 2), (0, 'Chapter Six', 3), (0, 'Introduction', 4)])
         self.assertEqual(found, (1, 0, 2))
         self.assertEqual(book.toc_extra, [(2, 'Chapter Five', True), (4, 'Introduction', True)])
+
+    def test_short_bookmark_finds_its_heading_with_a_chapter_number(self):
+        self.assertTrue(model_outline._same('Home', '1 HOME'))
+        self.assertFalse(model_outline._same('Home', '1 RAIN'))
+        self.assertFalse(model_outline._same('3', '4'))
 
     def test_part_label_goes_into_the_new_heading(self):
         # The part label stays above its chapter title, so the chapter keeps its page break.

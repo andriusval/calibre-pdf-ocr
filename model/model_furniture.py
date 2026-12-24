@@ -56,6 +56,8 @@ CHAPTER_VOTES = 2
 SECTION_GAP = 1.7
 SECTION_NUMBERS = 3
 SECTION_LOST = 2
+# At least this share of the reads of one ornament give the same number.
+ORNAMENT_SHARE = 0.4
 # OCR reads the digits of a page number as letters of a similar shape, such as "9l" for 91 or "H" for 11.
 DIGIT_LOOKS = {'l': '1', 'I': '1', '|': '1', 'i': '1', '!': '1', 'O': '0', 'o': '0', 'D': '0', 'S': '5', 's': '5', 'A': '4', 'B': '8',
                'Z': '2', 'z': '2', 'G': '6', 'T': '7', 'H': '11', 'U': '11', 'm': '111'}
@@ -139,6 +141,12 @@ def _footnote(leads, offsets, strong):
     return 2 * sum(1 for lead in numbers if lead in near) < len(numbers)
 
 
+def _line_numbers(text):
+    # OCR can put spaces inside a page number, as in "1 2 1", so its digits count as one number too.
+    joined = re.findall(r'(?<![\d-])\d{1,2}(?: \d{1,2}){1,2}(?![\d-])', text)
+    return [int(n) for n in re.findall(r'\d+', text) + [j.replace(' ', '') for j in joined]]
+
+
 def _new_numbers(found, strong, inner):
     # Headings such as "Article 3" have a new number each time, but a running head repeats its number or follows the page numbers.
     if not all(found.values()) or len(set(map(tuple, found.values()))) < len(found):
@@ -210,7 +218,7 @@ class _Furniture:
     def note(self, ln, place, page, lead=False):
         head = self.found.setdefault((letters_of(ln.text), place), _Head(ln.text))
         head.pages.append(page.number)
-        head.numbers[page.number] = [int(n) for n in re.findall(r'\d+', ln.text)]
+        head.numbers[page.number] = _line_numbers(ln.text)
         if lead:
             # Footnotes stand only at the foot, and a top head can start with a fixed chapter number.
             head.leads.append((page.number, _lead(ln.text, page.number) if place == 'foot' else None))
@@ -459,14 +467,18 @@ def number_rows(found):
 
 
 def mark_section_numbers(book):
-    # Gives the ids of the chapter numbers in the body type: alone in the middle, between wide gaps, and in order through the book.
+    # Gives the ids of the chapter numbers alone between wide gaps, and the ids of the ornaments that OCR read as numbers.
     steps = [b.box[1] - a.box[1] for page in book.pages for a, b in zip(page.lines, page.lines[1:])
              if len(a.text.split()) >= BODY_WORDS and len(b.text.split()) >= BODY_WORDS and b.box[1] > a.box[1]]
-    found, reads = [], []
+    found, reads, tops = [], [], []
     step = median(steps, 0)
     for page in book.pages:
         shown = sorted((ln for ln in page.lines if ln.role in ('text', 'section_mark') and ln.text.strip()), key=lambda ln: ln.box[1])
         reads += [ln for ln in shown if ln.role == 'section_mark']
+        first = _chapter_number(shown[0].text) if len(shown) > 1 else None
+        # A page number that stays in the text is no sign of an ornament.
+        if first and (book.page_offset is None or first != page.number - book.page_offset):
+            tops.append(shown[0])
         body = [ln for ln in shown if len(ln.text.split()) >= BODY_WORDS]
         if not body or not step:
             continue
@@ -477,9 +489,13 @@ def mark_section_numbers(book):
             if (n and abs(ln.box[0] + ln.box[2] / 2 - middle) <= ln.box[3] and shown[k + 1].box[1] - ln.box[1] >= SECTION_GAP * step
                     and (k == 0 or ln.box[1] - shown[k - 1].box[1] >= SECTION_GAP * step)):
                 found.append((n, page.number, ln))
-    ids = set()
+    ids, chance = set(), set()
     for chain in number_rows(found):
-        ids.update(id(found[k][2]) for k in chain)
+        row = {id(found[k][2]) for k in chain}
+        ids |= row
+        # The chapters of a book or a part start at 1, so another row can be a chance among the numbers of an ornament.
+        if found[chain[0]][0] > 1:
+            chance |= row
         for a, b in zip(chain, chain[1:]):
             # One misread number between two neighbours, such as "1" for "11", takes the number that the order lacks.
             if b - a == 2 and found[b][0] - found[a][0] == 2:
@@ -492,7 +508,13 @@ def mark_section_numbers(book):
     for ln in reads:
         # A second read of a gap can be a speck, so only a number in its order is text.
         ln.role = 'text' if id(ln) in ids else 'marks'
-    return frozenset(ids)
+    # OCR reads one ornament mostly as the same number, but a part of a book with a chapter 2 has a chapter 1 too.
+    alone = {id(ln): _chapter_number(ln.text) for ln in [f[2] for f in found] + tops if ln.role == 'text'}
+    counts = collections.Counter(alone.values())
+    count = max(counts.values(), default=0)
+    ornament = count >= SECTION_NUMBERS and count >= ORNAMENT_SHARE * len(alone) and count > 2 * counts[1]
+    stray = set(alone) - (ids - chance) if ornament else set()
+    return frozenset(ids - stray), frozenset(stray)
 
 
 def _confidence(line):

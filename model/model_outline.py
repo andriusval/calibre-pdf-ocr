@@ -81,7 +81,8 @@ def _same(title, text, part=True):
         return False
     # A short title, such as the chapter number "V", must be the whole text.
     if min(len(a), len(b)) < PART_MIN:
-        return a == b
+        # The number of a chapter can stand before its short title in only one of the two texts.
+        return a == b or a.lstrip('0123456789 ') == b.lstrip('0123456789 ') != ''
     if difflib.SequenceMatcher(None, a, b, autojunk=False).ratio() >= SAME_TEXT:
         return True
     match = difflib.SequenceMatcher(None, a, b, autojunk=False).find_longest_match(0, len(a), 0, len(b))

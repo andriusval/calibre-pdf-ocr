@@ -15,6 +15,7 @@ MAX_EDITS = 2
 MAX_LENGTH_CHANGE = 1
 # A short OCR word, such as a list mark or an abbreviation, is too often a correct word that the dictionary does not know.
 MIN_WORD_LENGTH = 3
+ABBREVIATION_LENGTH = 3
 # A PDF with fewer text layer words than this gives no useful comparison.
 MIN_LAYER_WORDS = 50
 # A merged word splits only if the book has its two words as a pair this often, as in "Ar jis" for "Arjis".
@@ -139,7 +140,7 @@ def layer_repairs(ocr, layer, recognized):
         for k in range(i2 - i1):
             a, b = ocr[i1 + k], layer[j1 + k]
             # A capital letter can start a name, which the dictionary does not know.
-            if (a != b and len(a) >= MIN_WORD_LENGTH and not a[0].isupper() and abs(len(a) - len(b)) <= MAX_LENGTH_CHANGE
+            if (a != b and len(a) >= MIN_WORD_LENGTH and not a[0].isupper() and not (b[0].isupper() and a[0] == b[0].lower()) and abs(len(a) - len(b)) <= MAX_LENGTH_CHANGE
                     and edits(a, b) <= MAX_EDITS and not recognized(a) and recognized(b)):
                 repairs[i1 + k] = b
     return repairs
@@ -579,6 +580,12 @@ def fix_shapes(html, recognized, unsure, alphabet):
     return head + _text_only(body, lambda p: LETTERS_RE.sub(fix, p)), count
 
 
+def _abbreviation(m):
+    # A short word before a full stop inside a sentence is often an abbreviation, which the dictionary does not know.
+    after = re.match(r'\.\s*(\S)', m.string[m.end():m.end() + 9])
+    return len(m.group(0)) <= ABBREVIATION_LENGTH and after is not None and (after.group(1).islower() or after.group(1) in ',;:)0123456789')
+
+
 def fix_marks(html, recognized, unsure, valid):
     # OCR can lose the mark of a letter, as in "i" for "į", so an unknown unsure word gets its clear form with other marks.
     head, body = _split_body(html)
@@ -597,8 +604,10 @@ def fix_marks(html, recognized, unsure, valid):
 
     def fix(m):
         nonlocal count
-        count += m.group(0) in fixes
-        return fixes.get(m.group(0), m.group(0))
+        if m.group(0) not in fixes or _abbreviation(m):
+            return m.group(0)
+        count += 1
+        return fixes[m.group(0)]
     return head + _text_only(body, lambda p: LETTERS_RE.sub(fix, p)), count
 
 
@@ -668,22 +677,35 @@ def repair_scans(index, log, repair=None):
     return frozenset(t for piece in pieces[1::2] for t in re.split(r'<[^>]*>', piece) if t.strip())
 
 
-def _repair_words(html, pdf_path, fixer, recognized):
-    # Repairs words from the text layer and splits merged words; returns the HTML and the number of each.
-    parts, texts = body_parts(html)
-    places = [(i, m) for i in texts for m in WORD_RE.finditer(parts[i])]
-    ocr = [m.group(0) for _, m in places]
+def _repair_words(html, pdf_path, fixer, unsure):
+    # Repairs words from the text layer, then their lost marks, and splits merged words; returns the HTML and the number of each.
+    recognized = fixer.recognized
     # The scanned pages of a born-digital PDF have no layer text of their own, so there is no path and no comparison.
     layer_text = text_layer(pdf_path) if pdf_path else ''
     layer = WORD_RE.findall(layer_text)
-    from_layer = layer_repairs(ocr, layer, recognized) if len(layer) >= MIN_LAYER_WORDS else {}
-    merged = {**frequent_splits(ocr, [parts[i] for i in texts], layer, recognized, fixer.suggest),
-              **split_repairs(ocr, [parts[i] for i in texts], layer_text, recognized)}
+
+    def from_layer(ocr, _):
+        return layer_repairs(ocr, layer, recognized) if len(layer) >= MIN_LAYER_WORDS else {}
+
+    def merged(ocr, texts):
+        return {**frequent_splits(ocr, texts, layer, recognized, fixer.suggest), **split_repairs(ocr, texts, layer_text, recognized)}
+    html, repaired = _change_words(html, from_layer)
+    # The text layer shows the true word, so a guess of the lost marks comes after it, but a split needs the repaired words.
+    html, marks = fix_marks(html, recognized, unsure, fixer.valid) if unsure else (html, 0)
+    html, splits = _change_words(html, merged)
+    return html, repaired, marks, splits
+
+
+def _change_words(html, find):
+    # The function find gives the new words by their places in the list of all words.
+    parts, texts = body_parts(html)
+    places = [(i, m) for i in texts for m in WORD_RE.finditer(parts[i])]
+    changes = find([m.group(0) for _, m in places], [parts[i] for i in texts])
     # The places of a text part stay correct only when its last word changes first.
-    for n, new in sorted({**merged, **from_layer}.items(), reverse=True):
+    for n, new in sorted(changes.items(), reverse=True):
         i, m = places[n]
         parts[i] = parts[i][:m.start()] + new + parts[i][m.end():]
-    return ''.join(parts), len(from_layer), len(merged)
+    return ''.join(parts), len(changes)
 
 
 def repair_html(index, pdf_path, lang_code, log, line_splits=frozenset(), layer_route=False, unsure=frozenset(), scans=frozenset()):
@@ -708,11 +730,11 @@ def repair_html(index, pdf_path, lang_code, log, line_splits=frozenset(), layer_
         marks = {c: o for c, o in VISUAL.items() if has_mark(o)}
         html, counts['letters'] = fix_lone_letters(html, recognized, lambda c: [marks[c]] if c in marks else [])
         html, counts['shapes'] = fix_shapes(html, recognized, unsure, fixer.rank) if unsure else (html, 0)
-        html, counts['marks'] = fix_marks(html, recognized, unsure, fixer.valid) if unsure else (html, 0)
         counts['layer'] = counts['merged'] = 0
         if cased:
-            html, counts['layer'], counts['merged'] = _repair_words(html, pdf_path, fixer, recognized)
+            html, counts['layer'], counts['marks'], counts['merged'] = _repair_words(html, pdf_path, fixer, unsure)
         else:
+            html, counts['marks'] = fix_marks(html, recognized, unsure, fixer.valid) if unsure else (html, 0)
             # Without capital letters, nothing marks a name, so the repairs that can change a name do not run.
             log.info('PDF OCR: the script has no capital letters, so the text layer repairs and word splits do not run')
         if not any(counts.values()):

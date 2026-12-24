@@ -123,6 +123,8 @@ START_MATCH = 2
 START_PAGES = 3
 # Title pages and short end pages have few lines, but a chapter page has this many lines of the body.
 START_LINES = 8
+# A chapter label or a chapter number and the title below it have at most this many line pitches between them.
+LABEL_GAP = 3
 
 
 def _vocabulary(lines):
@@ -134,10 +136,12 @@ def _vocabulary(lines):
 
 
 class _Rules:
-    def __init__(self, height, size, pitch, vocabulary, sections=frozenset()):
+    def __init__(self, height, size, pitch, vocabulary, sections=frozenset(), strays=frozenset()):
         self.height, self.size, self.pitch, self.vocabulary = height, size, pitch, vocabulary
         # The ids of the chapter numbers in the type of the body, which their place and their order show.
         self.sections = sections
+        # The ids of the numbers that stand as chapter numbers but have no order, such as ornaments that OCR read as numbers.
+        self.strays = strays
         # True when the book has an empty line between most paragraphs, so that it has no meaning.
         self.spaced = False
 
@@ -150,6 +154,8 @@ class _Rules:
     def heading(self, ln, left, right):
         if id(ln.line) in self.sections:
             return True
+        if id(ln.line) in self.strays:
+            return False
         # A full line of the body is never a heading, even with tall letters.
         if ln.words > HEAD_MAX_WORDS:
             return False
@@ -585,12 +591,12 @@ def classify(book, log, outline=()):
     noise = mark_noise(book)
     furniture += mark_misread_numbers(book)
     numbers = mark_chapter_numbers(book)
-    sections = mark_section_numbers(book)
+    sections, strays = mark_section_numbers(book)
     capitals = _inner_capitals(book)
     pages, scales = _book_parts(book)
     every = [ln for _, lines, _ in pages for ln in lines]
     height, size, pitch = line_stats(every)
-    rules = _Rules(height, size, pitch, _vocabulary(every), sections)
+    rules = _Rules(height, size, pitch, _vocabulary(every), sections, strays)
     rules.spaced = _spaced_book(pages, rules)
     log.info(f'PDF OCR: own HTML: body line height {height:.1f} pt, word height {size:.1f} pt, line pitch {pitch:.1f} pt, '
              f'{furniture} running heads and page numbers, {noise} noise lines, {numbers} chapter numbers, {capitals} small letters read as capitals')
@@ -943,11 +949,17 @@ class _Classifier:
         titled = (below is not None and below.top - ln.bottom < pitch and below.size >= HEAD_SIZE * size and below.words <= HEAD_MAX_WORDS
                   and rules.one_title(ln, below) and not rules.full(below, right))
         if id(ln.line) in rules.sections and not titled:
-            # A chapter number is a heading of its own, also right below the title of a part.
+            # A chapter number starts a heading, also right below the title of a part, and the title after it joins.
             self._flush()
             self.group_level, self.label_group = 1, True
             self._join_group(ln)
-            self._flush()
+            # A long title in capitals can fill the line, and the number above it shows that it is a title.
+            caps = rules.caps_title(below, None) if below is not None and not re.search(r'[,;:]$', below.text.strip()) else None
+            if below is not None and below.top - ln.bottom < LABEL_GAP * pitch and (
+                    caps or below.size >= HEAD_SIZE * size and rules.heading(below, left, right)):
+                self.caps_next = {id(x) for x in caps or [below]}
+            else:
+                self._flush()
             return True
         # The next line of a title has a small gap and a similar size, but a full body line after a title is text.
         title_line = (group and rules.one_title(group[-1], ln) and ln.top - group[-1].bottom < pitch
@@ -955,7 +967,7 @@ class _Classifier:
         # A chapter label at the top of a page goes into one heading with the title after it, but a page number before text stays.
         if (ln is text_lines[0] and not group and ln.words <= 3 and (CHAPTER_LABEL.fullmatch(ln.text.strip()) or label_word(ln.text) in self.labels)
                 and len(text_lines) > 1
-                and text_lines[1].top - ln.bottom < 3 * pitch
+                and text_lines[1].top - ln.bottom < LABEL_GAP * pitch
                 and (text_lines[1].size >= HEAD_SIZE * size or rules.heading(text_lines[1], left, right) or _bold(text_lines[1])
                      or rules.caps_title(text_lines[1], right))):
             self.group_level, self.label_group = 1, True
