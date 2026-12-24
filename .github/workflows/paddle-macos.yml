@@ -4,7 +4,8 @@ name: paddle-macos
 on:
   workflow_dispatch:
   push:
-    branches: [paddle-engine]
+    branches: [main]
+    paths: ["**/*.py", "*.json", "tests/**", ".github/workflows/paddle-macos.yml"]
 
 permissions:
   contents: read
@@ -48,6 +49,9 @@ jobs:
           name: input
           path: input
       - run: brew install --cask calibre
+      # Only one computer gets Tesseract, so the test has a book with the second read of the unknown words and one without it.
+      - if: matrix.os == 'macos-latest'
+        run: brew install tesseract
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
@@ -60,7 +64,7 @@ jobs:
             --work "$RUNNER_TEMP/work" --report "$GITHUB_STEP_SUMMARY"
       - name: Library and speed
         if: always()
-        run: grep -h "PaddleOCR" "$RUNNER_TEMP"/work/*.log | sort | uniq -c
+        run: grep -hE "PaddleOCR|Tesseract" "$RUNNER_TEMP"/work/*.log | sort | uniq -c
       - uses: actions/upload-artifact@v7
         if: always()
         with:
