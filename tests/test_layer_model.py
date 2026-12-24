@@ -7,7 +7,7 @@ import unittest
 from unittest import mock
 import load_plugin  # noqa: F401
 from calibre_plugins.pdf_ocr.model import book_model, layer_model
-from calibre_plugins.pdf_ocr.page import common, font_style, picture_cut
+from calibre_plugins.pdf_ocr.page import common, font_style, ink_pictures, picture_cut
 from calibre_plugins.pdf_ocr.searchable import layer_lines, layer_pictures
 
 FONTS = '<fontspec id="0" size="12" family="Times" color="#000000"/><fontspec id="1" size="12" family="Times-Italic" color="#000000"/>'
@@ -52,12 +52,44 @@ class PictureCaptions(unittest.TestCase):
         self.assertEqual([(p[4], p[5]) for p in pictures], [(b'covered', 'The old mill of Anna')])
         self.assertEqual(covered.call_args.args[2], [(180, 273, 220, 27)])
 
+    def test_only_body_text_goes_out_of_the_image(self):
+        lines = layer_pictures._lines([(200, 150, 200, 20, 'a long label of the map')], 1)
+        self.assertEqual(picture_cut._text_cover((180, 100, 300, 200), lines, 10), [])
+        text = layer_pictures._lines([(200, y, 200, 20, 'a line of the body text') for y in (130, 155, 180)], 1)
+        self.assertEqual(len(picture_cut._text_cover((180, 100, 300, 200), text, 10)), 3)
+        # One line in the body type is text, and a line in small type is a label.
+        page = layer_pictures._lines([(200, y, 400, 20, 'a line of the body text') for y in (500, 525, 550)], 1)
+        self.assertEqual(len(picture_cut._text_cover((180, 100, 300, 200), text[:1] + page, 10)), 1)
+        small = layer_pictures._lines([(200, 150, 200, 12, 'a long label of the map')], 1)
+        self.assertEqual(picture_cut._text_cover((180, 100, 300, 200), small + page, 10), [])
+
     def test_a_picture_without_an_image_keeps_all_lines(self):
         lines = layer_pictures._lines([(0, 20, 1000, 20, 'a whole line of the body text')], 1)
         failed = []
         self.assertEqual(picture_cut.cut_pictures(mock.Mock(side_effect=OSError('disk full')), 300, [(180, 100, 300, 200)], lines, failed), (lines, [], 0))
         # The log shows the reason, because the book has no sign of the lost picture.
         self.assertEqual([str(e) for e in failed], ['disk full'])
+
+
+class LinePictures(unittest.TestCase):
+    def boxes(self, *lines):
+        try:
+            from PIL import Image, ImageDraw
+        except ImportError:
+            self.skipTest('no Pillow')
+        image = Image.new('L', (1500, 1500), 250)
+        draw = ImageDraw.Draw(image)
+        for points in (((300, 300), (1200, 300), (1200, 1100), (300, 1100), (300, 300)), *lines):
+            draw.line(points, fill=20, width=4)
+        return ink_pictures.ink_pictures(None, [], 300, image=image)
+
+    def test_a_frame_around_text_is_no_picture(self):
+        self.assertEqual(self.boxes(), [])
+
+    def test_a_map_of_thin_lines_is_a_picture(self):
+        found = self.boxes(*(((300, 380 + 80 * k), (750, 340 + 80 * k), (1200, 380 + 80 * k)) for k in range(9)))
+        self.assertEqual(len(found), 1)
+        self.assertGreater(found[0][2] * found[0][3], 0.9 * 900 * 800)
 
 
 class PicturePlaces(unittest.TestCase):

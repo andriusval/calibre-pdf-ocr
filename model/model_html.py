@@ -309,18 +309,26 @@ def _verse(lines, left, height):
     return upper * 10 >= 6 * n and dashes * 5 < n and inside * 10 >= 3 * (n - 1) and aligned * 10 >= 6 * n
 
 
+def _inside(box, area):
+    # Tells if the middle of a line is in a picture.
+    x, y = box[0] + box[2] / 2, box[1] + box[3] / 2
+    return area[0] <= x <= area[0] + area[2] and area[1] <= y <= area[1] + area[3]
+
+
 def _picture_labels(page, lines, pictures, rules, scale):
     # Gives the ids of the captions and the map labels of a page that is mostly pictures, which bold type can show as headings.
-    area = sum(p.box[2] * p.box[3] for _, p in pictures if p.kind == 'picture')
-    if area < PICTURE_PAGE * page.width * page.height:
+    boxes = [p.box for _, p in pictures if p.kind == 'picture']
+    if sum(w * h for _, _, w, h in boxes) < PICTURE_PAGE * page.width * page.height:
         return frozenset()
+    # Small type inside a large picture is a label, also on a page with much text.
+    inside = frozenset(id(ln) for ln in lines if ln.size <= LABEL_SIZE * rules.size and id(ln.line) not in rules.sections and any(_inside(ln.line.box, box) for box in boxes))
     # The part can be a band above columns, so the text of the whole page counts.
     every = [LineMeasures(page, ln, scale) for ln in page.lines if ln.role == 'text' and ln.text.strip()]
     if sum(ln.words >= BODY_WORDS and ln.size > LABEL_SIZE * rules.size for ln in every) >= PICTURE_PAGE_LINES:
-        return frozenset()
+        return inside
     limit = CAPTION_SIZE if len(every) <= 2 else LABEL_SIZE
     # A chapter number shows its place in the order of the chapters, so its type size does not count.
-    return frozenset(id(ln) for ln in lines if ln.size <= limit * rules.size and id(ln.line) not in rules.sections)
+    return inside | frozenset(id(ln) for ln in lines if ln.size <= limit * rules.size and id(ln.line) not in rules.sections)
 
 
 def _contents_pages(pages, size, head_pages):

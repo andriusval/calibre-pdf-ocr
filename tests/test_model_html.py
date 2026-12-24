@@ -1287,6 +1287,14 @@ class PictureLabels(unittest.TestCase):
         labels = [line(300 + 200 * k, 200 + 250 * k, name, height=round(0.7 * LINE), style='b') for k, name in enumerate(('NORTH SEA', 'OLD HARBOUR', 'SALT ISLAND'))]
         self.assertEqual(self.heads(labels), [])
 
+    def test_a_label_inside_a_picture_beside_much_text_is_no_heading(self):
+        label = line(900, 400, 'NORTH SEA', height=round(0.6 * LINE), style='b')
+        self.assertEqual(self.heads([label] + prose(1400, 12), share=0.35), [])
+
+    def test_a_label_in_a_small_ornament_stays_a_heading(self):
+        label = line(900, 200, 'CHAPTER FIVE', height=round(0.8 * LINE), style='b')
+        self.assertEqual(self.heads([label] + prose(1000, 14), share=0.12), ['CHAPTER FIVE'])
+
     def test_titles_in_small_type_stay_headings(self):
         # A chapter label, and a subheading on a page with text.
         small = round(0.8 * LINE)

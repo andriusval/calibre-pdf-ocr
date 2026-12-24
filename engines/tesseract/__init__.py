@@ -17,6 +17,27 @@ def read_unknown_words(model, plugin, tess, pdf_path, lang, log, **limits):
         log.warn(f'PDF OCR: the second read of the unknown words failed, so they stay as read: {e}')
 
 
+def read_foreign_names(model, plugin, tess, pdf_path, lang, log):
+    from calibre_plugins.pdf_ocr.engines.tesseract import foreign_marks
+    try:
+        foreign_marks.read(model, plugin.plugin_path, tess, pdf_path, lang, log)
+    except Exception as e:
+        # A name without its foreign mark is still a name, so a failed read keeps the words.
+        log.warn(f'PDF OCR: the read of the foreign names failed, so they stay as read: {e}')
+
+
+def read_layer_names(model, plugin, pdf_path, lang, log):
+    # Only a text layer route without Tesseract of its own asks for the program here.
+    from calibre_plugins.pdf_ocr.engines.tesseract.binary import installed_tesseract
+    try:
+        tess = installed_tesseract(plugin.plugin_path, log)[0]
+    except Exception as e:
+        log.warn(f'PDF OCR: the search for Tesseract failed, so the foreign names stay as read: {e}')
+        return
+    if tess:
+        read_foreign_names(model, plugin, tess, pdf_path, lang, log)
+
+
 class Tesseract(Engine):
     title = 'Tesseract'
     needs_program = True
@@ -47,4 +68,5 @@ class Tesseract(Engine):
             log.warn(f'PDF OCR: the second read of the words with digits failed, so they stay as read: {e}')
         if self.variant == 'fast':
             read_unknown_words(model, plugin, self.path, pdf_path, lang, log)
+        read_foreign_names(model, plugin, self.path, pdf_path, lang, log)
         return model

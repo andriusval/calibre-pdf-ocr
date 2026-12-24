@@ -27,6 +27,10 @@ INK_BORDER_WIDTH = 0.6
 INK_BORDER_FILL = 0.7
 # Text remains and thin rules fill less of their box with ink cells than a picture does.
 INK_MIN_FILL = 0.15
+# A map of thin lines fills less, but this part of the area inside its edges has ink, unlike a frame around text.
+LINE_MIN_FILL = 0.07
+# The lines of a frame are nearer than this many cells to the edge of its box.
+FRAME_CELLS = 4
 # A box of short lines with this mean confidence is a table with shaded cells, and it stays text.
 TABLE_MIN_CONF = 85
 
@@ -146,6 +150,14 @@ def paper_level(page):
     return 255
 
 
+def _line_picture(grid, w, x0, y0, x1, y1):
+    # Tells if the box has lines inside, and not only around its text.
+    left, top, right, bottom = x0 + FRAME_CELLS, y0 + FRAME_CELLS, x1 - FRAME_CELLS, y1 - FRAME_CELLS
+    if right <= left or bottom <= top:
+        return False
+    return sum(sum(grid[y * w + left:y * w + right]) for y in range(top, bottom)) >= LINE_MIN_FILL * (right - left) * (bottom - top)
+
+
 def ink_pictures(image_path, words, dpi=DPI, contrast=INK_CONTRAST, max_gray=INK_MAX_GRAY, image=None):
     # Returns the picture boxes (left, top, width, height) in pixels from the ink of the page that is not text, or None without Pillow.
     try:
@@ -186,11 +198,12 @@ def ink_pictures(image_path, words, dpi=DPI, contrast=INK_CONTRAST, max_gray=INK
     core = core.filter(ImageFilter.MaxFilter(3)).filter(ImageFilter.MinFilter(3))
     side, area = PICTURE_MIN_SIDE * dpi, PICTURE_MIN_AREA * dpi * dpi
     boxes = []
-    for x0, y0, x1, y1, cells in _components(bytearray(core.tobytes().translate(ONE)), w, h):
+    cells_of_page = bytearray(core.tobytes().translate(ONE))
+    for x0, y0, x1, y1, cells in _components(cells_of_page, w, h):
         box = (x0 * f, y0 * f, (x1 - x0) * f, (y1 - y0) * f)
         if min(box[2], box[3]) < side or box[2] * box[3] < area or max(box[2], box[3]) > PICTURE_MAX_RATIO * min(box[2], box[3]):
             continue
-        if cells < INK_MIN_FILL * (x1 - x0) * (y1 - y0) or _table(box, text):
+        if cells < INK_MIN_FILL * (x1 - x0) * (y1 - y0) and not _line_picture(cells_of_page, w, x0, y0, x1, y1) or _table(box, text):
             continue
         boxes.append(box)
     # Two parts of one picture that do not touch can have boxes that overlap, and the book must not show that area twice.

@@ -86,6 +86,9 @@ def _layer_model(plugin, stream, options, log, lang):
                 lost_lines.read(model, plugin, stream.name, options, log, lang, lambda: vote_engine(options, plugin.plugin_path, lang), pictures is not None)
             except Exception as e:
                 log.warn(f'PDF OCR: the search for lost lines failed, so the layer lines stay as they are: {e}')
+            if lang:
+                from calibre_plugins.pdf_ocr.engines.tesseract import read_layer_names
+                read_layer_names(model, plugin, stream.name, lang, log)
         from calibre_plugins.pdf_ocr.searchable import scan_pages
         try:
             scan_pages.read(model, plugin, stream.name, options, log, lang, pictures, lambda: page_engine(options, log, plugin.plugin_path, lang))

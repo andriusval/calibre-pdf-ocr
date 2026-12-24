@@ -21,6 +21,10 @@ from calibre_plugins.pdf_ocr.page.ink_pictures import PICTURE_EDGE
 PICTURE_MAX_LETTERS = 20
 # A text line in a picture box with this many words is body text around the picture, so the picture gets the paper colour there.
 PICTURE_TEXT_WORDS = 3
+# Body text has this many such lines near each other, but a long label of a map stands alone.
+PICTURE_TEXT_LINES = 3
+# A label of a map is smaller than this part of the body type of the page.
+PICTURE_LABEL_SIZE = 0.9
 # A picture box that is more than this part text is a text block that Tesseract read with low confidence.
 PICTURE_MAX_TEXT = 0.75
 # The paper colour covers the text line and this part of its height above and below it, so the gaps between lines go too.
@@ -35,10 +39,24 @@ def _text_cover(box, lines, snap):
     # Returns the rectangles of the body text in a picture box; each line goes to the box edge when it is near that edge.
     words = [line for line in lines if is_word_line(line[4]) and overlap(box, line[:4])]
     body = [line for line in words if len(line[4].split()) >= PICTURE_TEXT_WORDS]
+
+    def near(line, others):
+        x, y, w, _, _ = line
+        return [b for b in others if b[0] < x + w and x < b[0] + b[2] and abs(b[1] - y) <= 3 * b[3]]
+
+    def across(line):
+        # A line over the edge of the box is outside the picture, and the image would show a part of it.
+        x, y, w, h, _ = line
+        return x < box[0] or y < box[1] or x + w > box[0] + box[2] or y + h > box[1] + box[3]
+    outside = [line[3] for line in lines if len(line[4].split()) >= PICTURE_TEXT_WORDS and not overlap(box, line[:4])]
+    # Without body text beside the picture, only the number of the lines tells text from labels.
+    least = PICTURE_LABEL_SIZE * median(outside) if len(outside) >= PICTURE_TEXT_LINES else None
+    body = [line for line in body if across(line) or (line[3] >= least if least else len(near(line, body)) >= PICTURE_TEXT_LINES)]
     out = []
-    for x, y, w, h, _ in words:
+    for line in words:
+        x, y, w, h, _ = line
         # A short line, such as the last line of a paragraph, is body text when a body line near it has the same column.
-        if not any(b[0] < x + w and x < b[0] + b[2] and abs(b[1] - y) <= 3 * b[3] for b in body):
+        if not near(line, body):
             continue
         x0 = box[0] if x <= box[0] + snap else x
         x1 = box[0] + box[2] if x + w >= box[0] + box[2] - snap else x + w
