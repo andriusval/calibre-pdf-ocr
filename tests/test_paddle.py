@@ -468,7 +468,14 @@ class ChoiceTest(unittest.TestCase):
         with mock.patch.object(paddle, 'supported', return_value=True):
             for installed, engine in ((True, paddle.Paddle), (False, type(None))):
                 with mock.patch.object(paddle, 'models_installed', return_value=installed):
-                    self.assertIsInstance(route.vote_engine(self.options('paddle'), '', 'lt'), engine)
+                    self.assertIsInstance(route.vote_engine(self.options('paddle'), '', 'lt', mock.Mock()), engine)
+
+    def test_the_layer_checks_use_the_tesseract_of_the_plugin_without_a_download(self):
+        with mock.patch.object(binary, 'find_tesseract', return_value=(None, None, None)), mock.patch.object(binary, 'program_version', return_value=(5, 5, '5.5.5')), \
+                mock.patch.object(binary, 'bundled_tesseract', return_value='own.exe') as own:
+            engine = route.vote_engine(self.options('tesseract'), 'plugin.zip', 'lt', mock.Mock())
+        self.assertEqual(engine.path, 'own.exe')
+        self.assertIs(own.call_args.kwargs['download'], False)
 
 
 if __name__ == '__main__':

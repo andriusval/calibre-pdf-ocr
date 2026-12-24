@@ -34,6 +34,8 @@ MAX_DOT_SHAPE = 1.6
 STROKE_CONF = 70
 # The place of a letter comes from the usual widths of the letters, so a mark can be this many letters away.
 PLACE_ERROR = 1.2
+# A dot under an acute has almost the same place, but the dot of the next letter does not.
+STACKED, STACKED_PAIR = 0.3, 0.6
 NARROW, WIDE = 'fijlrtIJ', 'mwMW'
 DOTTED = 'ijįėĖżŻ'
 # A caron and a macron are wide marks without a slope.
@@ -141,6 +143,17 @@ def _two_dots(old, k, marks):
     return dots >= 2 + sum(c in DOTTED for c in old[:k] + old[k + 1:])
 
 
+def _own_dot(old, k, marks):
+    # An "ė" with a stress mark has its dot and an acute, so it is no "é".
+    if old[k] not in DOTTED:
+        return False
+    middles, letter = places(old)
+    slanted = [place for kind, place in marks if kind in ('acute', 'grave') and abs(place - middles[k]) <= PLACE_ERROR * letter]
+    # The dots of "ėj" look like one diaeresis, whose middle is farther from the acute.
+    near = {'dot': STACKED, 'diaeresis': STACKED_PAIR if any(c in DOTTED for c in old[max(0, k - 1):k] + old[k + 1:k + 2]) else 0}
+    return any(kind in near and abs(place - other) <= near[kind] * letter for kind, place in marks for other in slanted)
+
+
 def _wide(letter):
     return unicodedata.normalize('NFD', letter)[1:] in WIDE_MARKS
 
@@ -184,7 +197,7 @@ def merge(old, reads, marks):
             if kind == 'stroke':
                 strokes.append(k)
             elif (kind in READERS[lang] and shown_kinds.count(kind) > own_kinds.count(kind) and any(kind == shown and abs(place - middles[k]) <= PLACE_ERROR * letter for shown, place in marks)
-                  and not _own_mark(old, k, marks) and (kind != 'diaeresis' or _two_dots(old, k, marks))):
+                  and not _own_mark(old, k, marks) and (_two_dots(old, k, marks) if kind == 'diaeresis' else not _own_dot(old, k, marks))):
                 seen[k] = new
             else:
                 other = True
@@ -307,7 +320,7 @@ def change(model, forms):
     return count
 
 
-def read(model, plugin_path, tess, pdf_path, lang_code, log):
+def read(model, plugin_path, tess, pdf_path, lang_code, log, title='foreign names'):
     from calibre_plugins.pdf_ocr import conversion_cache, report
     from calibre_plugins.pdf_ocr.engines.tesseract.binary import tess_lang, tessdata_dir
     from calibre_plugins.pdf_ocr.repair.spelling import spell_fixer
@@ -356,6 +369,6 @@ def read(model, plugin_path, tess, pdf_path, lang_code, log):
             more[core].append(merge(core, reads_of_name, above))
     best.update((core, new) for core, new in ((core, choose(core, some)) for core, some in more.items()) if new)
     changed = change(model, best)
-    report.note('foreign names', f'{changed} words of {len(best)} forms got a mark of another language, after {count} reads of {len(found)} unknown words, '
+    report.note(title, f'{changed} words of {len(best)} forms got a mark of another language, after {count} reads of {len(found)} unknown words, '
                 f'{time.monotonic() - start:.1f} s')
     return changed

@@ -78,6 +78,19 @@ class Merge(unittest.TestCase):
         self.assertEqual(self.merge('Bjornas', ('deu', 'Björnas', 90), marks=[('dot', 1), ('diaeresis', 2)]), 'Björnas')
         self.assertEqual(self.merge('Bjornas', ('deu', 'Björnas', 90), marks=[('diaeresis', 2)]), 'Bjornas')
 
+    def test_a_dotted_letter_with_a_stress_mark_stays(self):
+        middles, letter = foreign_marks.places('Arėnė')
+        stressed = [('acute', middles[2]), ('dot', middles[2] + 0.1 * letter)]
+        self.assertEqual(foreign_marks.merge('Arėnė', [('fra', 'Arénė', 90)], stressed), 'Arėnė')
+        middles, letter = foreign_marks.places('Kainėjas')
+        stressed = [('dot', middles[2]), ('acute', middles[4]), ('diaeresis', middles[4] + 0.45 * letter)]
+        self.assertEqual(foreign_marks.merge('Kainėjas', [('fra', 'Kainéjas', 90)], stressed), 'Kainėjas')
+        self.assertEqual(self.merge('Previtė', ('fra', 'Previté', 90), marks=[('dot', 4), ('acute', 6)]), 'Previté')
+        self.assertEqual(self.merge('Astėrijas', ('fra', 'Astèrijas', 90), marks=[('grave', 3), ('dot', 5), ('dot', 6)]), 'Astèrijas')
+        # The dots of another letter or of a sign after the word are not the dot of the letter.
+        self.assertEqual(self.merge('Löwė', ('fra', 'Löwé', 90), marks=[('diaeresis', 1), ('acute', 3)]), 'Löwé')
+        self.assertEqual(foreign_marks.merge('Renė', [('fra', 'René', 90)], [('acute', foreign_marks.places('Renė')[0][3]), ('dot', 1.1)]), 'René')
+
     def test_a_stroke_needs_a_sure_name(self):
         self.assertEqual(self.merge('Milosz', ('pol', 'Miłosz', 90)), 'Miłosz')
         self.assertEqual(self.merge('Milosz', ('pol', 'Miłosz', 50)), 'Milosz')

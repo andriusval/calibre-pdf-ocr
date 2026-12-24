@@ -262,14 +262,14 @@ def page_engine(options, log, plugin_path, lang=None):
     return choose_engine(options, log, plugin_path, tesseract_only=not paddle.chosen(options), lang=lang)
 
 
-def vote_engine(options, plugin_path, lang_code):
-    # The mark check only improves a good text layer, so it never downloads the models.
+def vote_engine(options, plugin_path, lang_code, log):
+    # The mark check only improves a good text layer, so it never downloads the models or Tesseract.
     from calibre_plugins.pdf_ocr.engines import paddle
     from calibre_plugins.pdf_ocr.engines.tesseract import Tesseract
-    from calibre_plugins.pdf_ocr.engines.tesseract.binary import find_tesseract
+    from calibre_plugins.pdf_ocr.engines.tesseract.binary import installed_tesseract
     if paddle.chosen(options) and paddle.supported() and paddle.Paddle().reads(lang_code):
         return paddle.Paddle() if paddle.models_installed(lang_code) else None
-    path = find_tesseract()[0]
+    path = installed_tesseract(plugin_path, log)[0]
     return Tesseract(path, options) if path else None
 
 

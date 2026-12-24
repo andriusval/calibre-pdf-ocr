@@ -78,12 +78,12 @@ def _layer_model(plugin, stream, options, log, lang):
         if ocr_layer is not False and not getattr(options, 'pdf_ocr_preview', False):
             from calibre_plugins.pdf_ocr.searchable import lost_lines, mark_vote
             try:
-                mark_vote.vote(model, vote_engine(options, plugin.plugin_path, lang), plugin.plugin_path, stream.name, lang, log)
+                mark_vote.vote(model, vote_engine(options, plugin.plugin_path, lang, log), plugin.plugin_path, stream.name, lang, log)
             except Exception as e:
                 # The layer words are still a book, so a failed check keeps them.
                 log.warn(f'PDF OCR: the mark check of the text layer failed, so the layer words stay: {e}')
             try:
-                lost_lines.read(model, plugin, stream.name, options, log, lang, lambda: vote_engine(options, plugin.plugin_path, lang), pictures is not None)
+                lost_lines.read(model, plugin, stream.name, options, log, lang, lambda: vote_engine(options, plugin.plugin_path, lang, log), pictures is not None)
             except Exception as e:
                 log.warn(f'PDF OCR: the search for lost lines failed, so the layer lines stay as they are: {e}')
             if lang:
