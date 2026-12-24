@@ -14,7 +14,7 @@ stand_in = {CALIBRE.rsplit('.', n)[0]: types.ModuleType('calibre') for n in rang
 stand_in[CALIBRE].PDFInput = object
 with mock.patch.dict(sys.modules, stand_in), mock.patch.object(sys.modules['calibre_plugins.pdf_ocr'], 'OCR_PDF_ENGINES', (), create=True):
     from calibre_plugins.pdf_ocr import convert_flow
-from calibre_plugins.pdf_ocr import language, report
+from calibre_plugins.pdf_ocr import language, report, route
 from calibre_plugins.pdf_ocr.engines import Engine, paddle, tesseract
 from calibre_plugins.pdf_ocr.model import book_model
 from calibre_plugins.pdf_ocr.model import convert as model_convert
@@ -54,6 +54,21 @@ class OcrRouteTest(unittest.TestCase):
     def test_engine_reads_with_the_found_language(self):
         self.assertEqual(self.run_ocr(Reading()), ('reading', ('lt', False)))
         self.assertEqual(self.plugin.found_language, 'lt')
+
+    def test_a_found_language_without_its_letters_goes_to_another_engine(self):
+        engine, other = Reading(), Reading()
+        engine.reads, other.source = lambda lang: lang != 'lt', 'other'
+        with mock.patch.object(route, 'choose_engine', return_value=other):
+            self.assertEqual(self.run_ocr(engine), ('other', ('lt', False)))
+            self.assertEqual(self.run_ocr(engine, lang='de'), ('reading', ('de', False)))
+
+    def test_a_failure_of_the_other_engine_keeps_the_book(self):
+        engine = Reading()
+        engine.reads = lambda lang: lang != 'lt'
+        with mock.patch.object(route, 'choose_engine', return_value=Failing()):
+            self.assertEqual(self.run_ocr(engine), ('reading', ('lt', False)))
+            # With a text layer, the layer is the book.
+            self.assertIsNone(self.run_ocr(engine, has_layer=True))
 
     def test_an_engine_that_cannot_run_gets_no_language_search(self):
         engine = Reading()

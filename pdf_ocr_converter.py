@@ -147,14 +147,18 @@ class PluginWidget(CalibrePDFWidget):
     def update_engine_status(self):
         # Each engine can be missing for a different reason, so the line names what the conversion will use or download.
         self.engine_status.setToolTip('')
-        if self.opt_pdf_ocr_engine.currentData() == 'paddle' and paddle.supported():
+        selected = self.opt_pdf_ocr_engine.currentData() == 'paddle'
+        reads = paddle.Paddle().reads(self._ocr_language())
+        if selected and paddle.supported() and reads:
             self.engine_status.setText(self._paddle_status())
             return
         from calibre_plugins.pdf_ocr.engines.tesseract.binary import RECOMMENDED_VERSION, find_tesseract
         path, version, _ = find_tesseract()
-        # A saved choice of PaddleOCR can come from a newer calibre, so the line tells that Tesseract reads the pages.
-        old = (self.warning_html(f'{paddle.OLD_CALIBRE}, so OCR uses Tesseract.') + ' '
-               if self.opt_pdf_ocr_engine.currentData() == 'paddle' else '')
+        # The saved engine can be PaddleOCR from a newer calibre or from a book in another language.
+        old = ''
+        if selected:
+            reason = f'PaddleOCR does not have all letters of {language_name(self._ocr_language())}' if paddle.supported() else paddle.OLD_CALIBRE
+            old = self.warning_html(f'{reason}, so OCR uses Tesseract.') + ' '
         self._set_tesseract_tips(missing=not path)
         own = self._own_tesseract() if not path or version[:2] < RECOMMENDED_VERSION else None
         if own:
@@ -172,7 +176,8 @@ class PluginWidget(CalibrePDFWidget):
         else:
             from calibre_plugins.pdf_ocr import tesseract_install_hint
             if paddle.supported():
-                self.engine_status.setText(escape('Tesseract is not available, so OCR uses PaddleOCR. ' + tesseract_install_hint()))
+                lost = '' if reads else self.warning_html(f'PaddleOCR does not have all letters of {language_name(self._ocr_language())}, so many words will be wrong.') + ' '
+                self.engine_status.setText(lost + escape('Tesseract is not available, so OCR uses PaddleOCR. ' + tesseract_install_hint()))
             else:
                 self.engine_status.setText(self.warning_html(f'Tesseract is not available, and {paddle.OLD_CALIBRE}, so OCR cannot run.')
                                            + ' ' + escape(tesseract_install_hint()))
@@ -189,10 +194,12 @@ class PluginWidget(CalibrePDFWidget):
             tip = ENGINE_TIPS[value] + ('\n\n' + tesseract_install_hint() if missing and not iswindows else '')
             combo.setItemData(i, tip, Qt.ItemDataRole.ToolTipRole)
 
-    def _paddle_status(self):
+    def _ocr_language(self):
         lang = self.opt_pdf_ocr_language.currentData() or 'auto'
-        if lang == 'auto':
-            lang = self._book_language()
+        return self._book_language() if lang == 'auto' else lang
+
+    def _paddle_status(self):
+        lang = self._ocr_language()
         if not lang:
             return escape('PaddleOCR PP-OCRv6 or PP-OCRv5: the model of the book language downloads on first use.')
         model = paddle.ocr_model_for(lang)
@@ -272,7 +279,7 @@ class PluginWidget(CalibrePDFWidget):
         combo = self.opt_pdf_ocr_language
         current = getattr(self, '_saved_language', None) or combo.currentData() or 'auto'
         tesseract = self.opt_pdf_ocr_engine.currentData() != 'paddle' or not paddle.supported()
-        codes = sorted(LANG_TO_TESS if tesseract else set(paddle.LANG_TO_OCR) | {'en'}, key=language_name)
+        codes = sorted(LANG_TO_TESS if tesseract else {'en', *paddle.LANG_TO_OCR, *paddle.NOT_READ}, key=language_name)
         lang = self._book_language()
         combo.blockSignals(True)
         combo.clear()
@@ -286,7 +293,7 @@ class PluginWidget(CalibrePDFWidget):
         for code in codes:
             label = f'{language_name(code)} ({code})'
             if not tesseract:
-                label += f' → {paddle.ocr_model_for(code)}'
+                label += ' → ' + (paddle.ocr_model_for(code) if paddle.Paddle().reads(code) else 'Tesseract')
             combo.addItem(label, code)
         idx = combo.findData(current)
         combo.setCurrentIndex(idx if idx >= 0 else 0)

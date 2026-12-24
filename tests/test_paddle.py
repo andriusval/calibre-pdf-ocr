@@ -444,6 +444,17 @@ class ChoiceTest(unittest.TestCase):
         self.assertIsNone(self.choose('paddle', tesseract_only=True))
         self.assertIsInstance(self.choose('tesseract_best'), tesseract.Tesseract)
 
+    def test_a_language_without_its_letters_goes_to_tesseract(self):
+        self.assertIsInstance(self.choose('paddle', lang='vi'), tesseract.Tesseract)
+        self.assertIsInstance(self.choose('paddle', lang='vi', tesseract_only=True), tesseract.Tesseract)
+        for lang in ('lt', None):
+            self.assertIsInstance(self.choose('paddle', lang=lang), paddle.Paddle)
+
+    def test_no_tesseract_leaves_paddle_for_each_language(self):
+        with mock.patch.object(paddle, 'supported', return_value=True), mock.patch.object(binary, 'find_tesseract', return_value=(None, None, None)), \
+                mock.patch.object(sys.modules['calibre_plugins.pdf_ocr'], 'tesseract_install_hint', lambda **k: 'hint', create=True):
+            self.assertIsInstance(route.choose_engine(self.options('paddle'), mock.Mock(), lang='vi'), paddle.Paddle)
+
     def test_the_dialog_shows_the_version_of_the_models(self):
         with open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'ocr_models.json'), encoding='utf-8') as f:
             models = json.load(f)['languages']

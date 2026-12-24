@@ -20,6 +20,10 @@ class Engine:
     def ready(self):
         return True
 
+    def reads(self, lang):
+        # An engine can lack some letters of a language, and then each word with them is wrong.
+        return True
+
     def run(self, job, items, workers):
         # Returns the results of the page jobs in order.
         with ThreadPoolExecutor(max(1, min(workers, len(items)))) as ex:

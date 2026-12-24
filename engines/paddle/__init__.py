@@ -1,9 +1,9 @@
 # The Paddle engine: the PaddleOCR models in the ONNX Runtime of calibre; the other modules call only this module of the folder.
 
 from calibre_plugins.pdf_ocr.engines import Engine
-from calibre_plugins.pdf_ocr.engines.paddle.models import LANG_TO_OCR, OLD_CALIBRE, model_version, models_installed, ocr_model_for, supported
+from calibre_plugins.pdf_ocr.engines.paddle.models import LANG_TO_OCR, NOT_READ, OLD_CALIBRE, model_version, models_installed, ocr_model_for, supported
 
-__all__ = ('LANG_TO_OCR', 'OLD_CALIBRE', 'Paddle', 'chosen', 'model_version', 'models_installed', 'ocr_model_for', 'supported')
+__all__ = ('LANG_TO_OCR', 'NOT_READ', 'OLD_CALIBRE', 'Paddle', 'chosen', 'model_version', 'models_installed', 'ocr_model_for', 'supported')
 
 
 # PaddleOCR is often sure about a letter without its mark, so no confidence keeps an unknown word from the second read.
@@ -22,6 +22,9 @@ class Paddle(Engine):
     def ready(self):
         return supported()
 
+    def reads(self, lang):
+        return lang not in NOT_READ
+
     def reader(self, plugin_path, pdf_path, lang, tmp, last, log):
         from calibre_plugins.pdf_ocr.engines.paddle.ocr import text_reader
         return text_reader(plugin_path, pdf_path, lang, tmp, last, log)
@@ -32,6 +35,8 @@ class Paddle(Engine):
         from calibre_plugins.pdf_ocr.engines.tesseract import read_unknown_words
         from calibre_plugins.pdf_ocr.engines.tesseract.binary import LANG_TO_TESS, installed_tesseract
         model = book(plugin, pdf_path, log, lang, picture_dir, fill, numbers)
+        if not self.reads(lang):
+            report.check(f'PaddleOCR does not have all letters of the language {lang}, so many words are wrong. Tesseract reads such a book better.')
         # PaddleOCR reads the same wrong word again, but Tesseract makes other errors, and the user selected no download of it.
         tess, version = installed_tesseract(plugin.plugin_path, log)
         if lang not in LANG_TO_TESS:

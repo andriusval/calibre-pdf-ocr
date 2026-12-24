@@ -15,7 +15,7 @@ LANG_TO_OCR = {
     'de': 'latin', 'fr': 'latin', 'es': 'latin',
     'it': 'latin', 'pt': 'latin', 'nl': 'latin',
     'sv': 'latin', 'da': 'latin', 'no': 'latin', 'fi': 'latin',
-    'tr': 'latin', 'vi': 'latin', 'id': 'latin', 'ms': 'latin',
+    'tr': 'latin', 'id': 'latin', 'ms': 'latin',
     # The PP-OCRv6 file is the same for English, Chinese and Japanese, so one download is enough.
     'en': 'latin', 'zh': 'latin', 'ja': 'latin',
     'ru': 'eslav', 'uk': 'eslav', 'be': 'eslav', 'bg': 'cyrillic', 'sr': 'cyrillic',
@@ -23,6 +23,9 @@ LANG_TO_OCR = {
     'hi': 'hindi', 'ta': 'tamil', 'te': 'telugu',
     'th': 'thai', 'el': 'greek',
 }
+
+# No PaddleOCR model has the Vietnamese letters with two marks, such as "ế", so Tesseract reads these books.
+NOT_READ = ('vi',)
 
 # calibre 8.x has ONNX Runtime 1.22, and with it the process crashes at its end after an OCR conversion.
 MIN_CALIBRE = (9, 0, 0)

@@ -84,7 +84,7 @@ def _layer_model(plugin, stream, options, log, lang):
                 log.warn(f'PDF OCR: the mark check of the text layer failed, so the layer words stay: {e}')
         from calibre_plugins.pdf_ocr.searchable import scan_pages
         try:
-            scan_pages.read(model, plugin, stream.name, options, log, lang, pictures, lambda: page_engine(options, log, plugin.plugin_path))
+            scan_pages.read(model, plugin, stream.name, options, log, lang, pictures, lambda: page_engine(options, log, plugin.plugin_path, lang))
         except Exception as e:
             # The pages with a text layer are still a book, but the user must know that some pages have no text.
             log.warn(f'PDF OCR: OCR of the pages without text failed, so they stay as pictures: {e}')
@@ -187,6 +187,14 @@ def _ocr(plugin, stream, options, log, report, engine, lang, fill, has_layer, ba
         except Exception as e:
             log.warn(f'PDF OCR: the language search failed ({e}), so {engine.title} uses {engine.default_model}')
             report.check(language.found_text(None, engine.default_model), key='language')
+        if not engine.reads(lang):
+            from calibre_plugins.pdf_ocr.route import choose_engine
+            other = choose_engine(options, log, plugin.plugin_path, lang=lang)
+            if other.reads(lang):
+                # A book with some wrong letters is better than no book, so this engine is the backup of the other one.
+                result = _ocr(plugin, stream, options, log, report, other, lang, fill, has_layer, engine)
+                if result is not None or has_layer:
+                    return result
     try:
         result, model = convert_model(stream, options, log, lang, engine.source, lambda pictures: engine.book_model(
             plugin, stream.name, options, log, lang, pictures, fill))
@@ -259,12 +267,12 @@ def _convert(plugin, stream, options, file_ext, log, accelerators, report):
         return _pass_through(plugin, pdf_engine, stream, options, file_ext, log, accelerators, report)
     from calibre_plugins.pdf_ocr.route import book_language, choose_engine, layer_needs_ocr, ocr_decision, ocr_lang
     # The engine matters only for OCR, so a PDF with a text layer does not look for Tesseract unless Force OCR is on.
-    engine = None
+    engine, lang = None, ocr_lang(options, log)
+    asked = lang
     if getattr(options, 'pdf_ocr_force_ocr', False):
-        engine = choose_engine(options, log, plugin.plugin_path)
+        engine = choose_engine(options, log, plugin.plugin_path, lang=lang)
     use_ocr, has_layer, pages = ocr_decision(stream.name, options, log, engine)
     fill = has_layer
-    lang = ocr_lang(options, log)
     if lang and re.fullmatch(r'[a-z]{2}', lang) and not book_language(options):
         # calibre would write its interface language into a book without one, so the OCR language from the dialog goes there.
         plugin.found_language = lang
@@ -279,7 +287,7 @@ def _convert(plugin, stream, options, file_ext, log, accelerators, report):
             log.warn(f'PDF OCR: the text layer check failed ({e}), so the book model reads the text layer')
             found = None
         if found:
-            engine = found
+            engine, asked = found, lang
             # A bad text layer gives wrong lines where Tesseract found none, such as the OCR marks of a picture.
             use_ocr, fill = True, False
     # The routes in order: the book model of the text layer, Tesseract, PaddleOCR, the book model again, calibre's reflow.
@@ -291,14 +299,16 @@ def _convert(plugin, stream, options, file_ext, log, accelerators, report):
             # calibre's reflow of an OCR text layer gives a worse book than OCR, so Tesseract reads the page images.
             try:
                 _test_reflow()
-                engine = choose_engine(options, log, plugin.plugin_path, tesseract_only=True)
+                engine = choose_engine(options, log, plugin.plugin_path, tesseract_only=True, lang=lang)
             except Exception as e:
                 log.warn(f'PDF OCR: no Tesseract for the failed text layer model ({e}), so calibre converts the text layer')
                 engine = None
             use_ocr = engine is not None
     if use_ocr:
         from calibre_plugins.pdf_ocr.engines.paddle import Paddle
-        engine = engine or choose_engine(options, log, plugin.plugin_path)
+        # The text layer can show the language only after the choice of the engine.
+        if engine is None or asked != lang and not engine.reads(lang):
+            engine = choose_engine(options, log, plugin.plugin_path, lang=lang)
         # PaddleOCR needs no installed program, so it is the last engine for a PDF without a text layer.
         backup = None if has_layer or not engine.needs_program else Paddle()
         result = _ocr(plugin, stream, options, log, report, engine, lang, fill, has_layer, backup)

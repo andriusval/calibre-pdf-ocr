@@ -163,7 +163,7 @@ def layer_needs_ocr(pdf_path, pages, lang_code, options, log, plugin_path):
     if not split and (layer is None or layer <= LAYER_MAX_UNKNOWN):
         report.note('text layer check', ('no lower-case words' if layer is None else f'{layer:.1%} unknown words') + f', {signals}')
         return None
-    engine = page_engine(options, log, plugin_path)
+    engine = page_engine(options, log, plugin_path, lang_code)
     if engine is None or not engine.ready():
         report.note('text layer check', f'{layer or 0:.1%} unknown words, no OCR engine')
         return None
@@ -256,10 +256,10 @@ def ocr_lang(options, log):
     return value
 
 
-def page_engine(options, log, plugin_path):
+def page_engine(options, log, plugin_path, lang=None):
     # A few pages of a PDF with a text layer are no reason for a large download, so only the selected engine can start it.
     from calibre_plugins.pdf_ocr.engines import paddle
-    return choose_engine(options, log, plugin_path, tesseract_only=not paddle.chosen(options))
+    return choose_engine(options, log, plugin_path, tesseract_only=not paddle.chosen(options), lang=lang)
 
 
 def vote_engine(options, plugin_path, lang_code):
@@ -267,21 +267,22 @@ def vote_engine(options, plugin_path, lang_code):
     from calibre_plugins.pdf_ocr.engines import paddle
     from calibre_plugins.pdf_ocr.engines.tesseract import Tesseract
     from calibre_plugins.pdf_ocr.engines.tesseract.binary import find_tesseract
-    if paddle.chosen(options) and paddle.supported():
+    if paddle.chosen(options) and paddle.supported() and paddle.Paddle().reads(lang_code):
         return paddle.Paddle() if paddle.models_installed(lang_code) else None
     path = find_tesseract()[0]
     return Tesseract(path, options) if path else None
 
 
-def choose_engine(options, log, plugin_path=None, tesseract_only=False):
+def choose_engine(options, log, plugin_path=None, tesseract_only=False, lang=None):
     # Returns an Engine; Tesseract falls back to PaddleOCR only if it is not available, and with tesseract_only the answer is Tesseract or None.
     from calibre_plugins.pdf_ocr.engines import paddle
     from calibre_plugins.pdf_ocr.engines.tesseract import Tesseract
     from calibre_plugins.pdf_ocr.engines.tesseract.binary import RECOMMENDED_VERSION, program_version, bundled_tesseract, find_tesseract
     if paddle.chosen(options):
-        if paddle.supported():
+        if paddle.supported() and paddle.Paddle().reads(lang):
             return None if tesseract_only else paddle.Paddle()
-        log.warn(f'PDF OCR: {paddle.OLD_CALIBRE}, so the plugin uses Tesseract.')
+        reason = f'PaddleOCR does not have all letters of the language {lang}' if paddle.supported() else paddle.OLD_CALIBRE
+        log.warn(f'PDF OCR: {reason}, so the plugin looks for Tesseract.')
     path, version, _ = find_tesseract()
     from calibre_plugins.pdf_ocr import report
     source = ''

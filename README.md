@@ -240,12 +240,13 @@ For PaddleOCR, the plugin maps ISO 639-1 codes to PaddleOCR models. To find the 
 
 | Languages | OCR Model |
 |-----------|-----------|
-| English, Chinese, Japanese, Lithuanian, Latvian, Estonian, Polish, Czech, German, French, Spanish, Italian, Portuguese, Dutch, Swedish, Danish, Norwegian, Finnish, Turkish, Vietnamese, etc. | `latin` |
+| English, Chinese, Japanese, Lithuanian, Latvian, Estonian, Polish, Czech, German, French, Spanish, Italian, Portuguese, Dutch, Swedish, Danish, Norwegian, Finnish, Turkish, etc. | `latin` |
 | Russian, Ukrainian, Bulgarian, Serbian, Belarusian | `eslav` |
 | Korean | `korean` |
 | Arabic | `arabic` |
 | Greek | `greek` |
 | Hindi, Tamil, Telugu, Thai | dedicated models |
+| Vietnamese | none, so Tesseract reads the book |
 
 The plugin downloads a model from HuggingFace (~8 MB per language) when a conversion needs it.
 
@@ -382,7 +383,7 @@ The report does not have the title, the author or the full path of the PDF.
 - **Bold and italics that the plugin does not find** — a two-letter italic word, such as "me", is italic only next to another italic word. A word in capitals is never italic. The book model of a PDF with a text layer keeps the styles of the text layer only.
 - **Captions that the plugin does not find** — a caption with more than 8 words, or wider than 80 % of its picture, stays in the text. A caption beside a picture, not above or below it, stays in the text too.
 - **Chapter titles that the plugin does not find** — a title that is a part of a picture, as in some old books, is not text. A title in the middle of a page needs a blank line above it and the look of the other titles.
-- **PaddleOCR** — a conversion needs up to 2.3 GB of memory. The book has no raised note marks inside a line. In short Arabic lines, the model sometimes misses digits and brackets. It reads Vietnamese badly.
+- **PaddleOCR** — a conversion needs up to 2.3 GB of memory. The book has no raised note marks inside a line. In short Arabic lines, the model sometimes misses digits and brackets. The models do not have the Vietnamese letters with two marks, such as "ế". Tesseract reads a Vietnamese book, also when you select PaddleOCR. Without Tesseract, PaddleOCR reads it, and many words are wrong.
 - **Word repairs need a dictionary** — the plugin downloads the dictionary of the book language. If the download fails, or the LibreOffice dictionaries have no dictionary for the language, the word repairs after OCR do not run.
 
 ## Contributing
