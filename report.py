@@ -6,6 +6,7 @@ import re
 import subprocess
 import sys
 import time
+from contextlib import contextmanager
 
 # pdfinfo fields that help to explain a problem; the title and the author stay out of the log.
 PDFINFO_FIELDS = ('Producer', 'Creator', 'Pages', 'Encrypted', 'Page size', 'Page rot', 'PDF version', 'Tagged',
@@ -43,6 +44,19 @@ def note(key, value):
     # Components call this without a report too, for example in calibre-debug tests.
     if _current is not None:
         _current.note(key, value)
+
+
+@contextmanager
+def apart():
+    # An engine that reads a few pages again writes notes about them, which are wrong for the book.
+    if _current is None:
+        yield
+        return
+    items, checks = dict(_current.items), dict(_current.checks)
+    try:
+        yield
+    finally:
+        _current.items, _current.checks = items, checks
 
 
 def check(text, key=None):

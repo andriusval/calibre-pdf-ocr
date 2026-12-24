@@ -57,6 +57,7 @@ calibre loads the plugin from a zip. `build.py` puts the files into the zip with
 | `searchable/hidden_text.py` | The text layer checks of a PDF (searchable, OCR text), and the repair of the words that calibre's reflow leaves split. |
 | `searchable/scan_pages.py` | The pages without text in a PDF with a text layer: OCR of these pages only, and their place in the book model. |
 | `searchable/layer_lines.py` | The lines of the text layer that fill the lines that OCR did not read. |
+| `searchable/lost_lines.py` | The lines that an OCR text layer lost: the search for ink between the lines, and OCR of only these pages. |
 | `searchable/layer_pictures.py` | The pictures of a searchable PDF: the picture search in the page images for the book model. |
 | `repair/structure.py` | The chapter headings and the running heads of an OCR book, because calibre finds them only for English words. It also finds the printed contents pages. |
 | `repair/word_repair.py` | The word repairs after OCR: paragraph and hyphen joins, merged words and text layer words. |
@@ -72,6 +73,7 @@ calibre loads the plugin from a zip. `build.py` puts the files into the zip with
 | `tests/test_model_html.py` | The unit tests of the book model rules, on small models that the tests make. |
 | `tests/test_layer_model.py` | The unit tests of the text layer reader, on small pdftohtml XML texts that the tests make. |
 | `tests/test_scan_pages.py` | The unit tests of the pages without text in a PDF with a text layer. |
+| `tests/test_lost_lines.py` | The unit tests of the lines that an OCR text layer lost. |
 | `tests/test_paddle.py` | The unit tests of the Paddle engine that need no model: the line search, the letters, the word places and the choice of the engine. |
 | `tests/test_language.py` | The unit tests of the language search, with an engine that gives fixed texts. |
 | `tests/test_engines.py` | The unit tests of the engine interface and of the route after an engine fails. |

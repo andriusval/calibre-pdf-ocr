@@ -111,22 +111,28 @@ class Book:
     source: str = 'tesseract'
     # The offset of the roman page numbers of the front matter and True for small letters, or None.
     page_roman: object = None
+    # (first page, last page, offset) of each part when the offset changes in the book, for example after blank pages that the scan skips.
+    page_parts: tuple = ()
     # The PDF bookmarks without a heading as (page, title, chapter), for the contents only.
     toc_extra: list = dataclasses.field(default_factory=list)
     # The words that a hyphen split at a line end before a capital, so that the word repair can join them.
     line_splits: set = dataclasses.field(default_factory=set)
+
+    def offset_at(self, number):
+        # The offset of a PDF page; the pages between two parts belong to the part before them.
+        return next((offset for first, _, offset in reversed(self.page_parts) if number >= first), self.page_parts[0][2] if self.page_parts else self.page_offset)
 
     def lines_by_page(self):
         return {page.number: page.lines for page in self.pages}
 
     def unsure_words(self, limit):
         # A word that OCR read well once is a real word of the book, so only words with a low confidence at each place count.
-        best, mixed = {}, self.has_scans()
+        best, mixed = {}, self.has_scans() or not self.measured()
         for page in self.pages:
             for line in page.lines:
                 for w in getattr(line, 'words', ()):
-                    # The text layer has no confidence, but beside a few scanned pages its words are the sure ones.
-                    conf = 100.0 if mixed and not page.scanned else w.conf
+                    # The text layer has no confidence, but beside a few scanned pages or lines its words are the sure ones.
+                    conf = 100.0 if mixed and w.conf < 0 and not page.scanned else w.conf
                     for token in re.findall(r'[^\W\d_]+', w.text):
                         best[token] = max(best.get(token, -1.0), conf)
         return {token for token, conf in best.items() if 0 <= conf < limit}

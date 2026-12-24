@@ -74,14 +74,18 @@ def _layer_model(plugin, stream, options, log, lang):
     def make(pictures):
         from calibre_plugins.pdf_ocr.model import layer_model
         model = layer_model.layer_book(stream.name, lang, log, pictures, ocr_layer is False)
-        # Only OCR text can lose marks, so the words of a born-digital PDF stay as they are.
+        # Only OCR text can lose marks and lines, so the words of a born-digital PDF stay as they are.
         if ocr_layer is not False and not getattr(options, 'pdf_ocr_preview', False):
-            from calibre_plugins.pdf_ocr.searchable import mark_vote
+            from calibre_plugins.pdf_ocr.searchable import lost_lines, mark_vote
             try:
                 mark_vote.vote(model, vote_engine(options, plugin.plugin_path, lang), plugin.plugin_path, stream.name, lang, log)
             except Exception as e:
                 # The layer words are still a book, so a failed check keeps them.
                 log.warn(f'PDF OCR: the mark check of the text layer failed, so the layer words stay: {e}')
+            try:
+                lost_lines.read(model, plugin, stream.name, options, log, lang, lambda: vote_engine(options, plugin.plugin_path, lang), pictures is not None)
+            except Exception as e:
+                log.warn(f'PDF OCR: the search for lost lines failed, so the layer lines stay as they are: {e}')
         from calibre_plugins.pdf_ocr.searchable import scan_pages
         try:
             scan_pages.read(model, plugin, stream.name, options, log, lang, pictures, lambda: page_engine(options, log, plugin.plugin_path, lang))
@@ -131,7 +135,7 @@ def _finish_model(plugin, stream, options, log, lang, result, model, source, eng
         repair(index, stream.name, scans)
     # A preview has only some pages, so a page list of the printed numbers would point most of them to its start.
     if not getattr(options, 'pdf_ocr_preview', False):
-        structure.add_page_map(result, index, model.page_offset, model.page_last, log, model.page_roman)
+        structure.add_page_map(result, index, model.page_offset, model.page_last, log, model.page_roman, model.page_parts)
     # The contents come last, so that they have the chapters of the heading repair too; own TOC options of the user win.
     if not any(getattr(options, name, None) for name in ('level1_toc', 'level2_toc', 'level3_toc', 'use_auto_toc')):
         structure.add_toc(result, index, log, model.toc_extra)

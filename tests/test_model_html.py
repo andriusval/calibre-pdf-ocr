@@ -1168,6 +1168,56 @@ class PageOffset(unittest.TestCase):
         self.assertEqual(book.pages[8].lines[0].role, 'text')
         self.assertEqual([p.lines[0].role for p in book.pages[:2]], ['text', 'text'])
 
+    def marks(self, *parts):
+        return {page: {offset} for first, last, offset in parts for page in range(first, last + 1)}
+
+    def test_parts_of_a_book_with_blank_pages_that_the_scan_skips(self):
+        marks = self.marks((5, 40, 4), (43, 80, 2), (81, 90, 1))
+        del marks[60]
+        self.assertEqual(model_furniture.offset_parts(marks), ((5, 40, 4), (43, 80, 2), (81, 90, 1)))
+
+    def test_misread_page_numbers_make_no_part(self):
+        # The digit 2 of nine pages reads as 9, so their numbers are higher than the numbers after them.
+        self.assertEqual(model_furniture.offset_parts(self.marks((1, 120, 0), (121, 129, -70), (130, 180, 0))), ((1, 180, 0),))
+        self.assertEqual(model_furniture.offset_parts(self.marks((1, 60, 0), (61, 63, -5))), ((1, 60, 0),))
+        self.assertEqual(model_furniture.offset_parts(self.marks((1, 120, 0), (121, 129, -70), (130, 135, 0))), ((1, 135, 0),))
+        self.assertEqual(model_furniture.offset_parts(self.marks((1, 29, 0), (30, 39, -50))), ((1, 29, 0),))
+        self.assertEqual(model_furniture.offset_parts(self.marks((1, 120, 0), (121, 129, -5), (130, 134, 0))), ((1, 134, 0),))
+
+    def test_a_second_number_on_the_pages_makes_no_part(self):
+        # Each page has a year that goes up too, and page 30 lost its page number.
+        marks = {n: {0, -1900} for n in range(1, 61)}
+        marks[30] = {-1900}
+        self.assertEqual(model_furniture.offset_parts(marks), ((1, 60, 0),))
+
+    def test_a_preface_with_its_own_numbers_is_no_part(self):
+        self.assertEqual(model_furniture.offset_parts(self.marks((5, 8, 4), (9, 100, 8))), ((9, 100, 8),))
+
+    def test_pages_that_the_scan_has_twice_start_a_part(self):
+        self.assertEqual(model_furniture.offset_parts(self.marks((8, 75, -2), (76, 93, 0))), ((8, 75, -2), (76, 93, 0)))
+
+    def test_a_book_with_two_offsets_marks_all_page_numbers(self):
+        pages = []
+        for n in range(1, 25):
+            p = body_page(n)
+            p.lines.append(line(1200, 300 + 24 * PITCH + 120, str(n + 10 if n <= 12 else n + 13), width=60))
+            pages.append(p)
+        book = classify(pages)
+        self.assertEqual((book.page_parts, book.page_last), (((1, 12, -10), (13, 24, -13)), 24))
+        self.assertEqual((book.offset_at(12), book.offset_at(13)), (-10, -13))
+        self.assertEqual([p.lines[-1].role for p in book.pages], ['page_number'] * 24)
+
+    def test_printed_pages_of_the_parts(self):
+        from calibre_plugins.pdf_ocr.repair.structure import _printed_pages
+        found = dict(_printed_pages(1, -4, 20, ((1, 10, -4), (13, 20, -6))))
+        # The printed pages 15 to 18 stand between the parts.
+        self.assertEqual([found[n] for n in (14, 15, 16, 17, 18, 19, 26)], [10, 11, 11, 12, 12, 13, 20])
+        # Two printed pages on each PDF page give two entries to it.
+        spread = dict(_printed_pages(1, 0, 60, ((1, 10, 0), (30, 60, -20))))
+        self.assertEqual((spread[30], spread[50]), (20, 30))
+        # A page that the scan has twice gets one entry.
+        self.assertEqual([p for p, _ in _printed_pages(1, -2, 20, ((1, 10, -2), (11, 20, 0)))], list(range(1, 21)))
+
     def test_page_map_with_roman_pages(self):
         import tempfile
         from calibre_plugins.pdf_ocr.repair import structure
@@ -1217,6 +1267,36 @@ class PageOffset(unittest.TestCase):
         self.assertEqual(model_furniture._end_numbers('— 45 metai praėjo, — tarė jis.'), set())
         self.assertEqual(model_furniture._end_numbers('— 12 —'), {12})
         self.assertEqual(model_furniture._end_numbers('< 30 >'), {30})
+
+
+class PictureLabels(unittest.TestCase):
+    def heads(self, lines, share=0.6):
+        photo = page(2, lines)
+        photo.pictures = [book_model.Picture((0, 0, WIDTH, round(share * HEIGHT)), 'photo.jpg')]
+        return [text for kind, _, text in blocks(classify([body_page(1), photo, body_page(3), body_page(4)])) if kind == 'section_header']
+
+    def test_a_bold_caption_of_a_photo_is_no_heading(self):
+        caption = line(900, 2600, 'The keeper of the lighthouse', style='b')
+        self.assertEqual(self.heads([caption]), [])
+        self.assertEqual(self.heads([caption], share=0.05), ['The keeper of the lighthouse'])
+
+    def test_a_part_title_with_a_picture_stays_a_heading(self):
+        self.assertEqual(self.heads([line(900, 2600, 'The long journey', height=round(1.5 * LINE))]), ['The long journey'])
+
+    def test_small_labels_of_a_map_are_no_headings(self):
+        labels = [line(300 + 200 * k, 200 + 250 * k, name, height=round(0.7 * LINE), style='b') for k, name in enumerate(('NORTH SEA', 'OLD HARBOUR', 'SALT ISLAND'))]
+        self.assertEqual(self.heads(labels), [])
+
+    def test_titles_in_small_type_stay_headings(self):
+        # A chapter label, and a subheading on a page with text.
+        small = round(0.8 * LINE)
+        self.assertEqual(self.heads([line(900, 2600, 'Chapter 5', height=small, style='b')]), ['Chapter 5'])
+        lines = prose(1400, 6) + [line(900, 1400 + 8 * PITCH, 'The old harbour', height=small, style='b')] + prose(1400 + 11 * PITCH, 6)
+        self.assertEqual(self.heads(lines, share=0.35), ['The old harbour'])
+
+    def test_a_bold_title_between_text_stays_a_heading(self):
+        lines = [line(900, 2000, 'The old harbour', style='b')] + prose(2000 + 4 * PITCH, 8)
+        self.assertEqual(self.heads(lines), ['The old harbour'])
 
 
 class TypeSize(unittest.TestCase):

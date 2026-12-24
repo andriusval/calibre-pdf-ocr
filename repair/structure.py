@@ -388,7 +388,22 @@ def _page_names():
     return numeric_version >= (9, 21, 0)
 
 
-def add_page_map(opf, index, offset, last, log, roman=None):
+def _printed_pages(first, offset, last, parts):
+    # Gives (printed page, PDF page) for the page list; each part of the book with its own offset has its own entries.
+    if not parts:
+        return [(printed, printed + offset) for printed in range(first, last - offset + 1)]
+    _, end, offset = parts[0]
+    out = [(printed, printed + offset) for printed in range(first, end - offset + 1)]
+    for start, stop, offset in parts[1:]:
+        known, printed = out[-1][0] if out else 0, start - offset
+        # Between two parts, the numbers go up evenly, also for two printed pages on one PDF page.
+        out += [(n, end + round((n - known) * (start - end) / (printed - known))) for n in range(known + 1, printed)]
+        end = max(stop, last) if start == parts[-1][0] else stop
+        out += [(n, n + offset) for n in range(max(known + 1, printed), end - offset + 1)]
+    return out
+
+
+def add_page_map(opf, index, offset, last, log, roman=None, parts=()):
     # A page list lets a reader go to a printed page, so that a citation of page 214 still works after the reflow.
     if offset is None or last is None:
         return 0
@@ -398,17 +413,18 @@ def add_page_map(opf, index, offset, last, log, roman=None):
         if not anchors:
             return 0
         name = os.path.basename(index)
+        offset = parts[0][2] if parts else offset
         # calibre 9.21 labels the list with the page names, so a PDF that starts at a later printed page needs no entries before it.
         first = max(1, 1 - offset) if _page_names() else 1
-        pages = [(str(printed), printed + offset) for printed in range(first, last - offset + 1)]
-        note = ''
+        pages = [(str(printed), page) for printed, page in _printed_pages(first, offset, last, parts)]
+        note = f', then {", ".join(str(part[2]) for part in parts[1:])}' if parts else ''
         if roman is not None and _page_names():
             from calibre_plugins.pdf_ocr.model.model_furniture import roman_text
             front, lower = roman
             # The roman pages of the front matter come before page 1, from the first PDF page that has a roman number by the offset.
             names = [(roman_text(k), k + front) for k in range(max(1, 1 - front), offset + 1 - front)]
             pages = [(text.lower() if lower else text, page) for text, page in names] + pages
-            note = f', {len(names)} roman pages with offset {front}'
+            note += f', {len(names)} roman pages with offset {front}'
         out = []
         for printed, page in pages:
             target = next((n for n in reversed(anchors) if n <= page), anchors[0])

@@ -4,6 +4,7 @@ import os
 import re
 import shutil
 import tempfile
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from calibre_plugins.pdf_ocr.page.common import median
 
@@ -43,40 +44,64 @@ def candidates(model):
     return [p.number for p in model.pages if pdf_page(p.number) > 1 and sum(len(''.join(ln.text.split())) for ln in p.lines) < MIN_TEXT]
 
 
-def has_ink(pgm, boxes=()):
-    # Tells if a gray page image has ink outside the boxes, which are (left, top, width, height) as parts of the page.
+def ink_outside(pgm, boxes=()):
+    # Gives (width, height, ink) of a gray page image, with 1 for each dark point outside the boxes, which are parts of the page.
     size = re.match(rb'P5\s+(\d+)\s+(\d+)\s+255\s', pgm)
     width, height = int(size.group(1)), int(size.group(2))
     data = pgm[size.end():]
     # The paper is the most frequent level, so light text on a dark page counts too.
-    paper = max(range(256), key=data.count)
+    paper = Counter(data).most_common(1)[0][0]
     ink = bytearray(data.translate(bytes(abs(v - paper) > INK_CONTRAST for v in range(256))))
     for left, top, w, h in boxes:
         x0, x1 = max(0, int(left * width) - 1), min(width, int((left + w) * width) + 2)
         for y in range(max(0, int(top * height) - 1), min(height, int((top + h) * height) + 2)):
             ink[y * width + x0:y * width + x1] = bytes(max(0, x1 - x0))
-    return sum(ink) >= MIN_INK
+    return width, height, ink
+
+
+def has_ink(pgm, boxes=()):
+    return sum(ink_outside(pgm, boxes)[2]) >= MIN_INK
+
+
+def page_parts(page, items):
+    # Gives the boxes of lines or pictures as parts of the page, so that they fit an image of any resolution.
+    return [(x / page.width, y / page.height, w / page.width, h / page.height) for x, y, w, h in (item.box for item in items)]
+
+
+def on_page_images(pdf_path, numbers, use, errors=None):
+    # Gives use(number, gray image) for each page; with an errors list, a page that fails gives None and its error goes there.
+    from calibre.ebooks.metadata.pdf import get_tools
+    from calibre_plugins.pdf_ocr import conversion_cache
+    from calibre_plugins.pdf_ocr.page import common
+    with tempfile.TemporaryDirectory(prefix='pdf_ocr_ink_') as tmp:
+        conversion_cache.place_pdf(pdf_path, tmp)
+
+        def read(n):
+            common.run_tool([get_tools()[1], '-q', '-gray', '-r', str(INK_DPI), '-singlefile', '-f', str(n), '-l', str(n), 'src.pdf', f'i{n}'],
+                            timeout=common.PAGE_TIMEOUT, cwd=tmp)
+            path = os.path.join(tmp, f'i{n}.pgm')
+            with open(path, 'rb') as f:
+                pgm = f.read()
+            os.remove(path)
+            return use(n, pgm)
+
+        def run(n):
+            try:
+                return read(n)
+            except Exception as e:
+                if errors is None:
+                    raise
+                errors.append((n, e))
+        with ThreadPoolExecutor(common.workers()) as ex:
+            return list(ex.map(run, numbers))
 
 
 def _inked(model, pdf_path, numbers, log):
     # An empty page, or a page that shows only its few layer words, needs no OCR engine, which can be a large download.
     pages = {p.number: p for p in model.pages}
     try:
-        from calibre.ebooks.metadata.pdf import get_tools
-        from calibre_plugins.pdf_ocr import conversion_cache
-        from calibre_plugins.pdf_ocr.page import common
-        with tempfile.TemporaryDirectory(prefix='pdf_ocr_ink_') as tmp:
-            conversion_cache.place_pdf(pdf_path, tmp)
-
-            def check(n):
-                common.run_tool([get_tools()[1], '-q', '-gray', '-r', str(INK_DPI), '-singlefile', '-f', str(n), '-l', str(n), 'src.pdf', f'i{n}'],
-                            timeout=common.PAGE_TIMEOUT, cwd=tmp)
-                with open(os.path.join(tmp, f'i{n}.pgm'), 'rb') as f:
-                    page = pages[n]
-                    return has_ink(f.read(), [(x / page.width, y / page.height, w / page.width, h / page.height)
-                                              for x, y, w, h in (ln.box for ln in page.lines)])
-            with ThreadPoolExecutor(common.MAX_WORKERS) as ex:
-                return [n for n, ink in zip(numbers, ex.map(check, numbers)) if ink]
+        found = on_page_images(pdf_path, numbers, lambda n, pgm: has_ink(pgm, page_parts(pages[n], pages[n].lines)))
+        return [n for n, ink in zip(numbers, found) if ink]
     except Exception as e:
         # Without the check, OCR reads also the empty pages, so no text is lost.
         log.warn(f'PDF OCR: the search for empty pages failed, so OCR reads all pages without text: {e}')

@@ -4,7 +4,7 @@ import collections
 import difflib
 import re
 from calibre_plugins.pdf_ocr.page.common import BODY_MIN, MIN_PAGE_LINES, WORD_RE, is_word_line
-from calibre_plugins.pdf_ocr.model.book_model import Word, point_scale
+from calibre_plugins.pdf_ocr.model.book_model import Book, Word, point_scale
 from calibre_plugins.pdf_ocr.model.model_geometry import (
     BODY_WORDS, HEAD_SIZE, NOTE_START, PAGE_BODY_LINES, PAGE_NUMBER, REPEAT_SPAN, letters_of, median)
 
@@ -317,7 +317,7 @@ class _Furniture:
         # A chapter can start with its number at the top of a page, and the page then has its own number at another place.
         if self.book.page_offset is None:
             return False
-        want = page.number - self.book.page_offset
+        want = page.number - self.book.offset_at(page.number)
         if want in _end_numbers(ln.text):
             return False
         if any(o is not ln and o.role in ('page_number', 'running_head') and want in _end_numbers(o.text) for o in page.lines):
@@ -409,10 +409,10 @@ def mark_misread_numbers(book):
     across = {side: median(middles[side] or middles[1 - side]) for side in (0, 1)}
     marked = 0
     for page in book.pages:
-        want = str(page.number - book.page_offset)
+        want = str(page.number - book.offset_at(page.number))
         text = [ln for ln in page.lines if ln.role == 'text' and ln.text.strip()]
         # The back matter after the last numbered page has no page numbers.
-        if (page.number - book.page_offset < 1 or not text or any(ln.role == 'page_number' for ln in page.lines)
+        if (page.number - book.offset_at(page.number) < 1 or not text or any(ln.role == 'page_number' for ln in page.lines)
                 or book.page_last is not None and page.number > book.page_last):
             continue
         # Only the edge where the book prints its page numbers counts, so a chapter number at the other edge stays.
@@ -477,7 +477,7 @@ def mark_section_numbers(book):
         reads += [ln for ln in shown if ln.role == 'section_mark']
         first = _chapter_number(shown[0].text) if len(shown) > 1 else None
         # A page number that stays in the text is no sign of an ornament.
-        if first and (book.page_offset is None or first != page.number - book.page_offset):
+        if first and (book.page_offset is None or first != page.number - book.offset_at(page.number)):
             tops.append(shown[0])
         body = [ln for ln in shown if len(ln.text.split()) >= BODY_WORDS]
         if not body or not step:
@@ -613,6 +613,13 @@ NUMBERED_HEAD_WORDS = 10
 MIN_HEADS = 3
 # A part number or a list mark can repeat on two pages by chance, but this many roman page numbers have one offset.
 MIN_ROMAN_PAGES = 3
+# A part of the book with its own page offset shows it on this many of so many pages, because some pages have no number.
+PART_PAGES = 4
+PART_SPAN = 10
+# A scan can have a few pages twice, so the printed numbers of the next part can start this many pages lower.
+PART_REPEAT = 4
+# A scan skips at most this many printed pages between two parts, because one misread digit moves the numbers by ten or more.
+PART_SKIP = 7
 ROMAN = re.compile(r'[^\w\s]*\s*([ivxlcIVXLC]{1,7})\s*[^\w\s]*')
 ROMAN_VALUES = (('M', 1000), ('CM', 900), ('D', 500), ('CD', 400), ('C', 100), ('XC', 90), ('L', 50), ('XL', 40),
                 ('X', 10), ('IX', 9), ('V', 5), ('IV', 4), ('I', 1))
@@ -671,6 +678,49 @@ def _capitals(text):
     return bool(letters) and sum(c.isupper() for c in letters) * 2 > len(letters)
 
 
+def _next_part(before, after):
+    # Tells if the printed numbers can go on from one part to the next, and not only by a misread digit.
+    end, start = before[1] - before[2], after[0] - after[2]
+    if start <= end:
+        # A main text that starts at page 1 after a preface with its own numbers is no repeat of pages.
+        return start > end - PART_REPEAT and start > PART_REPEAT
+    # A page of the PDF can have two printed pages, and a scan can skip a few blank pages.
+    return start - end <= 2 * (after[0] - before[1]) + PART_SKIP
+
+
+def offset_parts(marks):
+    # Gives (first page, last page, offset) of each part of the book with its own offset, from {page: the offsets that its numbers give}.
+    order, runs = sorted(marks), []
+    for k, page in enumerate(order):
+        if runs and runs[-1][2] in marks[page]:
+            runs[-1][1], runs[-1][3] = page, runs[-1][3] + 1
+            continue
+        near = collections.Counter(d for other in order[k:k + PART_SPAN] if other < page + PART_SPAN for d in marks[other])
+        # One page without its number ends no part, also when another number on the pages goes up with them.
+        if runs and near[runs[-1][2]] >= PART_PAGES:
+            continue
+        offset, count = max(((d, near[d]) for d in marks[page]), key=lambda item: item[1], default=(0, 0))
+        if count >= PART_PAGES:
+            runs.append([page, page, offset, 1])
+    total = collections.Counter()
+    for _, _, offset, count in runs:
+        total[offset] += count
+    # An offset that comes back shows that the pages between are misread.
+    runs = [r for r in runs if not any(a[2] == b[2] != r[2] and a[1] < r[0] and r[1] < b[0] and total[a[2]] > r[3] for a in runs for b in runs)]
+    # The printed numbers only go up in a book, so the parts with the most pages in such an order win over chance numbers.
+    best = []
+    for run in runs:
+        before = max((b for b in best if b[1][-1][2] == run[2] or _next_part(b[1][-1], run)), key=lambda b: b[0], default=(0, []))
+        best.append((before[0] + run[3], before[1] + [tuple(run[:3])]))
+    out = []
+    for first, last, offset in max(best, key=lambda b: b[0], default=(0, []))[1]:
+        if out and out[-1][2] == offset:
+            out[-1] = (out[-1][0], last, offset)
+        else:
+            out.append((first, last, offset))
+    return tuple(out)
+
+
 def _numbered_heads(pages):
     # Returns the lines of the running heads and page numbers, the counts of heads and numbers, and the page offset with its last page.
     tops, numbers, ends, footers = {}, {}, {}, find_footers(pages)
@@ -691,14 +741,21 @@ def _numbered_heads(pages):
         elif number in footers and len(str(last[4]).split()) <= NUMBERED_HEAD_WORDS:
             # A footer that repeats, with the series name and the page number at one end, gives the offset too; a footnote does not repeat.
             ends[number] = _end_numbers(str(last[4]))
-    # The printed page number differs from the page of the PDF by the same offset on all pages.
+    # The printed page number differs from the page of the PDF by the same offset on all pages of a part.
+    marks = {number: {number - v for v in _end_numbers(text)} for number, (_, text, _) in tops.items()}
+    for number, values in [(number, {v}) for number, (_, v, _) in numbers.items()] + list(ends.items()):
+        marks[number] = marks.get(number, set()) | {number - v for v in values}
     offsets = collections.Counter([number - v for number, (_, text, _) in tops.items() for v in _end_numbers(text)]
                                   + [number - v for number, (_, v, _) in numbers.items()]
                                   + [number - v for number, found in ends.items() for v in found])
     offset, count = offsets.most_common(1)[0] if offsets else (0, 0)
     if count < MIN_HEADS:
         offset = None
-    sure = {number for number, (_, text, _) in tops.items() if offset is not None and number - offset in _end_numbers(text)}
+    parts = offset_parts(marks) if offset is not None else ()
+    # A book with one offset keeps the most frequent one, which also counts pages far from the others.
+    parts = parts if len(parts) > 1 else ()
+    at = Book(None, offset, page_parts=parts).offset_at
+    sure = {number for number, (_, text, _) in tops.items() if offset is not None and number - at(number) in _end_numbers(text)}
     heads, gap = set(), 0
     if offset is not None and len(sure) >= MIN_HEADS:
         y = median([tops[n][0][0][1] for n in sure])
@@ -708,7 +765,7 @@ def _numbered_heads(pages):
         # OCR can misread the small page number, so a line at the same place, gap and case as the sure heads is a head too.
         heads = sure | {n for n, (row, text, below) in tops.items()
                         if abs(row[0][1] - y) <= height and abs(row[0][3] - height) <= HEAD_MATCH * height and below >= HEAD_MATCH * gap and _capitals(text) == caps}
-    feet = {number for number, (_, v, small) in numbers.items() if number - v == offset or small}
+    feet = {number for number, (_, v, small) in numbers.items() if offset is not None and number - v == at(number) or small}
     out = []
     for number, (_, _, lines) in pages:
         if number in feet:
@@ -718,9 +775,9 @@ def _numbered_heads(pages):
             # The marks just under the head, as a rule, go with it, but a short first line of text with many quotes stays.
             out += [line for line in lines if any(line is r for r in row) or line[1] < row[0][1] + HEAD_MATCH * gap and not is_word_line(line[4])]
     # The page list stops at the last page with a printed number, because the back matter after it often has no numbers.
-    numbered = set() if offset is None else sure | {n for n in feet if numbers[n][1] == n - offset} | {n for n, found in ends.items() if n - offset in found}
+    numbered = set() if offset is None else sure | {n for n in feet if numbers[n][1] == n - at(n)} | {n for n, found in ends.items() if n - at(n) in found}
     romans, roman = _front_numbers(pages, min(numbered, default=None))
-    return out + [line for line, _ in romans.values()], len(heads), len(feet), (offset, max(numbered, default=None), roman)
+    return out + [line for line, _ in romans.values()], len(heads), len(feet), (offset, max(numbered, default=None), roman, parts)
 
 
 def _front_numbers(pages, first):
@@ -763,7 +820,7 @@ def mark_numbered_heads(book):
             if ln.role in ('running_head', 'page_number'):
                 ln.role = 'text'
     pages = [(page.number, (page.width, page.height, [(*ln.box, ln.text, ln) for ln in page.lines])) for page in book.pages]
-    found, heads, feet, (book.page_offset, book.page_last, book.page_roman) = numbered_lines(pages, {page.number: page.dpi for page in book.pages})
+    found, heads, feet, (book.page_offset, book.page_last, book.page_roman, book.page_parts) = numbered_lines(pages, {page.number: page.dpi for page in book.pages})
     for line in found:
         ln = line[5]
         if ln.role == 'text':

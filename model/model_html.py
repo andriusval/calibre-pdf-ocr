@@ -20,6 +20,13 @@ HEAD_SPACE = 1.3
 CAPS_LINES = 3
 # A title with an end mark is in a type this much larger than the body, such as a chapter title "Pabaiga."
 SENTENCE_HEAD_SIZE = 1.5
+# On a page with pictures on this part of its area, a line in small type is a caption or a label of a map.
+PICTURE_PAGE = 0.3
+LABEL_SIZE = 0.9
+# A line in the type of the text is a caption there only without other text, and a title has larger type.
+CAPTION_SIZE = 1.1
+# With this many lines of the text, a small bold line on such a page can be a subheading.
+PICTURE_PAGE_LINES = 5
 # Small letters with a stem give the top line of the stems, and small letters without a stem or a tail give the x-height.
 STEM_LETTERS = set('bdfhklt')
 X_LETTERS = set('acemnorsuvwxz')
@@ -300,6 +307,20 @@ def _verse(lines, left, height):
     aligned = sum(1 for ln in lines if ln.left - left <= height)
     n = len(lines)
     return upper * 10 >= 6 * n and dashes * 5 < n and inside * 10 >= 3 * (n - 1) and aligned * 10 >= 6 * n
+
+
+def _picture_labels(page, lines, pictures, rules, scale):
+    # Gives the ids of the captions and the map labels of a page that is mostly pictures, which bold type can show as headings.
+    area = sum(p.box[2] * p.box[3] for _, p in pictures if p.kind == 'picture')
+    if area < PICTURE_PAGE * page.width * page.height:
+        return frozenset()
+    # The part can be a band above columns, so the text of the whole page counts.
+    every = [LineMeasures(page, ln, scale) for ln in page.lines if ln.role == 'text' and ln.text.strip()]
+    if sum(ln.words >= BODY_WORDS and ln.size > LABEL_SIZE * rules.size for ln in every) >= PICTURE_PAGE_LINES:
+        return frozenset()
+    limit = CAPTION_SIZE if len(every) <= 2 else LABEL_SIZE
+    # A chapter number shows its place in the order of the chapters, so its type size does not count.
+    return frozenset(id(ln) for ln in lines if ln.size <= limit * rules.size and id(ln.line) not in rules.sections)
 
 
 def _contents_pages(pages, size, head_pages):
@@ -863,6 +884,7 @@ class _Classifier:
             self._contents(lines)
             return
         self.text_lines, note_lines = _notes(lines, rules.height, rules.pitch, NOTE_ZONE * page.height * self.scales[page.number])
+        self.picture_labels = _picture_labels(page, lines, pictures, rules, self.scales[page.number])
         self.centered = _centered(self.text_lines, self.left, rules.height)
         self.ragged = self._ragged(self.text_lines)
         self.verse = _verse([ln for ln in self.text_lines if not rules.heading(ln, self.left, self.right)], self.left, rules.height)
@@ -982,6 +1004,10 @@ class _Classifier:
             page < n <= page + REPEAT_SPAN for n in self.head_pages.get(letters_of(ln.text), ()))
         if id(ln) in self.caps_next:
             return self._join_group(ln)
+        # The text of a chapter label or of a running head shows a title in any type size.
+        if id(ln) in self.picture_labels and not (
+                named or CHAPTER_LABEL.fullmatch(ln.text.strip()) or LABEL_FIRST.match(ln.text) or label_word(ln.text) in self.labels):
+            return False
         caps = None if named or title_line or ln.size >= HEAD_SIZE * size else rules.caps_title(ln, right)
         if caps and len(caps) > 1:
             # The lines of a title in capitals have small gaps between them, so the gap rule sees only the first line.
