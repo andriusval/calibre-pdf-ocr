@@ -139,6 +139,8 @@ def _finish_model(plugin, stream, options, log, lang, result, model, source, eng
     structure.repair_html(index, log, heads=False)
     if ocr:
         repair(index, stream.name, scans)
+        if engine is None:
+            word_repair.repair_ellipses(index, log)
     # A preview has only some pages, so a page list of the printed numbers would point most of them to its start.
     if not getattr(options, 'pdf_ocr_preview', False):
         structure.add_page_map(result, index, model.page_offset, model.page_last, log, model.page_roman, model.page_parts)

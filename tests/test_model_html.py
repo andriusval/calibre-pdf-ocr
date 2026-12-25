@@ -1314,6 +1314,16 @@ class SheetMarks(unittest.TestCase):
 
 
 class Dashes(unittest.TestCase):
+    def test_a_spaced_ellipsis_closes(self):
+        from calibre_plugins.pdf_ocr.repair import word_repair
+
+        def close(text):
+            return word_repair.close_ellipses(f'<html><body><p>{text}</p></body></html>')[0][15:-18]
+        for old, new in (('The shop. .. And', 'The shop... And'), ('home.. . And', 'home... And'), ('home. . . And', 'home... And'), ('No! .. Go? ..— Oh?! ..“', 'No!.. Go?..— Oh?!..“'), ('<i>So. ..</i> it', '<i>So...</i> it')):
+            self.assertEqual(close(old), new)
+        for text in ('The end. ... And', 'The mill . . . . . 12', 'The mill. .. 12', 'The mill. .. <a href="#a. ..">12</a>', 'So... it. And', 'the end. . And', 'one .. two', 'home . .. and'):
+            self.assertEqual(close(text), text)
+
     def test_spaced_hyphens_are_dashes_of_the_language(self):
         from calibre_plugins.pdf_ocr.repair import word_repair
         html = '<html><body>\n<p id="page_3">- Labas, - tarė jis. Gerai -</p>\n<p><i>- Ne</i> a-b <a href="x - y">x - y</a></p><p>-1 laipsnis</p>'

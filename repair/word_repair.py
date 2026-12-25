@@ -303,6 +303,10 @@ SHAPE_PAIRS = ('lt', 'li', 'lf', 'ir', 'tf', 'ce', 'co', 'gq', 'gp', 'gy', 'pq',
 SHAPE_COUNT = 2
 # A stretch between two anchors this large gets difflib's quick heuristic, so that a book without anchors takes seconds.
 MAX_EXACT_STRETCH = 2000 * 2000
+# Old books have a thin space inside an ellipsis, and a text layer gives it as a normal space.
+SPACED_DOTS_RE = re.compile(r'(?<=[^\s.…])([.!?])(?=\s|\.\s)\s?\.\s?\.(?!\s?[.…])')
+# The dots of a contents line lead to its page number.
+LEADERS_RE = re.compile(r'[.…]\s*\d{1,4}\s*$')
 INNER_HYPHEN_RE = re.compile(r'(?<![\w-])([^\W\d_]+)-([^\W\d_]+)(?![\w-])', re.UNICODE)
 # Verse lines, list items and captions are short; a page break splits a long paragraph of prose.
 MIN_JOIN_CHARS = 120
@@ -487,6 +491,39 @@ def repair_dashes(index, lang_code, log, model=None):
         return count
     except Exception as e:
         log.warn(f'PDF OCR: the dash repair failed, so the hyphens stay: {e}')
+        return 0
+
+
+def close_ellipses(html):
+    # Only three marks together are an ellipsis, so a longer row of dots and a contents line stay.
+    head, body = _split_body(html)
+    count = 0
+
+    def close(m):
+        nonlocal count
+        if LEADERS_RE.search(re.sub(r'<[^>]*>', '', m.group(0))):
+            return m.group(0)
+        new, found = '', 0
+        for part in re.split(r'(<[^>]*>)', m.group(0)):
+            part, n = (part, 0) if part.startswith('<') else SPACED_DOTS_RE.subn(r'\1..', part)
+            new, found = new + part, found + n
+        count += found
+        return new
+    return head + re.sub(r'<(p|h[1-6]|li)\b[^>]*>.*?</\1>', close, body, flags=re.S), count
+
+
+def repair_ellipses(index, log):
+    try:
+        with open(index, encoding='utf-8') as f:
+            html = f.read()
+        new, count = close_ellipses(html)
+        if count:
+            write(index, new)
+        log.info(f'PDF OCR: {count} ellipses with a space inside are closed')
+        return count
+    except Exception as e:
+        # The spaces only look bad, so an error keeps them.
+        log.warn(f'PDF OCR: the ellipsis repair failed, so the spaces stay: {e}')
         return 0
 
 
