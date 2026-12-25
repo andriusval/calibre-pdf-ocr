@@ -136,36 +136,42 @@ def _caption(box, lines, height, left, width):
     return out, ' '.join(f[2] for f in sorted(found)), (x0, y0, x1 - x0, y1 - y0)
 
 
-def _photo_page(pictures, lines):
+def _photo_page(boxes, lines):
     # A caption alone with its photo on a page is no part of the sentence that goes over the page.
-    texts = sorted((line for line in lines if is_word_line(line[4])), key=lambda line: (line[1], line[0]))
-    if not pictures or not texts or sum(w * h for _, _, w, h, _ in texts) > PHOTO_PAGE_TEXT * sum(p[2] * p[3] for p in pictures):
-        return lines, pictures
-    first = min(pictures, key=lambda p: p[1])
+    texts = [line for line in lines if is_word_line(line[4])]
+    if not boxes or not texts or sum(w * h for _, _, w, h, _ in texts) > PHOTO_PAGE_TEXT * sum(w * h for _, _, w, h in boxes):
+        return None
+    first = min(boxes, key=lambda b: b[1])
     # A title stands above the picture or has only capital letters, and it stays a line for the headings.
     if any(line[1] < first[1] + first[3] / 2 or str(line[4]).isupper() for line in texts):
-        return lines, pictures
-    added = {}
-    for line in texts:
+        return None
+    top = min(line[1] for line in texts)
+    height = median([line[3] for line in texts])
+    out = {}
+    # The last line of a caption can have only the end of a word, which alone is no word line.
+    for line in sorted((line for line in lines if line[1] >= top - height / 2), key=lambda line: (line[1], line[0])):
         x, y, w, h, text = line
+        if not is_word_line(text) and not (str(text).isalpha() and any(abs(y - other[1]) < 2 * height for other in texts)):
+            continue
 
         def distance(n):
-            px, py, pw, ph = pictures[n][:4]
+            px, py, pw, ph = boxes[n]
             across = max(px - (x + w), x - (px + pw), 0)
             # A caption is below its picture more often than above it.
-            down = y - (py + ph) if y >= py + ph - h else 2 * max(py - (y + h), 0)
-            return max(down, 0) + across
-        added.setdefault(min(range(len(pictures)), key=distance), []).append(line)
-    out = []
-    for n, (x, y, w, h, data, caption, area) in enumerate(pictures):
-        own = added.get(n, [])
-        for line in own:
-            x0, y0 = min(area[0], line[0]), min(area[1], line[1])
-            area = (x0, y0, max(area[0] + area[2], line[0] + line[2]) - x0, max(area[1] + area[3], line[1] + line[3]) - y0)
-            text = str(line[4])
-            caption = caption[:-1] + text if re.search(r'\w-$', caption) and text[:1].islower() else f'{caption} {text}'.strip()
-        out.append((x, y, w, h, data, caption, area))
-    return [line for line in lines if not any(line is t for t in texts)], out
+            return across + (y - (py + ph) if y >= py + ph else 2 * max(py - (y + h), 0))
+        out.setdefault(min(range(len(boxes)), key=distance), []).append(line)
+    return out
+
+
+def _caption_of(box, own):
+    # Returns the text of the caption lines, and the box around them and the picture.
+    caption = ''
+    for line in own:
+        text = str(line[4])
+        caption = caption[:-1] + text if re.search(r'\w-$', caption) and text[:1].islower() else f'{caption} {text}'.strip()
+    x0, y0 = min([box[0]] + [line[0] for line in own]), min([box[1]] + [line[1] for line in own])
+    x1, y1 = max([box[0] + box[2]] + [line[0] + line[2] for line in own]), max([box[1] + box[3]] + [line[1] + line[3] for line in own])
+    return caption, (x0, y0, x1 - x0, y1 - y0)
 
 
 def caption_line(area, lines):
@@ -200,6 +206,19 @@ def cut_pictures(crop, dpi, boxes, lines, failed, ink=True, marks=True):
     pictures, removed = [], 0
     height = median([line[3] for line in lines], 1)
     left, right = page_edges(lines) if lines else (0, 1)
+    photo_page = _photo_page(boxes, lines) if ink else None
+    if photo_page is not None:
+        for n, box in enumerate(boxes):
+            own = photo_page.get(n, [])
+            try:
+                pictures.append((*box, crop(box, False), *_caption_of(box, own)))
+            except Exception as e:
+                failed.append(e)
+                continue
+            lines = [line for line in lines if not any(line is other for other in own)]
+        # The marks that OCR read in the pictures go, but a page number stays for the search of the page numbers.
+        kept = [line for line in lines if is_word_line(line[4]) or not any(inside(line, box) for box in boxes)]
+        return kept, pictures, len(lines) - len(kept)
     for box in boxes:
         if ink:
             # A box with mostly text lines in it is a text block, such as a heading that OCR read with a low confidence.
@@ -234,7 +253,6 @@ def cut_pictures(crop, dpi, boxes, lines, failed, ink=True, marks=True):
                 or not (inside(line, box) or marks and inside(line, near) and len(re.sub(r'\s', '', str(line[4]))) <= 2)]
         removed += len(lines) - len(kept)
         lines = kept
-    lines, pictures = _photo_page(pictures, lines)
     return lines, pictures, removed
 
 
