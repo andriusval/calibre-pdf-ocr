@@ -58,6 +58,26 @@ class Better(unittest.TestCase):
             self.assertFalse(foreign_words.better('Inguiry', new, 0.99), new)
 
 
+class WithoutMarks(unittest.TestCase):
+    def test_a_mark_that_reads_as_a_letter_is_no_letter_of_the_word(self):
+        for old, new, core in (('Kairai!', 'Kairail', 'Kairai'), ('Baal!', 'Baall', 'Baal'), ('Inguiry?', 'Inquiry7', 'Inquiry'), ('Kairas,', 'Kairasj', 'Kairas'), ('„Kairas“', 'jKairasu', 'Kairas'),
+                               ('(Inguiry', 'lInquiry', 'Inquiry'), ('Kairai!“', 'Kairail“', 'Kairai')):
+            self.assertEqual(foreign_words.without_marks(old, new, lambda word: False), core, old)
+
+    def test_a_read_with_the_marks_or_with_the_same_last_letter_stays(self):
+        for old, new, core in (('Inguiry!', 'Inquiry!', 'Inquiry'), ('Inguiry', 'Inquiry', 'Inquiry'), ('Wiliam,', 'William', 'William'), ('Miillerių,', 'Müllerių', 'Müllerių'), ('Oslo', 'Oslol', 'Oslol')):
+            self.assertEqual(foreign_words.without_marks(old, new, lambda word: False), core, old)
+
+    def test_a_changed_last_letter_beside_a_lost_mark_is_not_sure(self):
+        self.assertIsNone(foreign_words.without_marks('Miiller!', 'Müllerl', lambda word: False))
+        self.assertIsNone(foreign_words.without_marks('„Oslo', 'Cslo', lambda word: False))
+        # The dictionary shows that the new letter is a letter of the word.
+        self.assertEqual(foreign_words.without_marks('namai;', 'namas', lambda word: word == 'namas'), 'namas')
+
+    def test_a_stroke_that_is_a_misread_letter_goes(self):
+        self.assertEqual(foreign_words.without_marks('Osl|', 'Oslo', lambda word: False), 'Oslo')
+
+
 class Shown(unittest.TestCase):
     def test_the_ink_decides_between_two_marks_of_a_letter(self):
         place = foreign_marks.places('Tverės')[0][4]
@@ -200,6 +220,11 @@ class ReadLine(unittest.TestCase):
     def test_a_sure_latin_line_needs_no_other_model(self):
         (one, other), asked = self.read(line(('Inguiry', 60)), [0], latin=read(('Inquiry', 0.99)))
         self.assertEqual((one, other, asked), ({0: 'Inquiry'}, [], ['latin']))
+
+    def test_a_mark_after_the_word_adds_no_letter(self):
+        for text, new, form in (('Kairai!', 'Kairail', 'Kairai'), ('Inguiry!', 'Inquiryl', 'Inquiry'), ('Miiller!', 'Müllerl', 'Miiller')):
+            (one, _), _ = self.read(line((text, -1)), [0], latin=read((new, 0.99)))
+            self.assertEqual(one, {0: form}, text)
 
     def test_the_surest_script_wins_and_a_joined_word_loses_no_text(self):
         ln = line(('namas', 95), ('Moc', 30), ('xBa,', 30))

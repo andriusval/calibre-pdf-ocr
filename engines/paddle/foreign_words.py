@@ -110,6 +110,21 @@ def better(old, new, conf):
     return kept_letters(old.lower(), new.lower()) >= MIN_KEPT * max(len(old), len(new))
 
 
+def without_marks(old, new, known):
+    # Gives the word of the new read without the letters that are marks of the page read, as in "Kairol" for "Kairo!", or None.
+    (lead, core, tail), (new_lead, text, new_tail) = CORE_RE.match(old).groups(), CORE_RE.match(new).groups()
+    # Only a mark of the text can turn into a letter, because the page read makes a mark such as "|" from a letter.
+    before, after = (max(0, sum(c in TEXT_MARKS for c in was) - len(now)) for was, now in ((lead, new_lead), (tail, new_tail)))
+    if not core or not text or not before and not after:
+        return text
+    more, forms = len(text) - len(core), [text]
+    if more > 0:
+        forms = [text[k:len(text) - more + k] for k in range(more + 1) if k <= before and more - k <= after] + forms
+    # A letter beside a lost mark can be that mark, so the page read must have it too, or the dictionary must have the word.
+    same = (form for form in forms if (not before or _base(form[0]) == _base(core[0])) and (not after or _base(form[-1]) == _base(core[-1])))
+    return next(same, text if known(text) else None)
+
+
 def shown(old, new, marks):
     # Tells if the ink shows the new mark of each vowel that had another mark; marks are (kind, part of the width).
     from calibre_plugins.pdf_ocr.engines.tesseract.foreign_marks import PLACE_ERROR, VOWELS, WIDE_MARKS, mark, places
@@ -346,8 +361,8 @@ def _read_line(readers, image, ln, numbers, known):
         core = word_core(ln.words[k].text)
         if len(old) == len(new) == 1 and k in numbers and k not in taken and core.isalpha():
             text, _, _, conf = latin[new[0]]
-            text = word_core(text)
-            forms[k] = text if better(core, text, conf) and shown(core, text, word_marks(image, ln.words[k].box)) else core
+            text = without_marks(ln.words[k].text, text, known)
+            forms[k] = text if text and better(core, text, conf) and shown(core, text, word_marks(image, ln.words[k].box)) else core
     return forms, other
 
 
