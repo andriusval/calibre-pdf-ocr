@@ -1629,6 +1629,49 @@ class PageOffset(unittest.TestCase):
         self.assertEqual((book.offset_at(12), book.offset_at(13)), (-10, -13))
         self.assertEqual([p.lines[-1].role for p in book.pages], ['page_number'] * 24)
 
+    def spreads(self, first=11):
+        pages = []
+        for n in range(1, 13):
+            p = page(n, prose(300, 20))
+            p.width, p.height = 3600, 2400
+            p.lines = [line(x, 300 + k * PITCH, 'the river ran past the old mill and the boys', width=1300) for x in (200, 2050) for k in range(24)]
+            y = 300 + 24 * PITCH + 90
+            p.lines += [line(200, y, str(first + 2 * n), width=60), line(3290, y, str(first + 2 * n + 1), width=60)]
+            pages.append(p)
+        return pages
+
+    def test_two_page_numbers_of_a_spread_are_no_text(self):
+        pages = self.spreads()
+        # OCR misread two numbers, a table has a number at the edge, and a short last line of text has a year.
+        pages[4].lines[-1].text, pages[5].lines[-2].text = '27', '2S)'
+        pages[6].lines[30].text = '1960'
+        pages[7].lines[-1] = line(3290, 300 + 24 * PITCH + 90, '1984', width=60)
+        book = classify(pages)
+        self.assertEqual([[ln.role for ln in p.lines[-2:]] for k, p in enumerate(book.pages) if k != 7], [['page_number'] * 2] * 11)
+        self.assertEqual([book.pages[6].lines[30].role, book.pages[7].lines[-1].role, book.page_offset], ['text', 'text', None])
+
+    def test_numbers_in_a_wide_table_stay(self):
+        # The rows and the quantities stand at the edges, and the page number stands in the middle of the foot.
+        pages = []
+        for n in range(1, 16):
+            p = page(n, [line(x, 300 + k * PITCH, str(v), width=60) for k in range(20) for x, v in ((200, k + 1), (3290, 1 + (k * 7 + n) % 30))])
+            p.width, p.height = 3600, 2400
+            p.lines.append(line(1780, 2200, str(n + 10), width=60))
+            pages.append(p)
+        self.assertEqual(model_furniture.mark_spread_numbers(book_model.Book('en', pages=pages)), 0)
+
+    def test_two_numbered_items_on_a_wide_page_stay(self):
+        pages = self.spreads()
+        for n, p in enumerate(pages):
+            p.lines.append(line(1780, 2350, str(n + 5), width=60))
+        self.assertEqual(model_furniture.mark_spread_numbers(book_model.Book('en', pages=pages)), 0)
+
+    def test_numbers_that_go_up_by_one_are_no_spread(self):
+        pages = self.spreads()
+        for n, p in enumerate(pages):
+            p.lines[-2:] = [line(200, 300 + 24 * PITCH + 90, str(n + 5), width=60)]
+        self.assertEqual(model_furniture.mark_spread_numbers(book_model.Book('en', pages=pages)), 0)
+
     def test_printed_pages_of_the_parts(self):
         from calibre_plugins.pdf_ocr.repair.structure import _printed_pages
         found = dict(_printed_pages(1, -4, 20, ((1, 10, -4), (13, 20, -6))))

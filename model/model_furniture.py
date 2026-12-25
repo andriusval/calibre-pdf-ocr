@@ -75,6 +75,12 @@ NUMBER_PLACE = 1.5
 NUMBER_SIZE = 1.5
 # The middle of a page number moves this part of the page width with the count of its digits.
 NUMBER_ACROSS = 0.05
+# The page numbers of a scan of two printed pages stand in this part of its width at each side.
+SPREAD_EDGE = 0.2
+# This many scans with numbers of one count are no chance.
+SPREAD_PAGES = 5
+# A turned scan moves the numbers up or down by this many number heights.
+SPREAD_PLACE = 2.5
 # An offset of the page numbers has this many pages and this part of the pages of the most frequent offset.
 OFFSET_PAGES = 3
 OFFSET_SHARE = 0.2
@@ -972,6 +978,68 @@ def numbered_lines(pages, dpis):
     return [view[5] for view in found], heads, feet, offset
 
 
+def _spread_corners(page):
+    # Gives (edge, side, line) for the outermost line of each half of the scan, when it stands alone in its row at the outer edge.
+    lines = [ln for ln in page.lines if ln.role == 'text' and ln.text.strip()]
+    for side in (0, 1):
+        half = [ln for ln in lines if (ln.box[0] + ln.box[2] / 2 > page.width / 2) == bool(side)]
+        for edge in ('top', 'foot') if len(half) > 1 else ():
+            ln = min(half, key=lambda ln: ln.box[1]) if edge == 'top' else max(half, key=lambda ln: ln.box[1] + ln.box[3])
+            middle = (ln.box[0] + ln.box[2] / 2) / page.width
+            alone = not any(o is not ln and o.box[1] < ln.box[1] + ln.box[3] and ln.box[1] < o.box[1] + o.box[3] for o in half)
+            if alone and (middle > 1 - SPREAD_EDGE if side else middle < SPREAD_EDGE):
+                yield edge, side, ln
+
+
+def _near_number(text, want):
+    # One wrong digit of two or more is a misread number, but a year or a chapter number differs more.
+    digits = _as_digits(text)
+    return digits == want or len(digits) == len(want) > 1 and sum(a != b for a, b in zip(digits, want)) == 1
+
+
+def mark_spread_numbers(book):
+    # A scan of two printed pages has two numbers that go up by two, so one offset for the book does not find them.
+    wide = [page for page in book.pages if page.width > page.height > 0]
+    if 2 * len(wide) < len(book.pages):
+        return 0
+    corners = [(page, *corner) for page in wide for corner in _spread_corners(page)]
+    starts, singles = collections.defaultdict(set), collections.defaultdict(set)
+    reads = [(page, edge, side, ln, int(re.sub(r'\D', '', ln.text))) for page, edge, side, ln in corners if re.fullmatch(r'\W*[0-9]{1,4}\W*', ln.text)]
+    for page, edge, side, _, value in reads:
+        starts[edge, side, value - side - 2 * page.number].add(page.number)
+    for page in wide:
+        for ln in page.lines:
+            if re.fullmatch(r'\W*[0-9]{1,4}\W*', ln.text):
+                singles[int(re.sub(r'\D', '', ln.text)) - page.number].add(page.number)
+    # Pages that the scan skips change the start, but chance numbers do not give one start on both sides of many pages.
+    good = {(edge, start) for edge, _, start in starts if all(len(starts.get((edge, side, start), ())) >= SPREAD_PAGES for side in (0, 1))}
+    sure = [(page, edge, side, ln, value - side - 2 * page.number) for page, edge, side, ln, value in reads if (edge, value - side - 2 * page.number) in good]
+    if not sure:
+        return 0
+    edge = collections.Counter(item[1] for item in sure).most_common(1)[0][0]
+    sure = [item for item in sure if item[1] == edge]
+    found = {item[0].number for item in sure}
+    # Numbers that go up by one with the scans are the page numbers, so the others count something else, such as exercises.
+    if 2 * len(found) < len(wide) or 2 * max(map(len, singles.values())) >= len(found):
+        return 0
+    size = median([ln.box[3] / page.height for page, _, _, ln, _ in sure])
+    places = [median([(ln.box[1] + ln.box[3] / 2) / page.height for page, _, s, ln, _ in sure if s == side]) for side in (0, 1)]
+    across = [median([(ln.box[0] + ln.box[2] / 2) / page.width for page, _, s, ln, _ in sure if s == side]) for side in (0, 1)]
+    marked, outer = 0, {id(ln) for _, at, _, ln in corners if at == edge}
+    for page, side, ln in [(page, side, ln) for page in wide for ln in page.lines if ln.role == 'text' and ln.text.strip() for side in (0, 1)]:
+        there = (abs((ln.box[1] + ln.box[3] / 2) / page.height - places[side]) <= SPREAD_PLACE * size
+                 and abs((ln.box[0] + ln.box[2] / 2) / page.width - across[side]) <= NUMBER_ACROSS and ln.box[3] / page.height <= NUMBER_SIZE * size)
+        if not there:
+            continue
+        start = min(sure, key=lambda item: abs(item[0].number - page.number))[4]
+        want = str(start + side + 2 * page.number)
+        # A mark of the scan edge can stand below the number, so the expected number counts there too, but a misread one does not.
+        if _as_digits(ln.text) == want or id(ln) in outer and _near_number(ln.text, want):
+            ln.role = 'page_number'
+            marked += 1
+    return marked
+
+
 def mark_numbered_heads(book):
     # The heads with the printed page number give the page offset, so the page list of the book points to printed pages.
     for page in book.pages:
@@ -979,10 +1047,14 @@ def mark_numbered_heads(book):
             # A loaded model can have the roles of an older version, so this search starts again from the text.
             if ln.role in ('running_head', 'page_number'):
                 ln.role = 'text'
-    pages = [(page.number, (page.width, page.height, [(*ln.box, ln.text, ln) for ln in page.lines])) for page in book.pages]
+    spread = mark_spread_numbers(book)
+    pages = [(page.number, (page.width, page.height, [(*ln.box, ln.text, ln) for ln in page.lines if ln.role != 'page_number'])) for page in book.pages]
     found, heads, feet, (book.page_offset, book.page_last, book.page_roman, book.page_parts) = numbered_lines(pages, {page.number: page.dpi for page in book.pages})
+    if spread:
+        # A page of the PDF has two printed pages here, so an offset is only chance and gives a wrong page list.
+        book.page_offset, book.page_last, book.page_roman, book.page_parts = None, None, None, ()
     for line in found:
         ln = line[5]
         if ln.role == 'text':
             ln.role = 'page_number' if PAGE_NUMBER.fullmatch(ln.text) or roman_values(ln.text) else 'running_head'
-    return heads + feet
+    return spread + heads + feet
