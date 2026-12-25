@@ -59,6 +59,9 @@ CHAPTER_VOTES = 2
 # A chapter number in the body type has an empty line or more above and below it, in line steps.
 SECTION_GAP = 1.7
 SECTION_NUMBERS = 3
+# A roman number in the middle is rarely text, so in line steps it needs a smaller gap above it and nearly none below it.
+ROMAN_ABOVE = 1.5
+ROMAN_BELOW = 1.1
 SECTION_LOST = 2
 # At least this share of the reads of one ornament give the same number.
 ORNAMENT_SHARE = 0.4
@@ -78,6 +81,8 @@ OFFSET_SHARE = 0.2
 # A head with a new number on each page, such as "Genesis 3", stands on this many pages and on this part of its pages.
 NUMBER_HEADS = 4
 NUMBER_HEAD_SHARE = 0.75
+# A line with the page number at the edge of this many pages is a running head, also in a tall box.
+NUMBERED_EDGES = 4
 # A page number in plain digits, because a superscript digit such as "²" is a digit for Python too.
 PAGE_DIGITS = re.compile(r'\d{1,4}', re.ASCII)
 # A note number or mark before a word, but not a page number that OCR read with a letter such as "3I".
@@ -392,6 +397,39 @@ def mark_furniture(book):
     return furniture.mark()
 
 
+def mark_numbered_edges(book):
+    # A line whose words repeat at one edge and whose number is mostly the page number is a running head of any type size.
+    if book.page_offset is None:
+        return 0
+    found, scales = {}, book.point_scales()
+    for page in book.pages:
+        text = [ln for ln in page.lines if ln.role == 'text' and ln.text.strip()]
+        if len(text) < 2:
+            continue
+        for place, ln in (('top', min(text, key=lambda ln: ln.box[1])), ('foot', max(text, key=lambda ln: ln.box[1]))):
+            # A mark beside the number, such as a black square, can be a letter in the text, so the key starts at a longer word.
+            words = _head_words(ln.text)
+            long = [k for k, w in enumerate(words) if len(w) > 1]
+            if not long or len(long) > FURNITURE_MAX_WORDS:
+                continue
+            want, digits = str(page.number - book.offset_at(page.number)), re.sub(r'[^0-9]', '', ln.text)
+            follows = digits.endswith(want) and len(digits) <= len(want) + MISREAD_EXTRA
+            y = (ln.box[1] if place == 'top' else page.height - ln.box[1] - ln.box[3]) * scales[page.number]
+            found.setdefault((place, ''.join(words[long[0]:long[-1] + 1])), []).append((follows, y, ln.box[3] * scales[page.number], ln))
+    marked = 0
+    for reads in found.values():
+        sure = [(y, h) for follows, y, h, _ in reads if follows]
+        if len(sure) < NUMBERED_EDGES or 2 * len(sure) < len(reads):
+            continue
+        usual, height = median([y for y, _ in sure]), median([h for _, h in sure])
+        for follows, y, h, ln in reads:
+            # The title of a chapter can have the words of the head, so a line without the page number needs the same place and size.
+            if follows and abs(y - usual) <= HEAD_PLACE * height or abs(y - usual) <= height / 2 and h <= HEAD_MAX_SIZE * height:
+                ln.role = 'running_head'
+                marked += 1
+    return marked
+
+
 def _as_digits(text):
     return ''.join(DIGIT_LOOKS.get(c, c) for c in re.sub(r'[^\w|!]', '', text))
 
@@ -489,7 +527,13 @@ def mark_title_numbers(book):
 
 
 def number_rows(found):
-    # Gives the rows of rising numbers as lists of places, the longest first, because each part of a book can start again at 1.
+    # Gives the rows of rising numbers as lists of places, and the numbers 1 and 2 start a new part of the book.
+    starts = [0] + [k for k in range(1, len(found) - 1) if found[k][0] == 1 and found[k + 1][0] == 2] + [len(found)]
+    return [[k + a for k in row] for a, b in zip(starts, starts[1:]) for row in _part_rows(found[a:b])]
+
+
+def _part_rows(found):
+    # The longest row comes first, and the numbers before and after it can make rows of their own.
     best = []
     for k, (n, _, _) in enumerate(found):
         # OCR can lose a number or two between two chapters.
@@ -502,14 +546,55 @@ def number_rows(found):
     # A page number goes up with its page, but the chapters have more than one page.
     offsets = collections.Counter(found[k][0] - found[k][1] for k in chain)
     rows = [chain] if max(offsets.values()) * 2 <= len(chain) else []
-    return rows + number_rows(found[:first]) + [[k + last for k in row] for row in number_rows(found[last:])]
+    return rows + _part_rows(found[:first]) + [[k + last for k in row] for row in _part_rows(found[last:])]
+
+
+def _roman_sections(alone):
+    # Gives the ids of the roman chapter numbers in order, from the short lines alone between wide gaps.
+    reads, arabic = [], {_chapter_number(ln.text) for _, ln in alone}
+    for page, ln in alone:
+        token, number = re.sub(r'\W', '', ln.text), _chapter_number(ln.text)
+        # A book with roman parts can have arabic chapters, so a number with a neighbour in the book is no misread.
+        if ROMAN_LOOKS.fullmatch(token) and not (number and arabic & {number - 1, number + 1}):
+            # A single "l" is a misread "I", and mixed letters such as "Vv" are a misread number.
+            reads.append((_roman(token) if token != 'l' and (token.isupper() or token.islower()) else None, page, ln))
+    known = [k for k, read in enumerate(reads) if read[0]]
+    ids, end = set(), -1
+
+    def give(ln, number):
+        # The marks beside a number, such as dashes, stay.
+        ln.text = re.sub(r'\w+(?:\W+\w+)*', number, ln.text)
+        parts = [w for w in ln.words if re.search(r'\w', w.text)]
+        if len(parts) == 1:
+            parts[0].text = re.sub(r'\w+(?:\W+\w+)*', number, parts[0].text)
+        else:
+            ln.words = [Word(ln.text, ln.box, ln.words[0].style if ln.words else '', ln.words[0].conf if ln.words else -1.0)]
+    for chain in number_rows([reads[k] for k in known]):
+        chain = [known[k] for k in chain]
+        ids |= {id(reads[k][2]) for k in chain}
+        small = [k for k in chain if reads[k][2].text.islower()]
+        # OCR reads a few numbers in small letters, but a book can also print all its numbers so.
+        capitals = 2 * len(small) < len(chain)
+        for k in small if capitals else []:
+            give(reads[k][2], roman_text(reads[k][0]))
+        # A number that OCR misread, such as "11" for "III", takes the only free place in the order.
+        gaps = [(b, reads[b][0] - 1, range(a + 1, b)) for a, b in zip(chain, chain[1:]) if reads[b][0] - reads[a][0] == 2]
+        if reads[chain[0]][0] == 2 and chain[0] - 1 > end:
+            gaps.append((chain[0], 1, range(chain[0] - 1, chain[0])))
+        for _, value, between in gaps:
+            lost = [reads[k][2] for k in between if not reads[k][0]]
+            if len(lost) == 1:
+                give(lost[0], roman_text(value) if capitals else roman_text(value).lower())
+                ids.add(id(lost[0]))
+        end = chain[-1]
+    return ids
 
 
 def mark_section_numbers(book):
     # Gives the ids of the chapter numbers alone between wide gaps, and the ids of the ornaments that OCR read as numbers.
     steps = [b.box[1] - a.box[1] for page in book.pages for a, b in zip(page.lines, page.lines[1:])
              if len(a.text.split()) >= BODY_WORDS and len(b.text.split()) >= BODY_WORDS and b.box[1] > a.box[1]]
-    found, reads, tops = [], [], []
+    found, reads, tops, places = [], [], [], []
     step = median(steps, 0)
     for page in book.pages:
         shown = sorted((ln for ln in page.lines if ln.role in ('text', 'section_mark') and ln.text.strip()), key=lambda ln: ln.box[1])
@@ -525,9 +610,16 @@ def mark_section_numbers(book):
         for k, ln in enumerate(shown[:-1]):
             n = _chapter_number(ln.text)
             # The last line of a page can be its page number, so a chapter number has text below it.
-            if (n and abs(ln.box[0] + ln.box[2] / 2 - middle) <= ln.box[3] and shown[k + 1].box[1] - ln.box[1] >= SECTION_GAP * step
-                    and (k == 0 or ln.box[1] - shown[k - 1].box[1] >= SECTION_GAP * step)):
+            if abs(ln.box[0] + ln.box[2] / 2 - middle) > ln.box[3]:
+                continue
+            below, above = shown[k + 1].box[1] - ln.box[1], ln.box[1] - shown[k - 1].box[1] if k else float('inf')
+            if n and below >= SECTION_GAP * step and above >= SECTION_GAP * step:
                 found.append((n, page.number, ln))
+            if ln.role == 'text' and below >= ROMAN_BELOW * step and above >= ROMAN_ABOVE * step:
+                places.append((page.number, ln))
+    # An order of roman numbers can take an arabic read such as "11", so it comes first.
+    roman = _roman_sections(places)
+    found = [f for f in found if id(f[2]) not in roman]
     ids, chance = set(), set()
     for chain in number_rows(found):
         row = {id(found[k][2]) for k in chain}
@@ -553,7 +645,7 @@ def mark_section_numbers(book):
     count = max(counts.values(), default=0)
     ornament = count >= SECTION_NUMBERS and count >= ORNAMENT_SHARE * len(alone) and count > 2 * counts[1]
     stray = set(alone) - (ids - chance) if ornament else set()
-    return frozenset(ids - stray), frozenset(stray)
+    return frozenset(ids - stray | roman), frozenset(stray)
 
 
 def _confidence(line):
@@ -662,6 +754,8 @@ PART_SKIP = 7
 ROMAN = re.compile(r'[^\w\s]*\s*([ivxlcIVXLC]{1,7})\s*[^\w\s]*')
 ROMAN_VALUES = (('M', 1000), ('CM', 900), ('D', 500), ('CD', 400), ('C', 100), ('XC', 90), ('L', 50), ('XL', 40),
                 ('X', 10), ('IX', 9), ('V', 5), ('IV', 4), ('I', 1))
+# The letters and the shapes that OCR gives for a roman number alone in its line.
+ROMAN_LOOKS = re.compile(r'[IVXLCivxlc1]{1,7}')
 # A running head without a readable page number has the same gap to the text as the heads with a page number.
 HEAD_MATCH = 0.7
 

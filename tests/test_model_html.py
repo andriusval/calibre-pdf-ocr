@@ -741,6 +741,69 @@ class SectionNumbers(unittest.TestCase):
     def test_each_part_can_start_again_at_one(self):
         self.assertEqual(self.heads(section_pages([1, 2, 3, 4, 1, 2, 3])), ['1', '2', '3', '4', '1', '2', '3'])
 
+    def test_part_with_more_chapters_than_the_part_before_keeps_its_first_numbers(self):
+        self.assertEqual(self.heads(section_pages([1, 2, 3, 1, 2, 3, 4, 5])), ['1', '2', '3', '1', '2', '3', '4', '5'])
+
+    def test_roman_numbers_in_order_are_chapter_titles(self):
+        self.assertEqual(self.heads(section_pages(['I', 'II', 'III', 'IV.', 'I', 'II', 'III'])), ['I', 'II', 'III', 'IV.', 'I', 'II', 'III'])
+
+    def test_misread_roman_number_takes_its_place(self):
+        self.assertEqual(self.heads(section_pages(['l', 'II', '11', 'IV', 'Vv', 'VI'])), ['I', 'II', 'III', 'IV', 'V', 'VI'])
+
+    def test_roman_number_in_small_letters_among_capitals_gets_capitals(self):
+        self.assertEqual(self.heads(section_pages(['I', 'II', 'iii', 'IV'])), ['I', 'II', 'III', 'IV'])
+
+    def test_misread_one_does_not_start_a_part(self):
+        for numbers in ([1, 1, 3, 4, 5], [1, 2, 1, 4, 5], [1, 2, 3, 1, 4, 5]):
+            self.assertEqual([h for h in self.heads(section_pages(numbers)) if h != '1'], ['2', '3', '4', '5'])
+
+    def test_arabic_chapters_between_roman_parts_keep_their_numbers(self):
+        self.assertEqual(self.heads(section_pages(['I', 8, 9, 'H', 10, 11, 12, 'III', 13, 14, 'IV', 15])),
+                         ['I', '8', '9', '10', '11', '12', 'III', '13', '14', 'IV', '15'])
+
+    def test_roman_numbers_in_small_letters_are_all_chapter_titles(self):
+        self.assertEqual(self.heads(section_pages(['l', 'ii', '11', 'iv', 'v'])), ['i', 'ii', 'iii', 'iv', 'v'])
+
+    def test_dashes_beside_a_misread_roman_number_stay(self):
+        pages = section_pages(['— I —', '— II —', '— 11 —', '— IV —'])
+        self.heads(pages)
+        self.assertEqual([w.text for w in pages[6].lines[8].words], ['—', 'III', '—'])
+
+    def test_last_word_of_a_paragraph_above_a_number_is_no_title(self):
+        for word in ('NATO', 'BANG!', 'AMEN.'):
+            pages = section_pages(['I', 'II', 'III'])
+            pages[3].lines = [line(LEFT, 300, word, width=150), line(1220, 300 + 5 * PITCH, 'II', width=40)] + prose(300 + 7 * PITCH, 8)
+            self.assertEqual(self.heads(pages), ['I', 'II', 'III'])
+
+    def test_name_of_a_part_in_capitals_above_a_number_is_a_title(self):
+        pages = section_pages(['I', 'II', 'III'])
+        pages[0].lines = [line(1000, 300, 'SECOND BOOK', width=440), line(1220, 300 + 5 * PITCH, 'I', width=40)] + prose(300 + 7 * PITCH, 8)
+        book = classify(pages)
+        heads = [b for b in book.blocks if b.kind == 'section_header']
+        lines = book.lines_by_page()
+        self.assertEqual([(lines[b.lines[0][0]][b.lines[0][1]].text, b.page_break) for b in heads], [('SECOND BOOK', True), ('I', False), ('II', True), ('III', True)])
+
+    def test_roman_numbers_out_of_order_stay_text(self):
+        for numbers in (['I', 'II'], ['V', 'III', 'I'], ['X', 'X', 'X', 'X'], ['mill', 'river', 'wind']):
+            self.assertEqual(self.heads(section_pages(numbers)), [])
+
+    def test_two_misread_numbers_between_two_roman_numbers_stay_text(self):
+        # Two reads for one free place do not show which of them is the number.
+        self.assertEqual(self.heads(section_pages(['I', 'II', '11', 'Vv', 'IV', 'V'])), ['I', 'II', 'IV', 'V'])
+
+    def test_roman_number_with_a_small_gap_below_is_a_chapter_title(self):
+        pages = section_pages(['I', 'II', 'III'])
+        for p in pages[::3]:
+            for ln in p.lines[9:]:
+                ln.box = (ln.box[0], ln.box[1] - 2 * PITCH + 20, ln.box[2], ln.box[3])
+        self.assertEqual(self.heads(pages), ['I', 'II', 'III'])
+
+    def test_roman_number_beside_the_middle_stays_text(self):
+        pages = section_pages(['I', 'II', 'III'])
+        for p in pages[::3]:
+            p.lines[8].box = (LEFT, *p.lines[8].box[1:])
+        self.assertEqual(self.heads(pages), [])
+
     def test_dashes_beside_a_misread_number_stay(self):
         pages = section_pages([f'— {n} —' for n in (9, 10, 1, 12, 13)])
         self.heads(pages)
@@ -1054,6 +1117,37 @@ class PageNumbers(unittest.TestCase):
     def test_running_foot_with_the_page_number_goes(self):
         book = self.foot_book(lambda n: f'{20 + n} The Old Mill')
         self.assertEqual([p.lines[-1].role for p in book.pages], ['running_head'] * 6)
+
+    def tall_foot_book(self, foot, height=55, pages=8):
+        out = []
+        for n in range(1, pages + 1):
+            p = body_page(n)
+            # The even pages have a plain page number, which gives the page offset.
+            p.lines.append(line(LEFT, 300 + 24 * PITCH + 120, foot(n), height=height, width=500) if n % 2 else line(LEFT, 300 + 24 * PITCH + 120, str(20 + n), width=60))
+            out.append(p)
+        return [p.lines[-1].role for p in classify(out).pages[::2]]
+
+    def test_tall_running_foot_with_a_misread_mark_goes(self):
+        # A black square beside the number makes the box of the line taller, and OCR reads it as a digit or a letter.
+        marks = {1: '1', 3: '■ ', 5: 'I ', 7: 'B '}
+        self.assertEqual(self.tall_foot_book(lambda n: f'{marks[n]}{20 + n} / the old mi{" " * (n == 7)}ll'), ['running_head'] * 4)
+
+    def test_chapter_title_with_the_words_of_a_tall_head_stays(self):
+        for y, height in ((300, 75), (330, 80), (300, 55)):
+            pages = [body_page(n, top=500) for n in range(1, 19)]
+            for p in pages:
+                n = p.number
+                p.lines.append(line(1200, 500 + 24 * PITCH + 120, str(20 + n), width=60))
+                if n % 2:
+                    p.lines.insert(0, line(LEFT, y, 'The Old Mill', height=height, width=500) if n == 9 else line(LEFT, 200, f'1{20 + n} / The Old Mill', height=55, width=500))
+            roles = [p.lines[0].role for p in classify(pages).pages[::2]]
+            self.assertEqual(roles, ['running_head'] * 4 + ['text'] + ['running_head'] * 4)
+
+    def test_tall_foot_line_without_the_page_number_stays(self):
+        self.assertEqual(self.tall_foot_book(lambda n: f'{90 - n} / the old mill'), ['text'] * 4)
+
+    def test_tall_foot_line_on_few_pages_stays(self):
+        self.assertEqual(self.tall_foot_book(lambda n: f'{20 + n} / the old mill' if n < 6 else 'The end of the day', pages=8)[:3], ['text'] * 3)
 
     def test_printers_mark_below_a_page_number_goes(self):
         # A printer's mark repeats only on distant pages, so it is no head, but the page number above it must still go.

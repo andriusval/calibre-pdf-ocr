@@ -8,7 +8,7 @@ from calibre_plugins.pdf_ocr.model.model_geometry import (
     BODY_WORDS, HEAD_MAX_WORDS, HEAD_SIZE, NOTE_START, PAGE_BODY_LINES, PAGE_NUMBER, REPEAT_SPAN, SAME_TYPE, body_edges, quantile, letters_of, LineMeasures, median, page_parts, line_stats,
     same_type)
 from calibre_plugins.pdf_ocr.model import model_outline
-from calibre_plugins.pdf_ocr.model.model_furniture import mark_chapter_numbers, mark_furniture, mark_misread_numbers, mark_noise, mark_numbered_heads, mark_section_numbers, mark_title_numbers
+from calibre_plugins.pdf_ocr.model.model_furniture import mark_chapter_numbers, mark_furniture, mark_misread_numbers, mark_noise, mark_numbered_edges, mark_numbered_heads, mark_section_numbers, mark_title_numbers
 from calibre_plugins.pdf_ocr.model.model_labels import CHAPTER_LABEL, LABEL_FIRST, label_order, label_word, label_words, number_order, title_numbers
 from calibre_plugins.pdf_ocr.model import book_model
 from calibre_plugins.pdf_ocr.model.model_writer import html_document, write_html
@@ -629,7 +629,7 @@ def classify(book, log, outline=()):
     # Finds the logical blocks of the book: headings, paragraphs, verse, contents, footnotes, pictures and tables.
     book.blocks = []
     numbered = mark_numbered_heads(book)
-    furniture = numbered + mark_furniture(book)
+    furniture = numbered + mark_furniture(book) + mark_numbered_edges(book)
     noise = mark_noise(book)
     furniture += mark_misread_numbers(book)
     numbers = mark_chapter_numbers(book)
@@ -1086,6 +1086,13 @@ class _Classifier:
             and not BLOCK_ITEM.match(ln.text) and not re.search(r'[.:;]$', ln.text)
             and (ln.words > 1 or SECTION_NUMBER.match(group[0].text)) and not SENTENCE_END.search(group[-1].text)
             and group[-1].part is ln.part and ln.top - group[-1].top <= PLAIN_STEP * pitch)
+        # The name of a part in capitals above its first chapter number is a title in any type size.
+        if (ln is text_lines[0] and not group and below is not None and id(below.line) in rules.sections and rules.caps_title(ln, right)
+                and rules.align(ln, left, right) == 'center' and ln.text.strip()[0] not in DASHES):
+            self.group_level = 1
+            self._join_group(ln)
+            self._flush()
+            return True
         # A chapter label at the top of a page goes into one heading with the title after it, but a page number before text stays.
         if (ln is text_lines[0] and not group and ln.words <= 3 and (CHAPTER_LABEL.fullmatch(ln.text.strip()) or label_word(ln.text) in self.labels)
                 and len(text_lines) > 1
@@ -1139,7 +1146,7 @@ class _Classifier:
         group, w = self.group, self.w
         if not group:
             return
-        if not _title(' '.join(ln.text for ln in group)):
+        if not _title(' '.join(ln.text for ln in group)) and not any(id(ln.line) in self.rules.sections for ln in group):
             # A large mark of a picture, such as "*" or "Nd", is text, not a heading.
             for ln in group:
                 w.close()
