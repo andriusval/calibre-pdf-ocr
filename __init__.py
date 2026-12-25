@@ -117,7 +117,7 @@ def tesseract_install_hint(upgrade=False):
 class PDFOCRPlugin(PDFInput):
     name        = 'PDF OCR Converter'
     author      = 'Andrius'
-    version     = (1, 29, 0)
+    version     = (1, 30, 0)
     description = ('calibre\'s PDF Input with OCR for scanned PDFs. A PDF with a text layer goes into the same '
                    'book model as an OCR book; OCR uses Tesseract or PaddleOCR (PP-OCRv6 and PP-OCRv5).')
     file_types  = {'pdf'}
