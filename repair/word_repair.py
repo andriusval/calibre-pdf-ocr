@@ -250,6 +250,11 @@ START_HYPHEN_RE = re.compile(r'(<(?:p|li|div|h[1-6]|br)\b[^>]*>(?:\s|<(?:[bi]|sp
 # These languages set the em dash, and most other languages, such as Lithuanian, German and Polish, set the en dash.
 EM_DASH_LANGS = {'ru', 'rus', 'uk', 'ukr', 'be', 'bel', 'bg', 'bul', 'sr', 'srp', 'mk', 'mkd', 'es', 'spa', 'pt', 'por'}
 CAPITAL_SPLIT_RE = re.compile(r'(?<![\w-])([^\W\d_]+)-([^\W\d_])([^\W\d_]+)(?![\w-])', re.UNICODE)
+ROMAN_RE = re.compile('[IVXLCDM]+')
+# A table cell, a title or a printed word list can keep the space of a line end after the hyphen.
+SPACED_SPLIT_RE = re.compile(r'(?<![\w-])([^\W\d_]{2,})[' + HYPHENS + r']\s+([^\W\d_]{2,})(?![\w-])', re.UNICODE)
+SYLLABLE_RE = re.compile(r'[^\W\d_][' + HYPHENS + r']\s+$', re.UNICODE)
+SYLLABLE_ROOM = 10
 # These capitals have the shape of their small letter too, but their accent is a part of the letter.
 SAME_SHAPE_OTHER = 'ØŒ'
 # A word of letters only, so that a part of a split word has no digit or hyphen.
@@ -465,22 +470,75 @@ def repair_dashes(index, lang_code, log, model=None):
 
 
 def join_capital_splits(html, recognized, line_splits):
-    # OCR reads a small letter of the same shape as a capital at a line start, so a split word keeps its hyphen.
+    # A split word in capitals keeps its hyphen, and so does a word with a false capital that OCR read at a line start.
     count = 0
+    compound = _compounds(html)
+
+    def known(word):
+        # A dictionary has names and German nouns only with a capital.
+        return recognized(word.lower()) or recognized(word.capitalize())
+
+    def capitals(a, b):
+        # Two Roman numbers are a range, such as "XV-XVI".
+        return len(a) > 1 and not (ROMAN_RE.fullmatch(a) and ROMAN_RE.fullmatch(b)) and known(a + b) and not (known(a) and known(b))
 
     def join(m):
         nonlocal count
         a, cap, rest = m.groups()
-        b = cap.lower() + rest
         # A hyphen inside a line belongs to a compound, such as "Schiller-Straße", so only a split at a line end can join.
-        if (m.group(0) not in line_splits or not cap.isupper() or unicodedata.normalize('NFD', cap)[0] not in SAME_SHAPE and cap not in SAME_SHAPE_OTHER
-                or not a[-1].islower() or not rest.islower() or not recognized(a + b) or recognized(m.group(0))
-                or recognized(a) and recognized(b)):
+        if m.group(0) not in line_splits or not cap.isupper() or recognized(m.group(0)) or compound(a, cap + rest, m.group(0)):
+            return m.group(0)
+        if a.isupper() and rest.isupper() and capitals(a, cap + rest):
+            count += 1
+            return a + cap + rest
+        b = cap.lower() + rest
+        # A word that the dictionary has only with its capital is a name.
+        if recognized(cap + rest) and not recognized(b):
+            return m.group(0)
+        same = unicodedata.normalize('NFD', cap)[0] in SAME_SHAPE or cap in SAME_SHAPE_OTHER
+        # Another capital is seldom an OCR error, and a lost line can be there, so no part must be a word, as in "žmo-Nių".
+        if not a[-1].islower() or not rest.islower() or not recognized(a + b) or (recognized(a) and recognized(b) if same else recognized(a) or recognized(b)):
             return m.group(0)
         count += 1
         return a + b
     head, body = _split_body(html)
     return head + _text_only(body, lambda p: CAPITAL_SPLIT_RE.sub(join, p)), count
+
+
+def _compounds(html):
+    # Gives a test that tells if the book writes a word with its hyphen at least as often as without it, as in join_splits.
+    plain = re.sub(r'<[^>]*>', ' ', html)
+    words = collections.Counter(w.lower() for w in LETTERS_RE.findall(plain))
+    exact = collections.Counter(m.group(0) for m in INNER_HYPHEN_RE.finditer(plain))
+    hyphened = collections.Counter()
+    for word, n in exact.items():
+        hyphened[word.lower()] += n
+
+    def compound(a, b, split=''):
+        # The split itself is no proof of a compound.
+        others = hyphened[f'{a}-{b}'.lower()] - exact[split]
+        return others > 0 and others >= words[(a + b).lower()]
+    return compound
+
+
+def join_spaced_splits(html, recognized):
+    # The lines of a table cell or a title have no join of their own, so a split word keeps its hyphen and a space.
+    count = 0
+    compound = _compounds(html)
+
+    def join(m):
+        nonlocal count
+        a, b = m.groups()
+        # A word after the hyphen can end a suspended compound, as in "kinder- en jeugdboeken", also when the first part is no word.
+        if not a[-1].islower() or not b.islower() or not recognized(a + b) or recognized(b) or compound(a, b):
+            return m.group(0)
+        # A language book can show all syllables of a word, as in "va- ka- ras".
+        if SYLLABLE_RE.search(m.string[max(0, m.start() - SYLLABLE_ROOM):m.start()]):
+            return m.group(0)
+        count += 1
+        return a + b
+    head, body = _split_body(html)
+    return head + _text_only(body, lambda p: SPACED_SPLIT_RE.sub(join, p)), count
 
 
 def join_layer_splits(html, recognized, scans=frozenset()):
@@ -723,9 +781,11 @@ def repair_html(index, pdf_path, lang_code, log, line_splits=frozenset(), layer_
             log.info('PDF OCR: no spelling dictionary, so the plugin does not repair OCR words')
             return
         recognized = fixer.recognized
-        html, counts['hyphens'] = join_capital_splits(html, recognized, line_splits)
-        # Only a text layer puts spaces inside words, and OCR text can have a real pair of a fragment and a word.
+        # Only a text layer puts spaces inside words, and it runs first because it finds the OCR text by its unchanged words.
         html, counts['spaces'] = join_layer_splits(html, recognized, scans) if layer_route else (html, 0)
+        html, counts['hyphens'] = join_capital_splits(html, recognized, line_splits)
+        html, spaced_splits = join_spaced_splits(html, recognized)
+        counts['hyphens'] += spaced_splits
         # Only a lost mark counts, because a plain letter, such as the Polish "i" or a variable "c", can be a word.
         marks = {c: o for c, o in VISUAL.items() if has_mark(o)}
         html, counts['letters'] = fix_lone_letters(html, recognized, lambda c: [marks[c]] if c in marks else [])

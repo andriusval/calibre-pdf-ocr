@@ -2,6 +2,7 @@
 
 import os
 import re
+import tempfile
 import types
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -1040,6 +1041,42 @@ class Dashes(unittest.TestCase):
         splits = {'pama-Čiau', 'ró-Żne', 'anti-Semitic', 'Scamell-Katz', 'pama-Kiau'}
         self.assertEqual(word_repair.join_capital_splits(html, lambda w: known(w.lower()) or known(w), splits),
                          ('<body><p>Aš pamačiau, różne, anti-Semitic, Scamell-Katz ir pama-Kiau.</p>', 2))
+
+    def test_split_word_in_capitals_or_with_a_wrong_capital_is_joined(self):
+        from calibre_plugins.pdf_ocr.repair import word_repair
+        known = {'gresnė', 'viii', 'kar', 'tų', 'kartų', 'žmonių', 'goethe', 'goethehaus', 'smurtai', 'tai'}.__contains__
+        joins = {'G-RESNĖ': 'G-RESNĖ', 'GR-ESNĖ': 'GRESNĖ', 'V-III': 'V-III', 'VI-II': 'VI-II', 'KAR-TŲ': 'KAR-TŲ', 'žmo-Nių': 'žmonių', 'smur-Tai': 'smur-Tai', 'Goethe-Haus': 'Goethe-Haus', 'žmo-NIŲ': 'žmo-NIŲ'}
+        for old, new in joins.items():
+            self.assertEqual(word_repair.join_capital_splits(f'<body><p>{old}</p>', lambda w: known(w.lower()), {old}), (f'<body><p>{new}</p>', int(old != new)))
+
+    def test_split_word_with_a_space_is_joined_in_a_table_cell(self):
+        from calibre_plugins.pdf_ocr.repair import word_repair
+        known = {'nenorėtumėte', 'makro', 'nei', 'vor', 'und', 'jaunas', 'jau', 'nas'}.__contains__
+        html = '<body><table><tr><td>kaip neno- rėtumėte</td><td>makro- nei, Vor- und, jau- nas, neno- Rėtumėte</td></tr></table>'
+        self.assertEqual(word_repair.join_spaced_splits(html, lambda w: known(w.lower())), (html.replace('neno- rėtumėte', 'nenorėtumėte'), 1))
+
+    def test_hyphen_of_a_compound_or_a_name_stays(self):
+        from calibre_plugins.pdf_ocr.repair import word_repair
+        known = {'kinderen', 'en', 'Goethe', 'Haus', 'Goethehaus', 'unchristian', 'Christian', 'karas', 'vakaras', 'prewar'}.__contains__
+        for text in ('kinder- en jeugdboeken', 'va- ka- ras', 'pre-war, pre- war'):
+            self.assertEqual(word_repair.join_spaced_splits(f'<body><p>{text}</p>', known), (f'<body><p>{text}</p>', 0))
+        for text in ('GOETHE-HAUS', 'un-Christian', 'pre-war, PRE-WAR'):
+            self.assertEqual(word_repair.join_capital_splits(f'<body><p>{text}</p>', known, {text.split()[-1]}), (f'<body><p>{text}</p>', 0))
+        self.assertEqual(word_repair.join_capital_splits('<body><p>PRE-WAR</p>', known, {'PRE-WAR'}), ('<body><p>PREWAR</p>', 1))
+
+    def test_hyphen_join_does_not_hide_the_ocr_text_from_the_space_repair(self):
+        from unittest import mock
+        from calibre_plugins.pdf_ocr.repair import spelling, word_repair
+        text = 'Jie nenorė tumėte matyti, kaip neno- rėtumėte.'
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        path = os.path.join(folder.name, 'a.html')
+        word_repair.write(path, f'<html><body><p>{text}</p></body></html>')
+        fixer = mock.Mock(recognized=lambda w: w.lower() in ('nenorėtumėte', 'jie', 'matyti', 'kaip'))
+        with mock.patch.object(spelling, 'spell_fixer', return_value=fixer), mock.patch.object(word_repair, '_repair_words', side_effect=lambda html, *_: (html, 0, 0, 0)):
+            word_repair.repair_html(path, None, 'lt', mock.Mock(), layer_route=True, scans=frozenset({text}))
+        with open(path, encoding='utf-8') as f:
+            self.assertIn('Jie nenorė tumėte matyti, kaip nenorėtumėte.', f.read())
 
     def test_compound_inside_a_line_keeps_its_hyphen(self):
         from calibre_plugins.pdf_ocr.repair import word_repair
