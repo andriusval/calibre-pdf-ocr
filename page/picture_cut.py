@@ -37,8 +37,8 @@ CAPTION_WIDTH = 0.8
 PHOTO_PAGE_TEXT = 0.1
 # More lines for each photo are the start of a chapter under an illustration.
 PHOTO_PAGE_LINES = 3
-# The lines of captions have one type size, but a title is larger than the text or the author near it.
-PHOTO_PAGE_SIZES = 1.3
+# In a text layer, the line boxes of captions can differ by a half, but a title is much larger than its text.
+PHOTO_PAGE_SIZES = 1.6
 # A photo box can hold the names under a smaller photo at its lower edge, but text higher in the box is a label.
 PHOTO_LABEL_ZONE = 0.75
 
