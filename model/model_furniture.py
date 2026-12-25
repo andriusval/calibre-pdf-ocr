@@ -549,6 +549,27 @@ def _part_rows(found):
     return rows + _part_rows(found[:first]) + [[k + last for k in row] for row in _part_rows(found[last:])]
 
 
+def _bare_numbers(lines):
+    # When most chapter numbers of a row have no marks, a dot or a quote mark beside another number is a speck.
+    if 2 * sum(1 for ln in lines if ln.text.strip().isalnum()) <= len(lines):
+        return
+    for ln in lines:
+        text = ln.text.strip(SPECKS)
+        if text != ln.text and text.isalnum():
+            ln.text = text
+            style = next((w.style for w in ln.words if re.search(r'\w', w.text)), '')
+            ln.words = [Word(text, _number_box(ln), style, max((w.conf for w in ln.words), default=-1.0))]
+
+
+def _number_box(ln):
+    # A speck beside a number is a word too, and it moves the middle of the line.
+    boxes = [w.box for w in ln.words if w.box and re.search(r'\w', w.text)]
+    if not boxes or len(boxes) == len(ln.words):
+        return ln.box
+    x, y = min(b[0] for b in boxes), min(b[1] for b in boxes)
+    return (x, y, max(b[0] + b[2] for b in boxes) - x, max(b[1] + b[3] for b in boxes) - y)
+
+
 def _roman_sections(alone):
     # Gives the ids of the roman chapter numbers in order, from the short lines alone between wide gaps.
     reads, arabic = [], {_chapter_number(ln.text) for _, ln in alone}
@@ -586,6 +607,7 @@ def _roman_sections(alone):
             if len(lost) == 1:
                 give(lost[0], roman_text(value) if capitals else roman_text(value).lower())
                 ids.add(id(lost[0]))
+        _bare_numbers([ln for _, _, ln in reads[chain[0]:chain[-1] + 1] if id(ln) in ids])
         end = chain[-1]
     return ids
 
@@ -610,7 +632,8 @@ def mark_section_numbers(book):
         for k, ln in enumerate(shown[:-1]):
             n = _chapter_number(ln.text)
             # The last line of a page can be its page number, so a chapter number has text below it.
-            if abs(ln.box[0] + ln.box[2] / 2 - middle) > ln.box[3]:
+            box = _number_box(ln) if n or ROMAN_LOOKS.fullmatch(re.sub(r'\W', '', ln.text)) else ln.box
+            if min(abs(b[0] + b[2] / 2 - middle) for b in (box, ln.box)) > ln.box[3]:
                 continue
             below, above = shown[k + 1].box[1] - ln.box[1], ln.box[1] - shown[k - 1].box[1] if k else float('inf')
             if n and below >= SECTION_GAP * step and above >= SECTION_GAP * step:
@@ -636,6 +659,8 @@ def mark_section_numbers(book):
                     # The dashes beside a number are words too, and they stay.
                     word.text = re.sub(r'\d+', number, word.text)
                 ids.add(id(ln))
+        if id(found[chain[0]][2]) not in chance:
+            _bare_numbers([found[k][2] for k in range(chain[0], chain[-1] + 1) if id(found[k][2]) in ids])
     for ln in reads:
         # A second read of a gap can be a speck, so only a number in its order is text.
         ln.role = 'text' if id(ln) in ids else 'marks'
@@ -756,6 +781,8 @@ ROMAN_VALUES = (('M', 1000), ('CM', 900), ('D', 500), ('CD', 400), ('C', 100), (
                 ('X', 10), ('IX', 9), ('V', 5), ('IV', 4), ('I', 1))
 # The letters and the shapes that OCR gives for a roman number alone in its line.
 ROMAN_LOOKS = re.compile(r'[IVXLCivxlc1]{1,7}')
+# The marks that a speck beside a number gives, but not "*", which can be a footnote mark.
+SPECKS = ' .,:;|_~`\'"„“”‘’‚•·'
 # A running head without a readable page number has the same gap to the text as the heads with a page number.
 HEAD_MATCH = 0.7
 

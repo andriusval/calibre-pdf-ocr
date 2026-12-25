@@ -745,7 +745,7 @@ class SectionNumbers(unittest.TestCase):
         self.assertEqual(self.heads(section_pages([1, 2, 3, 1, 2, 3, 4, 5])), ['1', '2', '3', '1', '2', '3', '4', '5'])
 
     def test_roman_numbers_in_order_are_chapter_titles(self):
-        self.assertEqual(self.heads(section_pages(['I', 'II', 'III', 'IV.', 'I', 'II', 'III'])), ['I', 'II', 'III', 'IV.', 'I', 'II', 'III'])
+        self.assertEqual(self.heads(section_pages(['I', 'II', 'III', 'IV.', 'I', 'II', 'III'])), ['I', 'II', 'III', 'IV', 'I', 'II', 'III'])
 
     def test_misread_roman_number_takes_its_place(self):
         self.assertEqual(self.heads(section_pages(['l', 'II', '11', 'IV', 'Vv', 'VI'])), ['I', 'II', 'III', 'IV', 'V', 'VI'])
@@ -774,6 +774,54 @@ class SectionNumbers(unittest.TestCase):
             pages = section_pages(['I', 'II', 'III'])
             pages[3].lines = [line(LEFT, 300, word, width=150), line(1220, 300 + 5 * PITCH, 'II', width=40)] + prose(300 + 7 * PITCH, 8)
             self.assertEqual(self.heads(pages), ['I', 'II', 'III'])
+
+    def test_text_below_an_ornament_still_starts_a_chapter(self):
+        pages = []
+        for k in range(4):
+            low = prose(1500, 20)
+            low[0].text = 'The' + low[0].text[3:]
+            pages += [page(4 * k + 1, [line(1100, 1200, 'ooo ooo!', height=60, width=280)] + low)] + [body_page(4 * k + n) for n in (2, 3, 4)]
+        self.assertEqual(sum(b.chapter for b in classify(pages).blocks), 4)
+
+    def test_code_of_the_imprint_above_a_title_leaves_the_title(self):
+        code, title = line(900, 300, 'UDK 821.172-3', height=60, width=600), line(900, 380, 'The Old Mill', height=60, width=600)
+        self.assertEqual(self.heads([body_page(1), page(2, [code, title] + prose(600, 20)), body_page(3)]), ['The Old Mill'])
+
+    def test_unsure_letters_of_a_drawing_are_no_title(self):
+        def heads(text, conf):
+            title = line(900, 300, text, height=60, width=600)
+            for w in title.words:
+                w.conf = conf
+            return self.heads([body_page(1), page(2, [title] + prose(500, 20)), body_page(3)])
+        for text in ('TTT TSS', 'dd VMI', 'aaa S'):
+            self.assertEqual(heads(text, 20.0), [], text)
+        for text, conf in (('HOPE', 0.0), ('gOODBYE!', 10.0), ('The Mill', 20.0), ('VMI', 90.0), ('VMI', -1.0)):
+            self.assertEqual(heads(text, conf), [text])
+
+    def test_speck_beside_a_number_leaves_it(self):
+        for numbers, texts in ((['I', '. II', '„III', 'IV.', 'V', 'VI', 'VII'], ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII']),
+                               (['1', '2', '3.', '4', '5'], ['1', '2', '3', '4', '5']),
+                               (['I.', 'II.', 'III', 'IV.'], ['I.', 'II.', 'III', 'IV.']),
+                               (['I', 'II*', 'III', 'IV'], ['I', 'II*', 'III', 'IV'])):
+            self.assertEqual(self.heads(section_pages(numbers)), texts)
+
+    def test_speck_far_from_a_number_does_not_move_its_middle(self):
+        pages = section_pages(['I', 'II', 'III', 'IV'])
+        ln = pages[3].lines[8]
+        x, y, w, h = ln.box
+        ln.text, ln.box = '. II', (x - 300, y, w + 300, h)
+        ln.words = [book_model.Word('.', (x - 300, y, 8, 8), '', 50.0), book_model.Word('II', (x, y, w, h), '', 90.0)]
+        self.assertEqual(self.heads(pages), ['I', 'II', 'III', 'IV'])
+
+    def test_marks_of_a_drawing_are_text_and_no_title(self):
+        def heads(text):
+            book = classify([body_page(1), page(2, [line(900, 300, text, height=60, width=600)] + prose(500, 20)), body_page(3)])
+            self.assertIn(text, [t for _, _, t in blocks(book)])
+            return [t for kind, _, t in blocks(book) if kind == 'section_header']
+        for text in ("čfts č#'", 'ooo ooo!', '—G-C— —G-C—', '(a+b)+y=a+(b+c)', 'UDK 821.172-3', 'ISBN 978-9986-00-000-0', 'The wind ............ 285'):
+            self.assertEqual(heads(text), [], text)
+        for text in ('P r o l o g', 'And then......', 'Žąsys', 'KGB and NKVD', 'Vlk', 'You', 'Ch. V', 'Mr. X', 'The Old Mill', 'A K IS', '12 May 1940', 'TiMAX', 'J. R. R.', 'Smrt', 'Ἰλιάς', 'Дом', '東京物語', 'If only...', 'V—3 table'):
+            self.assertEqual(heads(text), [text])
 
     def test_name_of_a_part_in_capitals_above_a_number_is_a_title(self):
         pages = section_pages(['I', 'II', 'III'])

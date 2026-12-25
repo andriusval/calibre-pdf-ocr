@@ -8,7 +8,7 @@ from calibre_plugins.pdf_ocr.model.model_geometry import (
     BODY_WORDS, HEAD_MAX_WORDS, HEAD_SIZE, NOTE_START, PAGE_BODY_LINES, PAGE_NUMBER, REPEAT_SPAN, SAME_TYPE, body_edges, quantile, letters_of, LineMeasures, median, page_parts, line_stats,
     same_type)
 from calibre_plugins.pdf_ocr.model import model_outline
-from calibre_plugins.pdf_ocr.model.model_furniture import mark_chapter_numbers, mark_furniture, mark_misread_numbers, mark_noise, mark_numbered_edges, mark_numbered_heads, mark_section_numbers, mark_title_numbers
+from calibre_plugins.pdf_ocr.model.model_furniture import _roman, mark_chapter_numbers, mark_furniture, mark_misread_numbers, mark_noise, mark_numbered_edges, mark_numbered_heads, mark_section_numbers, mark_title_numbers
 from calibre_plugins.pdf_ocr.model.model_labels import CHAPTER_LABEL, LABEL_FIRST, label_order, label_word, label_words, number_order, title_numbers
 from calibre_plugins.pdf_ocr.model import book_model
 from calibre_plugins.pdf_ocr.model.model_writer import html_document, write_html
@@ -134,6 +134,22 @@ CENTER_SHARE = 0.6
 # An en dash is about as wide as a small letter, and an em dash about twice as wide.
 EM_DASH_WIDTH = 1.5
 DASHES = ('-', '–', '—')
+CHAPTER_NUMBER = r'\W*(\d{1,3}|[IVXLC]{1,6})\W*'
+# The dots between a title and its page number in a printed contents.
+CONTENTS_DOTS = re.compile(r'(?:[.…·•]\s*){5,}.*\d\W*$')
+# Three or more letters with a space after each, as in "P r o l o g".
+SPACED_LETTERS = re.compile(r'(?<![^\W\d_])(?:[^\W\d_]\s){2,}[^\W\d_](?![^\W\d_])')
+# The library codes of the imprint page.
+BOOK_CODE = re.compile(r'(?:UDK|UDC|BBK|УДК|ББК|ISBN|ISSN)\b[\s:]*[\dXх]')
+VOWEL = re.compile(r'[^\W\d_bcdfghjklmnpqrstvwxzčšžćńśźżłřťďňßñçбвгджзйклмнпрстфхцчшщ]', re.IGNORECASE)
+# Below this confidence of its words, a title can be the marks of a drawing.
+UNSURE_TITLE = 40
+# A word has no letter three times in a row, but the marks of a drawing do.
+TRIPLE = re.compile(r'(.)\1\1', re.IGNORECASE)
+# A book has a real short word this many times.
+KNOWN_WORD = 5
+# OCR mixes small and capital letters in a long word, but a mark of a drawing with mixed letters is short.
+MIXED_WORD = 5
 # A few dashes can be marks of a table or a list, so the width of the book needs this many.
 DASH_SAMPLES = 20
 # A chapter without a title starts lower on a new page, by this part of the page height below the text start of most pages.
@@ -397,7 +413,43 @@ def _bold(ln):
 
 def _title(text):
     # A title has three letters, or it is a chapter number, such as "4" or "IV".
-    return len(re.findall(r'[^\W\d_]', text)) >= 3 or re.fullmatch(r'\W*(\d{1,3}|[IVXLC]{1,6})\W*', text) is not None
+    return len(re.findall(r'[^\W\d_]', text)) >= 3 or re.fullmatch(CHAPTER_NUMBER, text) is not None
+
+
+def _unsure(group):
+    # True when Tesseract has a low confidence in the words of a title, as it has in the marks of a drawing.
+    words = [(w.conf, len(w.text)) for ln in group for w in ln.line.words if w.conf >= 0 and re.search(r'\w', w.text)]
+    return bool(words) and sum(c * n for c, n in words) < UNSURE_TITLE * sum(n for _, n in words)
+
+
+def _readable(text, vocabulary, unsure=False):
+    # OCR reads a drawing or an ornament as a few loose letters and marks, which are text of the page but no title.
+    if CONTENTS_DOTS.search(text) or BOOK_CODE.match(text.strip()):
+        return False
+    # Some PDF files give an accent as a character of its own.
+    text = ''.join(c for c in unicodedata.normalize('NFC', text) if not unicodedata.combining(c))
+    # The letters of a title can have spaces between them.
+    text = SPACED_LETTERS.sub(lambda m: re.sub(r'\s', '', m.group(0)), text)
+    words = re.findall(r'[^\W\d_]+', text)
+    letters = sum(map(len, words))
+    # Numbers and the usual marks of a sentence say nothing, so the date of a diary stays a title.
+    marks = len(re.findall(r'[^\w\s.,:;!?…()\'"„“”‘’«»*&/–—•-]', text)) + len(re.findall(r'[–—-](?:\s*[–—-])+', text))
+    if not unsure and not marks and text.lstrip(' \'"„“”‘’«»(*•–—-')[:1].isupper() and all(w.istitle() or w.islower() or w.isupper() for w in words):
+        # A short title, such as "You" or "Mr. X", has a capital letter and no odd marks.
+        return True
+
+    def known(w):
+        # The letter rules fit only the Latin and the Cyrillic script.
+        if any(ord(c) > 0x24f and not (0x400 <= ord(c) <= 0x52f or 0x1e00 <= ord(c) <= 0x1eff) for c in w) or len(w) > 1 and w.isupper() and _roman(w):
+            return True
+        if TRIPLE.search(w):
+            return False
+        # A short word, such as "ir" or "to", counts only when the book has it many times.
+        if len(w) > (2 if unsure else 1) and vocabulary.get(w.lower(), 0) >= KNOWN_WORD:
+            return True
+        # A title in a decorated type has a low confidence too, but it has a longer word.
+        return len(w) >= (4 if unsure else 3) and bool(VOWEL.search(w) and VOWEL.sub('', w)) and (w[1:].islower() or w.isupper() or len(w) >= MIXED_WORD)
+    return 2 * sum(len(w) for w in words if known(w)) >= letters + marks
 
 
 def _title_pages(book):
@@ -991,14 +1043,17 @@ class _Classifier:
         self.group_level = 1
         # True while the group starts with a chapter label at the top of the page.
         self.label_group = False
+        # True after an ornament at the top of the page, so that the text below it can start a chapter.
+        self.mark_first = False
         for ln in self.text_lines:
             skip = self._pictures_before(ln)
             if self._heading(ln):
                 continue
             self._flush()
             # A lowered start without a title starts a chapter, but a sentence that goes on from the page before does not.
-            start = (self.first_part and ln is self.text_lines[0] and page.number in self.starts_at and not self.verse and not ln.text[:1].islower()
+            start = (self.first_part and (ln is self.text_lines[0] or self.mark_first) and page.number in self.starts_at and not self.verse and not ln.text[:1].islower()
                      and not self._sentence_goes_on() and not self._after_title())
+            self.mark_first = False
             if start:
                 w.close()
                 self.last = None
@@ -1060,6 +1115,8 @@ class _Classifier:
     def _heading(self, ln):
         rules, group, text_lines, left, right = self.rules, self.group, self.text_lines, self.left, self.right
         size, pitch = rules.size, rules.pitch
+        if BOOK_CODE.match(ln.text.strip()):
+            return False
         below = ln.next
         # A large number close above its title goes into one heading with it, so only the other numbers stand alone.
         titled = (below is not None and below.top - ln.bottom < pitch and below.size >= HEAD_SIZE * size and below.words <= HEAD_MAX_WORDS
@@ -1146,12 +1203,15 @@ class _Classifier:
         group, w = self.group, self.w
         if not group:
             return
-        if not _title(' '.join(ln.text for ln in group)) and not any(id(ln.line) in self.rules.sections for ln in group):
+        title = ' '.join(ln.text for ln in group)
+        if not any(id(ln.line) in self.rules.sections for ln in group) and not (
+                _title(title) and (re.fullmatch(CHAPTER_NUMBER, title) or _readable(title, self.rules.vocabulary, _unsure(group)))):
             # A large mark of a picture, such as "*" or "Nd", is text, not a heading.
             for ln in group:
                 w.close()
                 w.text(ln, 'text', self.rules.align(ln, self.left, self.right))
             w.close()
+            self.mark_first = group[0] is self.text_lines[0]
         else:
             # A large title right after a chapter title on the same page is its subtitle, but a chapter label always starts a chapter.
             subtitle = self.group_level == 2 or w.after_chapter(self.page.number)
