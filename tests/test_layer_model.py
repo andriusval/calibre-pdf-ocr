@@ -52,6 +52,21 @@ class PictureCaptions(unittest.TestCase):
         self.assertEqual([(p[4], p[5]) for p in pictures], [(b'covered', 'The old mill of Anna')])
         self.assertEqual(covered.call_args.args[2], [(180, 273, 220, 27)])
 
+    def test_a_page_of_photos_has_only_captions(self):
+        boxes = [(100, 100, 800, 500), (100, 700, 800, 500)]
+
+        def cut(*texts):
+            lines = layer_pictures._lines(texts, 1)
+            kept, pictures, _ = picture_cut.cut_pictures(lambda box, lossless: b'data', 300, boxes, lines, [], marks=False)
+            return [str(line[4]) for line in kept], [p[5] for p in pictures]
+        wide = 'the family of the old miller beside the gate of their mill in the vil-'
+        self.assertEqual(cut((100, 620, 800, 20, 'the first of the two photos of the mill'), (100, 1230, 800, 20, wide), (100, 1255, 100, 20, 'lage')),
+                         ([], ['the first of the two photos of the mill', wide[:-1] + 'lage']))
+        self.assertEqual(cut((100, 60, 800, 20, 'A title above the photo'))[1], ['', ''])
+        self.assertEqual(cut((100, 1250, 800, 20, 'THE TITLE OF A PART'))[0], ['THE TITLE OF A PART'])
+        text = [(0, 1220 + 25 * n, 1000, 20, 'a whole line of the body text of the page') for n in range(6)]
+        self.assertEqual(len(cut(*text)[0]), 6)
+
     def test_only_body_text_goes_out_of_the_image(self):
         lines = layer_pictures._lines([(200, 150, 200, 20, 'a long label of the map')], 1)
         self.assertEqual(picture_cut._text_cover((180, 100, 300, 200), lines, 10), [])
@@ -90,6 +105,14 @@ class LinePictures(unittest.TestCase):
         found = self.boxes(*(((300, 380 + 80 * k), (750, 340 + 80 * k), (1200, 380 + 80 * k)) for k in range(9)))
         self.assertEqual(len(found), 1)
         self.assertGreater(found[0][2] * found[0][3], 0.9 * 900 * 800)
+
+
+class NamesUnderPhotos(unittest.TestCase):
+    def test_only_lines_over_the_height_of_the_box_make_a_table(self):
+        def table(*tops):
+            return ink_pictures._table((0, 0, 1000, 1000), [(100, top, 200, 30, 99.0, 'name', (n,)) for n, top in enumerate(tops)])
+        self.assertTrue(table(50, 300, 600, 900))
+        self.assertFalse(table(800, 900))
 
 
 class PicturePlaces(unittest.TestCase):

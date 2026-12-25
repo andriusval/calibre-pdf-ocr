@@ -33,6 +33,8 @@ PICTURE_TEXT_PAD = 0.6
 CAPTION_GAP = 1.5
 CAPTION_WORDS = 8
 CAPTION_WIDTH = 0.8
+# On a page of photos, all the text covers at most this part of the area of the photos.
+PHOTO_PAGE_TEXT = 0.1
 
 
 def _text_cover(box, lines, snap):
@@ -134,6 +136,38 @@ def _caption(box, lines, height, left, width):
     return out, ' '.join(f[2] for f in sorted(found)), (x0, y0, x1 - x0, y1 - y0)
 
 
+def _photo_page(pictures, lines):
+    # A caption alone with its photo on a page is no part of the sentence that goes over the page.
+    texts = sorted((line for line in lines if is_word_line(line[4])), key=lambda line: (line[1], line[0]))
+    if not pictures or not texts or sum(w * h for _, _, w, h, _ in texts) > PHOTO_PAGE_TEXT * sum(p[2] * p[3] for p in pictures):
+        return lines, pictures
+    first = min(pictures, key=lambda p: p[1])
+    # A title stands above the picture or has only capital letters, and it stays a line for the headings.
+    if any(line[1] < first[1] + first[3] / 2 or str(line[4]).isupper() for line in texts):
+        return lines, pictures
+    added = {}
+    for line in texts:
+        x, y, w, h, text = line
+
+        def distance(n):
+            px, py, pw, ph = pictures[n][:4]
+            across = max(px - (x + w), x - (px + pw), 0)
+            # A caption is below its picture more often than above it.
+            down = y - (py + ph) if y >= py + ph - h else 2 * max(py - (y + h), 0)
+            return max(down, 0) + across
+        added.setdefault(min(range(len(pictures)), key=distance), []).append(line)
+    out = []
+    for n, (x, y, w, h, data, caption, area) in enumerate(pictures):
+        own = added.get(n, [])
+        for line in own:
+            x0, y0 = min(area[0], line[0]), min(area[1], line[1])
+            area = (x0, y0, max(area[0] + area[2], line[0] + line[2]) - x0, max(area[1] + area[3], line[1] + line[3]) - y0)
+            text = str(line[4])
+            caption = caption[:-1] + text if re.search(r'\w-$', caption) and text[:1].islower() else f'{caption} {text}'.strip()
+        out.append((x, y, w, h, data, caption, area))
+    return [line for line in lines if not any(line is t for t in texts)], out
+
+
 def caption_line(area, lines):
     # Returns the box of a caption line under its picture, for a picture that the plugin could not save.
     height = median([line[3] for line in lines], 1)
@@ -200,6 +234,7 @@ def cut_pictures(crop, dpi, boxes, lines, failed, ink=True, marks=True):
                 or not (inside(line, box) or marks and inside(line, near) and len(re.sub(r'\s', '', str(line[4]))) <= 2)]
         removed += len(lines) - len(kept)
         lines = kept
+    lines, pictures = _photo_page(pictures, lines)
     return lines, pictures, removed
 
 

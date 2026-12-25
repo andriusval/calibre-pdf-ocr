@@ -33,6 +33,8 @@ LINE_MIN_FILL = 0.07
 FRAME_CELLS = 4
 # A box of short lines with this mean confidence is a table with shaded cells, and it stays text.
 TABLE_MIN_CONF = 85
+# The lines of a table fill its height, but the names under two photos stand in one part of the box.
+TABLE_MIN_HEIGHT = 0.5
 
 
 def _merge_boxes(boxes):
@@ -214,9 +216,12 @@ def ink_pictures(image_path, words, dpi=DPI, contrast=INK_CONTRAST, max_gray=INK
 
 def _table(box, words):
     # Shaded table cells are ink, but all their lines are short, and Tesseract reads their text words with a high confidence.
-    lines = {}
+    lines, tops, bottoms = {}, [], []
     for word in words:
         if box[0] <= word[0] + word[2] / 2 <= box[0] + box[2] and box[1] <= word[1] + word[3] / 2 <= box[1] + box[3]:
             lines.setdefault(word[6], []).append(word[4])
+            tops.append(word[1])
+            bottoms.append(word[1] + word[3])
     confs = [c for line in lines.values() for c in line]
-    return len(lines) >= 2 and all(len(line) <= 3 for line in lines.values()) and sum(confs) / len(confs) >= TABLE_MIN_CONF
+    return (len(lines) >= 2 and all(len(line) <= 3 for line in lines.values()) and sum(confs) / len(confs) >= TABLE_MIN_CONF
+            and max(bottoms) - min(tops) >= TABLE_MIN_HEIGHT * box[3])
