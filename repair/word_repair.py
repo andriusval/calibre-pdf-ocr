@@ -2,6 +2,7 @@
 
 import collections
 import difflib
+import itertools
 import os
 import re
 import subprocess
@@ -276,6 +277,13 @@ COPYRIGHT_LINE_RE = re.compile(r'((?:<p\b[^>]*>|<br\b[^>]*>)(?:\s*<span\b[^>]*><
 LONE_LETTER_RE = re.compile(r'(?<=[^\W\d_]{2} )([^\W\d_])(?= [^\W\d_]{2})', re.UNICODE)
 LONE_LETTER_COUNT = 20
 LONE_LETTER_SHARE = 5
+# The capital letters of Latin and Cyrillic that have the shape of a digit.
+DIGIT_LETTERS = {'0': 'OО', '1': 'IĮL', '2': 'ZŽ', '3': 'З', '4': 'AЧ', '5': 'SŠ', '6': 'GБ', '8': 'BВ'}
+# A shorter word with a digit can be a code, such as "H2O" or "B2B", and more digits are a number.
+CAPITAL_LETTERS = 3
+CAPITAL_DIGITS = 2
+FIRST_DIGITS = '02'
+CAPITAL_DIGIT_RE = re.compile(r'(?<![\w.,/-])[^\W_]*\d[^\W_]*(?![\w/])')
 # Letter pairs that OCR often mixes by their shape, so a change between them can repair a word.
 SHAPE_PAIRS = ('lt', 'li', 'lf', 'ir', 'tf', 'ce', 'co', 'gq', 'gp', 'gy', 'pq', 'vy', 'un', 'nh', 'hb', 'mn')
 # The repaired word must be a word of the book at other places, so that the repair has an example in the book.
@@ -638,6 +646,29 @@ def fix_shapes(html, recognized, unsure, alphabet):
     return head + _text_only(body, lambda p: LETTERS_RE.sub(fix, p)), count
 
 
+def fix_capital_digits(html, recognized, alphabet):
+    # OCR reads a capital letter as a digit of a similar shape, as in "2EMĖ" for "ŽEMĖ", and only one known word may fit.
+    head, body = _split_body(html)
+    count = 0
+
+    def fix(m):
+        nonlocal count
+        word = m.group(0)
+        letters = [c for c in word if c.isalpha()]
+        # A digit at the end can be a note mark, as in "MIŠKA1", and "5IEMS" or "80ERS" is a number with its ending.
+        if word[-1].isdigit() or word[0].isdigit() and word[0] not in FIRST_DIGITS or word[:2].isdigit() or word.isalpha() or len(letters) < CAPITAL_LETTERS or len(word) - len(letters) > CAPITAL_DIGITS or not all(c.isupper() for c in letters):
+            return word
+        options = [[o for o in DIGIT_LETTERS.get(c, '') if o.lower() in alphabet] if c.isdigit() else [c] for c in word]
+        found = {new for new in map(''.join, itertools.product(*options)) if recognized(new.lower()) or recognized(new.capitalize())}
+        # A number before a whole word, such as "1SKYRIUS", lost only its space.
+        rest = word.lstrip('0123456789')
+        if len(found) != 1 or recognized(rest.lower()) or recognized(rest.capitalize()):
+            return word
+        count += 1
+        return found.pop()
+    return head + _text_only(body, lambda p: CAPITAL_DIGIT_RE.sub(fix, p)), count
+
+
 def _abbreviation(m):
     # A short word before a full stop inside a sentence is often an abbreviation, which the dictionary does not know.
     after = re.match(r'\.\s*(\S)', m.string[m.end():m.end() + 9])
@@ -791,6 +822,7 @@ def repair_html(index, pdf_path, lang_code, log, line_splits=frozenset(), layer_
         html, counts['letters'] = fix_lone_letters(html, recognized, lambda c: [marks[c]] if c in marks else [])
         html, counts['shapes'] = fix_shapes(html, recognized, unsure, fixer.rank) if unsure else (html, 0)
         counts['layer'] = counts['merged'] = 0
+        html, counts['digits'] = fix_capital_digits(html, recognized, fixer.rank)
         if cased:
             html, counts['layer'], counts['marks'], counts['merged'] = _repair_words(html, pdf_path, fixer, unsure)
         else:
@@ -808,6 +840,6 @@ def repair_html(index, pdf_path, lang_code, log, line_splits=frozenset(), layer_
     from calibre_plugins.pdf_ocr import report
     # A log goes into public bug reports, so it gives the counts, not words of the book.
     text = (f"{counts['layer']} OCR words repaired from the text layer, {counts['merged']} merged words split, {counts['hyphens']} hyphens removed, "
-            f"{counts['spaces']} words with a space joined, {counts['letters']} one-letter words repaired, {counts['shapes'] + counts['marks']} unsure OCR words repaired")
+            f"{counts['spaces']} words with a space joined, {counts['letters']} one-letter words repaired, {counts['digits']} digits in capital words repaired, {counts['shapes'] + counts['marks']} unsure OCR words repaired")
     report.note('OCR word repairs', text)
     log.info(f'PDF OCR: {text}')

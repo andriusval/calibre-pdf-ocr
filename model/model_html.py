@@ -40,6 +40,13 @@ NOTE_TYPE_SCALE = 0.82
 # A note in a type a little smaller than the body has lines this much lower, and closer together than the body lines.
 NOTE_LINE_SCALE = 0.95
 NOTE_STEP = 0.9
+# Notes that cut a sentence have at most this many lines, below at least so many lines of the body.
+NOTE_CUT_LINES = 6
+NOTE_BODY_LINES = 5
+NOTE_GAP = 1.3
+# OCR reads a small raised number as a quote mark, a star or a digit.
+MISREAD_MARK = re.compile(r'(?:\d{1,2}\b[.)]?|[*†‡§°^\'"“”‘’]{1,2}\.?)\s*[^\W\d_]')
+QUOTES = '\'"“”‘’»«'
 # Notes under the columns of a page start below this share of the page height.
 NOTE_ZONE = 0.6
 # The text layer glues a raised note mark to the first word of its note, as in "1Cf" or "8'Naturane".
@@ -180,6 +187,8 @@ class _Rules:
         self.strays = strays
         # True when the book has an empty line between most paragraphs, so that it has no meaning.
         self.spaced = False
+        # The ids of the note lines in the body type that cut a sentence.
+        self.cuts = frozenset()
 
     def indented(self, ln, left):
         return left is not None and INDENT_MIN * self.height <= ln.left - left <= INDENT_MAX * self.height
@@ -558,7 +567,7 @@ def _has_mark(lines, note):
                                           for w in getattr(ln.line, 'words', ())) for ln in lines)
 
 
-def _notes(lines, height, pitch, foot=None):
+def _notes(lines, height, pitch, foot=None, cuts=frozenset()):
     # The footnotes are the small lines at the foot of the page, below a gap; returns the text lines and the note lines.
     order = sorted(lines, key=lambda ln: ln.top)
     # Notes under two columns come as a part of their own, so their numbers and their smaller type show them without a gap above.
@@ -591,7 +600,28 @@ def _notes(lines, height, pitch, foot=None):
     if notes_from < len(order) and order[notes_from].top - order[notes_from - 1].bottom > 0.5 * pitch:
         notes = set(map(id, order[notes_from:]))
         return [ln for ln in lines if id(ln) not in notes], order[notes_from:]
+    if any(id(ln) in cuts for ln in lines):
+        return [ln for ln in lines if id(ln) not in cuts], [ln for ln in order if id(ln) in cuts]
     return lines, []
+
+
+def _cutting_notes(pages, scales, height, pitch):
+    # A few marked lines below a gap are notes of any type size when the sentence above them goes on on the next page.
+    cuts, parts = set(), [(page, sorted(lines, key=lambda ln: ln.top)) for page, lines, _ in pages if lines]
+    for (page, order), (_, after) in zip(parts, parts[1:]):
+        k = next((i for i in range(len(order) - 1, 0, -1) if order[i].top - order[i - 1].top >= NOTE_GAP * pitch), None)
+        if (k is None or k < NOTE_BODY_LINES or len(order) - k > NOTE_CUT_LINES or not MISREAD_MARK.match(order[k].text)
+                or order[k].top < NOTE_ZONE * page.height * scales[page.number] or not after[0].text[:1].islower()):
+            continue
+        last, right = order[k - 1], sorted(ln.right for ln in order[:k])[k // 2]
+        text = ' '.join(ln.text for ln in order[k:])
+        # Verse lines end at different places, and a quote that has its end mark is a quote.
+        prose = 3 * sum(abs(ln.right - right) <= height for ln in order[:k]) >= 2 * k and abs(last.right - right) <= height
+        quote = text[0] in QUOTES and any(c in QUOTES for c in text[1:])
+        same = max(ln.size for ln in order[k:]) <= HEAD_SIZE * sorted(ln.size for ln in order[:k])[k // 2]
+        if prose and same and not quote and not SCENE_END.search(last.text) and not last.text.endswith(';') and SENTENCE_END.search(text):
+            cuts |= {id(ln) for ln in order[k:]}
+    return cuts
 
 
 def _list_items(lines):
@@ -698,12 +728,13 @@ def classify(book, log, outline=()):
              f'{furniture} running heads and page numbers, {noise} noise lines, {numbers} chapter numbers, {capitals} small letters read as capitals')
     head_pages = _head_pages(book)
     contents = _contents_pages(pages, size, head_pages)
+    rules.cuts = _cutting_notes(pages, scales, height, pitch)
     body = []
     for page, lines, _ in pages:
         if page.number not in contents:
             left, right = body_edges(lines, height)
             # Only body lines make a list, so a footnote or a heading with a number does not complete a run.
-            body += [ln for ln in _notes(lines, height, pitch)[0] if not rules.heading(ln, left, right)]
+            body += [ln for ln in _notes(lines, height, pitch, cuts=rules.cuts)[0] if not rules.heading(ln, left, right)]
     starts = _lowered_starts(pages, scales, pitch)
     c = _Classifier(book, rules, head_pages, _list_items(body), scales, starts)
     c.labels = label_words(pages)
@@ -1029,7 +1060,7 @@ class _Classifier:
         if contents:
             self._contents(lines)
             return
-        self.text_lines, note_lines = _notes(lines, rules.height, rules.pitch, NOTE_ZONE * page.height * self.scales[page.number])
+        self.text_lines, note_lines = _notes(lines, rules.height, rules.pitch, NOTE_ZONE * page.height * self.scales[page.number], rules.cuts)
         self.picture_labels = _picture_labels(page, lines, pictures, rules, self.scales[page.number])
         self.centered = _centered(self.text_lines, self.left, rules.height)
         self.ragged = self._ragged(self.text_lines)

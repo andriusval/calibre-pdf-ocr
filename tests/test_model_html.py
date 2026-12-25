@@ -351,6 +351,20 @@ class RaisedNoteMarks(unittest.TestCase):
         self.assertFalse(model_html._raised_start('2nd edition of the book'))
         self.assertTrue(model_html._raised_start("8'Naturane nobis"))
 
+    def test_note_in_the_body_type_that_cuts_a_sentence_is_a_footnote(self):
+        def kinds(note, end='and then the', width=RIGHT - LEFT, first='so that they all went home', gap=20):
+            body = prose(1200, 20)
+            body[-1] = line(LEFT, body[-1].box[1], 'the river ran past the old mill ' + end, width=width)
+            after = [line(LEFT, 300, first, width=RIGHT - LEFT)] + prose(300 + PITCH, 20, first=5)
+            pages = [body_page(1), page(2, body + [line(LEFT + 60, 1200 + 20 * PITCH + gap, note, width=900)]), page(3, after), body_page(4)]
+            return [kind for kind, _, text in blocks(classify(pages)) if note in text]
+        for note in ('* Moonlight in French.', "' Our father in Latin.", '" Come in Latin.', '5 My soul in Latin.'):
+            self.assertEqual(kinds(note), ['footnote'], note)
+        # A quote with both marks, a line without a mark, and a note mark below a whole sentence or a verse line are text.
+        for note, more in (('"Come in," the man said.', {}), ('Moonlight was in the room.', {}), ('* Moonlight in French.', {'end': 'and then.'}), ('* Moonlight in French.', {'width': 700}),
+                           ('5 My soul in Latin.', {'first': 'The next day they went home'}), ('5 My soul in Latin.', {'gap': 0})):
+            self.assertNotIn('footnote', kinds(note, **more), note)
+
     def test_numbered_notes_below_two_columns_are_footnotes(self):
         notes = [line(LEFT, 300 + k * (LINE - 4), f'{13 + k} The note text of this number goes here.', height=LINE - 4, width=900) for k in range(3)]
         boxes = [model_geometry.LineMeasures(None, ln, 1) for ln in notes]
@@ -1345,6 +1359,15 @@ class Dashes(unittest.TestCase):
         self.assertEqual((out[-47:], count), ('Jos mintys eina, tada gema, Minlys ir lolo.</p>', 2))
         sure, _ = word_repair.fix_shapes(html, known.__contains__, set(), set('abcdefghijlmnoprstuvyz'))
         self.assertEqual(sure, html)
+
+    def test_digit_in_a_word_in_capitals_becomes_a_letter(self):
+        from calibre_plugins.pdf_ocr.repair import word_repair
+        known = {'žmogus', 'žemė', 'išmuštas', 'veidrodžio', 'skyrius', 'įskyrius', 'miškai', 'sala', 'šala', 'covidas', 'šiems', 'loten'}
+        words = {'2MOGUS': 'ŽMOGUS', 'I5MU5TAS': 'IŠMUŠTAS', 'VEIDROD2IO': 'VEIDRODŽIO', '„2EMĖ“': '„ŽEMĖ“'}
+        # A number before a word, a note mark, a code, small letters and two known words stay.
+        same = ['1SKYRIUS', 'MIŠKA1', 'COVID19', 'H2O', '2emė', '5ALA', '5IEMS', '10TEN', '1941', 'A4', '2-MOGUS', '15.2MOGUS']
+        out, count = word_repair.fix_capital_digits('<body><p>' + ' '.join([*words, *same]) + '</p>', known.__contains__, set('abcdefghijklmnoprstuvyzžšįėą'))
+        self.assertEqual((out, count), ('<body><p>' + ' '.join([*words.values(), *same]) + '</p>', 4))
 
     def test_unsure_word_without_its_mark_is_repaired(self):
         from calibre_plugins.pdf_ocr.repair import word_repair
