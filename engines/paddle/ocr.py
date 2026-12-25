@@ -58,6 +58,18 @@ def make_reader(plugin_path, lang, log):
     return out
 
 
+def line_reader(plugin_path, model, log):
+    # A reader of single lines, for a model by its own name and not by a language.
+    from calibre_plugins.pdf_ocr.engines.paddle.models import ocr_model_paths
+    from calibre_plugins.pdf_ocr.engines.paddle.reading import Reader
+    path = library()
+    _, read, letters = ocr_model_paths(plugin_path, model, log, search=False)
+    out = Reader(path, None, open_bytes(read), open_bytes(letters).decode('utf-8'), model)
+    # A model that cannot load must fail here, where the caller has another way to read the words.
+    out.load()
+    return out
+
+
 def open_bytes(path):
     with open(path, 'rb') as f:
         return f.read()

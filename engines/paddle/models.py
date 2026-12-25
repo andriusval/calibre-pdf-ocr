@@ -105,14 +105,15 @@ def models_installed(lang_code):
                (('det.onnx',), (ocr_model_for(lang_code), 'rec.onnx'), (ocr_model_for(lang_code), 'inference.yml')))
 
 
-def ocr_model_paths(plugin_path, lang_folder, log):
+def ocr_model_paths(plugin_path, lang_folder, log, search=True):
     # Returns the (det, rec, dict) paths and downloads a missing file.
     from calibre_plugins.pdf_ocr.downloads import download, deps_dir
     manifest = _ocr_manifest(plugin_path)
     lang = manifest['languages'].get(lang_folder)
     if lang is None:
         raise LookupError(f'PDF OCR: ocr_models.json has no OCR model for {lang_folder}')
-    det = download(manifest['det'], os.path.join(deps_dir('ocr_models'), 'det.onnx'), log)
+    # A read of lines that are found already needs no search model.
+    det = download(manifest['det'], os.path.join(deps_dir('ocr_models'), 'det.onnx'), log) if search else None
     lang_dir = deps_dir('ocr_models', lang_folder)
     rec = download(lang['rec'], os.path.join(lang_dir, 'rec.onnx'), log)
     # PaddlePaddle gives the characters of a model only in its inference.yml, so the plugin writes the dict.txt from it.

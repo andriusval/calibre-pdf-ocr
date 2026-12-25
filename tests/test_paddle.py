@@ -371,8 +371,8 @@ class LoadTest(unittest.TestCase):
         load = mock.Mock()
         reader = self.reader(load)
         self.assertEqual(load.call_count, 0)
-        reader._load()
-        reader._load()
+        reader.load()
+        reader.load()
         self.assertEqual(load.call_count, 3)
 
     def test_a_model_that_cannot_load_gives_one_error_for_all_pages(self):
@@ -380,7 +380,7 @@ class LoadTest(unittest.TestCase):
         reader = self.reader(load)
         for _ in range(3):
             with self.assertRaisesRegex(RuntimeError, 'full'):
-                reader._load()
+                reader.load()
         self.assertEqual(load.call_count, 2)
         reader.runtime.close.assert_called_once()
 

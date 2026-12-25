@@ -217,13 +217,13 @@ class Reader:
     def close(self):
         self.runtime.close()
 
-    def _load(self):
+    def load(self):
         # A book that comes from the cache needs no models, so the first page that needs them loads them.
         with self.lock:
             if self.models:
                 models, self.models = self.models, None
                 try:
-                    self.search, self.read, self.best = (self.runtime.load(model) for model in models)
+                    self.search, self.read, self.best = (self.runtime.load(model) if model else None for model in models)
                 except Exception as e:
                     # Another try would load the first model again for each page, so all pages get this error.
                     self.error = e
@@ -233,7 +233,7 @@ class Reader:
 
     def lines(self, page):
         # Returns [(box, words, confidence)] of a gray page image, the count of its upright boxes without a clear read, and of all boxes.
-        self._load()
+        self.load()
         out, tall, boxes = [], 0, self._boxes(page)
         for box in boxes:
             found = self._line(page, box)
@@ -243,6 +243,11 @@ class Reader:
             if box[3] - box[1] > TALL_BOX * (box[2] - box[0]) and (not found or found[1] < CLEAR_LINE):
                 tall += 1
         return out, tall, len(boxes)
+
+    def line(self, page, box):
+        # Returns (words, confidence) of one line that another read found, or None.
+        self.load()
+        return self._line(page, box)
 
     def _boxes(self, page):
         from PIL import Image

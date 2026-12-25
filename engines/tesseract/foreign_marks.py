@@ -215,6 +215,16 @@ def readers(word, marks, own):
         any(kind in kinds for kind, _ in marks) or 'stroke' in kinds and word[0].isupper() and 'l' in word.lower())]
 
 
+def word_marks(image, box):
+    # Gives (kind, part of the word width) of each mark above a word of a page image.
+    x, y, w, h = box
+    left, right = max(0, int(x - SIDE * h)), min(image.width, int(x + w + SIDE * h))
+    top, bottom = max(0, int(y - BAND_ABOVE * h)), min(image.height, int(y + BAND_BELOW * h))
+    data, width = image.crop((left, top, right, bottom)).tobytes(), right - left
+    above = marks_above([data[k:k + width] for k in range(0, len(data), width)], h)
+    return [(kind, (left + middle - x) / w) for kind, middle in above]
+
+
 def _look(found, own, tmp, errors):
     # Gives the marks above each word, or None after a failure, and saves the images of the words for the readers of {language: [index]}.
     from calibre.ebooks.metadata.pdf import get_tools
@@ -231,11 +241,7 @@ def _look(found, own, tmp, errors):
             os.remove(path)
             for n in numbers:
                 core, _, (x, y, w, h) = found[n]
-                left, right = max(0, int(x - SIDE * h)), min(image.width, int(x + w + SIDE * h))
-                top, bottom = max(0, int(y - BAND_ABOVE * h)), min(image.height, int(y + BAND_BELOW * h))
-                data, width = image.crop((left, top, right, bottom)).tobytes(), right - left
-                above = marks_above([data[k:k + width] for k in range(0, len(data), width)], h)
-                above = [(kind, (left + middle - x) / w) for kind, middle in above]
+                above = word_marks(image, (x, y, w, h))
                 if readers(core, above, own):
                     edge = PAD * h
                     area = (max(0, int(x - edge)), max(0, int(y - edge)), min(image.width, int(x + w + edge)), min(image.height, int(y + h + edge)))
@@ -305,7 +311,8 @@ def family(core, best):
             yield new[:n] + core[n:]
 
 
-def change(model, forms):
+def change(model, forms, conf=-1.0):
+    # A sure second read raises the confidence of a word, so that later repairs do not change it again.
     count = 0
     for page in model.pages:
         for ln in page.lines:
@@ -313,6 +320,14 @@ def change(model, forms):
             for wd in ln.words:
                 lead, core, tail = CORE_RE.match(wd.text).groups()
                 if core in forms:
+                    # Each letter has its sign in script, and a raised letter inside the word has no safe new place.
+                    end = len(lead) + len(core)
+                    if wd.script[len(lead):end].strip():
+                        continue
+                    if wd.script:
+                        wd.script = wd.script[:len(lead)] + ' ' * len(forms[core]) + wd.script[end:]
+                    if wd.conf >= 0:
+                        wd.conf = max(wd.conf, conf)
                     wd.text, changed = lead + forms[core] + tail, True
                     count += 1
             if changed:

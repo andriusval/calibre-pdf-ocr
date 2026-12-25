@@ -3,7 +3,7 @@
 from calibre_plugins.pdf_ocr.engines import Engine
 from calibre_plugins.pdf_ocr.engines.paddle.models import LANG_TO_OCR, NOT_READ, OLD_CALIBRE, model_version, models_installed, ocr_model_for, supported
 
-__all__ = ('LANG_TO_OCR', 'NOT_READ', 'OLD_CALIBRE', 'Paddle', 'chosen', 'model_version', 'models_installed', 'ocr_model_for', 'supported')
+__all__ = ('LANG_TO_OCR', 'NOT_READ', 'OLD_CALIBRE', 'Paddle', 'chosen', 'model_version', 'models_installed', 'ocr_model_for', 'read_foreign_words', 'supported')
 
 
 # PaddleOCR is often sure about a letter without its mark, so no confidence keeps an unknown word from the second read.
@@ -12,6 +12,20 @@ NEVER_SURE = 101
 
 def chosen(options):
     return getattr(options, 'pdf_ocr_engine', '') == 'paddle'
+
+
+def read_foreign_words(model, plugin, pdf_path, lang, log, title):
+    # Reads the foreign words of a book in a Latin script again; returns False when this calibre or this language has no such read.
+    if not supported() or lang in NOT_READ + ('zh', 'ja') or ocr_model_for(lang) != 'latin':
+        return False
+    from calibre_plugins.pdf_ocr.engines.paddle import foreign_words
+    try:
+        foreign_words.read(model, plugin.plugin_path, pdf_path, lang, log, title)
+    except Exception as e:
+        # The models can need a download, and without them the book keeps the words of the page read.
+        log.warn(f'PDF OCR: the second read of the foreign words failed: {e}')
+        return False
+    return True
 
 
 class Paddle(Engine):
