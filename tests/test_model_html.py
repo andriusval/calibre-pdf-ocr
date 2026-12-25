@@ -1241,6 +1241,56 @@ class PageNumbers(unittest.TestCase):
         self.assertEqual([[ln.role for ln in book.pages[n - 1].lines[-2:]] for n in marked], [['page_number', 'running_head']] * 3)
 
 
+class SheetMarks(unittest.TestCase):
+    FOOT = 300 + 24 * PITCH + 120
+
+    def kept(self, marks, pages=70, number=lambda n: str(n + 10), title='The River and the Mill'):
+        # Each mark is (its texts beside each other) on its page, in the row of the page number.
+        made = []
+        for n in range(1, pages + 1):
+            p = body_page(n)
+            p.lines += [line(LEFT + 400 * k, self.FOOT, text, height=24, width=300 if len(text) > 2 else 20) for k, text in enumerate(marks.get(n, ()))]
+            if number(n):
+                p.lines.append(line(2100, self.FOOT, number(n), height=30, width=60))
+            made.append(p)
+        if title:
+            made[0].lines.insert(0, line(900, 120, title, height=60, width=600))
+        book = classify(made)
+        return [n for n in marks if any(text in text_of(book) for text in marks[n])]
+
+    def test_a_sheet_number_with_the_short_title_goes(self):
+        marks = {n: (f'{k} The river and the mill',) for k, n in enumerate(range(19, 68, 16), 2)}
+        self.assertEqual(self.kept(marks), [])
+        self.assertEqual(self.kept(marks, number=lambda n: ''), [])
+        for size in (8, 12, 24, 32):
+            self.assertEqual(self.kept({3 + size * (k - 1): (f'{k} The river and the mill',) for k in (1, 2, 3)}), [], size)
+
+    def test_a_misread_or_a_lost_number_and_a_misread_title_go_with_the_sure_marks(self):
+        marks = {19: ('2 The river and the mill',), 35: ('3 The river and tbe mill',), 51: ('.. The river and the mill',), 67: ('5', 'The river and the mill'), 83: ('6 The river and the mill',), 99: ('1 The river and the mill',)}
+        self.assertEqual(self.kept(marks, pages=100), [])
+
+    def test_a_small_line_without_the_step_of_the_sheets_stays(self):
+        for marks in ({19: ('2 The river and the mill',), 35: ('3 The river and the mill',)},
+                      {19: ('1 The same work of the year',), 35: ('1 The same work of the year',), 51: ('2 The same work of the year',), 67: ('1 The same work of the year',)},
+                      {19: ('2 The river and the mill',), 35: ('3 The hills in the winter',), 51: ('4 An old letter from home',)},
+                      {19: ('2 The river and the mill',), 34: ('3 The river and the mill',), 51: ('4 The river and the mill',)}):
+            self.assertEqual(self.kept(marks), list(marks))
+
+    def test_captions_and_notes_with_numbers_in_order_stay(self):
+        for texts in (('1 pav.', '2 pav.', '3 pav.'), ('Fig. 1', 'Fig. 2', 'Fig. 3'), ('1 Ibid., p. 5', '1 Ibid., p. 6', '2 Ibid., p. 7'), ('1 The hills in winter', '2 The hills in winter', '3 The hills in winter')):
+            marks = {n: (text,) for n, text in zip((10, 26, 42), texts)}
+            self.assertEqual(self.kept(marks), [10, 26, 42], texts)
+
+    def test_a_similar_line_at_another_place_stays(self):
+        pages = []
+        for n in range(1, 70):
+            p = body_page(n) if n != 3 else page(3, [line(900, 900, 'Anna Smith', height=60), line(900, 1700, 'The river and the mill', height=24, width=500)])
+            if n in (19, 35, 51, 67):
+                p.lines.append(line(LEFT, self.FOOT, f'{(n - 3) // 16 + 1} The river and the mill', height=24, width=300))
+            pages.append(p)
+        self.assertEqual(text_of(classify(pages)).count('The river and the mill'), 1)
+
+
 class Dashes(unittest.TestCase):
     def test_spaced_hyphens_are_dashes_of_the_language(self):
         from calibre_plugins.pdf_ocr.repair import word_repair

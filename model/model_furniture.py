@@ -89,6 +89,16 @@ NUMBER_HEADS = 4
 NUMBER_HEAD_SHARE = 0.75
 # A line with the page number at the edge of this many pages is a running head, also in a tall box.
 NUMBERED_EDGES = 4
+# A printed sheet has this many pages, and a scan of two pages at a time has half of them.
+SHEET_PAGES = (16, 32, 24, 12, 8)
+# This many sheet numbers that go up by one with each sheet are no chance.
+SHEET_MARKS = 3
+# A caption such as "Fig. 3" has fewer letters than a short title, and this part of a title must stand on a title page.
+SHEET_LETTERS = 5
+SHEET_TITLE = 0.7
+TITLE_PAGES = 8
+# The sheet marks stand at one height from the page foot, and a turned scan moves them by this many body line heights.
+SHEET_PLACE = 2
 # A page number in plain digits, because a superscript digit such as "²" is a digit for Python too.
 PAGE_DIGITS = re.compile(r'\d{1,4}', re.ASCII)
 # A note number or mark before a word, but not a page number that OCR read with a letter such as "3I".
@@ -433,6 +443,82 @@ def mark_numbered_edges(book):
             if follows and abs(y - usual) <= HEAD_PLACE * height or abs(y - usual) <= height / 2 and h <= HEAD_MAX_SIZE * height:
                 ln.role = 'running_head'
                 marked += 1
+    return marked
+
+
+def _foot_mark(page, height):
+    # Gives (line, the numbers beside it, its distance from the page foot) for a last row in small type with a few words, or None.
+    shown = [ln for ln in page.lines if ln.role in ('text', 'page_number') and ln.text.strip()]
+    text = [ln for ln in shown if ln.role == 'text' and not PAGE_NUMBER.fullmatch(ln.text.strip())]
+    if len(text) < 2:
+        return None
+    ln = max(text, key=lambda ln: ln.box[1] + ln.box[3])
+    row = [o for o in shown if min(o.box[1] + o.box[3], ln.box[1] + ln.box[3]) > max(o.box[1], ln.box[1])]
+    # A line above the page number can be the end of the text, so the mark must be in the last row of the page.
+    if (len(letters_of(ln.text)) < SHEET_LETTERS or len(_head_words(ln.text)) > FURNITURE_MAX_WORDS or ln.box[3] >= HEAD_SMALL * height
+            or any(o.box[1] >= ln.box[1] + ln.box[3] for o in shown) or any(o is not ln and o in text for o in row)):
+        return None
+    return ln, [o for o in row if o is not ln], page.height - ln.box[1] - ln.box[3]
+
+
+def _title_texts(book):
+    # Gives the letters of the short lines of each of the first pages, because the title can stand in more than one line.
+    return [letters_of(' '.join(ln.text for ln in page.lines if ln.text.strip() and len(_head_words(ln.text)) <= FURNITURE_MAX_WORDS)) for page in book.pages[:TITLE_PAGES]]
+
+
+def _shared_letters(letters, title):
+    return difflib.SequenceMatcher(None, letters, title, autojunk=False).find_longest_match(0, len(letters), 0, len(title)).size
+
+
+def mark_sheet_marks(book):
+    # The first page of each printed sheet has the sheet number with the short title at its foot, for the bookbinder.
+    scales = book.point_scales()
+    height = median([ln.box[3] * scales[page.number] for page in book.pages for ln in page.lines if ln.role == 'text' and len(ln.text.split()) >= BODY_WORDS], 0)
+    found = []
+    for page in book.pages:
+        mark = _foot_mark(page, height / scales[page.number])
+        if mark:
+            found.append((page, *mark, letters_of(mark[0].text)))
+    groups, titles = [], _title_texts(book)
+    # OCR misreads a letter of the title on some pages, so the most frequent text collects the similar ones.
+    for letters, _ in collections.Counter(item[4] for item in found).most_common():
+        # A caption or a note can have numbers that go up too, but only the mark repeats the title or the author of the book.
+        if not any(_shared_letters(letters, title) >= SHEET_TITLE * len(letters) for title in titles):
+            continue
+        same = difflib.SequenceMatcher(None, '', letters, autojunk=False)
+        group = []
+        for item in found:
+            same.set_seq1(item[4])
+            if same.quick_ratio() >= HEAD_ALIAS_RATIO and same.ratio() >= HEAD_ALIAS_RATIO:
+                group.append(item)
+        found = [item for item in found if not any(item is taken for taken in group)]
+        groups.append(group)
+    return sum(_mark_sheets(book, group, height, scales) for group in groups if len(group) >= SHEET_MARKS)
+
+
+def _mark_sheets(book, group, height, scales):
+    def printed(page):
+        # A scan can skip blank pages, but the printed page numbers count them.
+        return page.number - (book.offset_at(page.number) or 0)
+    starts = collections.Counter()
+    for page, ln, beside, *_ in group:
+        numbers = {n for text in [ln.text] + [o.text for o in beside] for n in _line_numbers(text)}
+        starts.update({(size, printed(page) - size * n) for size in SHEET_PAGES for n in numbers if n})
+    (size, start), votes = starts.most_common(1)[0] if starts else ((0, 0), 0)
+    if votes < SHEET_MARKS:
+        return 0
+    foot = median([place * scales[page.number] for page, _, _, place, _ in group if (printed(page) - start) % size == 0])
+    there = [item for item in group if abs(item[3] * scales[item[0].number] - foot) <= SHEET_PLACE * height]
+    sheets = [item for item in there if (printed(item[0]) - start) % size == 0]
+    # A line that also stands on many other pages is no sheet mark.
+    if 2 * len(sheets) <= len(there):
+        return 0
+    marked = 0
+    for page, ln, beside, *_ in sheets:
+        number = str((printed(page) - start) // size)
+        for o in [ln] + [o for o in beside if o.role == 'text' and re.sub(r'\D', '', o.text) == number]:
+            o.role = 'running_head'
+            marked += 1
     return marked
 
 
