@@ -3,6 +3,7 @@
 import os
 import shutil
 import tempfile
+from calibre_plugins.pdf_ocr import report
 from calibre_plugins.pdf_ocr.model import book_model, model_furniture, model_html, model_outline, model_writer
 
 
@@ -18,6 +19,7 @@ def convert(stream, options, log, lang_code, source, make):
         preview = getattr(options, 'pdf_ocr_preview', False)
         loaded = None if preview else book_model.load(stream.name, lang_code, log, pictures, source)
         model = loaded or make(pictures)
+        report.step('Finding the chapters and paragraphs', 0.96)
         # The HTML step changes roles, boxes and quote marks, but the saved model keeps the OCR result, so that new rules can use it.
         roles = [[(ln.role, ln.box, ln.text, list(ln.words), [wd.text for wd in ln.words]) for ln in page.lines] for page in model.pages]
         title = os.path.splitext(os.path.basename(stream.name))[0]

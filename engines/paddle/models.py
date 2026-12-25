@@ -113,11 +113,11 @@ def ocr_model_paths(plugin_path, lang_folder, log, search=True):
     if lang is None:
         raise LookupError(f'PDF OCR: ocr_models.json has no OCR model for {lang_folder}')
     # A read of lines that are found already needs no search model.
-    det = download(manifest['det'], os.path.join(deps_dir('ocr_models'), 'det.onnx'), log) if search else None
+    det = download(manifest['det'], os.path.join(deps_dir('ocr_models'), 'det.onnx'), log, 'a PaddleOCR model') if search else None
     lang_dir = deps_dir('ocr_models', lang_folder)
-    rec = download(lang['rec'], os.path.join(lang_dir, 'rec.onnx'), log)
+    rec = download(lang['rec'], os.path.join(lang_dir, 'rec.onnx'), log, 'a PaddleOCR model')
     # PaddlePaddle gives the characters of a model only in its inference.yml, so the plugin writes the dict.txt from it.
-    yml = download(lang['dict'], os.path.join(lang_dir, 'inference.yml'), log)
+    yml = download(lang['dict'], os.path.join(lang_dir, 'inference.yml'), log, 'a PaddleOCR model')
     dic = os.path.join(lang_dir, 'dict.txt')
     if not os.path.exists(dic) or os.path.getmtime(dic) < os.path.getmtime(yml):
         with open(yml, encoding='utf-8') as f:

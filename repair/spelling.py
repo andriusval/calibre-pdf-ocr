@@ -5,6 +5,7 @@ import itertools
 import os
 import re
 import unicodedata
+from calibre_plugins.pdf_ocr import report
 
 # OCR models often read a letter with a mark as a different plain letter, for example ų as y.
 VISUAL = {'y': 'ų', 'c': 'o', 'j': 'į'}
@@ -432,6 +433,7 @@ def _download_dictionary(locale, log):
             return d
         log.info(f"PDF OCR: the plugin downloads the spelling dictionary {entry['name']} from LibreOffice "
                  f"dictionaries ({entry['directory']}), as Edit book > Download dictionaries does")
+        report.message('Downloading the spelling dictionary')
         # calibre writes the locales file before it downloads the word list, so the download goes to a folder that calibre does not read.
         with tempfile.TemporaryDirectory(prefix='.pdf_ocr_download-', dir=folder) as tmp:
             _with_deadline(lambda: import_from_online(entry['directory'], nick, dest_dir=tmp), DOWNLOAD_SECONDS)
@@ -445,13 +447,13 @@ def _download_dictionary(locale, log):
             for name in good:
                 os.replace(os.path.join(tmp, name), os.path.join(folder, name))
         custom_dictionaries(reread=True)
-        from calibre_plugins.pdf_ocr import report
         report.note('spelling dictionary download', f"{entry['name']} from LibreOffice/dictionaries/{entry['directory']}")
     except Exception as e:
         log.warn(f'PDF OCR: could not download a spelling dictionary for {locale.langcode}: {e}')
         _failed_downloads.add(locale.langcode)
         return None
     finally:
+        report.message()
         release_lock(fd, lock)
     d = get_dictionary(locale)
     return d if d is not None and _has_word_list(d) else None
@@ -533,6 +535,5 @@ def correct_html(path, lang_code, log, found=(False, None)):
         return
     with open(path, 'w', encoding='utf-8') as f:
         f.write(''.join(parts))
-    from calibre_plugins.pdf_ocr import report
     report.note('spelling dictionary (OCR words)', f'{fixer.name}: {fixer.fixed} of {fixer.unknown} unknown words corrected')
     log.info(f"PDF OCR: spelling dictionary {fixer.name}: {fixer.unknown} unknown words, {fixer.fixed} corrected")

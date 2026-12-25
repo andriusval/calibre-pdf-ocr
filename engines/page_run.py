@@ -61,8 +61,9 @@ def run(read, jobs, title, add, log):
     # Calls add(page number, result) for each page; a page of the second try comes after all other pages.
     failed, workers, started = [], common.workers(), time.monotonic()
     ocr_cache.start()
+    report.step(f'{title} reads the pages', 0.7)
     with ThreadPoolExecutor(workers) as ex:
-        for number, result in results(ex, read, jobs, title, failed, log):
+        for number, result in report.counted(results(ex, read, jobs, title, failed, log), len(jobs)):
             add(number, result)
             # The memory of the page is free before the next page comes.
             del result

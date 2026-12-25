@@ -7,6 +7,7 @@ import tempfile
 import time
 import unicodedata
 from concurrent.futures import ThreadPoolExecutor
+from calibre_plugins.pdf_ocr import report
 from calibre_plugins.pdf_ocr.page.common import CORE_RE, DPI, MAX_PAGE_PIXELS, WORD_RE, word_core
 
 # German has the diaeresis, Polish the acute on consonants and the stroke, and French the acute and the grave on vowels.
@@ -250,8 +251,9 @@ def _look(found, own, tmp, errors):
         except Exception as e:
             # The words of this page keep their letters when its image fails.
             errors.append(e)
+    report.step('Checking the marks of foreign names', 0.93)
     with ThreadPoolExecutor(workers()) as ex:
-        list(ex.map(look, pages.values()))
+        list(report.counted(ex.map(look, pages.values()), len(pages)))
     for n, (core, *_) in enumerate(found):
         for lang in readers(core, marks[n], own) if marks[n] is not None else ():
             chosen[lang].append(n)
@@ -336,7 +338,7 @@ def change(model, forms, conf=-1.0):
 
 
 def read(model, plugin_path, tess, pdf_path, lang_code, log, title='foreign names'):
-    from calibre_plugins.pdf_ocr import conversion_cache, report
+    from calibre_plugins.pdf_ocr import conversion_cache
     from calibre_plugins.pdf_ocr.engines.tesseract.binary import tess_lang, tessdata_dir
     from calibre_plugins.pdf_ocr.repair.spelling import spell_fixer
     words = WORD_RE.findall(' '.join(ln.text for page in model.pages for ln in page.lines if ln.role == 'text'))

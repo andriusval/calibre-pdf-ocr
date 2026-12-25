@@ -160,7 +160,7 @@ def vote(model, engine, plugin_path, pdf_path, lang_code, log):
             log.info(f'PDF OCR: the text layer lost marks on {added} of {words} sample words, so {engine.title} reads all pages for their marks')
         # A page with a joined digit run is rare, so the engine reads it also when the sample shows no lost marks.
         rest = [p for p in pages if p.number not in done and (full or any(DIGIT_RUN.fullmatch(w) for w in _layer_words(p)))]
-        done.update(zip((p.number for p in rest), engine.run(compare, rest, workers)))
+        done.update(zip((p.number for p in rest), engine.run(compare, rest, workers, 'reads pages for their marks', 1)))
     by_number = {p.number: p for p in pages}
     splits = sum(apply_splits(by_number[n], r[2]) for n, r in done.items())
     count = 0

@@ -662,7 +662,9 @@ def book_from_lines(pdf_path, lang, pages, tmp, log, picture_dir, source, fill=N
     found, errors, tables, turns, states = {}, [], tables or {}, turns or {}, states or {}
     if picture_dir is not None:
         with ThreadPoolExecutor(common.workers()) as ex:
-            for (number, cut, gone, changed), error in ex.map(_pictures, [(get_tools()[1], tmp, tables.get(page[0], ()), turns.get(page[0]), page[0] in states.get('picture', ()), *page) for page in pages]):
+            jobs = [(get_tools()[1], tmp, tables.get(page[0], ()), turns.get(page[0]), page[0] in states.get('picture', ()), *page) for page in pages]
+            report.step('Looking for pictures', 0.1)
+            for (number, cut, gone, changed), error in report.counted(ex.map(_pictures, jobs), len(jobs)):
                 found[number] = (cut, set(gone), changed)
                 if error:
                     errors.append(error)

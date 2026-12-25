@@ -37,6 +37,8 @@ MAX_LENGTH_CHANGE, MIN_KEPT = 2, 0.5
 SAME_PLACE = 0.3
 # The line box grows by this part of its height, so that the read sees the marks of the letters.
 PAD = 0.25
+# A part of a line takes this share of the gap to the next word.
+GAP_PART = 0.6
 # The letters and digits of a replaced word can change by this factor, because a larger difference means lost or foreign text.
 SIZE_CHANGE = 1.7
 # A read with fewer words than the page can miss a whole word, so there the letters and digits must stay almost the same.
@@ -295,6 +297,29 @@ class Readers:
             reader.close()
 
 
+def _parts(ln, numbers, box):
+    # Gives the parts (left, right) of the line that have the words of numbers and the word on each side, which helps the model.
+    words, runs = ln.words, []
+    # The places in a text layer and in a split word (equal height and confidence) are estimates, so a cut can go through a letter.
+    if any(wd.conf < 0 for wd in words) or any((a.box[1], a.box[3], a.conf) == (b.box[1], b.box[3], b.conf) for a, b in zip(words, words[1:])):
+        return [(box[0], box[2])]
+    for k in sorted({near for k in numbers for near in (k - 1, k, k + 1) if 0 <= near < len(words)}):
+        if runs and runs[-1][1] == k - 1:
+            runs[-1][1] = k
+        else:
+            runs.append([k, k])
+    out = []
+    for a, b in runs:
+        left, right = words[a].box[0], max(wd.box[0] + wd.box[2] for wd in words[a:b + 1])
+        # The part ends inside the gap, so that no ink of the next word gives a false letter.
+        x0 = box[0] if a == 0 else left - min(PAD * ln.box[3], GAP_PART * max(0, left - words[a - 1].box[0] - words[a - 1].box[2]))
+        x1 = box[2] if b == len(words) - 1 else right + min(PAD * ln.box[3], GAP_PART * max(0, words[b + 1].box[0] - right))
+        x0, x1 = max(box[0], int(x0)), min(box[2], int(x1))
+        if x1 > x0:
+            out.append((x0, x1))
+    return out
+
+
 def _read_line(readers, image, ln, numbers, known):
     # Gives the better or the same form of each word of numbers by its index, and the words of another script.
     from calibre_plugins.pdf_ocr.engines.tesseract.foreign_marks import word_marks
@@ -303,9 +328,13 @@ def _read_line(readers, image, ln, numbers, known):
     # An OCR layer can have a line outside the page.
     if box[2] <= box[0] or box[3] <= box[1]:
         return {}, []
-    latin = readers.line('latin', image, box)
+    parts = _parts(ln, numbers, box)
+    latin = [word for x0, x1 in parts for word in readers.line('latin', image, (x0, box[1], x1, box[3]))]
     others = []
     if any(unsure(ln.words[k], latin) for k in numbers):
+        # The words of another script can stand beside each other, so their choice needs the Latin read of the whole line.
+        if parts != [(box[0], box[2])]:
+            latin = readers.line('latin', image, box)
         for model in SCRIPTS:
             found = script_words(ln, numbers, latin, readers.line(model, image, box), model, known)
             others.append((sum(conf * len(text) for _, text, conf in found), found))
@@ -383,8 +412,9 @@ def read(model, plugin_path, pdf_path, lang_code, log, title='foreign words'):
         readers.load('latin')
         with tempfile.TemporaryDirectory(prefix='pdf_ocr_words_') as tmp:
             conversion_cache.place_pdf(pdf_path, tmp)
+            report.step('Reading the words of other languages', 0.93)
             with ThreadPoolExecutor(workers()) as ex:
-                reads = [read for some in ex.map(look, pages.items()) for read in some]
+                reads = [read for some in report.counted(ex.map(look, pages.items()), len(pages)) for read in some]
     finally:
         readers.close()
     if errors and not reads:

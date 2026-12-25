@@ -3,6 +3,7 @@
 import os
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
+from calibre_plugins.pdf_ocr import report
 
 
 def read_parts(parts, pdf_path, tess, tessdata, lang, psm, pad):
@@ -56,6 +57,7 @@ def read_parts(parts, pdf_path, tess, tessdata, lang, psm, pad):
                 # The images of all pages of a long book would fill a small disk.
                 for name in names.values():
                     os.remove(os.path.join(tmp, name))
+        report.step('Reading unsure words again', 0.8)
         with ThreadPoolExecutor(workers()) as ex:
-            list(ex.map(read, pages.values()))
+            list(report.counted(ex.map(read, pages.values()), len(pages)))
     return out

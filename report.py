@@ -25,6 +25,9 @@ PAGE_STATES = {
                    'are not text, and the book has the marks that OCR read, because the conversion makes no pictures'),
 }
 
+# The shortest time between two progress texts of one step.
+SHOW_SECONDS = 1
+
 _current = None
 
 
@@ -35,6 +38,21 @@ class Report:
         self.items = {}
         self.checks = {}
         self.page_base = 0
+        # calibre gives a function that shows the done part and a text in the job list.
+        self.send, self.text = None, ''
+        self.done = self.begin = self.end = self.sent = 0
+        # The steps of an inner run, such as OCR of a few pages, go into this range of the whole work.
+        self.low, self.high = 0, 1
+
+    def show(self, text):
+        if self.send is None or not text:
+            return
+        self.sent = time.monotonic()
+        try:
+            self.send(self.done, text)
+        except Exception:
+            # The progress is only a help for the user, so its error must not stop the conversion.
+            self.send = None
 
     def note(self, key, value):
         self.items[key] = value
@@ -44,6 +62,54 @@ def note(key, value):
     # Components call this without a report too, for example in calibre-debug tests.
     if _current is not None:
         _current.note(key, value)
+
+
+def step(text, end):
+    # Starts a step that ends at this part of the plugin's work; the done part never goes back, also after a fallback to another route.
+    if _current is not None:
+        end = _current.low + (_current.high - _current.low) * end
+        _current.text, _current.begin, _current.end = text, _current.done, max(_current.done, end)
+        _current.show(text)
+
+
+@contextmanager
+def part(end):
+    # Puts the steps of an inner run between the done part and end, so that the progress of a second OCR run still moves.
+    if _current is None:
+        yield
+        return
+    current, outer = _current, (_current.low, _current.high)
+    current.low, current.high = current.done, max(current.done, outer[0] + (outer[1] - outer[0]) * end)
+    try:
+        yield
+    finally:
+        current.low, current.high = outer
+
+
+def advance(done, total):
+    if _current is None or total <= 0:
+        return
+    _current.done = max(_current.done, _current.begin + (_current.end - _current.begin) * min(1, done / total))
+    # The command line prints a line for each call, so a fast step does not show each page.
+    if time.monotonic() - _current.sent >= SHOW_SECONDS:
+        _current.show(f'{_current.text}: {done} of {total}')
+
+
+def counted(items, total):
+    # Gives the items of a step on and shows how many of them are done.
+    done = 0
+    for item in items:
+        done += 1
+        advance(done, total)
+        yield item
+        # The memory of a page is free before the next page comes.
+        del item
+
+
+def message(text=''):
+    # Shows a wait inside a step, such as a download; without a text, it shows the text of the step again.
+    if _current is not None:
+        _current.show(text or _current.text)
 
 
 @contextmanager
@@ -135,6 +201,7 @@ def _start(plugin, options, pdf_path, log):
     global _current
     from calibre.constants import __version__ as calibre_version
     _current = Report()
+    _current.send = getattr(plugin, 'report_progress', None)
     version = '.'.join(map(str, plugin.version))
     log.info(f'PDF OCR: {plugin.name} {version}, calibre {calibre_version}, {platform.platform()} '
              f'{platform.machine()}, Python {sys.version.split()[0]}')

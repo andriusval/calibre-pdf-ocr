@@ -137,7 +137,7 @@ def _mark_verified(dest, model):
         f.write(f"{model['sha256']} {st.st_size} {st.st_mtime_ns}\n")
 
 
-def download(model, dest, log):
+def download(model, dest, log, what='a file for OCR'):
     if _verified(dest, model):
         return dest
     if os.path.exists(dest):
@@ -146,6 +146,8 @@ def download(model, dest, log):
             return dest
         log.warn(f"PDF OCR: {dest} differs from the pinned SHA-256, so the plugin downloads it again.")
     log.info(f"PDF OCR: download of {model['url']}")
+    from calibre_plugins.pdf_ocr import report
+    report.message(f'Downloading {what}')
     tmp = dest + '.part-%d' % os.getpid()
     try:
         with urllib.request.urlopen(model['url'], timeout=60) as r, open(tmp, 'wb') as f:
@@ -155,6 +157,7 @@ def download(model, dest, log):
             raise RuntimeError(f"PDF OCR: SHA-256 mismatch for {model['url']}: {digest}")
         os.replace(tmp, dest)
     finally:
+        report.message()
         if os.path.exists(tmp):
             os.remove(tmp)
     _mark_verified(dest, model)

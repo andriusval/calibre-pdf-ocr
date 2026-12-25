@@ -83,6 +83,7 @@ calibre loads the plugin from a zip. `build.py` puts the files into the zip with
 | `tests/test_second_read.py` | The unit tests of the second read of small parts of the pages. |
 | `tests/test_foreign_marks.py` | The unit tests of the marks of other languages in names. |
 | `tests/test_foreign_words.py` | The unit tests of the second read of the words of other languages and scripts. |
+| `tests/test_report.py` | The unit tests of the progress in calibre's job list. |
 | `tests/test_downloads.py` | The unit tests of the removal of older download versions, in a temporary folder. |
 | `tests/make_pdfs.py`, `tests/run_e2e.py`, `tests/e2e_limits.json` | The e2e test (workflow `e2e`): PDF files from the Markdown texts in `tests/corpus/`, EPUB conversions, book structure checks and limits. |
 | `tools/check_text.py`, `tools/ste100_check.py`, `tools/similar_issues.py` | The text checks of issues and PRs (workflows `pr-checks` and `issue-check`). |

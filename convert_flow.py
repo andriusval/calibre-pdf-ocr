@@ -6,7 +6,7 @@ import shutil
 
 from calibre.ebooks.conversion.plugins.pdf_input import PDFInput
 
-from calibre_plugins.pdf_ocr import OCR_PDF_ENGINES
+from calibre_plugins.pdf_ocr import OCR_PDF_ENGINES, report
 
 # Tesseract gives most correct words a confidence above this, and most misread words a confidence below it.
 UNSURE_CONF = 90
@@ -23,7 +23,6 @@ def convert(plugin, stream, options, file_ext, log, accelerators):
     engine = getattr(options, 'pdf_ocr_engine', '')
     options.pdf_ocr_engine = OLD_ENGINES.get(engine, engine)
     # Each conversion logs its setup and a summary, so that a user can send a log that explains a problem.
-    from calibre_plugins.pdf_ocr import report
     report.start(plugin, options, stream.name, log)
     downloads.remove_old_library(log)
     from calibre_plugins.pdf_ocr import conversion_cache
@@ -51,7 +50,6 @@ def convert(plugin, stream, options, file_ext, log, accelerators):
 
 def _layer_model(plugin, stream, options, log, lang):
     # The text layer of an OCR program goes into the book model, which finds the blocks of the book better than calibre's reflow.
-    from calibre_plugins.pdf_ocr import report
     from calibre_plugins.pdf_ocr.searchable import hidden_text
     plugin.layer_checks['tried'] = True
     try:
@@ -78,20 +76,24 @@ def _layer_model(plugin, stream, options, log, lang):
         if ocr_layer is not False and not getattr(options, 'pdf_ocr_preview', False):
             from calibre_plugins.pdf_ocr.searchable import lost_lines, mark_vote
             try:
-                mark_vote.vote(model, vote_engine(options, plugin.plugin_path, lang, log), plugin.plugin_path, stream.name, lang, log)
+                with report.part(0.5):
+                    mark_vote.vote(model, vote_engine(options, plugin.plugin_path, lang, log), plugin.plugin_path, stream.name, lang, log)
             except Exception as e:
                 # The layer words are still a book, so a failed check keeps them.
                 log.warn(f'PDF OCR: the mark check of the text layer failed, so the layer words stay: {e}')
             try:
-                lost_lines.read(model, plugin, stream.name, options, log, lang, lambda: vote_engine(options, plugin.plugin_path, lang, log), pictures is not None)
+                with report.part(0.6):
+                    lost_lines.read(model, plugin, stream.name, options, log, lang, lambda: vote_engine(options, plugin.plugin_path, lang, log), pictures is not None)
             except Exception as e:
                 log.warn(f'PDF OCR: the search for lost lines failed, so the layer lines stay as they are: {e}')
             if lang:
                 from calibre_plugins.pdf_ocr.engines.tesseract import read_layer_names
-                read_layer_names(model, plugin, stream.name, lang, log)
+                with report.part(0.75):
+                    read_layer_names(model, plugin, stream.name, lang, log)
         from calibre_plugins.pdf_ocr.searchable import scan_pages
         try:
-            scan_pages.read(model, plugin, stream.name, options, log, lang, pictures, lambda: page_engine(options, log, plugin.plugin_path, lang))
+            with report.part(0.95):
+                scan_pages.read(model, plugin, stream.name, options, log, lang, pictures, lambda: page_engine(options, log, plugin.plugin_path, lang))
         except Exception as e:
             # The pages with a text layer are still a book, but the user must know that some pages have no text.
             log.warn(f'PDF OCR: OCR of the pages without text failed, so they stay as pictures: {e}')
@@ -119,6 +121,7 @@ def _finish_model(plugin, stream, options, log, lang, result, model, source, eng
     ocr = source != 'born-digital'
     spell = (ocr or model.has_scans()) and spell_on(options, source if ocr else 'scanned pages')
     index = os.path.join(os.getcwd(), 'index.html')
+    report.step('Repairing the text', 1)
     from calibre_plugins.pdf_ocr.repair import structure, word_repair
 
     def repair(path, pdf_path=None, scans=frozenset()):
@@ -180,6 +183,8 @@ def _layer_language(plugin, log, report, pages):
     return lang
 
 
+# An OCR run after a failed one gets the rest of the progress, so that it does not stand still.
+@report.part(1)
 def _ocr(plugin, stream, options, log, report, engine, lang, fill, has_layer, backup=None):
     # Returns the book, or None after a failure that leaves the text layer or the backup engine; it removed the files of the failed run.
     from calibre_plugins.pdf_ocr.model.convert import convert as convert_model
@@ -238,7 +243,9 @@ def _reflow(plugin, stream, options, file_ext, log, accelerators, report, pdf_en
                     'so the book can be empty. Install Tesseract, or use the calibre engine of calibre 9.20 or newer.')
         log.warn(text)
         report.check(text[len('PDF OCR: '):])
+    report.step('Converting the text layer', 0.8)
     result = PDFInput.convert(plugin, stream, options, file_ext, log, accelerators)
+    report.step('Repairing the text', 1)
     report.note('route', f"calibre text layer, engine {pdf_engine}" + (', searchable PDF' if searchable else ''))
     from calibre_plugins.pdf_ocr.route import spell_on
     index = os.path.join(os.getcwd(), 'index.html')

@@ -24,10 +24,14 @@ class Engine:
         # An engine can lack some letters of a language, and then each word with them is wrong.
         return True
 
-    def run(self, job, items, workers):
-        # Returns the results of the page jobs in order.
+    def run(self, job, items, workers, text='checks some pages', end=0.2):
+        # Returns the results of the page jobs in order; end is the part of the conversion that is done after them.
+        if not items:
+            return []
+        from calibre_plugins.pdf_ocr import report
+        report.step(f'{self.title} {text}', end)
         with ThreadPoolExecutor(max(1, min(workers, len(items)))) as ex:
-            return list(ex.map(job, items))
+            return list(report.counted(ex.map(job, items), len(items)))
 
     def reader(self, plugin_path, pdf_path, lang, tmp, last, log):
         # Returns read(page number), which gives the text lines and their mean confidence or None; pages go up to last.

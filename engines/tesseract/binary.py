@@ -180,7 +180,7 @@ def bundled_tesseract(plugin_path, log, download=True):
         if ready():
             return exe
         log.info(f"PDF OCR: the plugin downloads Tesseract {info['version']} for Windows ({info['size'] // 1000000} MB)")
-        downloads.download(info, archive, log)
+        downloads.download(info, archive, log, 'Tesseract')
         shutil.rmtree(tmp, ignore_errors=True)
         with zipfile.ZipFile(archive) as z:
             z.extractall(tmp)
@@ -236,7 +236,7 @@ def tessdata_dir(plugin_path, tess, lang, log, variant='fast', title='Tesseract 
         # Each variant has its own folder, as the models of both variants have the same file names.
         folder = downloads.deps_dir(f'tessdata_{variant}')
         try:
-            downloads.download(model, os.path.join(folder, lang + '.traineddata'), log)
+            downloads.download(model, os.path.join(folder, lang + '.traineddata'), log, 'a Tesseract language model')
         except Exception as e:
             log.warn(f'PDF OCR: could not download the Tesseract model {lang}: {e}')
         else:
