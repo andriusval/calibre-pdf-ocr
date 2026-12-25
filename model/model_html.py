@@ -593,6 +593,19 @@ def _has_mark(lines, note):
                                           for w in getattr(ln.line, 'words', ())) for ln in lines)
 
 
+def _numbered_note(order, height, pitch):
+    # Gives the place of the first line of a note with a number and more lines in a type a little smaller than the body.
+    k = len(order) - 1
+    while k > 0 and order[k].height < NOTE_LINE_SCALE * height:
+        if order[k].top - order[k - 1].top >= NOTE_STEP * pitch:
+            text = order[k].text
+            # A quotation or a caption can start with "12 men", so a small letter after the number needs the mark in the body.
+            small = text.lstrip('0123456789*†‡§ .)')[:1].islower()
+            return k if NOTE_START.match(text) and (not small or _has_mark(order[:k], text)) else len(order)
+        k -= 1
+    return len(order)
+
+
 def _notes(lines, height, pitch, foot=None, cuts=frozenset()):
     # The footnotes are the small lines at the foot of the page, below a gap; returns the text lines and the note lines.
     order = sorted(lines, key=lambda ln: ln.top)
@@ -602,7 +615,7 @@ def _notes(lines, height, pitch, foot=None, cuts=frozenset()):
             and all(ln.height < NOTE_LINE_SCALE * height for ln in order)):
         return [], order
     # The foot of the page comes from the line places, because a text layer can give a footnote before the last body lines.
-    notes_from = len(order)
+    notes_from, note = len(order), _numbered_note(order, height, pitch)
     for i in range(len(order) - 1, 0, -1):
         # The line height, not the word height, shows the smaller type, because short words without tall letters are low in any type.
         small = order[i].height < NOTE_TYPE_SCALE * height
@@ -618,7 +631,7 @@ def _notes(lines, height, pitch, foot=None, cuts=frozenset()):
         # Brackets can make the last note line as high as a body line, but it goes on in lower case below a note line.
         tail = (i == len(order) - 1 and order[i].height <= height and order[i - 1].height < NOTE_TYPE_SCALE * height
                 and order[i].top - order[i - 1].top < pitch and order[i].text[:1].islower())
-        if not (small or close or first or numbered or tail):
+        if not (small or close or first or numbered or tail or i >= note):
             break
         notes_from = i
         if first:

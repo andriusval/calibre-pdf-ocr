@@ -341,6 +341,28 @@ class RaisedNoteMarks(unittest.TestCase):
         book = classify([body_page(1), page(2, body + note), body_page(3)])
         self.assertIn(('footnote', 0, '1Cf. the review of science and philosophy in the journal of metaphysics and morals.'), blocks(book))
 
+    def test_a_numbered_note_of_two_lines_in_a_little_smaller_type_leaves_the_sentence(self):
+        def kinds(first, step=PITCH - 14, height=LINE - 6):
+            body, foot = prose(300, 20, last_full=True), 300 + 20 * PITCH + 30
+            note = [line(LEFT + 60, foot, first, height=height, width=RIGHT - LEFT - 60), line(LEFT, foot + step, 'and of the town.', height=height, width=400)]
+            after = [line(LEFT, 300, 'so that they all went home', width=RIGHT - LEFT)] + prose(300 + PITCH, 20, first=5)
+            # Dialogue has short lines, so the page is not even prose.
+            for ln in body[3:12]:
+                ln.box = (*ln.box[:2], 900, ln.box[3])
+            return blocks(classify([body_page(1), page(2, body + note), page(3, after), body_page(4)]))
+        found = kinds('1 Mill, here a house of the river')
+        self.assertIn(('footnote', 0, '1 Mill, here a house of the river and of the town.'), found)
+        self.assertTrue(any('so that they all went home' in text and len(text) > 200 for kind, _, text in found if kind == 'text'))
+        for more in ({'first': 'Mill, here a house of the river'}, {'first': '1 Mill, here a house', 'step': PITCH}, {'first': '1 Mill, here a house', 'height': LINE}):
+            self.assertNotIn('footnote', [kind for kind, _, _ in kinds(**more)])
+
+    def test_a_quotation_and_a_caption_with_a_number_are_no_notes(self):
+        foot = 300 + 20 * PITCH + 30
+        for texts in (['They stood at the door'] * 4 + ['12 men of the town went'] + ['to the house of the mill'] * 3, ['3 pav. The old mill and the river', 'in the winter.']):
+            small = [line(LEFT, foot + k * (PITCH - 14), text, height=LINE - 6, width=RIGHT - LEFT) for k, text in enumerate(texts)]
+            found = blocks(classify([body_page(1), page(2, prose(300, 20) + small), body_page(3)]))
+            self.assertNotIn('footnote', [kind for kind, _, _ in found], texts)
+
     def test_a_last_line_with_a_number_and_a_capital_needs_its_mark_in_the_body(self):
         body = prose(300, 10)
         last = line(LEFT, 300 + 11 * PITCH, '3D models of the old mill were made in the town.', width=900)
