@@ -9,7 +9,7 @@ from calibre_plugins.pdf_ocr.model.model_geometry import (
     same_type)
 from calibre_plugins.pdf_ocr.model import model_outline
 from calibre_plugins.pdf_ocr.model.model_furniture import _roman, mark_chapter_numbers, mark_furniture, mark_misread_numbers, mark_noise, mark_numbered_edges, mark_numbered_heads, mark_section_numbers, mark_sheet_marks, mark_title_numbers
-from calibre_plugins.pdf_ocr.model.model_labels import CHAPTER_LABEL, LABEL_FIRST, label_order, label_word, label_words, number_order, title_numbers
+from calibre_plugins.pdf_ocr.model.model_labels import CHAPTER_LABEL, LABEL_FIRST, label_order, label_word, label_words, number_order, ordinal_labels, title_numbers
 from calibre_plugins.pdf_ocr.model import book_model
 from calibre_plugins.pdf_ocr.model.model_writer import html_document, write_html
 from calibre_plugins.pdf_ocr.page.common import SAME_SHAPE
@@ -757,6 +757,8 @@ def classify(book, log, outline=()):
     titled = mark_title_numbers(book)
     sections, strays = mark_section_numbers(book)
     sections |= titled - strays
+    ordinals, repaired = ordinal_labels(book)
+    sections |= ordinals
     capitals = _inner_capitals(book)
     pages, scales = _book_parts(book)
     every = [ln for _, lines, _ in pages for ln in lines]
@@ -795,7 +797,7 @@ def classify(book, log, outline=()):
         log.info(f'PDF OCR: own HTML: of {len(outline)} PDF bookmarks, {found} are headings, {made} made new headings and {extra} go only to the contents')
     _runs(book.blocks)
     short = _short_files(book.blocks, book.lines_by_page())
-    numbered = number_order(book) + title_numbers(book) + label_order(book, c.labels)
+    numbered = repaired + number_order(book) + title_numbers(book) + label_order(book, c.labels)
     log.info(f'PDF OCR: own HTML: {titles} title page lines are text, {demoted} frequent small headings are subheadings, '
              f'{numbered} chapter numbers repaired by their order, {cut} titles joined to the rest of a split word, {short} titles share the screen of a short text')
     log.info(f'PDF OCR: own HTML: {c.heads} headings, {c.notes} footnote lines, {c.joins} paragraphs joined across a page break, '

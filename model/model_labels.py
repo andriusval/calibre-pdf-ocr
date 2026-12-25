@@ -1,10 +1,14 @@
 # The order of the chapter numbers and the chapter labels, which repairs the figures that OCR read as letters.
 
 import collections
+import difflib
+import functools
 import re
+import unicodedata
 from calibre_plugins.pdf_ocr.model.book_model import Word
 from calibre_plugins.pdf_ocr.model.model_furniture import number_rows
 from calibre_plugins.pdf_ocr.model.model_geometry import median
+from calibre_plugins.pdf_ocr.page.common import CORE_RE, word_core
 
 # A chapter number of one to three figures or letters that look like figures, with a full stop or a dash.
 NUMBER_HEAD = re.compile(r'([0-9ilIjoO]{1,3})([.\-–])')
@@ -24,7 +28,26 @@ LABEL_WORD = re.compile(r'(\W*?)([\dIVXLOilS$]{1,5}|[I1l$]\s[\dIOilS$]{1,2})((?:
 # This step is larger than the numbers that OCR can lose between two labels.
 UNREAD_STEP = 100
 LABEL_SHAPES = str.maketrans('ilIoOS$', '1110055', ' ')
+ORDINAL_SHAPES = str.maketrans('015', 'ois')
 LABEL_PAGES = 3
+_LT_ONES = ('pirm', 'antr', 'treči', 'ketvirt', 'penkt', 'šešt', 'septint', 'aštunt', 'devint')
+_LT_TEENS = tuple(f'{stem}t' for stem in ('dešim', 'vienuolik', 'dvylik', 'trylik', 'keturiolik', 'penkiolik', 'šešiolik', 'septyniolik', 'aštuoniolik', 'devyniolik'))
+_LT_TENS = tuple(f'{stem}dešimt' for stem in ('dvi', 'tris', 'keturias', 'penkias', 'šešias', 'septynias', 'aštuonias', 'devynias'))
+# The table goes up to 99, because a printed ordinal that it does not have looks like a misread one.
+_LT_ORDINALS = _LT_ONES + _LT_TEENS + tuple(stem for ten in _LT_TENS for stem in (ten, *(f'{ten} {one}' for one in _LT_ONES)))
+# The ordinal words from the first one for each language, one row for each ending, such as masculine and feminine.
+ORDINALS = {'lt': tuple(tuple(stem + ending for stem in _LT_ORDINALS) for ending in ('as', 'a', 'asis', 'oji'))}
+ORDINALS['lit'] = ORDINALS['lt']
+# A misread ordinal keeps this part of the letters of the true word, and with a number from the order a smaller part is enough.
+ORDINAL_RATIO = 0.75
+ORDINAL_KEPT = 0.6
+# At least this part of the labels must stand in their order, so that they are chapters.
+ORDERED_SHARE = 0.8
+SENTENCE_MARKS = tuple('.,;:!?…')
+# More labels than this on one page are a list of the chapters.
+LABELS_ON_PAGE = 2
+# A label inside a page has a gap of this many line steps above it.
+LABEL_ABOVE = 1.7
 
 
 def label_word(text):
@@ -41,6 +64,144 @@ def label_words(pages):
             found[label_word(lines[0].text)] += 1
         seen.add(page.number)
     return frozenset(w for w, n in found.items() if w and n >= LABEL_PAGES)
+
+
+@functools.lru_cache(maxsize=4096)
+def _plain(text):
+    # The marks of capitals and the digits of a similar shape are the usual errors in a label, as in "SESTAS" or "5E5TAS".
+    return ''.join(c for c in unicodedata.normalize('NFD', text.lower()) if not unicodedata.combining(c)).translate(ORDINAL_SHAPES)
+
+
+def _likeness(a, b):
+    return difflib.SequenceMatcher(None, _plain(a), _plain(b), autojunk=False).ratio()
+
+
+def _same_word(word, text):
+    # A lost mark is a usual misread of a capital, but another mark can make another word, such as "pirmą" for "pirma".
+    return _plain(word) == _plain(text) and all(a == b or unicodedata.normalize('NFD', b) == b for a, b in zip(word, text.lower()))
+
+
+@functools.lru_cache(maxsize=4096)
+def _ordinal(text, rows):
+    # Gives (likeness, number, row) of the ordinal that is most similar to the text, and 1 stands only for the same word.
+    best, same = (0, 0, 0), difflib.SequenceMatcher(None, '', _plain(text), autojunk=False)
+    for r, row in enumerate(rows):
+        for n, word in enumerate(row, 1):
+            if _same_word(word, text):
+                return 1, n, r
+            same.set_seq1(_plain(word))
+            limit = max(ORDINAL_RATIO, best[0])
+            # The full comparison is slow, and most lines of a book are not similar to an ordinal.
+            if same.real_quick_ratio() >= limit and same.quick_ratio() >= limit and same.ratio() > best[0]:
+                best = min(0.99, same.ratio()), n, r
+    return best
+
+
+def _ordinal_reads(book, rows):
+    # Gives {label word: [(page, line, the rest of its row or None, places of the ordinal words, likeness, number, row)]}.
+    reads, most, joined = collections.defaultdict(list), max(len(word.split()) for row in rows for word in row), set()
+    for page in book.pages:
+        shown = [ln for ln in page.lines if ln.role == 'text' and ln.words and ln.text.strip()]
+        for ln, after in zip(shown, shown[1:] + [None]):
+            # Two columns can have a label each in one row, so a piece belongs to one label only.
+            if id(ln) in joined:
+                continue
+            # A wide gap can cut a label into two lines of one row.
+            beside = after is not None and len(after.words) == 1 and min(ln.box[1] + ln.box[3], after.box[1] + after.box[3]) - max(ln.box[1], after.box[1]) > ln.box[3] / 2
+            for rest in (None, after) if beside else (None,):
+                words = [word_core(w.text) for w in ln.words + (rest.words if rest else [])]
+                # An ornament can stand before the label, but a dash starts a line of dialogue.
+                first = 1 if words and not words[0] and not re.match(r'[-–—]', ln.words[0].text) else 0
+                words = words[first:]
+                # A label in small letters has no end mark, so a line with one is a sentence.
+                if (rest or ln).text.rstrip()[-1:] in SENTENCE_MARKS and not (rest or ln).words[-1].text.isupper():
+                    continue
+                if not 2 <= len(words) <= most + 1 or not words[0][:1].isupper() and not words[0][:1].isdigit():
+                    continue
+                # The label word stands after the ordinal in some languages and before it in others.
+                for places, label in ((range(len(words) - 1), words[-1]), (range(1, len(words)), words[0])):
+                    if not label.isalpha() or len(label) < 3:
+                        continue
+                    found = _ordinal(' '.join(words[k] for k in places), rows)
+                    if found[0] >= ORDINAL_RATIO:
+                        joined.add(id(rest))
+                        reads[label.lower()].append((page, ln, rest, range(places[0] + first, places[-1] + first + 1), *found))
+                        break
+    return reads
+
+
+def _in_capitals(word):
+    # One misread letter in a word in capitals, such as "l" for "I", does not change its type.
+    return 2 * sum(map(str.isupper, word)) > sum(map(str.isalpha, word)) and len(word) > 1
+
+
+def _misread(old, new):
+    # The order of the labels gives the ordinal, but each word must be similar to it.
+    if len(old) != len(new) or any(_likeness(a, b) < ORDINAL_KEPT for a, b in zip(old, new)):
+        return False
+    # In small letters a similar word can be a right one, such as "ketvirtis", so there only the marks and the digits change.
+    return all(_plain(a) == _plain(b) or _in_capitals(a) or any(map(str.isdigit, a)) for a, b in zip(old, new))
+
+
+def ordinal_labels(book):
+    # Gives the ids of the labels such as "TREČIAS SKYRIUS" that start a chapter, and the count of the repaired labels.
+    rows = ORDINALS.get(re.split(r'[+_-]', (book.lang or '').lower())[0])
+    ids, changed = set(), 0
+    for label, found in _ordinal_reads(book, rows).items() if rows else ():
+        exact = [item for item in found if item[4] == 1]
+        # One phrase can repeat as a short line, but the labels of chapters have different numbers.
+        if len({item[5] for item in exact}) < LABEL_PAGES:
+            continue
+        numbers = _ordered([item[5] for item in found], [item[0].number for item in found], found)
+        usual = collections.Counter(item[6] for item in exact).most_common(1)[0][0]
+        # The head of each page can repeat the label, and a misread head can stay in the text, so no label is sure then.
+        repeated = any(label in map(str.lower, re.findall(r'[^\W\d_]+', ln.text)) for page in book.pages for ln in page.lines if ln.role == 'running_head')
+        # Labels that go back and forth are a device of the story, and their type and place decide about them as before.
+        ordered = len(numbers) >= ORDERED_SHARE * len(found)
+        on_page = collections.Counter(item[0].number for item in found)
+        for k, (page, ln, rest, places, likeness, number, row) in enumerate(found):
+            if likeness < 1:
+                number, row = numbers.get(k), usual
+                old = [word_core(w.text) for w in (ln.words + (rest.words if rest else []))[places[0]:places[-1] + 1]]
+                if not number or not _misread(old, rows[row][number - 1].split()):
+                    continue
+            if rest:
+                _join_row(ln, rest)
+            changed += _put_ordinal(ln, places, rows[row][number - 1]) or bool(rest)
+            if k in numbers and ordered and not repeated and on_page[page.number] <= LABELS_ON_PAGE and _starts_part(book, page, ln):
+                ids.add(id(ln))
+    return frozenset(ids), changed
+
+
+def _join_row(ln, rest):
+    ln.words = ln.words + rest.words
+    ln.text = ' '.join(w.text for w in ln.words)
+    x, y = min(ln.box[0], rest.box[0]), min(ln.box[1], rest.box[1])
+    ln.box = (x, y, max(ln.box[0] + ln.box[2], rest.box[0] + rest.box[2]) - x, max(ln.box[1] + ln.box[3], rest.box[1] + rest.box[3]) - y)
+    rest.role = 'marks'
+
+
+def _put_ordinal(ln, places, ordinal):
+    # Each word keeps its marks and its capitals.
+    changed, new = False, ordinal.split()
+    if len(new) != len(places):
+        return False
+    for k, text in zip(places, new):
+        lead, core, tail = CORE_RE.match(ln.words[k].text).groups()
+        text = text.upper() if _in_capitals(core) else text.capitalize() if core[:1].isupper() else text
+        if text != core:
+            ln.words[k].text, changed = lead + text + tail, True
+    if changed:
+        ln.text = ' '.join(w.text for w in ln.words)
+    return changed
+
+
+def _starts_part(book, page, ln):
+    # A chapter label is the first line of its page or has a gap above it, unlike a short last line of a paragraph.
+    lines = sorted((o for o in page.lines if o.role == 'text' and o.text.strip()), key=lambda o: o.box[1])
+    k = next(k for k, o in enumerate(lines) if o is ln)
+    steps = [b.box[1] - a.box[1] for a, b in zip(lines, lines[1:]) if b.box[1] - a.box[1] > ln.box[3] / 2]
+    return k == 0 or ln.box[1] - lines[k - 1].box[1] >= LABEL_ABOVE * median(steps, 0)
 
 
 def number_order(book):

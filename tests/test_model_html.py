@@ -682,6 +682,105 @@ def chapter_pages(book):
     return [b.lines[0][0] for b in book.blocks if b.chapter]
 
 
+class OrdinalLabels(unittest.TestCase):
+    def book(self, labels, lang='lt', top=300, gap=PITCH, heads=()):
+        # Each chapter has two pages, and its label is a line of the body type right above the text.
+        pages = []
+        for k, texts in enumerate(labels):
+            first = prose(top + gap, 20, first=k)
+            parts = [line(900 + 420 * i, top, text, width=400) for i, text in enumerate(texts if isinstance(texts, tuple) else (texts,))]
+            pages += [page(2 * k + 1, parts + first), body_page(2 * k + 2)]
+        for n, text in heads:
+            pages[n - 1].lines.insert(0, line(900, 120, text, height=30, width=400))
+            pages[n - 1].lines[0].role = 'running_head'
+        book = book_model.Book(lang, pages=pages)
+        return book
+
+    def heads(self, labels, **more):
+        book = self.book(labels, **more)
+        model_html.classify(book, Log())
+        return [(level, text) for kind, level, text in blocks(book) if kind == 'section_header']
+
+    def test_the_order_repairs_misread_ordinals(self):
+        labels = ['PIRMAS SKYRIUS', 'ANTRAS SKYRIUS', 'TRECIAS SKYRIUS', 'KETVIRTAS SKYRIUS', 'PENKTAS SKYRIUS', '5E5TAS SKYRIUS', 'SEPTlNTA5 SKYRIUS', 'AŠTUNTAS SKYRIUS']
+        self.assertEqual(self.heads(labels), [(1, f'{word} SKYRIUS') for word in ('PIRMAS', 'ANTRAS', 'TREČIAS', 'KETVIRTAS', 'PENKTAS', 'ŠEŠTAS', 'SEPTINTAS', 'AŠTUNTAS')])
+
+    def test_a_feminine_label_and_small_letters_keep_their_form(self):
+        self.assertEqual(self.heads(['Pirma dalis', 'Antra dalis', 'Trecia dalis', 'Ketvirta dalis']), [(1, 'Pirma dalis'), (1, 'Antra dalis'), (1, 'Trečia dalis'), (1, 'Ketvirta dalis')])
+
+    def test_a_label_in_two_lines_of_one_row_is_one_heading(self):
+        self.assertEqual(self.heads(['PIRMAS SKYRIUS', ('ANTRAS', 'SKYRIUS'), 'TREČIAS SKYRIUS', 'KETVIRTAS SKYRIUS']), [(1, f'{word} SKYRIUS') for word in ('PIRMAS', 'ANTRAS', 'TREČIAS', 'KETVIRTAS')])
+
+    def test_numbers_of_two_words(self):
+        self.assertEqual(model_labels.ORDINALS['lt'][0][20], 'dvidešimt pirmas')
+        book = self.book(['DEVYNIOLIKTAS SKYRIUS', 'DVIDEŠIMTAS SKYRIUS', 'DVIDESIMT PIRMAS SKYRIUS', 'DVIDEŠIMT ANTRAS SKYRIUS'])
+        ids, changed = model_labels.ordinal_labels(book)
+        self.assertEqual((len(ids), changed, book.pages[4].lines[0].text), (4, 1, 'DVIDEŠIMT PIRMAS SKYRIUS'))
+
+    def test_a_printed_ordinal_out_of_order_and_a_word_that_is_no_ordinal_stay(self):
+        book = self.book(['PIRMAS SKYRIUS', 'ANTRAS SKYRIUS', 'ANTRAS SKYRIUS', 'KETVIRTAS SKYRIUS', 'NAUJAS SKYRIUS', 'PENKTAS SKYRIUS'])
+        model_labels.ordinal_labels(book)
+        self.assertEqual([p.lines[0].text for p in book.pages[::2]][2], 'ANTRAS SKYRIUS')
+        self.assertEqual([p.lines[0].text for p in book.pages[::2]][4], 'NAUJAS SKYRIUS')
+
+    def test_few_labels_another_language_and_running_heads_give_no_heading(self):
+        labels = ['PIRMAS SKYRIUS', 'ANTRAS SKYRIUS', 'TREČIAS SKYRIUS']
+        self.assertEqual(len(model_labels.ordinal_labels(self.book(labels))[0]), 3)
+        self.assertEqual(model_labels.ordinal_labels(self.book(labels[:2])), (frozenset(), 0))
+        self.assertEqual(model_labels.ordinal_labels(self.book(labels, lang='en')), (frozenset(), 0))
+        self.assertEqual(model_labels.ordinal_labels(self.book(labels, lang=None)), (frozenset(), 0))
+        self.assertEqual(model_labels.ordinal_labels(self.book(labels, heads=[(2, 'PIRMAS SKYRIUS')])), (frozenset(), 0))
+
+    def test_an_ornament_before_the_label_stays_and_a_line_of_dialogue_is_no_label(self):
+        words = ('PIRMAS', 'ANTRAS', 'TRECIAS', 'KETVIRTAS')
+        self.assertEqual([text for _, text in self.heads([f'■ {word} SKYRIUS' for word in words])], [f'■ {word} SKYRIUS' for word in ('PIRMAS', 'ANTRAS', 'TREČIAS', 'KETVIRTAS')])
+        book = self.book([f'— {word.capitalize()} skyrius' for word in words])
+        self.assertEqual(model_labels.ordinal_labels(book), (frozenset(), 0))
+
+    def test_labels_out_of_order_get_their_marks_but_no_heading(self):
+        book = self.book([f'{word} SKYRIUS' for word in ('KETVIRTAS', 'PENKTAS', 'SESTAS', 'PIRMAS', 'SEPTINTAS', 'ANTRAS', 'TREČIAS')])
+        ids, changed = model_labels.ordinal_labels(book)
+        self.assertEqual((ids, changed, book.pages[4].lines[0].text), (frozenset(), 1, 'ŠEŠTAS SKYRIUS'))
+
+    def test_printed_ordinals_above_thirty_and_similar_words_stay(self):
+        labels = [f'{word.upper()} SKYRIUS' for word in model_labels.ORDINALS['lt'][0]]
+        book = self.book(labels)
+        ids, changed = model_labels.ordinal_labels(book)
+        self.assertEqual((len(labels), len(ids), changed), (99, 99, 0))
+        book = self.book(['Pirmas vaikas', 'Antras vaikas', 'Trečias vaikas', 'Ketvirtis vaikas', 'Penktas vaikas'])
+        self.assertEqual(model_labels.ordinal_labels(book)[1], 0)
+        labels = ['DEVYNIASDEŠIMT AŠTUNTAS SKYRIUS', 'DEVYNIASDEŠIMT DEVINTAS SKYRIUS', 'ŠIMTASIS SKYRIUS', 'ŠIMTAS PIRMAS SKYRIUS', 'ŠIMTAS ANTRAS SKYRIUS', 'PIRMAS SKYRIUS']
+        self.assertEqual(model_labels.ordinal_labels(self.book(labels))[1], 0)
+
+    def test_sentences_are_no_labels_but_capitals_can_have_a_full_stop(self):
+        self.assertEqual(model_labels.ordinal_labels(self.book(['Pirmas brolis.', 'Antras brolis.', 'Trečias brolis.'])), (frozenset(), 0))
+        self.assertEqual(len(model_labels.ordinal_labels(self.book(['PIRMAS SKYRIUS.', 'ANTRAS SKYRIUS.', 'TREČIAS SKYRIUS.']))[0]), 3)
+
+    def test_labels_of_two_columns_in_one_row_keep_all_their_words(self):
+        book = self.book([(word, 'SKYRIUS', word, 'SKYRIUS') for word in ('PIRMAS', 'ANTRAS', 'TREČIAS')])
+        model_labels.ordinal_labels(book)
+        self.assertEqual([ln.text for ln in book.pages[2].lines if ln.role == 'text'][:2], ['ANTRAS SKYRIUS'] * 2)
+
+    def test_a_phrase_with_other_marks_stays(self):
+        for labels in (['Pirmą kartą', 'Antrą kartą', 'Trečią kartą', 'Ketvirtą kartą'], ['Pirma karta', 'Pirmą kartą', 'Pirma karta', 'Pirma karta']):
+            book = self.book(labels)
+            self.assertEqual(model_labels.ordinal_labels(book), (frozenset(), 0))
+            self.assertEqual([p.lines[0].text for p in book.pages[::2]], labels)
+
+    def test_a_list_of_the_chapters_and_a_line_of_a_paragraph_are_no_headings(self):
+        words = ('PIRMAS', 'ANTRAS', 'TRECIAS', 'KETVIRTAS')
+        book = self.book([f'{word} SKYRIUS' for word in words])
+        contents = page(9, [line(900, 300 + 2 * k * PITCH, f'{word} SKYRIUS', width=400) for k, word in enumerate(words)])
+        book.pages.append(contents)
+        ids, _ = model_labels.ordinal_labels(book)
+        self.assertEqual(len(ids), 4)
+        self.assertFalse(ids & {id(ln) for ln in contents.lines})
+        self.assertEqual(contents.lines[2].text, 'TREČIAS SKYRIUS')
+        for p in book.pages[:8:2]:
+            p.lines.insert(0, line(LEFT, 300 - PITCH, 'the river ran past the old mill', width=RIGHT - LEFT))
+        self.assertEqual(model_labels.ordinal_labels(book)[0], frozenset())
+
+
 class ChapterStarts(unittest.TestCase):
     def test_lowered_starts_of_one_drop_start_chapters(self):
         book = classify([lowered_page(n) if n in (4, 7, 10) else body_page(n) for n in range(1, 13)])
