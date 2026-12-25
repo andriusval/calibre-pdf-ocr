@@ -44,6 +44,10 @@ NOTE_STEP = 0.9
 NOTE_CUT_LINES = 6
 NOTE_BODY_LINES = 5
 NOTE_GAP = 1.3
+# The numbered sections of one chapter fill less than this share of a book with at least so many other chapters.
+SECTION_PAGES = 0.15
+SECTION_CHAPTERS = 3
+SECTION_ROW = 3
 # OCR reads a small raised number as a quote mark, a star or a digit.
 MISREAD_MARK = re.compile(r'(?:\d{1,2}\b[.)]?|[*†‡§°^\'"“”‘’]{1,2}\.?)\s*[^\W\d_]')
 QUOTES = '\'"“”‘’»«'
@@ -494,6 +498,28 @@ def _title_pages(book):
     return changed
 
 
+def _section_levels(book, sections):
+    # A row of numbers in a small part of a book with other chapters gives the sections of one chapter, which start no new page.
+    lines = book.lines_by_page()
+    tops = [(b, lines[b.lines[0][0]][b.lines[0][1]]) for b in book.blocks if b.kind == 'section_header' and b.level == 1 and b.lines]
+    numbers = [len(b.lines) == 1 and id(ln) in sections and re.fullmatch(CHAPTER_NUMBER, ln.text) is not None for b, ln in tops]
+    used = [ln[0] for b in book.blocks for ln in b.lines]
+    if not any(numbers) or numbers.count(False) < SECTION_CHAPTERS:
+        return
+    starts = [b.lines[0][0] for b, _ in tops] + [max(used)]
+    rows, k = [], 0
+    while k < len(tops):
+        end = next((i for i in range(k, len(tops)) if numbers[i] != numbers[k]), len(tops))
+        # Numbers with other titles between them are chapters with their own sections, and a row needs a title above it.
+        if numbers[k] and k and end - k >= SECTION_ROW:
+            rows.append((k, end))
+        k = end
+    if sum(starts[end] - starts[k] for k, end in rows) < SECTION_PAGES * (max(used) - min(used) + 1):
+        for k, end in rows:
+            for b, _ in tops[k:end]:
+                b.level = 2
+
+
 def _levels(blocks, pages):
     # Chapters are rare, so headings on most pages, such as the dates of a diary, are subheadings below the largest titles.
     chapters = [b for b in blocks if b.kind == 'section_header' and b.level == 1]
@@ -749,6 +775,7 @@ def classify(book, log, outline=()):
     book.line_splits = c.line_splits
     cut = _cut_titles(book, c)
     titles = _title_pages(book)
+    _section_levels(book, sections)
     demoted = _levels(book.blocks, len({p[0].number for p in pages if p[1]}))
     if outline:
         found, made, extra = model_outline.apply(book, outline)

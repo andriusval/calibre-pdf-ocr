@@ -767,6 +767,23 @@ class SectionNumbers(unittest.TestCase):
     def test_roman_number_in_small_letters_among_capitals_gets_capitals(self):
         self.assertEqual(self.heads(section_pages(['I', 'II', 'iii', 'IV'])), ['I', 'II', 'III', 'IV'])
 
+    def test_numbers_of_the_sections_in_one_chapter_start_no_page(self):
+        def levels(chapters):
+            pages = section_pages(['I', 'II', 'III'])
+            for n in range(chapters):
+                pages += [page(12 + 20 * n, [line(900, 300, f'The {("Old", "New", "Red", "Low", "Big")[n]} Mill', height=60, width=600)] + prose(500, 20)), body_page(13 + 20 * n)]
+            pages.insert(0, page(0, [line(900, 300, 'The First Mill', height=60, width=600)] + prose(500, 20)))
+            return [level for kind, level, text in blocks(classify(pages)) if kind == 'section_header' and text in ('I', 'II', 'III')]
+        self.assertEqual(levels(5), [2, 2, 2])
+        self.assertEqual(levels(0), [1, 1, 1])
+
+    def test_numbers_with_section_titles_between_them_stay_chapters(self):
+        pages = [page(0, [line(900, 300, 'The First Mill', height=60, width=600)] + prose(500, 20))] + section_pages(['1', '2', '3'])
+        for k, p in enumerate(pages[2::3]):
+            p.lines = [line(900, 300, f'The {("Old", "New", "Red")[k]} Mill', height=60, width=600)] + prose(500, 20)
+        pages += [body_page(n) for n in range(10, 90)]
+        self.assertEqual([level for kind, level, text in blocks(classify(pages)) if kind == 'section_header' and text in ('1', '2', '3')], [1, 1, 1])
+
     def test_misread_one_does_not_start_a_part(self):
         for numbers in ([1, 1, 3, 4, 5], [1, 2, 1, 4, 5], [1, 2, 3, 1, 4, 5]):
             self.assertEqual([h for h in self.heads(section_pages(numbers)) if h != '1'], ['2', '3', '4', '5'])
@@ -1359,6 +1376,27 @@ class Dashes(unittest.TestCase):
         self.assertEqual((out[-47:], count), ('Jos mintys eina, tada gema, Minlys ir lolo.</p>', 2))
         sure, _ = word_repair.fix_shapes(html, known.__contains__, set(), set('abcdefghijlmnoprstuvyz'))
         self.assertEqual(sure, html)
+
+    def test_pieces_of_a_spaced_title_join_into_words(self):
+        from calibre_plugins.pdf_ocr.repair import word_repair
+        known = set('pirmieji metai kareivis kare iv perka knygą susitiks sus it jie dar akis ir mes karas taika ne darbas nedarbas knyga knygai apsakymai '
+                    'der berg ruft derber gruft we are all one areal lone a away way out eta plan bora or b'.split())
+
+        def join(title, text=''):
+            out, _ = word_repair.join_spaced_titles(f'<body><h2>{title}</h2><p>{text}</p></body>', known.__contains__)
+            return re.search('<h2>(.*?)</h2>', out).group(1)
+        lt = 'Jie ir mes, kareivis, akis ir karas ir taika. '
+        for title, text, joined in (('P IR M IE J I METAI', '', 'PIRMIEJI METAI'), ('KARE IV IS PERKA KNYGĄ', lt, 'KAREIVIS PERKA KNYGĄ'),
+                                    ('JIE DAR SUS IT IK S', lt, 'JIE DAR SUSITIKS'), ('MES IR A K IS', lt, 'MES IR AKIS'),
+                                    ('K a r a s i r t a i k a', lt, 'Karas ir taika'), ('D E R B E R G R U F T', 'Der Berg ruft. ', 'DER BERG RUFT'),
+                                    ('W E A R E A L L O N E', 'We are all one. ', 'WE ARE ALL ONE')):
+            self.assertEqual(join(title, text), joined)
+        # Whole words, one odd letter, initials and unknown pieces stay, and so does a word that the text does not have.
+        for title in ('NE DARBAS', 'KNYGA I', 'KNYGA V', 'J. K. AKIS', 'X QR KNYGA', 'Ne dar bas', 'A WAY OUT', 'PLAN B OR A', 'E T A HOFFMANN', 'I T KARAS', 'D E R B E R G R U F T'):
+            self.assertEqual(join(title), title)
+        # One join needs an example of the word in the text.
+        self.assertEqual([join('APSAKYM AI'), join('APSAKYM AI', 'Šie apsakymai yra trumpi.')], ['APSAKYM AI', 'APSAKYMAI'])
+        self.assertIn('<p>P IR M IE J I', word_repair.join_spaced_titles('<body><p>P IR M IE J I METAI</p></body>', known.__contains__)[0])
 
     def test_digit_in_a_word_in_capitals_becomes_a_letter(self):
         from calibre_plugins.pdf_ocr.repair import word_repair

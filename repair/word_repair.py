@@ -3,6 +3,7 @@
 import collections
 import difflib
 import itertools
+import math
 import os
 import re
 import subprocess
@@ -284,6 +285,18 @@ CAPITAL_LETTERS = 3
 CAPITAL_DIGITS = 2
 FIRST_DIGITS = '02'
 CAPITAL_DIGIT_RE = re.compile(r'(?<![\w.,/-])[^\W_]*\d[^\W_]*(?![\w/])')
+# The pieces of a spaced title are short, so a longer piece is a word also when the dictionary does not know it.
+HEADING_RE = re.compile(r'<h[1-6]\b[^>]*>.*?</h[1-6]>', re.DOTALL)
+SPACED_RE = re.compile(r'(?<![\w.’\'-])[^\W\d_]+(?: [^\W\d_]+)+(?![\w’\'-])')
+SPACED_WORD = 5
+# The text must have a one-letter word, such as "o" or "a", this many times, and more often than the pieces of split words.
+LONE_WORD_COUNT = 5
+LONE_WORD_SHARE = 0.002
+# A word of the dictionary that the text does not have costs this much more than a word that it has once.
+UNSEEN_COST = 3.0
+# The best way must be this much cheaper than the next one, about three times as probable.
+CLEAR_COST = 1.0
+SPACED_PIECES = 40
 # Letter pairs that OCR often mixes by their shape, so a change between them can repair a word.
 SHAPE_PAIRS = ('lt', 'li', 'lf', 'ir', 'tf', 'ce', 'co', 'gq', 'gp', 'gy', 'pq', 'vy', 'un', 'nh', 'hb', 'mn')
 # The repaired word must be a word of the book at other places, so that the repair has an example in the book.
@@ -549,6 +562,67 @@ def join_spaced_splits(html, recognized):
     return head + _text_only(body, lambda p: SPACED_SPLIT_RE.sub(join, p)), count
 
 
+def join_spaced_titles(html, recognized):
+    # A title in spaced capitals comes in pieces, such as "P IR M IE", and the words of the book show how to join them.
+    head, body = _split_body(html)
+    # The pieces of the titles themselves are no words, and an initial is no one-letter word.
+    words = [w for w in LETTERS_RE.findall(body_text(HEADING_RE.sub(' ', body))) if len(w) > 1 or w.islower()]
+    counts, joined = collections.Counter(w.lower() for w in words), 0
+    total = math.log(len(words) + 1)
+
+    def cost(word, piece):
+        # A frequent word costs little, so "DER BERG RUFT" wins against "DERBER GRUFT".
+        count = counts[word.lower()]
+        if len(word) == 1:
+            return total - math.log(count) if count >= max(LONE_WORD_COUNT, LONE_WORD_SHARE * len(words)) else None
+        long = len(word) >= SPACED_WORD
+        # The text can be in pieces too, so only the dictionary shows a word, but a long piece can be a name.
+        if not (recognized(word.lower()) or recognized(word.capitalize()) or piece and long):
+            return None
+        if count:
+            return total - math.log(count)
+        # A short word that the text does not have, such as "ETA", is too often a chance.
+        return total + UNSEEN_COST if piece or long else None
+
+    def fix(m):
+        nonlocal joined
+        pieces = m.group(0).split(' ')
+        letters = all(len(p) == 1 for p in pieces)
+        if len(pieces) > SPACED_PIECES or not letters and not all(p.isupper() for p in pieces):
+            return m.group(0)
+        odd = [p for p in pieces if cost(p, True) is None]
+        # One odd letter can be a number or a name, as in "KNYGA I" or "PLAN B".
+        if not odd or len(odd) == 1 and len(odd[0]) == 1 or all(_roman_piece(p) for p in odd):
+            return m.group(0)
+        # The two cheapest ways up to each place, so that two equal ways leave the title as it is.
+        ways = [[(0.0, [])]]
+        for end in range(1, len(pieces) + 1):
+            found = []
+            for start in range(end):
+                word = ''.join(pieces[start:end])
+                # Two initials, as in "T S ELIOT", are no word.
+                short = end - start == 2 and len(word) == 2 and not letters
+                price = cost(word, end - start == 1) if ways[start] and not short else None
+                if price is not None:
+                    found += [(price + before, done + [word]) for before, done in ways[start]]
+            ways.append(sorted(found, key=lambda way: way[0])[:2])
+        best = ways[-1]
+        if not best or len(best) == 2 and best[1][0] - best[0][0] < CLEAR_COST:
+            return m.group(0)
+        new = best[0][1]
+        joins = len(pieces) - len(new)
+        # One join can be chance, and single letters do not show the word ends, so the text must have these words too.
+        if joins == 0 or (joins == 1 or letters and len(new) > 1) and not all(w in pieces or counts[w.lower()] for w in new):
+            return m.group(0)
+        joined += joins
+        return ' '.join(new)
+    return head + HEADING_RE.sub(lambda h: re.sub(r'(?<=>)[^<>]+', lambda t: SPACED_RE.sub(fix, t.group(0)), h.group(0)), body), joined
+
+
+def _roman_piece(piece):
+    return set(piece) <= set('IVX')
+
+
 def join_layer_splits(html, recognized, scans=frozenset()):
     # A text layer can hold a space inside a word, as in "tu ri", because its letters have their own places on the page.
     head, body = _split_body(html)
@@ -812,8 +886,10 @@ def repair_html(index, pdf_path, lang_code, log, line_splits=frozenset(), layer_
             log.info('PDF OCR: no spelling dictionary, so the plugin does not repair OCR words')
             return
         recognized = fixer.recognized
+        html, spaced_titles = join_spaced_titles(html, recognized)
         # Only a text layer puts spaces inside words, and it runs first because it finds the OCR text by its unchanged words.
         html, counts['spaces'] = join_layer_splits(html, recognized, scans) if layer_route else (html, 0)
+        counts['spaces'] += spaced_titles
         html, counts['hyphens'] = join_capital_splits(html, recognized, line_splits)
         html, spaced_splits = join_spaced_splits(html, recognized)
         counts['hyphens'] += spaced_splits
