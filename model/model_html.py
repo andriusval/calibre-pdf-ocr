@@ -65,6 +65,8 @@ GAP_BREAK = 1.6
 # A sentence ends with one of these marks, perhaps with a quote or a bracket after it.
 SENTENCE_END = re.compile(r'[.!?…:]["»”’)\]]*$')
 SPLIT_END = re.compile(r'([^\W\d_]+)-$')
+# A Roman number before a dash in a title is the number of a part, as in "IV- The mill".
+PART_NUMBER = re.compile('[IVXLC]+')
 WORD = re.compile(r'[^\W\d_]+(?:-[^\W\d_]+)*')
 VERSE_MIN_LINES = 4
 # Two or more empty lines between paragraphs mark a new scene, but a larger gap is the layout of a title page.
@@ -662,6 +664,7 @@ def classify(book, log, outline=()):
     c.w.page(None)
     # The word repair joins a word with a capital after its hyphen only where the hyphen was at a line end.
     book.line_splits = c.line_splits
+    cut = _cut_titles(book, c)
     titles = _title_pages(book)
     demoted = _levels(book.blocks, len({p[0].number for p in pages if p[1]}))
     if outline:
@@ -671,9 +674,79 @@ def classify(book, log, outline=()):
     short = _short_files(book.blocks, book.lines_by_page())
     numbered = number_order(book) + title_numbers(book) + label_order(book, c.labels)
     log.info(f'PDF OCR: own HTML: {titles} title page lines are text, {demoted} frequent small headings are subheadings, '
-             f'{numbered} chapter numbers repaired by their order, {short} titles share the screen of a short text')
+             f'{numbered} chapter numbers repaired by their order, {cut} titles joined to the rest of a split word, {short} titles share the screen of a short text')
     log.info(f'PDF OCR: own HTML: {c.heads} headings, {c.notes} footnote lines, {c.joins} paragraphs joined across a page break, '
              f'{c.glued} words joined at a line end, {c.verses} verse pages, {c.starts} chapters without a title, {c.scenes} scene breaks, {c.gaps} other empty lines')
+
+
+def _cut_titles(book, classifier):
+    # A heading that ends inside a word is the first line of a paragraph or of a longer title, so it joins the next block.
+    lines, blocks, count, rules = book.lines_by_page(), [], 0, classifier.rules
+    pages = {page.number: page for page in book.pages}
+
+    def at(ref):
+        return lines[ref[0]][ref[1]]
+
+    def join(a, b):
+        # In a title, only a word that the book has elsewhere is sure, because "Pre-" and "and post-war" are two words.
+        a, b = at(a), at(b)
+        m = SPLIT_END.search(a.text)
+        capital = m and len(m.group(1)) > 1 and not PART_NUMBER.fullmatch(m.group(1)) and b.text[:1].isupper()
+        how = 'glue' if rules.glue(a, b, known=True) else 'hyphen' if capital else 'space'
+        classifier._split(a, b, how)
+        return how
+
+    def starts_sentence(ref):
+        first = re.search(r'\w', at(ref).text)
+        return bool(first) and (first.group(0).isupper() or first.group(0).isdigit())
+
+    def large(a, b):
+        a, b = (LineMeasures(pages[ref[0]], at(ref), classifier.scales[ref[0]]) for ref in (a, b))
+        return min(a.size, b.size) >= HEAD_SIZE * rules.size and rules.one_title(a, b)
+    for b in book.blocks:
+        if b.kind == 'section_header':
+            for a, line in zip(b.lines, b.lines[1:]):
+                line[2] = join(a, line)
+        head = blocks[-1] if blocks and blocks[-1].kind == 'section_header' and blocks[-1].lines else None
+        if head is None or not b.lines or b.kind not in ('text', 'section_header') or not SPLIT_END.search(at(head.lines[-1]).text) or not at(b.lines[0]).text[:1].islower():
+            blocks.append(b)
+            continue
+        count += 1
+        if b.kind == 'section_header':
+            head.level, head.size = min(head.level, b.level), max(head.size, b.size)
+            head.lines += [[*b.lines[0][:2], join(head.lines[-1], b.lines[0]), b.anchor]] + b.lines[1:]
+            continue
+        size = next((k for k, ref in enumerate(b.lines) if not large(head.lines[-1], ref)), len(b.lines))
+        words = ' '.join(at(ref).text for ref in head.lines + b.lines[:size])
+        # The last line of a large title can fill the page as a line of text does, but a sentence end inside shows a paragraph.
+        if size and len(words.split()) <= HEAD_MAX_WORDS and not re.search(r'[.!?…]\W*\s', words):
+            anchor, b.anchor = b.anchor, None
+            title, b.lines = b.lines[:size], b.lines[size:]
+            for ref in title:
+                head.lines.append([*ref[:2], join(head.lines[-1], ref), anchor if anchor is not None else ref[3]])
+                anchor = None
+            if b.lines:
+                b.anchor, b.lines[0][2], b.lines[0][3] = b.lines[0][3], 'start', None
+                blocks.append(b)
+            continue
+        # The lines before the sentence, such as a chapter number or the date in a diary, are still a title.
+        k = next((k for k in range(len(head.lines) - 1, 0, -1) if starts_sentence(head.lines[k])), 0)
+        cut = head.lines[k:]
+        how = 'glue' if rules.glue(at(cut[-1]), at(b.lines[0])) else 'hyphen'
+        b.lines, b.align = cut + [[*b.lines[0][:2], how, b.anchor]] + b.lines[1:], ''
+        b.lines[0][2], b.anchor = 'start', None
+        if k:
+            head.lines = head.lines[:k]
+        else:
+            blocks.pop()
+            b.anchor = head.anchor
+            number, i = cut[0][:2]
+            # A page that starts low starts a chapter without a title, as in the classifier.
+            b.chapter = head.level == 1 and number in classifier.starts_at and not any(ln.role == 'text' and ln.text.strip() for ln in pages[number].lines[:i])
+            classifier.starts += b.chapter
+        blocks.append(b)
+    book.blocks = blocks
+    return count
 
 
 def dash_mark(book):

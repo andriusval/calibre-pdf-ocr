@@ -383,6 +383,67 @@ class DropCapsAndRightLines(unittest.TestCase):
         self.assertEqual(texts, ['To Mrs. Saville, England.', 'St. Petersburgh, Dec. 11th.'])
 
 
+class CutTitles(unittest.TestCase):
+    def cut(self, *blocks, scale=0.24, start=False, level=2):
+        # Each block is (kind, page anchor, texts of its lines).
+        book = book_model.Book('en', pages=[book_model.Page(1, WIDTH, HEIGHT, DPI, '', [], [])])
+        for kind, anchor, texts in blocks:
+            first = len(book.pages[0].lines)
+            book.pages[0].lines += [line(LEFT, 300 + PITCH * (first + k), text) for k, text in enumerate(texts)]
+            book.blocks.append(book_model.Block(kind, anchor, [[1, first + k, 'space', None] for k in range(len(texts))], level=2 if kind == 'section_header' else 0))
+        rules = model_html._Rules(10, 10, 12, {'telephone': 1, 'revolutionaries': 1}, set(), set())
+        self.classifier = types.SimpleNamespace(rules=rules, _split=lambda *args: None, scales={1: scale}, starts_at={1} if start else set(), starts=0)
+        for b in book.blocks:
+            b.level = level if b.kind == 'section_header' else 0
+        count = model_html._cut_titles(book, self.classifier)
+        return count, model_writer.write_html(book)
+
+    def test_first_line_of_a_paragraph_is_no_heading(self):
+        self.assertEqual(self.cut(('section_header', 7, ['The teacher spoke about the mu-']), ('text', 8, ['seum of the town.', 'It was old.'])),
+                         (1, '<p id="page_7">The teacher spoke about the museum<span id="page_8"></span> of the town. It was old.</p>'))
+
+    def test_date_above_the_sentence_stays_a_heading(self):
+        self.assertEqual(self.cut(('section_header', 7, ['Saturday, June 13', 'Bert is ill. I tele-']), ('text', None, ['phone each day.'])),
+                         (1, '<h3 id="page_7">Saturday, June 13</h3>\n<p>Bert is ill. I telephone each day.</p>'))
+
+    def test_two_parts_of_a_title_are_one_heading(self):
+        self.assertEqual(self.cut(('section_header', None, ['The revolu-']), ('section_header', None, ['tionaries'])), (1, '<h3>The revolutionaries</h3>'))
+        self.assertEqual(self.cut(('section_header', None, ['The revolu-', 'tionaries'])), (0, '<h3>The revolutionaries</h3>'))
+
+    def test_label_above_a_quote_or_a_sentence_of_two_lines_stays(self):
+        for lines in (['Chapter 5', '“Bert is ill and I tele-'], ['Chapter 5', '– Bert is ill and I tele-'], ['Chapter 5', 'Bert is ill', 'and I tele-']):
+            count, out = self.cut(('section_header', 7, lines), ('text', None, ['phone each day.']))
+            self.assertTrue(out.startswith('<h3 id="page_7">Chapter 5</h3>'), out)
+            self.assertIn('and I telephone each day.', out)
+
+    def test_large_title_with_a_full_line_stays_a_title(self):
+        out = self.cut(('section_header', 7, ['The long revolu-']), ('text', 8, ['tionaries of the town', 'and the mill']), scale=1)[1]
+        self.assertEqual(out, '<h3 id="page_7">The long revolutionaries<span id="page_8"></span> of the town and the mill</h3>')
+
+    def test_large_paragraph_with_two_sentences_is_no_title(self):
+        out = self.cut(('section_header', None, ['He spoke about the mu-']), ('text', None, ['seum. It was old.']), scale=1)[1]
+        self.assertEqual(out, '<p>He spoke about the museum. It was old.</p>')
+
+    def test_chapter_without_a_title_keeps_its_start(self):
+        out = self.cut(('section_header', None, ['The mu-']), ('text', None, ['seum was old.']), start=True, level=1)[1]
+        self.assertIn('class="chapter"', out)
+        self.assertIn('The museum was old.', out)
+
+    def test_unsure_word_of_a_title_keeps_its_hyphen(self):
+        for lines, title in ((['Pre-', 'and post-war art'], 'Pre- and post-war art'), (['IV-', 'The mill'], 'IV- The mill'), (['Auschwitz-', 'Birkenau'], 'Auschwitz-Birkenau')):
+            self.assertEqual(self.cut(('section_header', None, lines)), (0, f'<h3>{title}</h3>'))
+
+    def test_bookmarked_title_keeps_the_label_above_it(self):
+        book = book_model.Book('en', pages=[book_model.Page(1, WIDTH, HEIGHT, DPI, '', [line(LEFT, 300, 'First part.'), line(LEFT, 400, 'The mill')], [])])
+        book.blocks = [book_model.Block('section_header', None, [[1, 0, 'space', None], [1, 1, 'start', None]], level=2)]
+        self.assertEqual(model_writer.write_html(book), '<h3>First part. The mill</h3>')
+
+    def test_other_headings_stay(self):
+        for kind, text in (('text', 'Paris is far.'), ('footnote', 'seum of the town.')):
+            self.assertEqual(self.cut(('section_header', None, ['The mu-']), (kind, None, [text]))[0], 0)
+        self.assertEqual(self.cut(('section_header', None, ['The mill']), ('text', None, ['seum of the town.']))[0], 0)
+
+
 class TitlePages(unittest.TestCase):
     def test_title_page_lines_before_the_body_are_text_but_the_title(self):
         book = book_model.Book('en', pages=[])

@@ -343,7 +343,11 @@ def write_html(book):
         elif b.kind == 'page_anchor':
             out.append(_anchor(b.anchor))
         elif b.kind == 'section_header':
-            text = ' '.join(_styled(lines[n][i].words, lines[n][i].text.strip(), refs) for n, i, _, _ in b.lines)
+            # Only a split word joins without a space, because a title can come from a paragraph or a verse with other joins.
+            parts = []
+            for number, i, join, anchor in b.lines:
+                _add_part(parts, _styled(lines[number][i].words, lines[number][i].text.strip(), refs), join if parts and join in ('glue', 'hyphen') else 'space', anchor)
+            text = ' '.join(parts)
             # Only a chapter starts a new file and a contents entry, so a subtitle is an h3 without the chapter class.
             if b.level == 1 and b.page_break:
                 out.append(f'<h2 class="chapter"{page_id}>{text}</h2>')
