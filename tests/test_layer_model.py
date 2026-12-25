@@ -64,6 +64,12 @@ class PictureCaptions(unittest.TestCase):
                          ([], ['the first of the two photos of the mill', wide[:-1] + 'lage']))
         self.assertEqual(cut((100, 60, 800, 20, 'A title above the photo'))[1], ['', ''])
         self.assertEqual(cut((100, 1250, 800, 20, 'THE TITLE OF A PART'))[0], ['THE TITLE OF A PART'])
+        # The end of a caption has no word, and a page number is no caption.
+        self.assertEqual(cut((100, 1230, 800, 20, 'the mill as the miller of the village saw'), (100, 1255, 30, 20, 'it.'), (450, 1290, 30, 20, '53')),
+                         (['53'], ['', 'the mill as the miller of the village saw it.']))
+        # A title and its text under an illustration, and the labels of a map, stay lines.
+        self.assertEqual(len(cut((100, 1230, 300, 40, 'The old mill'), (100, 1290, 800, 20, 'It stood beside the river for many years'))[0]), 2)
+        self.assertEqual(cut((300, 950, 200, 20, 'the northern river'))[1], ['', ''])
         text = [(0, 1220 + 25 * n, 1000, 20, 'a whole line of the body text of the page') for n in range(6)]
         self.assertEqual(len(cut(*text)[0]), 6)
 
@@ -113,6 +119,8 @@ class NamesUnderPhotos(unittest.TestCase):
             return ink_pictures._table((0, 0, 1000, 1000), [(100, top, 200, 30, 99.0, 'name', (n,)) for n, top in enumerate(tops)])
         self.assertTrue(table(50, 300, 600, 900))
         self.assertFalse(table(800, 900))
+        digits = [(100, top, 20, 30, 99.0, '7', (9,)) for top in (300, 600)]
+        self.assertTrue(ink_pictures._table((0, 0, 1000, 1000), [(100, top, 200, 30, 99.0, 'name', (top,)) for top in (50, 100)], digits))
 
 
 class PicturePlaces(unittest.TestCase):

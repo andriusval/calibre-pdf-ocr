@@ -35,6 +35,12 @@ CAPTION_WORDS = 8
 CAPTION_WIDTH = 0.8
 # On a page of photos, all the text covers at most this part of the area of the photos.
 PHOTO_PAGE_TEXT = 0.1
+# More lines for each photo are the start of a chapter under an illustration.
+PHOTO_PAGE_LINES = 3
+# The lines of captions have one type size, but a title is larger than the text or the author near it.
+PHOTO_PAGE_SIZES = 1.3
+# A photo box can hold the names under a smaller photo at its lower edge, but text higher in the box is a label.
+PHOTO_LABEL_ZONE = 0.75
 
 
 def _text_cover(box, lines, snap):
@@ -145,13 +151,21 @@ def _photo_page(boxes, lines):
     # A title stands above the picture or has only capital letters, and it stays a line for the headings.
     if any(line[1] < first[1] + first[3] / 2 or str(line[4]).isupper() for line in texts):
         return None
+    if len(texts) > PHOTO_PAGE_LINES * len(boxes) or max(line[3] for line in texts) > PHOTO_PAGE_SIZES * min(line[3] for line in texts):
+        return None
+    if any(x < bx + bw and bx < x + w and by <= y + h / 2 <= by + PHOTO_LABEL_ZONE * bh for x, y, w, h, _ in texts for bx, by, bw, bh in boxes):
+        return None
     top = min(line[1] for line in texts)
     height = median([line[3] for line in texts])
     out = {}
-    # The last line of a caption can have only the end of a word, which alone is no word line.
+
+    def tail(x, y, w, h, text):
+        # The last line of a caption can have only the end of a word or a year, but a short number is a page number.
+        return (len(text.split()) <= 2 and bool(re.search(r'\w', text)) and not re.fullmatch(r'\W*\d{1,3}\W*', text)
+                and any(0 < y - o[1] < 2 * height and x < o[0] + o[2] and o[0] < x + w for o in texts))
     for line in sorted((line for line in lines if line[1] >= top - height / 2), key=lambda line: (line[1], line[0])):
         x, y, w, h, text = line
-        if not is_word_line(text) and not (str(text).isalpha() and any(abs(y - other[1]) < 2 * height for other in texts)):
+        if not is_word_line(text) and not tail(x, y, w, h, str(text)):
             continue
 
         def distance(n):
@@ -208,6 +222,7 @@ def cut_pictures(crop, dpi, boxes, lines, failed, ink=True, marks=True):
     left, right = page_edges(lines) if lines else (0, 1)
     photo_page = _photo_page(boxes, lines) if ink else None
     if photo_page is not None:
+        cut = []
         for n, box in enumerate(boxes):
             own = photo_page.get(n, [])
             try:
@@ -215,9 +230,10 @@ def cut_pictures(crop, dpi, boxes, lines, failed, ink=True, marks=True):
             except Exception as e:
                 failed.append(e)
                 continue
+            cut.append(box)
             lines = [line for line in lines if not any(line is other for other in own)]
         # The marks that OCR read in the pictures go, but a page number stays for the search of the page numbers.
-        kept = [line for line in lines if is_word_line(line[4]) or not any(inside(line, box) for box in boxes)]
+        kept = [line for line in lines if is_word_line(line[4]) or not any(inside(line, box) for box in cut)]
         return kept, pictures, len(lines) - len(kept)
     for box in boxes:
         if ink:

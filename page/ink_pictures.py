@@ -205,7 +205,7 @@ def ink_pictures(image_path, words, dpi=DPI, contrast=INK_CONTRAST, max_gray=INK
         box = (x0 * f, y0 * f, (x1 - x0) * f, (y1 - y0) * f)
         if min(box[2], box[3]) < side or box[2] * box[3] < area or max(box[2], box[3]) > PICTURE_MAX_RATIO * min(box[2], box[3]):
             continue
-        if cells < INK_MIN_FILL * (x1 - x0) * (y1 - y0) and not _line_picture(cells_of_page, w, x0, y0, x1, y1) or _table(box, text):
+        if cells < INK_MIN_FILL * (x1 - x0) * (y1 - y0) and not _line_picture(cells_of_page, w, x0, y0, x1, y1) or _table(box, text, words):
             continue
         boxes.append(box)
     # Two parts of one picture that do not touch can have boxes that overlap, and the book must not show that area twice.
@@ -214,12 +214,15 @@ def ink_pictures(image_path, words, dpi=DPI, contrast=INK_CONTRAST, max_gray=INK
     return sorted(boxes, key=lambda box: (box[1], box[0]))
 
 
-def _table(box, words):
+def _table(box, words, marks=()):
     # Shaded table cells are ink, but all their lines are short, and Tesseract reads their text words with a high confidence.
     lines, tops, bottoms = {}, [], []
     for word in words:
         if box[0] <= word[0] + word[2] / 2 <= box[0] + box[2] and box[1] <= word[1] + word[3] / 2 <= box[1] + box[3]:
             lines.setdefault(word[6], []).append(word[4])
+    # A row of single digits has no text word, but it is a part of the height of the table.
+    for word in (*words, *marks):
+        if box[0] <= word[0] + word[2] / 2 <= box[0] + box[2] and box[1] <= word[1] + word[3] / 2 <= box[1] + box[3]:
             tops.append(word[1])
             bottoms.append(word[1] + word[3])
     confs = [c for line in lines.values() for c in line]
