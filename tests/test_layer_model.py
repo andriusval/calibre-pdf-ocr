@@ -557,6 +557,26 @@ class Lines(unittest.TestCase):
         self.assertEqual(len(lines), 16)
         self.assertTrue(all(ln[2] < 250 for ln in lines))
 
+    def column(self, left, lines, top=100):
+        # An OCR program can give each word as an element, and all words of a line have one top and height.
+        return [(left + 44 * k, top + 20 * n, 38, 16, f'w{n}{chr(97 + k)}', 0) for n in range(lines) for k in range(5)]
+
+    def test_columns_of_words_with_a_narrow_gutter_stay_apart(self):
+        # The gutter is as wide as a word gap, so only the order of the words shows it, also beside the short last lines.
+        title = [(200, 60, 60, 16, 'Title', 0), (262, 60, 60, 16, 'words', 0)]
+        lines = page_lines(xml(*title, *self.column(50, 13), *self.column(280, 11)))
+        self.assertEqual(len(lines), 25)
+        self.assertEqual({ln[0] for ln in lines}, {200, 50, 280})
+
+    def test_a_table_row_of_words_below_columns_stays_one_line(self):
+        rows = [(50 + 90 * k, 420 + 20 * n, 30, 16, f'{n}.{k}', 0) for n in range(4) for k in range(5)]
+        lines = page_lines(xml(*self.column(50, 12), *self.column(280, 12), *rows))
+        self.assertEqual([len(ln[4]) for ln in lines if ln[1] >= 420], [5] * 4)
+
+    def test_words_that_go_over_both_columns_row_by_row_do_not_change(self):
+        rows = sorted(self.column(50, 12) + self.column(280, 12), key=lambda item: item[1])
+        self.assertEqual(len(page_lines(xml(*rows))), 12)
+
     def test_style_comes_from_tags_and_font_name(self):
         lines = page_lines(xml((50, 100, 400, 18, 'plain <b>bold</b> words', 0), (50, 122, 400, 18, 'all italic', 1)))
         self.assertEqual([(w[0], w[3]) for w in lines[0][4]], [('plain', ''), ('bold', 'b'), ('words', '')])

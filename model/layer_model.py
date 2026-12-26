@@ -28,6 +28,8 @@ TWIN_GAP = 8
 TALL_PART = 1.5
 # The gutter search of the elements looks at bands of this many letter heights, so that a table above the columns hides no gutter.
 WALL_BAND = 10
+# A line can start this part of its height above the line beside it.
+WALL_ROOM = 0.25
 # A letter that the book has this many times as a word can stand alone before the next word.
 INITIAL_WORD = 5
 QUOTES_AND_COMMAS = '"\'„“”«»‚‘’(),;:!?'
@@ -69,7 +71,7 @@ class _Box:
         self.top, self.bottom = top, bottom
 
 
-def _rows(items, gap, gutters=None, twins=False, walls=None):
+def _rows(items, gap, gutters=None, twins=False, walls=(), whole=False):
     rows = []
     for left, top, w, h, runs in items:
         for row in rows:
@@ -80,7 +82,7 @@ def _rows(items, gap, gutters=None, twins=False, walls=None):
                 continue
             # A large initial covers some lines beside it, but only the first of them starts at its top.
             low = min(h, row[3] - row[1])
-            if walls is not None and max(h, row[3] - row[1]) > TALL_PART * low and abs(top - row[1]) > low:
+            if whole and max(h, row[3] - row[1]) > TALL_PART * low and abs(top - row[1]) > low:
                 tall = ''.join(t for t, _ in runs) if h > row[3] - row[1] else ''.join(t for p in row[4] if p[2] > TALL_PART * low for t, _ in p[3])
                 if INITIAL.fullmatch(tall.strip()):
                     continue
@@ -92,7 +94,7 @@ def _rows(items, gap, gutters=None, twins=False, walls=None):
             far = max(left - row[2], row[0] - (left + w)) > TWIN_GAP * max(h, row[3] - row[1])
             twin = twin and not far
             # A gutter stops a join only beside the columns, so a footnote over the whole page stays one line.
-            crossed = any(min(row[0], left) < x < max(row[2], left + w) and y0 <= top < y1 for x, y0, y1 in (*(gutters or ()), *(walls or ())))
+            crossed = any(min(row[0], left) < x < max(row[2], left + w) and y0 <= top < y1 for x, y0, y1 in (*(gutters or ()), *walls))
             if (near or twin) and not crossed:
                 row[0], row[1], row[2], row[3] = min(row[0], left), min(row[1], top), max(row[2], left + w), max(row[3], top + h)
                 row[4].append((left, w, h, runs, top))
@@ -116,6 +118,33 @@ def _walls(items):
         boxes = [_Box(x, y, x + w, y + h, len(''.join(t for t, _ in runs).split())) for x, y, w, h, runs in items if y0 <= y < y1]
         found, top, bottom = model_geometry.gutter_span(boxes, height)
         walls += [(x, max(y0, top), min(y1, bottom)) for x in found]
+    return tuple(walls)
+
+
+def _strands(items):
+    # An OCR program can write one column after the other, so words that follow each other in a row are one line.
+    out = []
+    for left, top, w, h, runs in items:
+        last = out[-1] if out else None
+        if last and min(last[1] + last[3], top + h) - max(last[1], top) >= SAME_ROW * min(h, last[3]) and left - last[0] - last[2] >= -h:
+            low = max(last[1] + last[3], top + h)
+            last[1] = min(last[1], top)
+            last[2], last[3] = max(last[2], left + w - last[0]), low - last[1]
+            last[4] = [*last[4], (' ', ''), *runs]
+        else:
+            out.append([left, top, w, h, list(runs)])
+    return out
+
+
+def _long_walls(strands):
+    # A short piece of a column has too few lines for the search, so a gutter goes on to the next line that crosses it.
+    walls = []
+    for x, y0, y1 in _walls(strands):
+        crossed = sorted((top, h) for left, top, w, h, _ in strands if left < x < left + w)
+        # A title or a table row stays whole, also between the columns.
+        starts = [float('-inf')] + [top + h / 2 for top, h in crossed]
+        ends = [top - WALL_ROOM * h for top, h in crossed] + [float('inf')]
+        walls += [(x, a, b) for a, b in zip(starts, ends) if a < b and a < y1 and b > y0]
     return tuple(walls)
 
 
@@ -194,20 +223,21 @@ def _page_lines(items):
     items = [item for item in _spaces(items) if ''.join(t for t, _ in item[4]).strip() and item[2] > 0]
     # A layer with an element for each word comes from an OCR program, which gives the words of a line the same top and height.
     twins = model_geometry.median(len(''.join(t for t, _ in item[4]).split()) for item in items) <= 1
-    # Only a layer of whole lines has walls, and only there a large initial stands beside its lines.
-    walls = None if twins else _walls(items)
+    # Only in a layer of whole lines, a large initial stands beside its lines.
+    walls = _long_walls(_strands(items)) if twins else _walls(items)
     initials = _large_initials(items) if twins else []
     items = [item for item in items if item not in initials]
     # Parts close together are one line of a column, and the gutters between them stop the wider joins.
-    near = _rows(items, WORD_GAP_MAX, walls=walls)
+    near = _rows(items, WORD_GAP_MAX, walls=walls, whole=not twins)
     height = model_geometry.median(r[3] - r[1] for r in near) if near else 0
     boxes = [_Box(r[0], r[1], r[2], r[3], sum(len(''.join(t for t, _ in p[3]).split()) for p in r[4])) for r in near]
     # pdftohtml joins the words of a normal line, so the word gaps of the page set how far the wider join goes.
     gaps = sorted(_part_gaps(near))
     reach = min(COLUMN_GAP, GAP_REACH * gaps[int(0.9 * (len(gaps) - 1))]) if gaps else 0
     found, top, bottom = model_geometry.gutter_span(boxes, height) if height else ([], 0, 0)
-    gutters = [(x, top, bottom) for x in found]
-    rows = _absorb(_rows(items, max(reach, WORD_GAP_MAX), gutters, twins, walls) if reach > WORD_GAP_MAX or twins else near)
+    # The walls of a layer of words already know which lines cross a gutter.
+    gutters = [(x, top, bottom) for x in found if not twins or all(abs(x - wall[0]) > height for wall in walls)]
+    rows = _absorb(_rows(items, max(reach, WORD_GAP_MAX), gutters, twins, walls, not twins) if reach > WORD_GAP_MAX or twins else near)
     for left, top, w, h, runs in initials:
         # The letter goes before the lines beside it, and later into the first word of the first of them.
         place = next((n for n, r in enumerate(rows) if r[0] >= left + w - INITIAL_OVER * height and r[1] >= top - INITIAL_RISE * height), len(rows))
