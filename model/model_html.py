@@ -164,6 +164,9 @@ SPEAKER_WORDS = 4
 SPEECHES = 5
 SPEAKERS = 5
 SPEECH_SHARE = 0.05
+# A speech ends with a full stop, a bracket or a dash, and OCR loses some of them.
+SPEECH_END = re.compile(r'[.!?…:)–—-]["»”’“)\]]*$')
+SPEECH_CUTS = 0.25
 SUBHEAD_STEP = 1.25
 # A list item starts with its number, and the next item comes within this many lines.
 LIST_START = re.compile(r'^\(?(\d{1,2})[.)]\s+\S')
@@ -312,10 +315,10 @@ class _Rules:
             return 'center'
         return ''
 
-    def right_line(self, ln, left, right):
+    def right_line(self, ln, left, right, alone=True):
         # A short line at the right edge, such as the date or the address of a letter, is a paragraph of its own.
         return (left is not None and right is not None and ln.left - left > INDENT_MAX * self.height and right - ln.right < SHORT_END * self.height
-                and ln.width <= RIGHT_SHARE * (right - left) and len(re.findall(r'[^\W\d_]{2,}|\d+', ln.text)) >= 2 and re.search(r'[.,]$', ln.text.rstrip()))
+                and ln.width <= RIGHT_SHARE * (right - left) and len(re.findall(r'[^\W\d_]{2,}|\d+' if alone else r'[^\W\d_]{2,}', ln.text)) >= 2 and re.search(r'[.,]$', ln.text.rstrip()))
 
     def goes_on(self, a, b, left, right, skip=0.0, length=0, prose=False):
         # True when line b goes on with the paragraph of line a; skip is the height of the pictures between them.
@@ -1213,14 +1216,20 @@ def _book_parts(book):
 def _speakers(lines):
     # In a play, the names of a few persons stand alone on many lines, and each one starts a speech.
     named = collections.defaultdict(list)
-    for ln in lines:
+    for before, ln in zip([None, *lines], lines):
         name = SPEAKER.fullmatch(ln.text.strip())
-        if name and ln.words <= SPEAKER_WORDS and not ln.text.strip()[0].islower():
-            named[name.group(1)].append(ln)
+        if not name or ln.words > SPEAKER_WORDS or ln.text.strip()[0].islower():
+            continue
+        inside = before is not None and not SPEECH_END.search(before.text.rstrip())
+        # A name with a full stop below an open line is the last word of a sentence.
+        if not inside or ln.text.strip() == name.group(1):
+            named[name.group(1)].append((ln, inside))
     named = [found for found in named.values() if len(found) >= SPEECHES]
-    if len(named) < SPEAKERS or sum(map(len, named)) < SPEECH_SHARE * len(lines):
+    count, cut = sum(map(len, named)), sum(inside for found in named for _, inside in found)
+    # The refrain of a song repeats too, but it stands inside the sentences.
+    if len(named) < SPEAKERS or count < SPEECH_SHARE * len(lines) or cut > SPEECH_CUTS * count:
         return frozenset()
-    return frozenset(id(ln.line) for found in named for ln in found)
+    return frozenset(id(ln.line) for found in named for ln, _ in found)
 
 
 def _spaced_book(pages, rules):
@@ -1717,7 +1726,7 @@ class _Classifier:
             return True
         # The lines beside a picture have their own edges, so the check for a line at the right edge uses only body lines.
         if (a.part is b.part and not {id(a), id(b)} & (set(self.side) | self.wrapped)
-                and not b.text[:1].islower() and (rules.right_line(a, self.left, self.right) or rules.right_line(b, self.left, self.right))):
+                and not b.text[:1].islower() and any(rules.right_line(ln, self.left, self.right, self._alone(ln)) for ln in (a, b))):
             return False
         # OCR can cut one row into two lines, so a line just right of the end of the line before goes on with it.
         if (a.part is b.part and not self.verse and not self.centered and b.text[:1].islower()
@@ -1769,6 +1778,10 @@ class _Classifier:
         # Only an indented quote gets the fit check, because the lines of the body keep the join rule of a wide line.
         return self.rules.goes_on(a, b, self.left if left is None else left, self.right if right is None else right, skip, length,
                                   self.prose and not fits)
+
+    def _alone(self, ln):
+        # OCR can cut one row into two lines, and then a number at the right edge is the end of a sentence.
+        return not any(o is not ln and min(o.bottom, ln.bottom) - max(o.top, ln.top) >= ROW_SHARE * min(o.height, ln.height) for o in self.text_lines)
 
     def _in_block(self, a, b, skip, right):
         # An indented block, such as the examples of a rule, has its own left edge, so a start there is no indent.

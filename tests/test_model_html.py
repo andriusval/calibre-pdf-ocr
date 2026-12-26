@@ -898,7 +898,7 @@ class Plays(unittest.TestCase):
             lines, y = [], 300
             for k in range(5):
                 speech = prose(y + PITCH, 4, first=n + k) if not verse else [
-                    line(LEFT, y + (1 + j) * PITCH, f'{WORDS[(n + k + 7 * j) % len(WORDS)].capitalize()} ' + ' '.join(WORDS[(3 * n + 5 * j + i) % len(WORDS)] for i in range(4)), width=700 + 40 * j) for j in range(4)]
+                    line(LEFT, y + (1 + j) * PITCH, f'{WORDS[(n + k + 7 * j) % len(WORDS)].capitalize()} ' + ' '.join(WORDS[(3 * n + 5 * j + i) % len(WORDS)] for i in range(4)) + '.' * (j == 3), width=700 + 40 * j) for j in range(4)]
                 lines += [line(LEFT, y, names[(n + k) % len(names)], width=300)] + speech
                 y += 5 * PITCH
             pages.append(page(n, lines))
@@ -910,13 +910,28 @@ class Plays(unittest.TestCase):
             self.assertEqual(sum(text.startswith(self.NAMES) for text in texts), 50, verse)
             self.assertFalse([text for text in texts if any(f' {name}' in text for name in self.NAMES)], verse)
 
+    def speakers(self, *texts):
+        lines = [types.SimpleNamespace(text=t, words=len(t.split()), line=object()) for t in texts]
+        found = model_html._speakers(lines)
+        return [ln.text for ln in lines if id(ln.line) in found]
+
     def test_few_repeated_lines_are_no_speakers(self):
-        lines = [types.SimpleNamespace(text=t, words=1, line=object()) for t in ('Anna', 'Peter', 'Maria', 'John') * 10]
-        self.assertFalse(model_html._speakers(lines))
-        lines += [types.SimpleNamespace(text='Thomas', words=1, line=object()) for _ in range(5)]
-        self.assertEqual(len(model_html._speakers(lines)), 45)
-        lines += [types.SimpleNamespace(text='the river ran past the mill', words=6, line=object()) for _ in range(2000)]
-        self.assertFalse(model_html._speakers(lines))
+        four = [t for name in ('Anna', 'Peter', 'Maria', 'John') * 10 for t in (name, 'The river ran past the mill.')]
+        self.assertEqual(self.speakers(*four), [])
+        five = four + ['Thomas', 'The river ran past the mill.'] * 5
+        self.assertEqual(len(self.speakers(*five)), 45)
+        self.assertEqual(self.speakers(*five, *['the river ran past the mill.'] * 2000), [])
+
+    def test_refrain_and_name_at_the_end_of_a_sentence_are_no_speakers(self):
+        speeches = [t for name in ('Anna', 'Peter', 'Maria', 'John', 'Thomas') * 10 for t in (name, 'The river ran past the mill.')]
+        self.assertEqual(len(self.speakers(*speeches, 'and the wind came cold over', 'Anna.', 'Peter', 'The end.')), 51)
+        song = [t for name in ('Oh my heart', 'Blow you wind', 'Sing with me', 'Down the hill', 'Row my boat') * 10 for t in ('The river ran past the mill', name)]
+        self.assertEqual(self.speakers(*song), [])
+
+    def test_number_at_the_end_of_a_cut_row_stays_in_its_sentence(self):
+        row = [line(LEFT, 300 + 6 * PITCH, 'The river ran past the old mill on', width=1200), line(RIGHT - 300, 300 + 6 * PITCH, 'May 5,', width=300)]
+        lines = prose(300, 6, last_full=True) + row + [line(LEFT, 300 + 7 * PITCH, 'Peter came home and the boys watched it from the', width=RIGHT - LEFT)] + prose(300 + 8 * PITCH, 8, first=4)
+        self.assertNotIn('May 5,', [text for _, _, text in blocks(classify([page(1, lines)] + [body_page(n) for n in range(2, 6)]))])
 
     def test_date_of_a_letter_at_the_right_edge_is_a_paragraph(self):
         lines = prose(300, 6) + [line(RIGHT - 400, 300 + 7 * PITCH, 'Gegužės 5 d.', width=400), line(LEFT + 60, 300 + 8 * PITCH, 'The river ran past the old mill and the boys watched', width=RIGHT - LEFT - 60)] + prose(300 + 9 * PITCH, 8, first=4)
