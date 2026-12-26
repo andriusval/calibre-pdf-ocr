@@ -889,6 +889,40 @@ def section_pages(numbers, top=300, role='text'):
     return pages
 
 
+class Plays(unittest.TestCase):
+    NAMES = ('ANNA', 'THE OLD MAN', 'Peter', 'Maria', 'John')
+
+    def play(self, verse, names=NAMES):
+        pages = []
+        for n in range(1, 11):
+            lines, y = [], 300
+            for k in range(5):
+                speech = prose(y + PITCH, 4, first=n + k) if not verse else [
+                    line(LEFT, y + (1 + j) * PITCH, f'{WORDS[(n + k + 7 * j) % len(WORDS)].capitalize()} ' + ' '.join(WORDS[(3 * n + 5 * j + i) % len(WORDS)] for i in range(4)), width=700 + 40 * j) for j in range(4)]
+                lines += [line(LEFT, y, names[(n + k) % len(names)], width=300)] + speech
+                y += 5 * PITCH
+            pages.append(page(n, lines))
+        return classify(pages)
+
+    def test_each_speaker_starts_a_block(self):
+        for verse in (False, True):
+            texts = [text for kind, _, text in blocks(self.play(verse)) if kind in ('text', 'verse')]
+            self.assertEqual(sum(text.startswith(self.NAMES) for text in texts), 50, verse)
+            self.assertFalse([text for text in texts if any(f' {name}' in text for name in self.NAMES)], verse)
+
+    def test_few_repeated_lines_are_no_speakers(self):
+        lines = [types.SimpleNamespace(text=t, words=1, line=object()) for t in ('Anna', 'Peter', 'Maria', 'John') * 10]
+        self.assertFalse(model_html._speakers(lines))
+        lines += [types.SimpleNamespace(text='Thomas', words=1, line=object()) for _ in range(5)]
+        self.assertEqual(len(model_html._speakers(lines)), 45)
+        lines += [types.SimpleNamespace(text='the river ran past the mill', words=6, line=object()) for _ in range(2000)]
+        self.assertFalse(model_html._speakers(lines))
+
+    def test_date_of_a_letter_at_the_right_edge_is_a_paragraph(self):
+        lines = prose(300, 6) + [line(RIGHT - 400, 300 + 7 * PITCH, 'Gegužės 5 d.', width=400), line(LEFT + 60, 300 + 8 * PITCH, 'The river ran past the old mill and the boys watched', width=RIGHT - LEFT - 60)] + prose(300 + 9 * PITCH, 8, first=4)
+        self.assertIn('Gegužės 5 d.', [text for _, _, text in blocks(classify([page(1, lines)] + [body_page(n) for n in range(2, 6)]))])
+
+
 class SectionNumbers(unittest.TestCase):
     def heads(self, pages):
         return [text for kind, level, text in blocks(classify(pages)) if kind == 'section_header']

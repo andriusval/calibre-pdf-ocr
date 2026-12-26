@@ -158,6 +158,12 @@ RAGGED_LINES = 2
 RAGGED_WIDE = 0.75
 # A line at the right edge is a date or an address only when it is shorter than this share of the text width.
 RIGHT_SHARE = 0.5
+# In a play, this many names stand this many times alone on a line, and this part of all lines is a name.
+SPEAKER = re.compile(r'([^\W\d_][^.,;:!?…«»„“”"—–]+)[.:]?')
+SPEAKER_WORDS = 4
+SPEECHES = 5
+SPEAKERS = 5
+SPEECH_SHARE = 0.05
 SUBHEAD_STEP = 1.25
 # A list item starts with its number, and the next item comes within this many lines.
 LIST_START = re.compile(r'^\(?(\d{1,2})[.)]\s+\S')
@@ -242,6 +248,8 @@ class _Rules:
         self.runovers = False
         # The numbers of the entries that go on in the next line of the contents.
         self.long_entries = frozenset()
+        # The ids of the lines with only the name of a speaker, in a play.
+        self.speakers = frozenset()
 
     def indented(self, ln, left):
         return left is not None and INDENT_MIN * self.height <= ln.left - left <= INDENT_MAX * self.height
@@ -307,7 +315,7 @@ class _Rules:
     def right_line(self, ln, left, right):
         # A short line at the right edge, such as the date or the address of a letter, is a paragraph of its own.
         return (left is not None and right is not None and ln.left - left > INDENT_MAX * self.height and right - ln.right < SHORT_END * self.height
-                and ln.width <= RIGHT_SHARE * (right - left) and len(re.findall(r'[^\W\d_]{2,}', ln.text)) >= 2 and re.search(r'[.,]$', ln.text.rstrip()))
+                and ln.width <= RIGHT_SHARE * (right - left) and len(re.findall(r'[^\W\d_]{2,}|\d+', ln.text)) >= 2 and re.search(r'[.,]$', ln.text.rstrip()))
 
     def goes_on(self, a, b, left, right, skip=0.0, length=0, prose=False):
         # True when line b goes on with the paragraph of line a; skip is the height of the pictures between them.
@@ -1023,6 +1031,7 @@ def classify(book, log, outline=()):
     height, size, pitch = line_stats(every)
     rules = _Rules(height, size, pitch, _vocabulary(every), sections, strays)
     rules.spaced = _spaced_book(pages, rules)
+    rules.speakers = _speakers(every)
     log.info(f'PDF OCR: own HTML: body line height {height:.1f} pt, word height {size:.1f} pt, line pitch {pitch:.1f} pt, '
              f'{furniture} running heads and page numbers, {noise} noise lines, {separators} separators, {numbers} chapter numbers, {capitals} small letters read as capitals')
     head_pages = _head_pages(book)
@@ -1199,6 +1208,19 @@ def _book_parts(book):
     height = line_stats([ln for _, lines, _ in pages for ln in lines])[0]
     # The model has the lines of a page from top to bottom, so the lines of each column must come together again.
     return [part for page, lines, pictures in pages for part in page_parts(page, lines, pictures, height, scales[page.number])], scales
+
+
+def _speakers(lines):
+    # In a play, the names of a few persons stand alone on many lines, and each one starts a speech.
+    named = collections.defaultdict(list)
+    for ln in lines:
+        name = SPEAKER.fullmatch(ln.text.strip())
+        if name and ln.words <= SPEAKER_WORDS and not ln.text.strip()[0].islower():
+            named[name.group(1)].append(ln)
+    named = [found for found in named.values() if len(found) >= SPEECHES]
+    if len(named) < SPEAKERS or sum(map(len, named)) < SPEECH_SHARE * len(lines):
+        return frozenset()
+    return frozenset(id(ln.line) for found in named for ln in found)
 
 
 def _spaced_book(pages, rules):
@@ -1600,7 +1622,7 @@ class _Classifier:
         if self.verse:
             # A stanza ends at a gap, and a verse page keeps each line.
             over_page = last is not None and last.part is not ln.part and not SENTENCE_END.search(last.text) and not ln.text.isupper()
-            stanza = last is not None and self.last_verse and (over_page or last.part is ln.part and ln.top - last.top <= STANZA_GAP * rules.pitch)
+            stanza = last is not None and self.last_verse and id(ln.line) not in rules.speakers and (over_page or last.part is ln.part and ln.top - last.top <= STANZA_GAP * rules.pitch)
             if not stanza:
                 w.close()
             wide = stanza and self.left is not None and self.right is not None and last.width >= WIDE_LINE * (self.right - self.left)
@@ -1683,6 +1705,8 @@ class _Classifier:
 
     def _goes_on(self, a, b, skip=0.0, length=0):
         rules = self.rules
+        if id(a.line) in rules.speakers or id(b.line) in rules.speakers:
+            return False
         # A drop cap is a tall letter at the left edge, and the lines beside it start further right but go on with its paragraph.
         if (a.height >= CAP_LINES * rules.height and self.left is not None and a.left - self.left < INDENT_MIN * rules.height
                 and len(a.text.split()[0]) <= 2 and not rules.heading(a, self.left, self.right)):
