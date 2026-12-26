@@ -7,7 +7,7 @@ import types
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 import load_plugin  # noqa: F401
-from calibre_plugins.pdf_ocr.model import book_model, model_contents, model_furniture, model_geometry, model_html, model_labels, model_outline, model_writer
+from calibre_plugins.pdf_ocr.model import book_model, model_contents, model_furniture, model_geometry, model_html, model_labels, model_outline, model_separators, model_writer
 from calibre_plugins.pdf_ocr.engines import page_run
 from calibre_plugins.pdf_ocr.engines.tesseract import book, page_ocr
 from calibre_plugins.pdf_ocr.page import font_style
@@ -140,6 +140,40 @@ class Ornaments(unittest.TestCase):
         lines = prose(300, 8) + [line(1100, 300 + 8 * PITCH + 40, '2002 12 25', height=18, width=280)] + prose(300 + 10 * PITCH, 8, first=5)
         book = classify([body_page(1), page(2, lines), body_page(3)])
         self.assertIn('2002 12 25', text_of(book))
+
+
+class Separators(unittest.TestCase):
+    def pages(self, reads, y=1100):
+        # Each page has text above and below one row in the middle, which is a list when OCR read each star alone.
+        out = []
+        for n, read in enumerate(reads, 1):
+            row = [line(1150 + 70 * k, y, t, width=40) for k, t in enumerate(read)] if isinstance(read, list) else [line(1150, y, read, width=180)]
+            out.append(page(n, prose(300, 12, first=n) + row + prose(y + 2 * PITCH, 12, first=n + 3)))
+        return out
+
+    def test_misread_rows_of_stars_are_separators(self):
+        reads = ['* * *', '* * *', '♦ * *', 'X- X- X-', ['*', '*', '*'], '* x- t^-', '*']
+        book = classify(self.pages(reads))
+        self.assertEqual([text for _, _, text in blocks(book) if len(text) < 12], ['* * *'] * 7)
+        self.assertFalse([b for b in blocks(book) if b[0] == 'section_header'])
+
+    def test_short_lines_beside_separators_stay(self):
+        # A number, a word, an omitted line of a poem and the initials of a person are no stars.
+        reads = ['* * *', '* * *', '* * *', '12', 'Ah!', '— — —', 'J. K.', 'IV']
+        book = book_model.Book('en', pages=self.pages(reads))
+        self.assertEqual(model_separators.mark_separators(book), 3)
+        self.assertEqual([p.lines[12].text for p in book.pages[3:]], reads[3:])
+
+    def test_misread_row_needs_sure_rows(self):
+        book = book_model.Book('en', pages=self.pages(['* * *', 'X- X- X-', 'X- *']))
+        self.assertEqual(model_separators.mark_separators(book), 0)
+
+    def test_one_ornament_with_many_reads_is_a_separator(self):
+        reads = ['Q^', 'C^', 'c^', 'o^', 'C^,', 'o*,']
+        book = book_model.Book('en', pages=self.pages(reads))
+        self.assertEqual(model_separators.mark_separators(book), 6)
+        words = book_model.Book('en', pages=self.pages(['Oh', 'Ah', 'No', 'C^', 'Yes', 'So']))
+        self.assertEqual(model_separators.mark_separators(words), 0)
 
 
 class SceneBreaks(unittest.TestCase):
@@ -2121,6 +2155,77 @@ class Contents(unittest.TestCase):
             ('Ilgas pavadinimas, kuris nesibaigia ir už-', None), ('eina toliau', 21), ('Vakaras', 30)])
         self.assertEqual(found[6].long, 'ilgaspavadinimaskurisnesibaigiairužeinatoliau')
 
+    def chapters(self, titles, rows, height=64, middle=()):
+        # Each chapter has two pages, and the title of a chapter in the middle set stands below text.
+        lines = [line(1000, 300, 'Contents', height=60, width=300)]
+        lines += [line(LEFT, 450 + k * PITCH, t, width=1500) for k, t in enumerate(rows)]
+        pages = [body_page(1), page(2, lines), body_page(3)]
+        for k, title in enumerate(titles):
+            n = 4 + 2 * k
+            above = prose(300, 10, first=n) if k in middle else []
+            top = 300 + 10 * PITCH + 60 if k in middle else 300
+            head = [line(LEFT + 300, top + j * 90, t, height=height, width=36 * len(t)) for j, t in enumerate(title)]
+            pages += [page(n, above + head + prose(top + 90 * len(title) + 60, 10, first=n + 1)), body_page(n + 1)]
+        return pages
+
+    def heads(self, pages, outline=()):
+        book = book_model.Book('en', pages=pages)
+        model_html.classify(book, Log(), outline)
+        return [(level, text) for kind, level, text in blocks(book) if kind == 'section_header' and text != 'Contents']
+
+    PLAIN = ('The Winter', 'The Forest', 'The Mill', 'The Hills', 'The Coast', 'The Harbour')
+
+    def test_long_title_on_two_lines_of_the_contents_is_one_heading(self):
+        titles = [['The Long History of the Great', 'European War in the North']] + [[t] for t in self.PLAIN]
+        rows = [r for k, t in enumerate(titles) for r in t[:-1] + [f'{t[-1]} ..... {1 + 2 * k}']]
+        self.assertEqual(self.heads(self.chapters(titles, rows))[0], (1, 'The Long History of the Great European War in the North'))
+
+    def test_number_of_a_chapter_label_is_no_page_number(self):
+        titles = [[f'Chapter {k}', t] for k, t in enumerate(self.PLAIN, 1)]
+        rows = [r for k, t in enumerate(titles) for r in (t[0], f'{t[1]} ..... {1 + 2 * k}')]
+        self.assertEqual(self.heads(self.chapters(titles, rows)), [(1, ' '.join(t)) for t in titles])
+
+    def test_new_titles_in_the_middle_of_pages_are_sections(self):
+        rows = [f'{t} ..... {1 + 2 * k}' for k, t in enumerate(self.PLAIN)]
+        titles = [[t] for t in self.PLAIN]
+        self.assertEqual(self.heads(self.chapters(titles, rows, height=40)), [(1, t) for t in self.PLAIN])
+        self.assertEqual(self.heads(self.chapters(titles, rows, height=40, middle=(1, 3, 4))), [(2, t) for t in self.PLAIN])
+
+    def test_titles_after_plates_without_a_number_are_headings(self):
+        names = self.PLAIN + ('The Garden', 'The Island', 'The Bridge', 'The Market')
+        rows = [f'{t} ..... {1 + 2 * k}' for k, t in enumerate(names)]
+        pages = self.chapters([[t] for t in names], rows, height=40)
+        for p in pages[13:]:
+            p.number += 4
+        pages[13:13] = [body_page(n) for n in range(14, 18)]
+        self.assertEqual([text for _, text in self.heads(pages)], list(names))
+
+    def test_year_in_a_title_is_no_page_number(self):
+        names = ('The War 1941', 'The Peace 1945') + self.PLAIN
+        rows = [r for k, t in enumerate(names) for r in (t, str(1 + 2 * k))]
+        self.assertEqual([text for _, text in self.heads(self.chapters([[t] for t in names], rows, height=40))], list(names))
+
+    def test_end_of_a_paragraph_is_no_title(self):
+        rows = [f'{t} ..... {1 + 2 * k}' for k, t in enumerate(self.PLAIN)]
+        pages = self.chapters([[t] for t in self.PLAIN], rows)
+        # The story ends with the words of the next title, which stands in large type below them.
+        end = prose(300, 9, first=3) + [line(LEFT, 300 + 9 * PITCH, 'the mill.', width=250)]
+        pages[7].lines = end + [line(LEFT + 300, 300 + 12 * PITCH, 'The Mill', height=64, width=300)] + prose(300 + 15 * PITCH, 10, first=6)
+        self.assertEqual([text for _, text in self.heads(pages)], list(self.PLAIN))
+
+    def test_end_of_a_long_verse_line_joins_it(self):
+        def poem(n, over):
+            rows, y = [], 300
+            for k in range(12):
+                rows.append(line(LEFT, y, f'{WORDS[(n + k) % len(WORDS)].capitalize()} {n} {k} went over the long white hill', width=1700 if over and k % 3 == 0 else 1100))
+                y += PITCH
+                if over and k % 3 == 0:
+                    rows.append(line(RIGHT - 350, y, f'at night{k}', width=350))
+                    y += PITCH
+            return page(n, rows)
+        book = classify([poem(n, n in (5, 6)) for n in range(1, 13)])
+        joins = [ref[2] for b in book.blocks if b.kind == 'verse' for ref in b.lines if 'at night' in book.lines_by_page()[ref[0]][ref[1]].text]
+        self.assertEqual(joins, ['space'] * 8)
 
 
 class Paragraphs(unittest.TestCase):

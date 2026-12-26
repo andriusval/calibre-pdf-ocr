@@ -4,7 +4,7 @@ import collections
 import difflib
 import re
 import unicodedata
-from calibre_plugins.pdf_ocr.model.model_geometry import HEAD_MAX_WORDS, letters_of
+from calibre_plugins.pdf_ocr.model.model_geometry import BODY_WORDS, HEAD_MAX_WORDS, letters_of, median
 
 # The page number of an entry stands at its end, after a leader, a slash or a bracket.
 END_NUMBER = re.compile(r'[\s.…·_/|()\[\]–—-]+(\d{1,4})\W*$')
@@ -16,6 +16,8 @@ NUMBERED = re.compile(r'\s*(?:[IVXLivxl]{1,5}|\d{1,2})[.)]?\s+(?=\S)')
 FIRST_WORDS = re.compile(r'\s*\(.*\)\s*$|.*(?:…|\.\.+)\W*$')
 # The entries must agree on one step from the printed number to the page of the PDF this many times.
 AGREE_ENTRIES = 4
+LABEL = re.compile(r'\W*(?:[^\W\d_]{3,}\W{1,2}(?:\d{1,2}|[IVXL]+)|(?:\d{1,2}|[IVXL]+)\W{1,2}[^\W\d_]{3,})\W*')
+LABELS = 3
 # A page of the contents has this many page numbers.
 NUMBERED_ENTRIES = 2
 # An entry and its title differ only by a few OCR errors, and a short text must be equal.
@@ -25,6 +27,9 @@ SAME_MIN = 6
 TITLE_LINES = 3
 # The lines of one title have about the same size, unlike a title and the first subtitle below it.
 TITLE_TYPE = 1.25
+# The gap below a title is this many times the usual step of the lines on its page, when the page has enough lines.
+TITLE_SPACE = 1.3
+PAGE_STEPS = 6
 # The first words of a poem must have this many letters to show their line.
 FIRST_LETTERS = 8
 
@@ -45,19 +50,23 @@ def read_entries(pages, contents):
     # A title page can name the headings of the book too, but it has no page numbers.
     numbered = collections.Counter(page.number for page, lines, _ in pages if page.number in contents
                                    for ln in lines if END_NUMBER.search(ln.text) or START_NUMBER.match(ln.text) or re.fullmatch(r'\W*\d{1,4}\W*', ln.text))
+    # One word with other numbers on many lines, such as "Chapter 1", is the label of a chapter, and its number is no page.
+    labels = collections.Counter(letters_of(ln.text) for page, lines, _ in pages if page.number in contents for ln in lines if LABEL.fullmatch(ln.text.strip()))
     for page, lines, _ in pages:
         if numbered[page.number] < NUMBERED_ENTRIES:
             continue
         for k, ln in enumerate(lines):
             text = ln.text.strip()
-            if not letters_of(text):
+            if not letters_of(text) or LABEL.fullmatch(text) and labels[letters_of(text)] >= LABELS:
                 continue
+            alone = re.fullmatch(r'\W*(\d{1,4})\W*', lines[k + 1].text.strip()) if k + 1 < len(lines) else None
             end, start = END_NUMBER.search(text), START_NUMBER.match(text)
             number = int(end.group(1)) if end else None
-            if end:
+            if alone and (not end or end.group(0)[:end.start(1) - end.start()].isspace()):
+                # OCR reads the page number as the next line, so a number in the text, such as a year, stays in the title.
+                number = int(alone.group(1))
+            elif end:
                 text = text[:end.start(1)]
-            elif k + 1 < len(lines) and re.fullmatch(r'\W*\d{1,4}\W*', lines[k + 1].text.strip()):
-                number = int(re.sub(r'\D', '', lines[k + 1].text))
             elif start:
                 number, text = int(start.group(1)), text[start.end():]
             entry = Entry(text, number, before)
@@ -77,7 +86,11 @@ def _likeness(key, text):
         return 1.0
     if min(len(key), len(text)) < SAME_MIN or abs(len(key) - len(text)) > (1 - SAME_ENTRY) * 2 * len(key):
         return 0.0
-    ratio = difflib.SequenceMatcher(None, key, text, autojunk=False).ratio()
+    match = difflib.SequenceMatcher(None, key, text, autojunk=False)
+    # The cheap limits come first, because long contents compare each entry with many lines.
+    if match.real_quick_ratio() < SAME_ENTRY or match.quick_ratio() < SAME_ENTRY:
+        return 0.0
+    ratio = match.ratio()
     return ratio if ratio >= SAME_ENTRY else 0.0
 
 
@@ -86,6 +99,8 @@ class Titles:
     def __init__(self):
         # {line id: number of its entry} for the lines of the titles, and the entries that show only the first words of a text.
         self.lines, self.first = {}, []
+        # The numbers of the entries without a page number, which are the parts of the book or the first lines of long titles.
+        self.open = set()
 
     def find(self, pages, contents, gap):
         entries = read_entries(pages, contents)
@@ -99,6 +114,9 @@ class Titles:
         if not steps or steps.most_common(1)[0][1] < AGREE_ENTRIES:
             return self
         step = steps.most_common(1)[0][0]
+        self.open = {k for k, e in enumerate(entries) if e.number is None}
+        # Plates without a page number change the step inside the book, so each frequent step counts for the pages after the last title.
+        others = [s for s, count in steps.most_common() if count >= AGREE_ENTRIES - 1 and abs(s - step) > 1]
         last, used, done = min(by_page, default=0), set(), set()
         for k, entry in enumerate(entries):
             if k in done:
@@ -114,7 +132,7 @@ class Titles:
                     last = found[0].page.number
                     continue
             if entry.number is not None:
-                numbers = [entry.number + step + d for d in (0, 1, -1)]
+                numbers = [entry.number + step + d for d in (0, 1, -1)] + [entry.number + s for s in others if entry.number + s >= last]
             else:
                 # The title of a part has no number, so it stands between the entries around it.
                 after = next((e.number + step for e in entries[k + 1:] if e.number is not None), last)
@@ -124,6 +142,9 @@ class Titles:
                 used.update(id(ln.line) for ln in found)
                 self.lines.update((id(ln.line), k) for ln in found)
                 last = found[0].page.number
+                if entry.number is not None and last - entry.number in others:
+                    others = [step] + [s for s in others if s != last - entry.number]
+                    step = last - entry.number
                 continue
             page = next((n for n in numbers for lines in by_page.get(n, ()) for ln in lines if id(ln.line) not in used and self._starts(entry, ln)), None)
             if page is not None and len(letters_of(entry.text)) >= FIRST_LETTERS:
@@ -136,11 +157,15 @@ class Titles:
         return any(len(key) >= FIRST_LETTERS and (text.startswith(key) or _likeness(key, text[:len(key)])) for key in entry.keys)
 
     def _on_page(self, keys, parts, used, gap):
-        best, title = 0.0, None
+        best, title = (0.0, False, 0.0), None
         for lines in parts:
+            # Verse can have wider steps than the prose of the book, so the gap of a title follows the lines of its page.
+            steps = [ln.below for ln in lines if ln.below is not None]
+            space = max(gap, TITLE_SPACE * median(steps)) if len(steps) >= PAGE_STEPS else gap
             for i, ln in enumerate(lines):
                 if id(ln.line) in used or not letters_of(ln.text):
                     continue
+                apart = i == 0 or ln.above is None or ln.above >= space
                 for count in range(1, TITLE_LINES + 1):
                     group = lines[i:i + count]
                     if len(group) < count or sum(x.words for x in group) > HEAD_MAX_WORDS:
@@ -149,10 +174,11 @@ class Titles:
                     if len(sizes) > 1 and max(sizes) > TITLE_TYPE * min(sizes):
                         break
                     # The first words of a poem are no title, so the title must stand alone.
-                    if group[-1].below is not None and group[-1].below < gap:
+                    if group[-1].below is not None and group[-1].below < space:
                         continue
                     like = max((_likeness(key, letters_of(' '.join(x.text for x in group))) for key in keys), default=0.0)
-                    # A mark of the scan can stand just above a title, so only an equal text needs no gap there.
-                    if like > best and (like == 1.0 or ln is lines[0] or ln.above is None or ln.above >= gap):
-                        best, title = like, group
+                    # A mark of the scan can stand just above a title, but below a line of text, the words are the end of its paragraph.
+                    score = (like, apart, ln.size)
+                    if score > best and like and (apart or like == 1.0 and lines[i - 1].words < BODY_WORDS):
+                        best, title = score, group
         return title
