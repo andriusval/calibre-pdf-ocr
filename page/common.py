@@ -146,6 +146,18 @@ def is_word_line(text):
     return bool(chars) and letters >= 0.7 * len(chars) and re.search(r'[^\W\d_]{4,}', text) is not None
 
 
+def is_short_text(text):
+    # A short name or a number is text too, but the marks that OCR reads from a photo have more signs.
+    text = re.sub(r'[\s.,:;()%„“”"\'’«»–—−$€£-]', '', without_signs(text))
+    return bool(text) and text[0].isalnum() and sum(c.isalnum() for c in text) >= 0.7 * len(text)
+
+
+def beside_text(line, lines):
+    # Tells if a line (left, top, width, height, text) stands right above or below a line with a real word.
+    x, y, w, h = line[:4]
+    return any(o is not line and is_word_line(o[4]) and x < o[0] + o[2] and o[0] < x + w and abs(o[1] - y) < 2 * max(h, o[3]) for o in lines)
+
+
 def overlap(a, b):
     # Returns the part of box b that is in box a, as (left, top, width, height), or None.
     x0, y0 = max(a[0], b[0]), max(a[1], b[1])

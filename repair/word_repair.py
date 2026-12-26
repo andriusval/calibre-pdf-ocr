@@ -799,7 +799,7 @@ def _foreign_place(m, unknown):
     # A short word between two unknown words is mostly a part of a foreign title or name, such as "Costa del Sol".
     if len(m.group(0)) > SHORT_WORD:
         return False
-    before, after = re.search(r'([^\W\d_]+) $', m.string[:m.start()]), re.match(r' ([^\W\d_]+)', m.string[m.end():])
+    before, after = re.search(r'([^\W\d_]+) $', m.string[max(0, m.start() - 40):m.start()]), re.match(r' ([^\W\d_]+)', m.string[m.end():m.end() + 40])
     return before is not None and after is not None and unknown(before.group(1)) and unknown(after.group(1))
 
 

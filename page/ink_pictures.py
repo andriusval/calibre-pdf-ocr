@@ -3,7 +3,7 @@
 import contextlib
 import re
 
-from calibre_plugins.pdf_ocr.page.common import DPI, is_word_line, open_image, without_signs
+from calibre_plugins.pdf_ocr.page.common import DPI, beside_text, is_short_text, is_word_line, open_image, without_signs
 
 # Tesseract marks a picture as a block without words; a smaller block is a rule, a speck or an ornament, in inches.
 PICTURE_MIN_SIDE = 0.4
@@ -183,12 +183,15 @@ def _photo_group(cells, solid, text, words, dark, f):
 
     def inside(found):
         return [word for word in found if x0 * f <= word[0] + word[2] / 2 <= x1 * f and y0 * f <= word[1] + word[3] / 2 <= y1 * f]
-    lines = {}
+    parts, lines = {}, []
     for word in inside(words):
-        lines.setdefault(word[6], []).append(word[5])
-    # The cut of a picture drops a line without a real word, so a table with numbers beside its shaded cells stays text.
-    dropped = [line for line in map(' '.join, lines.values()) if re.search(r'[^\W_]', line) and not is_word_line(line)]
-    if any(line[0].isdigit() for line in dropped) or len(dropped) > DROPPED_LINES * len(lines):
+        parts.setdefault(word[6], []).append(word)
+    for line in parts.values():
+        left, top = min(word[0] for word in line), min(word[1] for word in line)
+        lines.append((left, top, max(word[0] + word[2] for word in line) - left, max(word[1] + word[3] for word in line) - top, ' '.join(word[5] for word in line)))
+    # The cut of a picture drops a line without a real word, so a number or a lone short name keeps the box as text.
+    dropped = [line for line in lines if re.search(r'[^\W_]', line[4]) and not is_word_line(line[4]) and not (is_short_text(line[4]) and beside_text(line, lines))]
+    if any(is_short_text(line[4]) for line in dropped) or len(dropped) > DROPPED_LINES * len(lines):
         return False
     light = [dark.crop((x, y, x + w, y + h)).histogram()[0] >= PAPER_LIGHT * w * h for x, y, w, h, *_ in inside(text)]
     return sum(light) >= PAPER_WORDS * len(light)

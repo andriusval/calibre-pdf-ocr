@@ -194,6 +194,20 @@ class PhotoGroups(unittest.TestCase):
         places = [(850, 300), (850, 600), (300, 1100), (850, 1700)]
         self.assertEqual(self.found(*photos, words=places, names=('name', 'name', '1250', '14')), [])
 
+    def test_a_lone_short_name_keeps_the_box_as_text_and_a_mark_does_not(self):
+        photos = (200, 200, 700, 900), (700, 800, 1200, 1500), (200, 1400, 700, 1900)
+        places = [(850, 300), (850, 340), (850, 600), (300, 1000), (850, 1700), (850, 1740)]
+        for name, count in (('Ona', 0), ('-250', 0), ('^.ys^fsa', 1)):
+            self.assertEqual(len(self.found(*photos, words=places, names=('name', 'name', 'name', name, 'name', 'name'))), count)
+        # A short line of a caption stays in the text, so it does not stop the photos.
+        self.assertEqual(len(self.found(*photos, words=places, names=('name', 'Ona', 'name', 'name', 'name', '1912'))), 1)
+
+    def test_a_short_line_of_a_caption_inside_a_picture_stays(self):
+        texts = [(200, 120, 200, 20, 'the keeper of the mill'), (200, 145, 60, 20, 'Ona'), (400, 250, 40, 20, '12')]
+        lines = layer_pictures._lines(texts, 1)
+        kept, _, _ = picture_cut.cut_pictures(lambda box, lossless: b'data', 300, [(100, 100, 800, 900)], lines, [], marks=False)
+        self.assertEqual([str(line[4]) for line in kept], ['the keeper of the mill', 'Ona'])
+
     def test_a_table_with_shaded_cells_stays_text(self):
         words = [(300 + 400 * k, 300 + 200 * n) for k in range(2) for n in range(8)]
         self.assertEqual(self.found((200, 200, 1200, 1900), words=words, shade=90), [])

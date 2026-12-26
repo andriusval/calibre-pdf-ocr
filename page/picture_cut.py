@@ -14,6 +14,8 @@ from calibre_plugins.pdf_ocr.page.common import (
     open_image,
     render,
     is_word_line,
+    beside_text,
+    is_short_text,
 )
 from calibre_plugins.pdf_ocr.page.ink_pictures import PICTURE_EDGE
 
@@ -270,7 +272,7 @@ def cut_pictures(crop, dpi, boxes, lines, failed, ink=True, marks=True, body=Non
         # A heading in an ornament frame is in the box too, so only the lines without real words go.
         near = (area[0] - height / 2, area[1] - height / 2, area[2] + height, area[3] + height)
         # Next to the picture, only a speck goes, because a short line such as a section break is text.
-        kept = [line for line in lines if is_word_line(line[4])
+        kept = [line for line in lines if is_word_line(line[4]) or is_short_text(line[4]) and beside_text(line, lines)
                 or not (inside(line, box) or marks and inside(line, near) and len(re.sub(r'\s', '', str(line[4]))) <= 2)]
         removed += len(lines) - len(kept)
         lines = kept
