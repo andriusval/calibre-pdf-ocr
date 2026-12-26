@@ -109,7 +109,7 @@ RUNOVER_SHARE = 0.12
 RUNOVER_STEP = 1.5
 RUNOVER_TIGHT = 0.5
 RUNOVER_FULL = 0.45
-PROSE_EDGE = 0.5
+PROSE_EDGE = 0.7
 # A style that covers this part of the letters of a book is its normal type, so it marks no word.
 BOOK_STYLE = 0.8
 # This part of the letters can lose the style by an error, also inside the lines.
@@ -538,6 +538,7 @@ CONTENTS_LEADER = re.compile(r'[^\W\d_]{3}.*?[.…·_]{5,}[\s.…·_]*\d{0,4}$')
 CONTENTS_END = re.compile(r'[^\W\d_].*[\s.…·_/|(]+(\d{1,4})$')
 CONTENTS_MARK = re.compile(r'[^\W\d_].*(?:[/|(…_]|\.{2}|\s{2})\s*\d{1,4}$')
 CONTENTS_LEADERS = 4
+CONTENTS_RUN = 6
 CONTENTS_ENDS = 5
 MONTH_DAYS = 31
 
@@ -550,14 +551,16 @@ def _contents_pages(pages, size, head_pages):
             if ln.size >= HEAD_SIZE * size and ln.words <= HEAD_MAX_WORDS and letters_of(ln.text):
                 titles.setdefault(letters_of(ln.text), []).append(page.number)
     # A title in the body type, such as a poem title, is a line of the page that the number of its contents line gives.
-    shown = {}
+    shown, plain = {}, {}
     for page, lines, _ in pages:
         for ln in lines:
             shown.setdefault(letters_of(ln.text), set()).add(page.number)
+            if not CONTENTS_LEADER.search(ln.text):
+                plain.setdefault(letters_of(ln.text), set()).add(page.number)
     named_on, words_on, shapes = collections.Counter(), collections.Counter(), {}
     last = max((page.number for page, _, _ in pages), default=0)
     for page, lines, _ in pages:
-        entries = []
+        entries, dotted = [], []
         for k, ln in enumerate(lines):
             # The contents name a title in the body type, so a half title in large type is not a contents line.
             if ln.size >= HEAD_SIZE * size:
@@ -568,6 +571,8 @@ def _contents_pages(pages, size, head_pages):
             number = int(end.group(1)) if end else None
             if number is None and k + 1 < len(lines) and PAGE_NUMBER.fullmatch(lines[k + 1].text.strip()):
                 number = int(re.sub(r'\D', '', lines[k + 1].text))
+            if CONTENTS_LEADER.search(ln.text.strip()) and len(key) >= 3:
+                dotted.append(plain.get(key, set()) - {page.number})
             steps = {n - number for n in shown.get(key, ()) if n != page.number} if number is not None and len(key) >= 3 else set()
             entries.append((key, number, steps, any(n > page.number for n in titles.get(key, ()))))
         # The printed page numbers differ from the pages of the PDF by one offset, so most entries agree on it.
@@ -585,21 +590,32 @@ def _contents_pages(pages, size, head_pages):
         named_on[page.number] += named
         words_on[page.number] += len(words)
         rows = [ln.text.strip() for ln in words if ln.size < HEAD_SIZE * size]
-        shape = shapes.setdefault(page.number, [0, 0, [], set(), set(), 0])
+        shape = shapes.setdefault(page.number, [0, 0, [], [], set(), 0, 0])
         shape[0] += len(rows)
         shape[1] += sum(bool(CONTENTS_LEADER.search(t)) for t in rows)
         # A year at the end of a line is no page number, and one scan can have two pages.
         shape[2] += [int(m.group(1)) for m in map(CONTENTS_END.search, rows) if m and int(m.group(1)) <= 2 * last]
-        shape[3] |= {key for key, *_ in entries if len(key) >= 3 and any(n != page.number for n in shown.get(key, ()))}
+        shape[3] += [numbers for numbers in dotted if numbers]
         shape[4] |= agreed
         shape[5] += sum(bool(CONTENTS_MARK.search(t)) for t in rows)
+        run = 0
+        for t in rows:
+            run = 0 if CONTENTS_LEADER.search(t) or CONTENTS_END.search(t) else run + 1
+            shape[6] = max(shape[6], run)
     # OCR can lose the page numbers after the dots, and long entries take two lines, so the shape of the lines counts too.
     shaped = {}
-    for n, (rows, leaders, ends, known, agreed, marks) in shapes.items():
-        if ends != sorted(ends) or len(set(ends)) < 2:
+    for n, (rows, leaders, ends, known, agreed, marks, run) in shapes.items():
+        # More lines than those of a long entry between two page numbers are prose.
+        if ends != sorted(ends) or len(set(ends)) < 2 or run > CONTENTS_RUN:
             continue
         if leaders >= CONTENTS_LEADERS and 2 * leaders >= rows:
-            shaped[n] = len(known) >= 2
+            # The rows of a table or a form can name words of other pages, but titles stand on the pages in their order.
+            place, order = 0, 0
+            for numbers in known:
+                later = [k for k in numbers if k >= place]
+                if later:
+                    place, order = min(later), order + 1
+            shaped[n] = order >= 2 and 3 * order >= 2 * len(known)
         # The dates of a diary go up too, but without a mark before the number and only to the last day of a month.
         elif len(ends) >= CONTENTS_ENDS and 4 * len(ends) >= rows and (ends[-1] - ends[0] > MONTH_DAYS or marks >= CONTENTS_ENDS):
             shaped[n] = len(agreed) >= CONTENTS_OFFSET_LINES

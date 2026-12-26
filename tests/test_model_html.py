@@ -152,14 +152,14 @@ class Separators(unittest.TestCase):
         return out
 
     def test_misread_rows_of_stars_are_separators(self):
-        reads = ['* * *', '* * *', '♦ * *', 'X- X- X-', ['*', '*', '*'], '* x- t^-', '*', 'ss* X- X-', '* « *', '** *']
+        reads = ['* * *', '* * *', '♦ * *', 'X- X- X-', ['*', '*', '*'], '* x- t^-', '*', 'ss* X- X-', '* « *', '** *', 'X* X* X*']
         book = classify(self.pages(reads))
-        self.assertEqual([text for _, _, text in blocks(book) if len(text) < 12], ['* * *'] * 10)
+        self.assertEqual([text for _, _, text in blocks(book) if len(text) < 12], ['* * *'] * 11)
         self.assertFalse([b for b in blocks(book) if b[0] == 'section_header'])
 
     def test_short_lines_beside_separators_stay(self):
         # A number, a word, an omitted line of a poem and the initials of a person are no stars.
-        reads = ['* * *', '* * *', '* * *', '12', 'Ah!', '— — —', 'J. K.', 'IV', '* II *', 'V. *', 'x-y = z', 'a^n = b', 'Ah- no!', 'No- no-', 'a* = b*', 'a* b*', '* V* *', 'II* *', 'A- B-']
+        reads = ['* * *', '* * *', '* * *', '12', 'Ah!', '— — —', 'J. K.', 'IV', '* II *', 'V. *', 'x-y = z', 'a^n = b', 'Ah- no!', 'No- no-', 'a* = b*', 'a* b*', '* V* *', 'II* *', 'A- B-', 'k- k-', 'X*']
         book = book_model.Book('en', pages=self.pages(reads))
         self.assertEqual(model_separators.mark_separators(book), 3)
         self.assertEqual([p.lines[12].text for p in book.pages[3:]], reads[3:])
@@ -2300,6 +2300,25 @@ class Contents(unittest.TestCase):
         rows = [r for k, t in enumerate(titles) for r in t[:-1] + [f'{t[-1]} / {1 + 2 * k}']]
         found = [text for _, text in self.heads(self.chapters(titles, rows, height=40))]
         self.assertEqual(found, [' '.join(t) for t in titles])
+
+    def test_years_in_titles_after_the_page_numbers_keep_all_titles(self):
+        names = ('The Winter', 'The Forest of 1914', 'The Mill', 'The Hills', 'The Coast of 1905', 'The Harbour')
+        rows = [f'{1 + 2 * k} {t}' for k, t in enumerate(names)]
+        self.assertEqual([text for _, text in self.heads(self.chapters([[t] for t in names], rows, height=40))], list(names))
+
+    def test_page_with_prose_and_a_table_beside_the_contents_is_text(self):
+        rows = [f'{t} ..... {1 + 2 * k}' for k, t in enumerate(self.PLAIN)]
+        pages = self.chapters([[t] for t in self.PLAIN], rows)
+        table = [line(LEFT, 1100 + k * PITCH, f'{t} .... {4 + 3 * k}', width=1000) for k, t in enumerate(('Latvia', 'Estonia', 'Poland', 'Finland', 'Sweden', 'Norway'))]
+        pages[2] = page(3, prose(300, 12) + table)
+        book = classify(pages)
+        self.assertEqual({ref[0] for b in book.blocks if b.kind == 'document_index' for ref in b.lines}, {2})
+
+    def test_two_tables_with_the_same_rows_are_no_contents(self):
+        names = ('Latvia', 'Estonia', 'Poland', 'Finland', 'Sweden', 'Norway')
+        tables = [page(n, [line(LEFT, 300 + k * PITCH, f'{t} .......... {step * (k + 1)}', width=1500) for k, t in enumerate(names)] + prose(900, 5)) for n, step in ((3, 2), (6, 4))]
+        book = classify([body_page(1), body_page(2), tables[0], body_page(4), body_page(5), tables[1], body_page(7)])
+        self.assertFalse([b for b in book.blocks if b.kind == 'document_index'])
 
     def test_dates_of_a_diary_are_no_contents(self):
         days = ('Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday')

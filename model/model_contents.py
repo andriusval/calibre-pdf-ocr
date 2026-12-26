@@ -2,6 +2,7 @@
 
 import collections
 import difflib
+import itertools
 import re
 import unicodedata
 from calibre_plugins.pdf_ocr.model.model_geometry import BODY_WORDS, HEAD_MAX_WORDS, letters_of, median
@@ -57,7 +58,7 @@ class Entry:
         self.keys = list(dict.fromkeys(k for k in map(letters_of, texts) if len(k) >= 2))
 
 
-def read_entries(pages, contents, below=True):
+def read_entries(pages, contents, below=True, numbered_chapters=True):
     # Gives the entries in their order with the page number or None; below takes a number on the next line before one in the text.
     out, before = [], ''
     # A title page can name the headings of the book too, but it has no page numbers.
@@ -73,7 +74,7 @@ def read_entries(pages, contents, below=True):
         margin = median([ln.left for ln in lines if letters_of(ln.text)], left)
         texts = [ln.text.strip() for ln in lines]
         # When entries have a number at both ends, the first one is the number of the chapter.
-        chapters = sum(bool(START_NUMBER.match(t) and END_NUMBER.search(t)) for t in texts) >= NUMBERED_ENTRIES
+        chapters = numbered_chapters and sum(bool(START_NUMBER.match(t) and END_NUMBER.search(t)) for t in texts) >= NUMBERED_ENTRIES
         dots = sum(bool(LEADER_ROW.search(t)) for t in texts) >= DOTTED_ENTRIES
         for k, ln in enumerate(lines):
             text = ln.text.strip()
@@ -82,14 +83,17 @@ def read_entries(pages, contents, below=True):
             alone = re.fullmatch(r'\W*(\d{1,4})\W*', lines[k + 1].text.strip()) if k + 1 < len(lines) else None
             end, start = END_NUMBER.search(text), START_NUMBER.match(text)
             number = int(end.group(1)) if end else None
-            if alone and (not end or below and end.group(0)[:end.start(1) - end.start()].isspace()):
+            if start and end and not numbered_chapters:
+                # In this reading, the page numbers stand first, and a number at the end is a part of the title.
+                number, text = int(start.group(1)), text[start.end():]
+            elif alone and (not end or below and end.group(0)[:end.start(1) - end.start()].isspace()):
                 # OCR reads the page number as the next line, so a number in the text, such as a year, stays in the title.
                 number = int(alone.group(1))
             elif end:
                 text = text[:end.start(1)]
             elif start and not chapters:
                 number, text = int(start.group(1)), text[start.end():]
-            entry = Entry(text, number, before, abs(ln.left - margin) <= ENTRY_INDENT * (right - left) and ln.right - left >= FULL_ENTRY * (right - left), dots)
+            entry = Entry(text, number, before, min(abs(ln.left - margin), ln.left - left) <= ENTRY_INDENT * (right - left) and ln.right - left >= FULL_ENTRY * (right - left), dots)
             if entry.keys:
                 out.append(entry)
             before = '' if number is not None else entry.text
@@ -133,8 +137,8 @@ class Titles:
                         keys[letters_of(' '.join(ln.text for ln in lines[i:i + count]))].add(page.number)
         entries, steps = [], collections.Counter()
         # A year in a title or a chapter number in its own column looks like a page number, so the reading that agrees better counts.
-        for below in (True, False):
-            read = read_entries(pages, contents, below)
+        for below, chapters in itertools.product((True, False), repeat=2):
+            read = read_entries(pages, contents, below, chapters)
             count = collections.Counter(s for e in read if e.number is not None for s in {n - e.number for key in e.keys for n in keys.get(key, ())})
             if max(count.values(), default=0) > max(steps.values(), default=0):
                 entries, steps = read, count
