@@ -232,7 +232,22 @@ class DrawingParts(unittest.TestCase):
         self.assertEqual(ink_pictures._with_parts([drawing], [(100, 900, 600, 40)], [], 90), [drawing])
         # Marks that OCR reads in the drawing do not stop the join, but a line of text does.
         self.assertEqual(ink_pictures._with_parts([drawing], [strip], [(200, 720, 60, 30, 99.0, 'II', (1,))], 90), [both])
-        self.assertEqual(ink_pictures._with_parts([drawing], [strip], [(200, 720, 200, 30, 99.0, 'caption', (1,))], 90), [drawing])
+        for text in ('caption', 'Jo', '7', '圖3'):
+            self.assertEqual(ink_pictures._with_parts([drawing], [strip], [(200, 720, 200, 30, 99.0, text, (1,))], 90), [drawing], text)
+
+    def test_the_text_between_two_pictures_stops_the_join(self):
+        photos, strip = [(100, 100, 500, 400), (560, 600, 600, 500)], (100, 560, 40, 340)
+        self.assertEqual(ink_pictures._with_parts(photos, [strip, (620, 100, 40, 520)], [(700, 540, 60, 30, 99.0, '1913', (1,))], 90), photos)
+        self.assertEqual(len(ink_pictures._with_parts(photos, [strip], [], 90)), 1)
+
+    def test_a_line_that_nobody_read_is_no_part_of_a_drawing(self):
+        image = Image.new('L', (900, 200), 0)
+        draw = ImageDraw.Draw(image)
+        for x in range(20, 800, 30):
+            draw.rectangle((x, 20, x + 18, 50), fill=255)
+        draw.rectangle((20, 120, 800, 160), outline=255, width=3)
+        self.assertTrue(ink_pictures._printed(image, (10, 10, 800, 50), 300))
+        self.assertFalse(ink_pictures._printed(image, (10, 110, 800, 60), 300))
 
     def test_a_frame_around_text_does_not_join_a_drawing(self):
         self.assertEqual(ink_pictures._with_parts([(100, 100, 600, 600)], [(100, 720, 600, 200)], [(200, 800, 200, 30, 99.0, 'text', (1,))], 90), [(100, 100, 600, 600)])

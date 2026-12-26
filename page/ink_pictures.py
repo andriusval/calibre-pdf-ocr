@@ -3,7 +3,7 @@
 import contextlib
 import re
 
-from calibre_plugins.pdf_ocr.page.common import DPI, beside_text, is_short_text, is_word_line, open_image, without_signs
+from calibre_plugins.pdf_ocr.page.common import DPI, beside_text, is_short_text, is_word_line, median, open_image, without_signs
 
 # Tesseract marks a picture as a block without words; a smaller block is a rule, a speck or an ornament, in inches.
 PICTURE_MIN_SIDE = 0.4
@@ -14,6 +14,10 @@ PICTURE_MAX_RATIO = 12
 # A part of a drawing can be narrower than a picture, and it stands at most this far from the drawing, in inches.
 PART_MIN_SIDE = 0.08
 PART_GAP = 0.3
+# A line of print has this height in inches and at least so many narrow pieces.
+PRINT_MIN = 0.03
+PRINT_MAX = 0.35
+PRINT_LETTERS = 6
 # Cells of 1/50 inch are fast, and they are small enough that a picture does not join the text near it.
 INK_CELL = 1 / 50
 # One dark pixel can be dust, so a cell must have this many dark pixels to have ink.
@@ -284,28 +288,45 @@ def ink_pictures(image_path, words, dpi=DPI, contrast=INK_CONTRAST, max_gray=INK
     signs = [word for word in words if word[4] >= INK_WORD_CONF and re.search(r'[^\W_]', word[5])]
     boxes += _sketch_rows([box for box in sketches if box not in boxes], boxes, signs, dpi)
     # Two parts of one picture that do not touch can have boxes that overlap, and the book must not show that area twice.
-    boxes = _merge_boxes(_with_parts(_merge_boxes(boxes), [box for box in parts if box not in boxes], words, PART_GAP * dpi))
+    boxes = _merge_boxes(_with_parts(_merge_boxes(boxes), [box for box in parts if box not in boxes and not _printed(dark, box, dpi)], words, PART_GAP * dpi))
     # calibre puts each picture before the first text below its top, and it expects the pictures of a page in that order.
     return sorted(boxes, key=lambda box: (box[1], box[0]))
 
 
+def _printed(dark, box, dpi):
+    # Tells if a part looks like lines of text that nobody read, because the search for lost lines must still see them.
+    from PIL import Image
+    part = dark.crop((box[0], box[1], box[0] + box[2], box[1] + box[3]))
+    rows = part.resize((1, box[3]), Image.Resampling.BOX).tobytes()
+    lines = [m.span() for m in re.finditer(rb'[^\x00]+', rows) if m.end() - m.start() >= PRINT_MIN * dpi]
+    like = 0
+    for top, bottom in lines:
+        letters = [m.end() - m.start() for m in re.finditer(rb'[^\x00]+', part.crop((0, top, box[2], bottom)).resize((box[2], 1), Image.Resampling.BOX).tobytes())]
+        like += bottom - top <= PRINT_MAX * dpi and len(letters) >= PRINT_LETTERS and median(letters) <= bottom - top
+    return 2 * like > len(lines)
+
+
 def _with_parts(boxes, parts, words, gap):
     # A long strip or an empty frame is no picture alone, but beside a drawing it is a part of it.
-    real = [w for w in words if re.search(r'[^\W\d_]{3}', w[5])]
+    real = [w for w in words if re.search(r'[^\W_]', w[5]) and not re.fullmatch(r'[Il|\W_]+', w[5])]
 
     def texts(box):
         return sum(box[0] <= w[0] + w[2] / 2 <= box[0] + box[2] and box[1] <= w[1] + w[3] / 2 <= box[1] + box[3] for w in real)
+
+    def near(a, b):
+        return max(a[0], b[0]) - min(a[0] + a[2], b[0] + b[2]) <= gap and max(a[1], b[1]) - min(a[1] + a[3], b[1] + b[3]) <= gap
     parts, found = [box for box in parts if not texts(box)], True
     while found:
         found = False
         for part in parts:
-            for k, box in enumerate(boxes):
-                left, top = min(box[0], part[0]), min(box[1], part[1])
-                both = (left, top, max(box[0] + box[2], part[0] + part[2]) - left, max(box[1] + box[3], part[1] + part[3]) - top)
-                beside = max(box[0], part[0]) - min(box[0] + box[2], part[0] + part[2]) <= gap and max(box[1], part[1]) - min(box[1] + box[3], part[1] + part[3]) <= gap
-                # The text between a drawing and a part must not go into the picture.
-                if beside and texts(both) == texts(box):
-                    boxes, parts, found = [*boxes[:k], both, *boxes[k + 1:]], [p for p in parts if p is not part], True
+            for box in boxes:
+                if not near(box, part):
+                    continue
+                # The larger box can also meet other pictures, and no text may stand between any of them.
+                joined = _merge_boxes([(min(box[0], part[0]), min(box[1], part[1]), max(box[0] + box[2], part[0] + part[2]) - min(box[0], part[0]),
+                                        max(box[1] + box[3], part[1] + part[3]) - min(box[1], part[1]))] + [b for b in boxes if b is not box])
+                if sum(map(texts, joined)) == sum(map(texts, boxes)):
+                    boxes, parts, found = joined, [p for p in parts if p is not part], True
                     break
             if found:
                 break
