@@ -327,6 +327,9 @@ def _parts(ln, numbers, box):
                 runs[-1][1] = max(x1, runs[-1][1])
             elif x1 > x0:
                 runs.append([x0, x1])
+        # An estimated place can be outside the line, and then only the whole line has the word.
+        if not runs:
+            return [(box[0], box[2])]
         # A read of nearly the whole line costs as much as the read of all of it.
         return [(box[0], box[2])] if sum(b - a for a, b in runs) >= NEARLY * (box[2] - box[0]) else [tuple(run) for run in runs]
     for k in sorted({near for k in numbers for near in (k - 1, k, k + 1) if 0 <= near < len(words)}):

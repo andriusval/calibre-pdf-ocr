@@ -250,6 +250,7 @@ class ReadLine(unittest.TestCase):
             self.assertEqual(foreign_words._parts(ln, [4], box), [(387, 672)])
             self.assertEqual(foreign_words._parts(ln, [1, 6], box), [(27, 312), (627, 912)])
             self.assertEqual(foreign_words._parts(ln, [1, 4, 7], box), [(0, 960)])
+            self.assertEqual(foreign_words._parts(ln, [7], (0, 0, 300, 37)), [(0, 300)])
 
     def test_a_word_inside_the_box_of_another_does_not_cut_it(self):
         ln = line(*[('namas', 90 + k) for k in range(5)])

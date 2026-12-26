@@ -208,7 +208,9 @@ class CacheTest(unittest.TestCase):
             self.assertEqual(left(), [['0.gz', '1.gz', '2.gz', '3.gz']] * 2)
             with mock.patch.object(ocr_cache.random, 'sample', return_value=[255]):
                 ocr_cache.trim(250 * ocr_cache.FOLDERS)
-            self.assertEqual(left(), [['0.gz', '1.gz', '2.gz', '3.gz'], ['0.gz', '1.gz']])
+                self.assertEqual(left(), [['0.gz', '1.gz', '2.gz', '3.gz'], ['0.gz', '1.gz']])
+                ocr_cache.trim(1)
+            self.assertEqual(left()[1], ['0.gz'])
 
 
 class LayoutTest(unittest.TestCase):

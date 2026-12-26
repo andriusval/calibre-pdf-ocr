@@ -143,7 +143,8 @@ def trim(max_bytes=None, folders=TRIM_FOLDERS):
         except OSError:
             continue
         total = sum(size for _, size, _ in entries)
-        for _, size, path in sorted(entries):
+        # A small limit gives a folder less than one entry, and the newest one can be of this book.
+        for _, size, path in sorted(entries)[:-1]:
             if total <= share:
                 break
             try:
