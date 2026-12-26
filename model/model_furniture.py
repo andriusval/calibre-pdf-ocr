@@ -1357,7 +1357,8 @@ def _table_lines(page):
     out = []
     for table in page.pictures:
         x, y, w, h = table.box
-        out += [(x, y + k * h // len(table.rows), w, h // len(table.rows), ' '.join(row), None) for k, row in enumerate(table.rows or ())]
+        # The numbers of the cells are no page numbers.
+        out += [(x, y + k * h // len(table.rows), w, h // len(table.rows), re.sub(r'\d', '', ' '.join(row)), None) for k, row in enumerate(table.rows or ())]
     return out
 
 

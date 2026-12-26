@@ -3,6 +3,7 @@
 import html
 import re
 
+from calibre_plugins.pdf_ocr.page import ink_pictures
 from calibre_plugins.pdf_ocr.page.common import median
 
 # Text is darker than the gray fill of a shaded table, so this limit keeps the text and removes the fill.
@@ -17,8 +18,13 @@ BAND_MAX_SPREAD = 18
 BAND_PAPER = 30
 # A column gap of a table is wider than a word gap, which is about a third of the word height.
 COLUMN_GAP = 0.9
-# Ink outside the words and the lines of a table is a picture in a cell or text that the layer lost.
-MAX_OTHER_INK = 0.01
+# Ink outside the words of a cell is a picture or lost text; this is a part of the square of the word height.
+LOST_INK = 0.08
+# These parts of a cell in light gray show a pale picture and the fill of a cell.
+PALE_CONTRAST = 40
+PALE_PICTURE = 0.05
+PALE_FILL = 0.85
+MAX_CELL_LINES = 8
 # A grid with one or two rows is often only the head of a table whose other rows have no lines.
 MIN_LAYER_ROWS = 3
 MIN_ROWS = 2
@@ -110,9 +116,37 @@ def _open_sides(grid, across, dpi):
     return box, ys, xs
 
 
+def _hidden_parts(page, places, rows, rules, pad):
+    # Tells if a cell has a picture or text that the layer lost, because the book would show neither of them.
+    from PIL import Image, ImageChops, ImageDraw
+    height = median([w[3] for row in rows for c in row for w in c], 1)
+    paper = ink_pictures.paper_level(page)
+    free = Image.new('L', page.size, 255)
+    draw = ImageDraw.Draw(free)
+    for x, y, w, h, *_ in [(l, t, r - l, b - t) for t, b, l, r in rules] + [w for row in rows for c in row for w in c]:
+        draw.rectangle((x - pad, y - pad, x + w + pad, y + h + pad), fill=0)
+    dark = ImageChops.multiply(page.point([255 if v < INK_GRAY else 0 for v in range(256)]), free)
+    pale = ImageChops.multiply(page.point([255 if v < paper - PALE_CONTRAST else 0 for v in range(256)]), free)
+
+    def ink(image, box):
+        return image.crop(box).histogram()[255]
+    for boxes, cells in zip(places, rows):
+        for box, cell in zip(boxes, cells):
+            if min(box[2] - box[0], box[3] - box[1]) < height:
+                continue
+            # One lost digit is enough in a cell without words, but in the other cells the boxes of the words are not exact.
+            if ink(dark, box) > (LOST_INK if not cell else 1) * height ** 2:
+                return True
+            share = ink(pale, box) / max(1, ink(free, box))
+            # The gray fill of a cell covers it all, but a photo has paper around it.
+            if PALE_PICTURE < share < PALE_FILL or not cell and share >= PALE_FILL and not any(
+                    c and ink(pale, b) >= PALE_FILL * max(1, ink(free, b)) for b, c in zip(boxes, cells)):
+                return True
+    return False
+
+
 def from_words(page, words, dpi):
     # Returns the ruled tables whose text the PDF has, as (left, top, width, height, rows, ruled), and the indexes of their lines.
-    from PIL import ImageDraw
     page = page.convert('L')
     ink = page.point([255 if v < INK_GRAY else 0 for v in range(256)])
     across, down = _rules(ink, dpi)
@@ -126,7 +160,10 @@ def from_words(page, words, dpi):
         # A line that goes on outside the grid is not a row of the table, and its words must stay together.
         if len(inside) < sum(w[6] in lines for w in words):
             continue
-        rows = [[[w for w in inside if y0 <= w[1] + w[3] / 2 < y1 and x0 <= w[0] + w[2] / 2 < x1] for x0, x1 in zip(xs, xs[1:])] for y0, y1 in zip(ys, ys[1:])]
+        places = [[(x0, y0, x1, y1) for x0, x1 in zip(xs, xs[1:])] for y0, y1 in zip(ys, ys[1:])]
+        rows = [[[w for w in inside if y0 <= w[1] + w[3] / 2 < y1 and x0 <= w[0] + w[2] / 2 < x1] for x0, y0, x1, y1 in row] for row in places]
+        if _hidden_parts(page, places, rows, across + down, pad):
+            continue
         # A thick or tilted line counts as two lines, and the narrow strip between them is no row or column.
         rows = [r for r in rows if any(r)]
         rows = [list(r) for r in zip(*(c for c in zip(*rows) if any(c)))]
@@ -134,11 +171,8 @@ def from_words(page, words, dpi):
         # A word on the outer line of the grid has no cell, and it must not go out of the book.
         if sum(map(len, cells)) < len(inside) or len(rows) < MIN_LAYER_ROWS or len(rows[0]) < 2 or sum(1 for c in cells if c) < MIN_FILLED * len(cells):
             continue
-        other = ink.crop(box)
-        draw = ImageDraw.Draw(other)
-        for x, y, w, h, *_ in [(l, t, r - l, b - t) for t, b, l, r in across + down] + inside:
-            draw.rectangle((x - box[0] - pad, y - box[1] - pad, x + w - box[0] + pad, y + h - box[1] + pad), fill=0)
-        if other.histogram()[255] > MAX_OTHER_INK * other.width * other.height:
+        # A page with lines between its text columns has many lines of prose in one cell.
+        if any(len(_rows(c)) > MAX_CELL_LINES for c in cells):
             continue
         out.append((box[0], box[1], box[2] - box[0], box[3] - box[1], [[_cell_text(c) for c in r] for r in rows], True))
         used |= lines

@@ -249,6 +249,30 @@ class LayerTables(unittest.TestCase):
         ImageDraw.Draw(image).rectangle((750, 210, 980, 290), fill=0)
         self.assertEqual(tables.from_words(image, words, 300), ([], set()))
 
+    def test_a_row_or_a_photo_that_the_words_do_not_show_keeps_the_text(self):
+        for gray, box in ((0, (620, 335, 650, 350)), (150, (600, 215, 950, 285))):
+            image, words = self.page((100, 500, 1000, 1397))
+            ImageDraw.Draw(image).rectangle(box, fill=gray)
+            words = [w for w in words if not (box[0] <= w[0] + w[2] / 2 and w[1] // 100 == box[1] // 100 and w[0] == 600)]
+            self.assertEqual(tables.from_words(image, words, 300), ([], set()), gray)
+
+    def test_the_gray_fill_of_a_row_is_no_photo(self):
+        image, words = self.page((100, 500, 1000, 1397))
+        ImageDraw.Draw(image).rectangle((104, 104, 1396, 199), fill=190)
+        for x in (500, 1000):
+            ImageDraw.Draw(image).rectangle((x, 100, x + 3, 503), fill=0)
+        self.assertEqual(len(tables.from_words(image, words[1:], 300)[0]), 1)
+
+    def test_columns_of_prose_with_lines_are_no_table(self):
+        image = Image.new('L', (1500, 2000), 255)
+        draw = ImageDraw.Draw(image)
+        for y in (100, 200, 1000, 1900):
+            draw.rectangle((100, y, 1400, y + 3), fill=0)
+        for x in (500, 1000):
+            draw.rectangle((x, 100, x + 3, 1903), fill=0)
+        words = [(x, y, 300, 30, 99.0, 'prose', (x, y)) for x in (120, 520, 1020) for y in (130, *range(220, 960, 50), *range(1020, 1860, 50))]
+        self.assertEqual(tables.from_words(image, words, 300), ([], set()))
+
     def test_a_frame_around_text_is_no_table(self):
         image, words = self.page((100, 1397))
         self.assertEqual(tables.from_words(image, words, 300), ([], set()))

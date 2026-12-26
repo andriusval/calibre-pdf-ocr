@@ -280,5 +280,14 @@ class ScanPagesTest(unittest.TestCase):
         self.assertEqual(len(model.pages[1].lines), 0)
 
 
+class TablePages(unittest.TestCase):
+    def test_a_page_with_only_a_table_has_text(self):
+        def page(number, rows):
+            return book_model.Page(number, 1000, 1500, 300, '', [], [book_model.Picture((100, 100, 800, 900), 't.html', 'table', '', rows, True)])
+        book = book_model.Book('en', None, None, 0)
+        book.pages = [page(n, rows) for n, rows in ((1, []), (2, [['1960', '1970000']] * 10), (3, []))]
+        self.assertEqual(scan_pages.candidates(book), [3])
+
+
 if __name__ == '__main__':
     unittest.main()

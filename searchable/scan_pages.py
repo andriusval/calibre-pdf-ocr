@@ -34,14 +34,14 @@ def _letters(text):
     return len(LETTER_RE.findall(text))
 
 
-def _table_letters(page):
-    return sum(_letters(cell) for p in page.pictures if p.kind == 'table' for row in p.rows for cell in row)
+def _table_letters(page, digits=False):
+    return sum(len(''.join(cell.split())) if digits else _letters(cell) for p in page.pictures if p.kind == 'table' for row in p.rows for cell in row)
 
 
 def candidates(model):
     # The first page of a PDF is its cover, which stays a picture; a preview has other pages first.
     from calibre_plugins.pdf_ocr.report import pdf_page
-    return [p.number for p in model.pages if pdf_page(p.number) > 1 and sum(len(''.join(ln.text.split())) for ln in p.lines) < MIN_TEXT]
+    return [p.number for p in model.pages if pdf_page(p.number) > 1 and sum(len(''.join(ln.text.split())) for ln in p.lines) + _table_letters(p, digits=True) < MIN_TEXT]
 
 
 def ink_outside(pgm, boxes=()):
@@ -100,7 +100,7 @@ def _inked(model, pdf_path, numbers, log):
     # An empty page, or a page that shows only its few layer words, needs no OCR engine, which can be a large download.
     pages = {p.number: p for p in model.pages}
     try:
-        found = on_page_images(pdf_path, numbers, lambda n, pgm: has_ink(pgm, page_parts(pages[n], pages[n].lines)))
+        found = on_page_images(pdf_path, numbers, lambda n, pgm: has_ink(pgm, page_parts(pages[n], pages[n].lines + [p for p in pages[n].pictures if p.kind == 'table'])))
         return [n for n, ink in zip(numbers, found) if ink]
     except Exception as e:
         # Without the check, OCR reads also the empty pages, so no text is lost.
