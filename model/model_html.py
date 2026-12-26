@@ -10,7 +10,7 @@ from calibre_plugins.pdf_ocr.model.model_geometry import (
     same_type)
 from calibre_plugins.pdf_ocr.model import model_contents, model_outline
 from calibre_plugins.pdf_ocr.model.model_separators import mark_separators
-from calibre_plugins.pdf_ocr.model.model_furniture import _roman, mark_chapter_numbers, mark_furniture, mark_lone_sheet_marks, mark_misread_numbers, mark_noise, mark_numbered_edges, mark_numbered_heads, mark_order_marks, mark_section_numbers, mark_sheet_marks, mark_title_numbers
+from calibre_plugins.pdf_ocr.model.model_furniture import _roman, mark_chapter_numbers, mark_furniture, mark_head_leads, mark_lone_sheet_marks, mark_misread_numbers, mark_noise, mark_numbered_edges, mark_numbered_heads, mark_order_marks, mark_section_numbers, mark_sheet_marks, mark_title_numbers
 from calibre_plugins.pdf_ocr.model.model_labels import CHAPTER_LABEL, LABEL_FIRST, label_order, label_word, label_words, number_order, ordinal_labels, title_numbers
 from calibre_plugins.pdf_ocr.model import book_model
 from calibre_plugins.pdf_ocr.model.model_writer import html_document, write_html
@@ -783,14 +783,16 @@ def _section_levels(book, sections):
         if numbers[k] and k and end - k >= SECTION_ROW:
             rows.append((k, end))
         k = end
+    small = numbers.count(False) >= SECTION_CHAPTERS and sum(starts[end] - starts[k] for k, end in rows) < SECTION_PAGES * (max(used) - min(used) + 1)
     # Numbers that start again below each title are the chapters of the parts, and they keep their page breaks.
     values = [[int(t) if t.isdigit() else _roman(t.upper()) or 0 for t in (re.sub(r'\W', '', ln.text) for _, ln in tops[k:end])] for k, end in rows]
     if len(rows) > 1 and all(row[0] < before[-1] and (row[0] <= PART_FIRST or len(rows) > PART_FIRST) for before, row in zip(values, values[1:])):
-        for k, end in rows:
-            for b, _ in tops[k:end]:
-                b.level, b.in_part = 2, True
-        return
-    if numbers.count(False) >= SECTION_CHAPTERS and sum(starts[end] - starts[k] for k, end in rows) < SECTION_PAGES * (max(used) - min(used) + 1):
+        if not small:
+            # All numbers go below the titles, so that the contents have one level for them.
+            for (b, _), number in zip(tops, numbers):
+                b.level, b.in_part = (2, True) if number else (b.level, False)
+            return
+    if small:
         for k, end in rows:
             for b, _ in tops[k:end]:
                 b.level = 2
@@ -1028,7 +1030,7 @@ def classify(book, log, outline=()):
     separators = mark_separators(book)
     _drop_book_style(book)
     numbered = mark_numbered_heads(book)
-    furniture = numbered + mark_sheet_marks(book) + mark_furniture(book) + mark_numbered_edges(book)
+    furniture = numbered + mark_sheet_marks(book) + mark_furniture(book) + mark_numbered_edges(book) + mark_head_leads(book)
     noise = mark_noise(book)
     furniture += mark_order_marks(book) + mark_misread_numbers(book) + mark_lone_sheet_marks(book)
     numbers = mark_chapter_numbers(book)

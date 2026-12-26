@@ -25,6 +25,11 @@ HEAD_PLACE = 3
 HEAD_LOWER = 1.5
 # A contents line and a chapter title repeat a head in the body, so a subheading is far more often in the body.
 INNER_SHARE = 2
+# The first words of a head on this many pages are the author or the title of the book, perhaps with a misread letter.
+LEAD_WORDS = 2
+LEAD_LETTERS = 8
+LEAD_PAGES = 8
+LEAD_RATIO = 0.85
 # A printer's mark below a page number is short, such as a sheet number and the name of the author.
 MARK_WORDS = 4
 # Real text lines have a median word confidence above 70, but a frame or a pattern read as text is below 40.
@@ -85,6 +90,8 @@ NUMBER_GAP = 1.3
 LETTERS_PLACE = 0.6
 NUMBER_NEAR = 4
 NUMBERS_NEAR = 4
+# A misread page number has at most this many letters.
+MISREAD_WORD = 3
 # One Chinese or Japanese character can be a whole word, and these scripts start here.
 WORD_SIGNS = 0x2e80
 VALUE = re.compile(r'[=+<>%:,²³]|\d/\d|\.$')
@@ -108,6 +115,8 @@ NUMBERED_EDGES = 4
 SHEET_PAGES = (16, 32, 24, 12, 8)
 # This many sheet numbers that go up by one with each sheet are no chance.
 SHEET_MARKS = 3
+# The smallest sheet has 8 pages, and one scan can show two of them.
+SHEET_STEP = 4
 # A caption such as "Fig. 3" has fewer letters than a short title, and this part of a title must stand on a title page.
 SHEET_LETTERS = 5
 SHEET_TITLE = 0.7
@@ -450,6 +459,40 @@ def mark_furniture(book):
     return furniture.mark()
 
 
+def _head_lead(text):
+    # Gives the letters of the first two words, such as the name of the author, or None for a shorter start.
+    words = _head_words(text)[:LEAD_WORDS]
+    return ''.join(words) if len(words) == LEAD_WORDS and min(map(len, words)) > 1 and sum(map(len, words)) >= LEAD_LETTERS else None
+
+
+def mark_head_leads(book):
+    # A head with the title of a short text can stand on one page only, but its author stands on many pages.
+    scales, leads = book.point_scales(), collections.defaultdict(list)
+    for page in book.pages:
+        heads = [ln for ln in page.lines if ln.role == 'running_head' and ln.box[1] < page.height / 2 and _head_lead(ln.text)]
+        for ln in heads[:1]:
+            leads[_head_lead(ln.text)].append((ln.box[1] * scales[page.number], ln.box[3] * scales[page.number]))
+    usual = {lead: (median([y for y, _ in at]), median([h for _, h in at])) for lead, at in leads.items() if len(at) >= LEAD_PAGES}
+    marked = 0
+    for page in book.pages if usual else ():
+        shown = sorted((ln for ln in page.lines if ln.role != 'marks' and ln.text.strip()), key=lambda ln: ln.box[1])
+        lead = _head_lead(shown[0].text) if len(shown) > 1 and shown[0].role == 'text' else None
+        if not lead or len(_head_words(shown[0].text)) > FURNITURE_MAX_WORDS:
+            continue
+        ln, scale = shown[0], scales[page.number]
+        steps = [b.box[1] - a.box[1] for a, b in zip(shown[1:], shown[2:]) if b.box[1] - a.box[1] > ln.box[3] / 2]
+        # The first line of the text has the step of the page below it, also when it starts with the same name.
+        if shown[1].box[1] - ln.box[1] < FURNITURE_GAP * median(steps, ln.box[3]):
+            continue
+        for known, (y, height) in usual.items():
+            same = lead == known or difflib.SequenceMatcher(None, lead, known, autojunk=False).ratio() >= LEAD_RATIO
+            if same and abs(ln.box[1] * scale - y) <= height and ln.box[3] * scale <= HEAD_MAX_SIZE * height:
+                ln.role = 'running_head'
+                marked += 1
+                break
+    return marked
+
+
 def mark_numbered_edges(book):
     # A line whose words repeat at one edge and whose number is mostly the page number is a running head of any type size.
     if book.page_offset is None:
@@ -567,13 +610,16 @@ def mark_order_marks(book):
         last = max(text, key=lambda ln: ln.box[1], default=None)
         mark = ORDER_MARK.fullmatch(last.text.strip()) if last and len(text) > 1 and last.box[1] >= ORDER_FOOT * page.height else None
         if mark:
-            found[mark.group(2)].append((int(mark.group(1)), last))
+            tops = sorted(ln.box[1] for ln in text)
+            steps = [b - a for a, b in zip(tops, tops[1:]) if b - a > last.box[3] / 2]
+            # The last line of a paragraph and a table cell have the step of the text or other cells beside them.
+            if last.box[1] - tops[-2] >= NUMBER_GAP * median(steps, last.box[3]) and int(mark.group(2)):
+                found[mark.group(2)].append((int(mark.group(1)), page.number, last))
     marked = 0
     for marks in found.values():
-        sheets = [n for n, _ in marks]
-        # The same number beside numbers that go up from page to page is no value of the text.
-        if len(marks) >= SHEET_MARKS and all(a < b for a, b in zip(sheets, sheets[1:])):
-            for _, ln in marks:
+        # Each sheet has many pages, so numbers that go up faster are values or dates of the text.
+        if len(marks) >= SHEET_MARKS and all(0 < SHEET_STEP * (b[0] - a[0]) <= b[1] - a[1] for a, b in zip(marks, marks[1:])):
+            for _, _, ln in marks:
                 ln.role = 'running_head'
             marked += len(marks)
     return marked
@@ -625,6 +671,7 @@ def mark_misread_numbers(book):
     middles = {side: [(ln.box[0] + ln.box[2] / 2) / page.width for page, ln in numbers if page.number % 2 == side] for side in (0, 1)}
     # A book with numbers only on one side of the spread gives that place to the other side too.
     across = {side: median(middles[side] or middles[1 - side]) for side in (0, 1)}
+    words = collections.Counter(w.lower() for page in book.pages for ln in page.lines if ln.role == 'text' for w in WORD_RE.findall(ln.text))
     marked = 0
     for page in book.pages:
         want = str(page.number - book.offset_at(page.number))
@@ -648,7 +695,10 @@ def mark_misread_numbers(book):
         apart = beside is not None and abs(ln.box[1] - beside.box[1]) >= NUMBER_GAP * median(steps, 0)
         # Letters can be a word or a chapter number, so they go only where the nearest pages have their number.
         near = sum(n in numbered for n in range(page.number - NUMBER_NEAR, page.number + NUMBER_NEAR + 1)) >= NUMBERS_NEAR
-        letters = near and away <= LETTERS_PLACE and foot and all(ord(c) < WORD_SIGNS for c in ln.text)
+        plain = re.sub(r'\W', '', ln.text)
+        # A longer word of the book or a Roman number can be the end of the text, such as "Yes" or "XII".
+        word = len(plain) > MISREAD_WORD or len(plain) == MISREAD_WORD and words[plain.lower()] > 1 or len(plain) > 1 and ROMAN.fullmatch(plain) and plain.isupper()
+        letters = near and away <= LETTERS_PLACE and foot and any(map(str.isalpha, plain)) and not word and all(ord(c) < WORD_SIGNS for c in ln.text)
         # A full stop or a sign can show a value or the end of a sentence.
         sign = (letters or any(c.isdigit() for c in ln.text)) and not VALUE.search(ln.text.strip())
         if _as_digits(ln.text) == want or apart and sign and len(text) >= PAGE_BODY_LINES:
@@ -855,7 +905,8 @@ def mark_section_numbers(book):
                 continue
             # A number with a smaller gap above it is sure when it is the only one that the order lacks between two pages.
             for a, b in zip(chain, chain[1:]):
-                lost = [ln for n, number, ln in others if n == rows[a][0] + 1 == rows[b][0] - 1 and rows[a][1] <= number <= rows[b][1]]
+                lost = [ln for n, number, ln in others if n == rows[a][0] + 1 == rows[b][0] - 1
+                        and (rows[a][1], rows[a][2].box[1]) < (number, ln.box[1]) < (rows[b][1], rows[b][2].box[1])]
                 lines += lost if len(lost) == 1 else []
             roman |= set(map(id, lines))
             # OCR reads a "V" as a small letter, but a book can also print all its numbers so.

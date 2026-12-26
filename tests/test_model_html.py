@@ -889,6 +889,29 @@ def section_pages(numbers, top=300, role='text'):
     return pages
 
 
+class LayerWords(unittest.TestCase):
+    def repaired(self, text, layer_route=True):
+        from unittest import mock
+        from calibre_plugins.pdf_ocr.repair import word_repair
+        known = set('į jį ją jos jis ji ir pažvelgė žiūrėjo plaukus namus'.split())
+        fixer = types.SimpleNamespace(recognized=lambda w: w.lower() in known, suggest=lambda w: [], valid=lambda w: w.lower() in known)
+        # The merged word is in the layer too, as in each book of the text layer route.
+        with mock.patch.object(word_repair, 'text_layer', return_value=re.sub('<[^>]+>', ' ', text)):
+            return word_repair._repair_words(f'<html><body>{text}</body></html>', 'book.pdf', fixer, set(), layer_route)[0]
+
+    def test_a_merged_word_of_the_layer_splits_when_the_book_has_the_pair_more_often(self):
+        often = '<p>' + 'jis žiūrėjo į jį ir į jį ' * 10 + '</p>'
+        self.assertIn('pažvelgė į jį.', self.repaired(often + '<p>ji pažvelgė įjį.</p>' * 5))
+        self.assertIn('pažvelgė į jį.', self.repaired(often + '<p>ji pažvelgė įjį.</p>' * 30))
+        self.assertIn('pažvelgė įjį.', self.repaired(often + '<p>ji pažvelgė įjį.</p>' * 70))
+        self.assertIn('pažvelgė įjį.', self.repaired(often + '<p>ji pažvelgė įjį.</p>' * 5, layer_route=False))
+
+    def test_a_lost_space_after_a_comma_comes_back_between_two_words(self):
+        self.assertIn('plaukus, ji', self.repaired('<p>žiūrėjo plaukus,ji ir</p>'))
+        for text in ('<p>į,ji</p>', '<p>plaukus,xyz</p>', '<p>12,ji</p>', '<p>www.plaukus,ji.lt</p>', '<p title="plaukus,ji">ir</p>'):
+            self.assertIn(text, self.repaired(text), text)
+
+
 class Plays(unittest.TestCase):
     NAMES = ('ANNA', 'THE OLD MAN', 'Peter', 'Maria', 'John')
 
@@ -1004,6 +1027,15 @@ class SectionNumbers(unittest.TestCase):
         self.assertEqual(levels, [(1, False)] + [(2, True)] * 3 + [(1, False)] + [(2, True)] * 4)
         self.assertEqual((text.count('<h2 class="chapter"'), text.count('<h3 class="chapter"')), (2, 7))
         self.assertEqual({level for level, _ in self.parts(['3', '4', '5'], ['3', '4', '5', '6'], ['4', '5', '6'])[0]}, {1, 2})
+
+    def test_a_row_without_a_title_and_a_short_row_get_the_level_of_the_others(self):
+        pages = section_pages(['1', '2', '3'])
+        for numbers in (['1', '2', '3', '4'], ['1', '2', '3']):
+            pages += [page(0, [line(900, 300, f'The {len(numbers)} Mill', height=60, width=600)] + prose(500, 20))] + section_pages(numbers)
+        for n, p in enumerate(pages, 1):
+            p.number = n
+        self.assertEqual({b.level for b in classify(pages).blocks if b.in_part or len(b.lines) == 1 and b.kind == 'section_header' and b.level == 2}, {2})
+        self.assertEqual(sum(b.in_part for b in classify(pages).blocks), 10)
 
     def test_numbers_that_go_on_below_the_titles_stay_chapters(self):
         for rows in ((['1', '2', '3'], ['4', '5', '6']), (['1', '2', '3', '4', '5'],), (['1', '2', '3', '4', '5'], ['3', '4', '5'])):
@@ -1298,7 +1330,7 @@ class PageNumbers(unittest.TestCase):
     def test_marks_at_the_place_of_the_page_number_go(self):
         for text in ('716', 'J57', '2Z3', 'aa', 'V', 'i U', 'io^'):
             self.assertNotEqual(self.misread_book(text).pages[4].lines[-1].role, 'text', text)
-        for text in ('J.', 'x=1', '1/2', '9 d.', '3:2', '5,2', 'word', '完'):
+        for text in ('J.', 'x=1', '1/2', '9 d.', '3:2', '5,2', 'Amen', 'XII', 'sun', '* * *', '—', '完'):
             self.assertEqual(self.misread_book(text).pages[4].lines[-1].role, 'text', text)
         self.assertEqual(self.misread_book('716', at=300 + 24 * PITCH).pages[4].lines[-1].role, 'text')
 
@@ -1324,6 +1356,27 @@ class PageNumbers(unittest.TestCase):
         self.assertEqual(classify(far).pages[14].lines[-1].role, 'text')
         self.assertEqual(self.misread_book('Is', at=300 + 24 * PITCH + 80).pages[4].lines[-1].role, 'text')
 
+    def lead_book(self, heads, gap=2 * PITCH):
+        pages = []
+        for n in range(1, 21):
+            p = body_page(n)
+            p.lines.insert(0, line(700, 300 - gap, heads.get(n, f'JOHN MILLER. The {("Old", "New")[n > 10]} River'), width=900))
+            pages.append(p)
+        book = classify(pages)
+        return [n for n in heads if book.pages[n - 1].lines[0].role == 'text']
+
+    def test_a_head_with_the_author_of_the_other_heads_goes(self):
+        self.assertEqual(self.lead_book({5: 'JOHN MILLER. The Hills', 14: 'JOHN MILIER. Cold Water'}), [])
+        self.assertEqual(self.lead_book({5: 'PETER BAKER. The Hills', 14: 'The Hills'}), [5, 14])
+
+    def test_a_line_of_the_text_that_starts_with_the_author_stays(self):
+        pages = [body_page(n) for n in range(1, 21)]
+        for p in pages[:10]:
+            p.lines.insert(0, line(700, 300 - 2 * PITCH, 'JOHN MILLER. The Old River', width=900))
+        for p in pages[10:]:
+            p.lines[0].text = 'John Miller went home'
+        self.assertEqual({p.lines[0].role for p in classify(pages).pages[10:]}, {'text'})
+
     def order_book(self, marks):
         pages = [body_page(n) for n in range(1, 60)]
         for n, text in marks.items():
@@ -1333,7 +1386,8 @@ class PageNumbers(unittest.TestCase):
 
     def test_sheet_numbers_with_the_number_of_the_order_go(self):
         self.assertEqual(self.order_book({5: '3 — 2570', 21: '4.—2570', 53: '5. 2570'}), [])
-        for marks in ({5: '3 — 2570', 21: '4 — 2570'}, {5: '3 — 2570', 21: '2 — 2570', 53: '4 — 2570'}, {5: '3 — 1941', 21: '4 — 1942', 53: '5 — 1943'}):
+        for marks in ({5: '3 — 2570', 21: '4 — 2570'}, {5: '3 — 2570', 21: '2 — 2570', 53: '4 — 2570'}, {5: '3 — 1941', 21: '4 — 1942', 53: '5 — 1943'},
+                      {5: '3 000', 21: '5 000', 53: '12 000'}, {5: '3.1941', 6: '4.1941', 7: '5.1941'}):
             self.assertEqual(self.order_book(marks), list(marks))
 
     def foot_book(self, foot):

@@ -29,6 +29,8 @@ FREQUENT_LENGTH = 4
 PREFIX_SHARE = 0.125
 # OCR glues two words only by chance, so a glued word occurs at most this often in the book.
 MAX_GLUED_COUNT = 2
+# A text layer can merge most pairs of two short words, such as "į jį", so one right pair for this many merged ones is enough.
+GLUED_SHARE = 3
 # A one-letter word that sticks to the next word is one of this many most frequent words of the book.
 LETTER_WORDS = 30
 WORD_RE = re.compile(r"[^\W\d_]+(?:['’-][^\W\d_]+)*", re.UNICODE)
@@ -181,6 +183,7 @@ def split_repairs(ocr, texts, layer_text, recognized):
 def frequent_splits(ocr, texts, layer, recognized, suggest):
     # OCR can glue a frequent short word to the next word, as in "irjausdama", and the pair can be too rare for split_repairs.
     counts = collections.Counter(w.lower() for w in ocr)
+    pairs = collections.Counter(zip([w.lower() for w in ocr], [w.lower() for w in ocr[1:]]))
     common = [w for w, _ in counts.most_common(FREQUENT_WORDS)]
     firsts = {w for w in common if len(w) <= FREQUENT_LENGTH}
     known = [w for w in counts if len(w) >= 4 and recognized(w)]
@@ -206,7 +209,7 @@ def frequent_splits(ocr, texts, layer, recognized, suggest):
     for n, w in enumerate(ocr):
         low = w.lower()
         # A capital can start a name, and a word that the book repeats or that the text layer has is a real word.
-        if (len(w) == 3 and w[0].islower() and counts[low] <= MAX_GLUED_COUNT and low[0] in letters and low[1:] in common
+        if (len(w) == 3 and w[0].islower() and (counts[low] <= MAX_GLUED_COUNT or GLUED_SHARE * pairs[low[0], low[1:]] >= counts[low]) and low[0] in letters and low[1:] in common
                 and low not in layer_words and not recognized(w) and recognized(w[0]) and recognized(w[1:])):
             # Hunspell offers no split for a short word, so two frequent words of the book decide alone.
             repairs[n] = f'{w[0]} {w[1:]}'
@@ -227,6 +230,8 @@ def frequent_splits(ocr, texts, layer, recognized, suggest):
     return repairs
 
 
+# Two words with a comma but no space between them; a number, an address or a one-letter mark is no such pair.
+GLUED_COMMA_RE = re.compile(r'(?<![\w@/.,-])([^\W\d_]{2,}),(?=([^\W\d_]{2,})(?![\w@/]))', re.UNICODE)
 # Every comma of every script, such as the Arabic and the ideographic comma, leaves a sentence open.
 COMMAS = ''.join(c for c in map(chr, range(sys.maxunicode + 1))
                  if unicodedata.category(c) == 'Po' and 'COMMA' in unicodedata.name(c, ''))
@@ -877,7 +882,20 @@ def repair_scans(index, log, repair=None):
     return frozenset(t for piece in pieces[1::2] for t in re.split(r'<[^>]*>', piece) if t.strip())
 
 
-def _repair_words(html, pdf_path, fixer, unsure):
+def _space_commas(html, recognized):
+    # The text layer of an OCR program can lose the space after a comma, and the dictionary knows both words.
+    def fix(m):
+        return f'{m.group(1)}, ' if recognized(m.group(1)) and recognized(m.group(2)) else m.group(0)
+    parts, texts = body_parts(html)
+    count = 0
+    for i in texts:
+        new = GLUED_COMMA_RE.sub(fix, parts[i])
+        count += len(new) - len(parts[i])
+        parts[i] = new
+    return ''.join(parts), count
+
+
+def _repair_words(html, pdf_path, fixer, unsure, layer_route=False):
     # Repairs words from the text layer, then their lost marks, and splits merged words; returns the HTML and the number of each.
     recognized = fixer.recognized
     # The scanned pages of a born-digital PDF have no layer text of their own, so there is no path and no comparison.
@@ -888,12 +906,15 @@ def _repair_words(html, pdf_path, fixer, unsure):
         return layer_repairs(ocr, layer, recognized) if len(layer) >= MIN_LAYER_WORDS else {}
 
     def merged(ocr, texts):
-        return {**frequent_splits(ocr, texts, layer, recognized, fixer.suggest), **split_repairs(ocr, texts, layer_text, recognized)}
+        # On the text layer route, the book has the words of the layer, so a merged word there is no sign of a real word.
+        words, text = ([], '') if layer_route else (layer, layer_text)
+        return {**frequent_splits(ocr, texts, words, recognized, fixer.suggest), **split_repairs(ocr, texts, text, recognized)}
     html, repaired = _change_words(html, from_layer)
     # The text layer shows the true word, so a guess of the lost marks comes after it, but a split needs the repaired words.
     html, marks = fix_marks(html, recognized, unsure, fixer.valid) if unsure else (html, 0)
     html, splits = _change_words(html, merged)
-    return html, repaired, marks, splits
+    html, commas = _space_commas(html, recognized) if layer_route else (html, 0)
+    return html, repaired, marks, splits + commas
 
 
 def _change_words(html, find):
@@ -937,7 +958,7 @@ def repair_html(index, pdf_path, lang_code, log, line_splits=frozenset(), layer_
         counts['layer'] = counts['merged'] = 0
         html, counts['digits'] = fix_capital_digits(html, recognized, fixer.rank)
         if cased:
-            html, counts['layer'], counts['marks'], counts['merged'] = _repair_words(html, pdf_path, fixer, unsure)
+            html, counts['layer'], counts['marks'], counts['merged'] = _repair_words(html, pdf_path, fixer, unsure, layer_route)
         else:
             html, counts['marks'] = fix_marks(html, recognized, unsure, fixer.valid) if unsure else (html, 0)
             # Without capital letters, nothing marks a name, so the repairs that can change a name do not run.
