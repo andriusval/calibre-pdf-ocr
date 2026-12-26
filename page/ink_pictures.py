@@ -56,6 +56,27 @@ DROPPED_LINES = 0.2
 # In the box of a word on the paper, at least this part of the pixels is light.
 PAPER_LIGHT = 0.5
 
+# A photo that fills a page is darker than paper and has many tones, but a coloured page has one tone.
+PHOTO_MEDIAN = 195
+PHOTO_LIGHT = 215
+PHOTO_TONES = 40
+PHOTO_SEEN = 0.05
+
+
+def _full_photo(page, f):
+    # The sky or the water of a photo can be as light as paper, and the ink search then takes only parts of the photo.
+    small = page.reduce(f)
+    w, h = small.size
+    dx, dy = round(w * PHOTO_SEEN), round(h * PHOTO_SEEN)
+    # The edges can show the white bed of the scanner.
+    values = sorted(small.crop((dx, dy, w - dx, h - dy)).tobytes())
+
+    def level(share):
+        return values[int(share * (len(values) - 1))]
+    if not values or level(0.5) >= PHOTO_MEDIAN or level(0.75) >= PHOTO_LIGHT or level(0.95) - level(0.05) < PHOTO_TONES:
+        return None
+    return (0, 0, page.width, page.height)
+
 
 def _merge_boxes(boxes):
     # Tesseract can split one picture into blocks that overlap, so such blocks become one box around all of them.
@@ -239,6 +260,9 @@ def ink_pictures(image_path, words, dpi=DPI, contrast=INK_CONTRAST, max_gray=INK
         w, h = page.width // f, page.height // f
         if w < 3 or h < 3:
             return []
+        photo = None if words else _full_photo(page, f)
+        if photo:
+            return [photo]
         paper = paper_level(page)
         limit = min(max_gray, paper - contrast)
         dark = page.crop((0, 0, w * f, h * f)).point([255 if v < limit else 0 for v in range(256)])

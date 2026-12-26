@@ -127,6 +127,14 @@ class LinePictures(unittest.TestCase):
             draw.line(((left, 400), (left + 30, 380 + height), (left + 160, 400 + height), (left + 130, 400)), fill=20, width=4)
         return ink_pictures.ink_pictures(None, list(words), 300, image=image)
 
+    def test_a_photo_that_fills_a_page_without_text_is_one_picture(self):
+        # The upper half is a light sky and the lower half is dark water.
+        photo = Image.linear_gradient('L').resize((1500, 1500)).point([80 + v // 2 for v in range(256)]).transpose(Image.Transpose.FLIP_TOP_BOTTOM)
+        self.assertEqual(ink_pictures.ink_pictures(None, [], 300, image=photo), [(0, 0, 1500, 1500)])
+        # A page of one colour has nothing for the book.
+        self.assertEqual(ink_pictures.ink_pictures(None, [], 300, image=Image.new('L', (1500, 1500), 180)), [])
+        self.assertNotEqual(ink_pictures.ink_pictures(None, [(300, 300, 200, 40, 99.0, 'word', (0,))], 300, image=photo), [(0, 0, 1500, 1500)])
+
     def test_a_row_of_small_sketches_is_one_picture(self):
         found = self.sketches(300, 600, 900)
         self.assertEqual(len(found), 1)

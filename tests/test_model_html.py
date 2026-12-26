@@ -949,6 +949,26 @@ class Plays(unittest.TestCase):
         found = model_html._speakers(lines)
         return [ln.text for ln in lines if id(ln.line) in found]
 
+    def capital_play(self, names, speeches):
+        pages, k = [], 0
+        for n in range(1, 21):
+            rows, top = [], 200
+            for _ in range(speeches):
+                rows.append(line(LEFT + 60, top, names[k % len(names)], height=22, width=200))
+                rows += prose(top + 1.5 * PITCH, 3, first=k)
+                top, k = top + 6 * PITCH, k + 1
+            pages.append(page(n, rows))
+        return pages
+
+    def test_a_play_of_two_persons_keeps_the_names_at_the_page_top(self):
+        for names in (('ANNA', 'PETER'), ('ANNA', 'PETER', 'MARIA')):
+            found = blocks(classify(self.capital_play(names, 5)))
+            self.assertEqual(sum(text in names for kind, _, text in found if kind == 'text'), 100, names)
+            self.assertFalse([text for kind, _, text in found if kind == 'section_header'], names)
+
+    def test_a_subheading_once_on_each_page_is_no_speaker(self):
+        self.assertEqual(model_furniture.play_names(book_model.Book('en', pages=self.capital_play(('INGREDIENTS', 'METHOD'), 2))), frozenset())
+
     def test_few_repeated_lines_are_no_speakers(self):
         four = [t for name in ('Anna', 'Peter', 'Maria', 'John') * 10 for t in (name, 'The river ran past the mill.')]
         self.assertEqual(self.speakers(*four), [])
@@ -3176,6 +3196,24 @@ class FootOfPage(unittest.TestCase):
         notes = [line(LEFT - 50, 1000 + k * 40, 'a note in small type that is wider than the text', height=28, width=RIGHT - LEFT + 100) for k in range(14)]
         lines = [model_geometry.LineMeasures(None, ln, 1.0) for ln in prose(300, 10) + notes]
         self.assertEqual(model_geometry.body_edges(lines, LINE), (LEFT, RIGHT))
+
+    def test_verse_does_not_give_the_margins_of_the_small_text_below_it(self):
+        verse = [line(700, 300 + k * PITCH, 'The river ran past the mill', width=600 + k % 3 * 100) for k in range(8)]
+        lines = [model_geometry.LineMeasures(None, ln, 1.0) for ln in verse + prose(300 + 9 * PITCH, 24, height=33)]
+        self.assertEqual(model_geometry.body_edges(lines, LINE)[1], RIGHT)
+
+    def test_an_italian_article_and_a_list_are_no_misread_number(self):
+        for body, texts in (('mill1', ['1 La famiglia dei signori di Firenze e', 'i Medici erano padroni della terra']), ('mill', ['h. The mill', 'i. The river', 'j. The hill'])):
+            notes = [line(LEFT, 300 + 13 * PITCH + k * 90, text, height=32) for k, text in enumerate(texts)]
+            lines = prose(300, 11) + [line(LEFT, 300 + 11 * PITCH, f'the river ran past the old {body} and the boys', width=RIGHT - LEFT)] + notes
+            found = classify([body_page(1), page(2, lines), body_page(3)])
+            self.assertEqual([ln.text for ln in found.pages[1].lines[-len(texts):]], texts)
+
+    def test_a_list_in_small_type_with_even_steps_is_no_note(self):
+        lines = [line(LEFT, 300 + n * 208 + k * 56, text, height=36, width=RIGHT - LEFT) for n in range(5)
+                 for k, text in enumerate((f'{n + 1}. The river ran past the old mill and the boys', 'watched it from the bank while the sun', 'went down behind the hills'))]
+        found = blocks(classify([body_page(1), body_page(2), page(3, lines), body_page(4)]))
+        self.assertNotIn('footnote', [kind for kind, _, _ in found])
 
     def test_a_first_mark_read_as_a_letter_is_a_number_again(self):
         def first(note, mark='', gap=2 * PITCH, more=()):

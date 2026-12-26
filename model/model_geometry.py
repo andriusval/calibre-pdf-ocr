@@ -272,7 +272,9 @@ def body_edges(lines, height):
         return None, None
     # The notes at the foot can be wider than the text and have more lines, but a poem in small type inside the text counts.
     full = [ln for ln in body if ln.height >= EDGE_TYPE * height]
-    if len(full) >= PAGE_BODY_LINES:
+    right = quantile([ln.right for ln in full], 0.8) if full else 0
+    # Verse and titles have no common right edge, so they do not give the margins of the text below them.
+    if len(full) >= PAGE_BODY_LINES and 2 * sum(abs(ln.right - right) <= height for ln in full) >= len(full):
         foot = max(ln.top for ln in full)
         body = [ln for ln in body if ln.top <= foot]
     return quantile([ln.left for ln in body], 0.2), quantile([ln.right for ln in body], 0.8)

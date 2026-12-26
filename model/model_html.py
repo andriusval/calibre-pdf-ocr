@@ -11,7 +11,7 @@ from calibre_plugins.pdf_ocr.model.model_geometry import (
 from calibre_plugins.pdf_ocr.model import model_contents, model_outline
 from calibre_plugins.pdf_ocr.model.model_captions import mark_captions
 from calibre_plugins.pdf_ocr.model.model_separators import mark_separators
-from calibre_plugins.pdf_ocr.model.model_furniture import _roman, mark_chapter_numbers, mark_furniture, mark_head_leads, mark_lone_sheet_marks, mark_misread_numbers, mark_noise, mark_numbered_edges, mark_numbered_heads, mark_order_marks, mark_section_numbers, mark_sheet_marks, mark_title_numbers
+from calibre_plugins.pdf_ocr.model.model_furniture import _roman, mark_chapter_numbers, mark_furniture, mark_head_leads, mark_lone_sheet_marks, mark_misread_numbers, mark_noise, mark_numbered_edges, mark_numbered_heads, mark_order_marks, mark_section_numbers, play_names, mark_sheet_marks, mark_title_numbers
 from calibre_plugins.pdf_ocr.model.model_labels import CHAPTER_LABEL, LABEL_FIRST, label_order, label_word, label_words, number_order, ordinal_labels, title_numbers
 from calibre_plugins.pdf_ocr.model import book_model
 from calibre_plugins.pdf_ocr.model.model_writer import html_document, write_html
@@ -67,6 +67,8 @@ MISREAD_MARK = re.compile(r'(?:\d{1,2}\b[.)]?|[*†‡§°^\'"“”‘’]{1,2}
 QUOTES = '\'"“”‘’»«'
 # Notes under the columns of a page start below this share of the page height.
 NOTE_ZONE = 0.6
+# The next letter or Roman number of a list shows that an "i" or an "l" beside it is no misread number.
+OTHER_MARK = re.compile(r'\(?(?:[ivx]{2,}|II|11|ll|[^\W\d_]\.)(?!\w)')
 MISREAD_ONE = re.compile(r'[il]\.?\s+[\'‘“„"«]?(?![a-ząčęėįšųūž])[^\W\d_]')
 # The text layer glues a raised note mark to the first word of its note, as in "1Cf" or "8'Naturane".
 RAISED_START = re.compile(r'(?:\d{1,3}|[*†‡§])[\'‘“„"«]?[^\W\d_]')
@@ -278,7 +280,7 @@ class _Rules:
     def heading(self, ln, left, right):
         if id(ln.line) in self.sections:
             return True
-        if id(ln.line) in self.strays:
+        if id(ln.line) in self.strays or id(ln.line) in self.speakers:
             return False
         # A full line of the body is never a heading, even with tall letters.
         if ln.words > HEAD_MAX_WORDS:
@@ -312,6 +314,8 @@ class _Rules:
 
     def caps_title(self, ln, right):
         # Gives the lines of a title in capitals, one to three short lines between two wide gaps, or None.
+        if id(ln.line) in self.speakers:
+            return None
         lines = self._title_lines(ln, CAPS_LINES)
         nxt = lines[-1]
         if ln.above is not None and ln.above < HEAD_SPACE * self.pitch or nxt.below is not None and nxt.below < HEAD_SPACE * self.pitch:
@@ -978,7 +982,7 @@ def _has_mark(lines, note):
 
 def _lone_mark(order, k, pitch):
     # The mark in the body can be misread too, and then a wide gap shows the note; a list goes on with "ii".
-    return order[k].text[1] == '.' and order[k].top - order[k - 1].top >= NOTE_GAP * pitch and not any(re.match(r'\(?(ii|II|11|ll)\b', o.text) for o in order[k:])
+    return order[k].text[1] == '.' and order[k].top - order[k - 1].top >= NOTE_GAP * pitch and not any(OTHER_MARK.match(o.text) for o in order[k + 1:] + order[k - 1:k])
 
 
 def _repair_note_marks(pages, height, pitch):
@@ -986,6 +990,9 @@ def _repair_note_marks(pages, height, pitch):
     count = 0
     for _, lines, _ in pages:
         order = sorted(lines, key=lambda ln: ln.top)
+        # A page has only one note with this number, so an "i" beside a real "1" is a word.
+        if any(re.match(r'1(?!\d)', o.text) and o.height < NOTE_LINE_SCALE * height for o in order):
+            continue
         for k in range(1, len(order)):
             ln, words = order[k], getattr(order[k].line, 'words', ())
             if (MISREAD_ONE.match(ln.text) and words and words[0].text in ('i', 'l', 'i.', 'l.') and all(o.height < NOTE_LINE_SCALE * height for o in order[k:])
@@ -1007,7 +1014,10 @@ def _numbered_note(order, height, pitch):
         if gap >= NOTE_FULL_STEP * pitch or gap >= NOTE_STEP * pitch and NOTE_START.match(text):
             # A quotation or a caption can start with "12 men", so a small letter after the number needs the mark in the body.
             small = text.lstrip('0123456789*†‡§ .)')[:1].islower()
-            return k if NOTE_START.match(text) and (not small or _has_mark(order[:k], text)) else len(order)
+            # Lines that all have almost the body step are text in small type, not notes with one uneven step.
+            steps = [b.top - a.top for a, b in zip(order[k:], order[k + 1:])]
+            uneven = not steps or min(steps) < NOTE_STEP * pitch
+            return k if uneven and NOTE_START.match(text) and (not small or _has_mark(order[:k], text)) else len(order)
         k -= 1
     return len(order)
 
@@ -1157,8 +1167,9 @@ def classify(book, log, outline=()):
     book.blocks = []
     separators = mark_separators(book)
     _drop_book_style(book)
+    names = play_names(book)
     numbered = mark_numbered_heads(book)
-    furniture = numbered + mark_sheet_marks(book) + mark_furniture(book) + mark_numbered_edges(book) + mark_head_leads(book)
+    furniture = numbered + mark_sheet_marks(book) + mark_furniture(book, names) + mark_numbered_edges(book) + mark_head_leads(book)
     noise = mark_noise(book)
     furniture += mark_order_marks(book) + mark_misread_numbers(book) + mark_lone_sheet_marks(book)
     numbers = mark_chapter_numbers(book)
@@ -1175,7 +1186,7 @@ def classify(book, log, outline=()):
     marks = _repair_note_marks(pages, height, pitch)
     rules = _Rules(height, size, pitch, _vocabulary(every), sections, strays)
     rules.spaced = _spaced_book(pages, rules)
-    rules.speakers = _speakers(every)
+    rules.speakers = _speakers(every) | names
     parts = [WORD.match(b.text) for a, b in zip(every, every[1:]) if SPLIT_END.search(a.text)]
     rules.fragments = collections.Counter(m.group(0).lower() for m in parts if m)
     log.info(f'PDF OCR: own HTML: body line height {height:.1f} pt, word height {size:.1f} pt, line pitch {pitch:.1f} pt, '
@@ -1556,6 +1567,9 @@ class _Classifier:
             self._contents(lines)
             return
         self.text_lines, note_lines = _notes(lines, rules.height, rules.pitch, NOTE_ZONE * page.height * self.scales[page.number], rules.cuts)
+        if note_lines and id(note_lines[0].line) in rules.speakers:
+            # A speech or a stage direction in small type at the foot is no note.
+            self.text_lines, note_lines = self.text_lines + note_lines, []
         self.picture_labels = _picture_labels(page, lines, pictures, rules, self.scales[page.number])
         self.centered = _centered(self.text_lines, self.left, rules.height)
         self.ragged = self._ragged(self.text_lines)
@@ -1581,7 +1595,7 @@ class _Classifier:
                 continue
             self._flush()
             # A lowered start without a title starts a chapter, but a sentence that goes on from the page before does not.
-            start = (self.first_part and (ln is self.text_lines[0] or self.mark_first) and page.number in self.starts_at and not self.verse and not ln.text[:1].islower()
+            start = (self.first_part and (ln is self.text_lines[0] or self.mark_first) and page.number in self.starts_at and not self.verse and id(ln.line) not in rules.speakers and not ln.text[:1].islower()
                      and not self._sentence_goes_on() and not self._after_title())
             self.mark_first = False
             if start:

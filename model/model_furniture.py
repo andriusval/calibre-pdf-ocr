@@ -234,6 +234,31 @@ def _rising_numerals(book):
     runs = [list(run) for _, run in itertools.groupby(found, key=lambda item: item[0])]
     return frozenset(i for run in runs if len(run) < NUMERAL_RUN for _, i in run)
 
+# In a play, this many names in capitals stand this often alone on a line, and this part of all lines is a name.
+PLAY_NAMES = 2
+PLAY_SPEECHES = 5
+PLAY_SHARE = 0.08
+# A person speaks more than once on many pages, but a subheading such as "INGREDIENTS" stands once on its page.
+PLAY_AGAIN = 0.1
+
+
+def play_names(book):
+    # The name of a speaker can be the first line of a page, but unlike a running head it stands mostly inside the pages.
+    found, total = collections.defaultdict(list), 0
+    for page in book.pages:
+        lines = sorted((ln for ln in page.lines if ln.role == 'text' and ln.text.strip()), key=lambda ln: ln.box[1])
+        total += len(lines)
+        for k, ln in enumerate(lines):
+            if ln.text.isupper() and len(ln.text.split()) <= MARK_WORDS and len(letters_of(ln.text)) >= 3 and not re.search(r'\d', ln.text):
+                found[letters_of(ln.text)].append((page.number, EDGE_LINES <= k < len(lines) - EDGE_LINES, ln))
+    names = [rows for rows in found.values() if len(rows) >= PLAY_SPEECHES and 2 * sum(inner for _, inner, _ in rows) >= len(rows)]
+    count = sum(map(len, names))
+    again = count - sum(len({number for number, _, _ in rows}) for rows in names)
+    if len(names) < PLAY_NAMES or count < PLAY_SHARE * total or again < PLAY_AGAIN * count:
+        return frozenset()
+    # A stage direction, such as "PAUSE", repeats too, but it often stands at the foot of a page.
+    return frozenset(id(ln) for rows in found.values() if len(rows) >= PLAY_SPEECHES and sum(inner for _, inner, _ in rows) >= 2 for _, _, ln in rows)
+
 
 class _Head:
     # One text at one edge of the pages, with the pages, the places and the note numbers where it stands.
@@ -245,8 +270,8 @@ class _Head:
 
 class _Furniture:
     # Running heads repeat at the top or the foot of near pages, and a page number stands alone there.
-    def __init__(self, book):
-        self.book, self.scales = book, book.point_scales()
+    def __init__(self, book, names=frozenset()):
+        self.book, self.scales, self.names = book, book.point_scales(), names
         self.found, self.edges, self.firsts, self.own, self.offsets = {}, [], {}, {}, {}
         # The pairs of head rows that stand one below the other, so a next row of a head is known by its place.
         self.below = {}
@@ -284,7 +309,7 @@ class _Furniture:
 
     def candidate(self, ln, scale, page):
         # Only words of two letters or more count, because a separator, a page number and a spaced word add short tokens.
-        return (id(ln) not in self.numerals and letters_of(ln.text) and sum(len(w) >= 2 for w in WORD_RE.findall(ln.text)) <= FURNITURE_MAX_WORDS
+        return (id(ln) not in self.numerals and id(ln) not in self.names and letters_of(ln.text) and sum(len(w) >= 2 for w in WORD_RE.findall(ln.text)) <= FURNITURE_MAX_WORDS
                 and len(ln.text.split()) <= 2 * FURNITURE_MAX_WORDS and self.small(ln, scale, page))
 
     def pages_of(self, ln, place):
@@ -385,7 +410,7 @@ class _Furniture:
             side = sorted(self.found[key(ln)].sides[page.number % 2])
             # With an even count, the higher of the two middle places counts, because half of the pages of one side can start short chapters.
             return place == 'top' and bool(side) and self.place_of(ln, place, page) > side[(len(side) - 1) // 2] + HEAD_LOWER * step
-        return [ln for ln in row if key(ln) in self.heads and id(ln) not in self.numerals and not opens(ln) and ln.box[3] * scale < HEAD_SIZE * self.height
+        return [ln for ln in row if key(ln) in self.heads and id(ln) not in self.numerals and id(ln) not in self.names and not opens(ln) and ln.box[3] * scale < HEAD_SIZE * self.height
                 and abs(self.place_of(ln, place, page) - median(self.found[key(ln)].places, 0)) <= HEAD_PLACE * step
                 and self.place_of(ln, place, page) <= self.edge.get((place, page.number % 2), 0) + HEAD_PLACE * step]
 
@@ -456,9 +481,9 @@ class _Furniture:
         return marked
 
 
-def mark_furniture(book):
+def mark_furniture(book, names=frozenset()):
     # The search first collects the edge lines of all pages, because a head is known only by its repeats on other pages.
-    furniture = _Furniture(book)
+    furniture = _Furniture(book, names)
     furniture.collect()
     furniture.decide()
     return furniture.mark()
