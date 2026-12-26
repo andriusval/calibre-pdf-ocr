@@ -50,6 +50,11 @@ NOTE_GAP = 1.3
 SECTION_PAGES = 0.15
 SECTION_CHAPTERS = 3
 SECTION_ROW = 3
+# The titles above the numbers have one type size, up to this part of it.
+TITLE_TYPE = 0.1
+NUMBERED_TITLE = re.compile(r'(?:[IVX]+|\d{1,2})(?:[.)]\s*|\s+)[^\W\d_]')
+# Lines below this part of the usual line height are small type, such as the imprint.
+IMPRINT_SIZE = 0.8
 # OCR can lose the first chapter number of a part.
 PART_FIRST = 2
 # OCR reads a small raised number as a quote mark, a star or a digit.
@@ -738,6 +743,14 @@ def _title_pages(book):
     # Before the first page of body text, a page with several display lines is a title page, so its lines are no chapters.
     lines = book.lines_by_page()
     heads, other, labels = collections.defaultdict(int), collections.defaultdict(int), set()
+    # The imprint has many lines in small type, so only lines in the type of the body start the text of the book.
+    scales = book.point_scales()
+    heights = {(n, i): ln.box[3] * scales[n] for n, page_lines in lines.items() for i, ln in enumerate(page_lines)}
+    used = [(n, i) for b in book.blocks if b.kind != 'section_header' for n, i, *_ in b.lines]
+    usual = median([heights[ref] for ref in used if ref in heights], 0)
+
+    def small(b):
+        return max(heights.get((n, i), usual) for n, i, *_ in b.lines) < IMPRINT_SIZE * usual
     for b in book.blocks:
         if not b.lines:
             continue
@@ -746,25 +759,76 @@ def _title_pages(book):
             # A chapter label, such as "CHAPTER I", shows a chapter start, also on a short page.
             page_lines = lines.get(b.lines[0][0], [])
             text = page_lines[b.lines[0][1]].text if b.lines[0][1] < len(page_lines) else ''
-            if CHAPTER_LABEL.fullmatch(text.strip()) or LABEL_FIRST.match(text):
+            if (CHAPTER_LABEL.fullmatch(text.strip()) or LABEL_FIRST.match(text)) and not small(b):
                 labels.add(b.lines[0][0])
         else:
             for ln in b.lines:
                 other[ln[0]] += 1
-    body = [n for n in sorted(other) if other[n] >= PAGE_BODY_LINES]
+    large = collections.Counter(ref[0] for ref in used if heights.get(ref, usual) >= IMPRINT_SIZE * usual)
+    body = [n for n in sorted(other) if large[n] >= PAGE_BODY_LINES]
     if not body:
         return 0
     # A chapter label shows a short first page of a chapter, which stays; an author, a translator and a publisher can fill a title page.
     front = {n for n, k in heads.items() if n < body[0] and n not in labels and (k >= 2 or other[n])}
     # The largest display line of the front pages, or the first of equal lines, is the book title, so the first file keeps a heading.
-    shown = [b for b in book.blocks if b.kind == 'section_header' and b.lines and b.lines[0][0] in front]
+    early = [b for b in book.blocks if b.kind == 'section_header' and b.lines and b.lines[0][0] < body[0]]
+    other_titles = any(b.kind == 'section_header' and b.lines and not small(b) for b in book.blocks)
+    shown = [b for b in early if b.lines[0][0] in front and (not small(b) or not other_titles)]
     title = max(shown, key=lambda b: (b.size or 0, -b.lines[0][0]), default=None)
     changed = 0
     for b in book.blocks:
-        if b.kind == 'section_header' and b.lines and b.lines[0][0] in front and b is not title:
+        # A bold line of the imprint is no chapter, also when it stands alone on its page.
+        if b.kind == 'section_header' and b.lines and b is not title and (b.lines[0][0] in front or b.lines[0][0] < body[0] and small(b)):
             b.kind, b.level, b.align = 'text', 0, 'center'
             changed += 1
     return changed
+
+
+def _raise_titles(book, sections):
+    # Numbers that start again below titles of one type at the top of a page show that these titles are the chapters.
+    lines, heads, text = book.lines_by_page(), [], set()
+    for b in book.blocks:
+        if b.kind == 'section_header' and b.lines:
+            ln = lines[b.lines[0][0]][b.lines[0][1]]
+            number = len(b.lines) == 1 and id(ln) in sections and re.fullmatch(CHAPTER_NUMBER, ln.text) is not None
+            heads.append((b, _number_value(ln.text) if number else None, b.lines[0][0] not in text))
+        # Only the first heading of a page is at its top.
+        if b.kind != 'page_anchor':
+            text.update(n for n, *_ in b.lines)
+    rows = []
+    for b, value, top in heads:
+        if value is None:
+            if top:
+                rows.append((b, []))
+        elif rows and b.level == 1:
+            rows[-1][1].append(value)
+    named = [title for title, values in rows if len(values) >= SECTION_ROW and values[0] <= PART_FIRST and values == sorted(values)]
+    low = [b for b in named if b.level == 2]
+    # A title of another type can be the head of a part, so the titles above the numbers must have one size.
+    if len(low) < 2 or 2 * len(low) <= len(named) or max(b.size for b in low) - min(b.size for b in low) > TITLE_TYPE * low[0].size:
+        return 0
+    raised = {id(b) for b, value, top in heads if value is None and top and b.level == 2 and abs(b.size - low[0].size) <= TITLE_TYPE * low[0].size}
+    below, pages, found = False, 0, []
+    ends = [b.lines[0][0] for b, _, _ in heads[1:]] + [max(text)]
+    for (b, value, top), end in zip(heads, ends):
+        if id(b) in raised:
+            b.level, below = 1, True
+        elif b.level == 1:
+            # A number can have a title of its own beside it, such as "V From a Diary".
+            if value is None and not NUMBERED_TITLE.match(' '.join(lines[n][i].text for n, i, *_ in b.lines)):
+                below = False
+            elif below:
+                found.append(b)
+                pages += end - b.lines[0][0]
+    for b in found:
+        # The sections of a few short texts start no page.
+        b.level, b.in_part = 2, pages >= SECTION_PAGES * (max(text) - min(text) + 1)
+    return len(raised)
+
+
+def _number_value(text):
+    text = re.sub(r'\W', '', text)
+    return int(text) if text.isdigit() else _roman(text.upper()) or 0
 
 
 def _section_levels(book, sections):
@@ -785,7 +849,7 @@ def _section_levels(book, sections):
         k = end
     small = numbers.count(False) >= SECTION_CHAPTERS and sum(starts[end] - starts[k] for k, end in rows) < SECTION_PAGES * (max(used) - min(used) + 1)
     # Numbers that start again below each title are the chapters of the parts, and they keep their page breaks.
-    values = [[int(t) if t.isdigit() else _roman(t.upper()) or 0 for t in (re.sub(r'\W', '', ln.text) for _, ln in tops[k:end])] for k, end in rows]
+    values = [[_number_value(ln.text) for _, ln in tops[k:end]] for k, end in rows]
     if len(rows) > 1 and all(row[0] < before[-1] and (row[0] <= PART_FIRST or len(rows) > PART_FIRST) for before, row in zip(values, values[1:])):
         if not small:
             # All numbers go below the titles, so that the contents have one level for them.
@@ -1075,6 +1139,7 @@ def classify(book, log, outline=()):
     book.line_splits = c.line_splits
     cut = _cut_titles(book, c)
     titles = _title_pages(book)
+    raised = _raise_titles(book, sections)
     _section_levels(book, sections)
     demoted = _levels(book.blocks, len({p[0].number for p in pages if p[1]}))
     listed = _listed_levels(book, rules.listed, c.new_titles, rules.poems, rules.open_entries)
@@ -1092,7 +1157,7 @@ def classify(book, log, outline=()):
     short = _short_files(book.blocks, book.lines_by_page())
     numbered = repaired + number_order(book) + title_numbers(book) + label_order(book, c.labels)
     log.info(f'PDF OCR: own HTML: the printed contents show {listed} more titles and the first words of {len(titles_of.first)} texts')
-    log.info(f'PDF OCR: own HTML: {titles} title page lines are text, {demoted} frequent small headings are subheadings, '
+    log.info(f'PDF OCR: own HTML: {titles} title page lines are text, {demoted} frequent small headings are subheadings, {raised} titles above numbers are chapters, '
              f'{numbered} chapter numbers repaired by their order, {cut} titles joined to the rest of a split word, {short} titles share the screen of a short text')
     log.info(f'PDF OCR: own HTML: {c.heads} headings, {c.notes} footnote lines, {c.joins} paragraphs joined across a page break, '
              f'{c.glued} words joined at a line end, {c.verses} verse pages, {c.starts} chapters without a title, {c.scenes} scene breaks, {c.gaps} other empty lines')

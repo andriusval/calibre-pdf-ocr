@@ -1048,6 +1048,30 @@ class SectionNumbers(unittest.TestCase):
         self.assertEqual({b.level for b in classify(pages).blocks if b.in_part or len(b.lines) == 1 and b.kind == 'section_header' and b.level == 2}, {2})
         self.assertEqual(sum(b.in_part for b in classify(pages).blocks), 10)
 
+    def authors(self, sizes, rows, extra=()):
+        # Authors in a type a little larger than the body, each on a new page, with the numbers of the sections below them.
+        pages = []
+        for k, (size, numbers) in enumerate(zip(sizes, rows)):
+            pages += [page(0, [line(LEFT, 300, ('ANNA BAKER', 'JOHN MILLER', 'PETER COOPER', 'MARIA WELLS')[k], height=size, width=500, style='b')] + prose(500, 20))]
+            pages += section_pages(numbers) if numbers else [body_page(0)]
+        for n, p in enumerate(pages, 1):
+            p.number = n
+        book = classify(pages)
+        lines = book.lines_by_page()
+        return {lines[b.lines[0][0]][b.lines[0][1]].text + f' {b.lines[0][0]}': b.level for b in book.blocks if b.kind == 'section_header'}
+
+    def test_titles_of_one_type_above_numbers_that_start_again_are_the_chapters(self):
+        rows = (['1', '2', '3', '4'], ['1', '2', '3'], None, ['1', '2', '3', '4'])
+        levels = self.authors([46] * 4, rows)
+        self.assertEqual({level for text, level in levels.items() if text[0].isalpha()}, {1}, levels)
+        self.assertEqual({level for text, level in levels.items() if text[0].isdigit()}, {2}, levels)
+
+    def test_bold_lines_of_the_imprint_are_no_chapters(self):
+        bold = lambda y, text: line(LEFT, y, text, height=26, width=400, style='b')
+        imprint = page(1, [bold(300 + 200 * k, f'Editor number {k}') for k in range(3)] + [line(LEFT, 900 + 40 * k, 'the paper and the print of the book', height=26, width=600) for k in range(12)])
+        book = classify([imprint, page(2, [line(900, 300, 'The Old Mill', height=60, width=600)] + prose(500, 20))] + [body_page(n) for n in range(3, 8)])
+        self.assertEqual([(kind, text) for kind, _, text in blocks(book) if kind == 'section_header'], [('section_header', 'The Old Mill')])
+
     def test_numbers_that_go_on_below_the_titles_stay_chapters(self):
         for rows in ((['1', '2', '3'], ['4', '5', '6']), (['1', '2', '3', '4', '5'],), (['1', '2', '3', '4', '5'], ['3', '4', '5'])):
             self.assertEqual({level for level, _ in self.parts(*rows)[0]}, {1}, rows)
