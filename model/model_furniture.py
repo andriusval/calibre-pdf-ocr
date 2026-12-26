@@ -81,6 +81,12 @@ NUMBER_PLACE = 1.5
 NUMBER_SIZE = 1.5
 # A page number has more space to the text than a line of the text, in line steps.
 NUMBER_GAP = 1.3
+# Letters are the page number only closer to its place, and when this many pages of the nearest ones have their number there.
+LETTERS_PLACE = 0.6
+NUMBER_NEAR = 4
+NUMBERS_NEAR = 4
+# One Chinese or Japanese character can be a whole word, and these scripts start here.
+WORD_SIGNS = 0x2e80
 VALUE = re.compile(r'[=+<>%:,²³]|\d/\d|\.$')
 # The middle of a page number moves this part of the page width with the count of its digits.
 NUMBER_ACROSS = 0.05
@@ -109,6 +115,8 @@ TITLE_PAGES = 8
 # The sheet marks stand at one height from the page foot, and a turned scan moves them by this many body line heights.
 SHEET_PLACE = 2
 # A page number in plain digits, because a superscript digit such as "²" is a digit for Python too.
+ORDER_MARK = re.compile(r'\W*(\d{1,2})\W{1,5}(\d{3,6})\W*', re.ASCII)
+ORDER_FOOT = 0.8
 SHEET_MARK = re.compile(r'\W*\d{1,2}\W+[^\W\d_](?:.*[^\W\d_])?')
 PAGE_DIGITS = re.compile(r'\d{1,4}', re.ASCII)
 # A note number or mark before a word, but not a page number that OCR read with a letter such as "3I".
@@ -551,6 +559,26 @@ def mark_lone_sheet_marks(book):
     return marked
 
 
+def mark_order_marks(book):
+    # The printer puts the sheet number and the number of the order at the foot of the first page of each sheet.
+    found = collections.defaultdict(list)
+    for page in book.pages:
+        text = [ln for ln in page.lines if ln.role == 'text' and ln.text.strip()]
+        last = max(text, key=lambda ln: ln.box[1], default=None)
+        mark = ORDER_MARK.fullmatch(last.text.strip()) if last and len(text) > 1 and last.box[1] >= ORDER_FOOT * page.height else None
+        if mark:
+            found[mark.group(2)].append((int(mark.group(1)), last))
+    marked = 0
+    for marks in found.values():
+        sheets = [n for n, _ in marks]
+        # The same number beside numbers that go up from page to page is no value of the text.
+        if len(marks) >= SHEET_MARKS and all(a < b for a, b in zip(sheets, sheets[1:])):
+            for _, ln in marks:
+                ln.role = 'running_head'
+            marked += len(marks)
+    return marked
+
+
 def _mark_sheets(book, group, height, scales):
     def printed(page):
         # A scan can skip blank pages, but the printed page numbers count them.
@@ -593,6 +621,7 @@ def mark_misread_numbers(book):
     # The page numbers of a book stand at one height, and at one place across the page for the odd and for the even pages.
     middle = median([(ln.box[1] + ln.box[3] / 2) / page.height for page, ln in numbers])
     size = median([ln.box[3] / page.height for page, ln in numbers])
+    numbered = {page.number for page, _ in numbers}
     middles = {side: [(ln.box[0] + ln.box[2] / 2) / page.width for page, ln in numbers if page.number % 2 == side] for side in (0, 1)}
     # A book with numbers only on one side of the spread gives that place to the other side too.
     across = {side: median(middles[side] or middles[1 - side]) for side in (0, 1)}
@@ -608,7 +637,8 @@ def mark_misread_numbers(book):
         ln = text[-1] if foot else text[0]
         alone = not any(o is not ln and o.box[1] < ln.box[1] + ln.box[3] and ln.box[1] < o.box[1] + o.box[3] for o in text)
         # A short line of the text or a chapter title stands at another place or is larger than the page numbers.
-        there = (abs((ln.box[1] + ln.box[3] / 2) / page.height - middle) <= NUMBER_PLACE * size and ln.box[3] / page.height <= NUMBER_SIZE * size
+        away = abs((ln.box[1] + ln.box[3] / 2) / page.height - middle) / size
+        there = (away <= NUMBER_PLACE and ln.box[3] / page.height <= NUMBER_SIZE * size
                  and abs((ln.box[0] + ln.box[2] / 2) / page.width - across[page.number % 2]) <= NUMBER_ACROSS)
         if not alone or not there or len(re.sub(r'\s', '', ln.text)) > len(want) + MISREAD_EXTRA:
             continue
@@ -616,8 +646,11 @@ def mark_misread_numbers(book):
         beside = text[-2] if foot and len(text) > 1 else text[1] if len(text) > 1 else None
         # A few characters apart from the text at the place of the page number are the number, also when no digit is right.
         apart = beside is not None and abs(ln.box[1] - beside.box[1]) >= NUMBER_GAP * median(steps, 0)
-        # Letters alone can be a word or a chapter number, and a full stop or a sign can show a value, so they stay.
-        sign = any(c.isdigit() for c in ln.text) and not VALUE.search(ln.text.strip())
+        # Letters can be a word or a chapter number, so they go only where the nearest pages have their number.
+        near = sum(n in numbered for n in range(page.number - NUMBER_NEAR, page.number + NUMBER_NEAR + 1)) >= NUMBERS_NEAR
+        letters = near and away <= LETTERS_PLACE and foot and all(ord(c) < WORD_SIGNS for c in ln.text)
+        # A full stop or a sign can show a value or the end of a sentence.
+        sign = (letters or any(c.isdigit() for c in ln.text)) and not VALUE.search(ln.text.strip())
         if _as_digits(ln.text) == want or apart and sign and len(text) >= PAGE_BODY_LINES:
             ln.role = 'page_number' if _as_digits(ln.text) == want else 'marks'
             marked += 1

@@ -1268,9 +1268,9 @@ class PageNumbers(unittest.TestCase):
         return classify(pages)
 
     def test_marks_at_the_place_of_the_page_number_go(self):
-        for text in ('716', 'J57', '2Z3'):
+        for text in ('716', 'J57', '2Z3', 'aa', 'V', 'i U', 'io^'):
             self.assertNotEqual(self.misread_book(text).pages[4].lines[-1].role, 'text', text)
-        for text in ('Mm', 'Jā', 'J.', 'V', 'x=1', '1/2', '9 d.', '3:2', '5,2', 'm²', '***', 'Ні'):
+        for text in ('J.', 'x=1', '1/2', '9 d.', '3:2', '5,2', 'word', '完'):
             self.assertEqual(self.misread_book(text).pages[4].lines[-1].role, 'text', text)
         self.assertEqual(self.misread_book('716', at=300 + 24 * PITCH).pages[4].lines[-1].role, 'text')
 
@@ -1287,7 +1287,26 @@ class PageNumbers(unittest.TestCase):
         self.assertEqual(self.misread_book('2S', at=300 + 24 * PITCH).pages[4].lines[-1].role, 'text')
 
     def test_word_at_the_foot_that_is_no_page_number_stays(self):
-        self.assertEqual(self.misread_book('Is').pages[4].lines[-1].role, 'text')
+        # The nearest pages have no numbers, or the word stands a little above their place.
+        far = [body_page(n) for n in range(1, 30)]
+        for p in far:
+            if p.number not in range(10, 21):
+                p.lines.append(line(1200, 300 + 24 * PITCH + 120, str(20 + p.number), width=60))
+        far[14].lines.append(line(1200, 300 + 24 * PITCH + 120, 'Is', width=60))
+        self.assertEqual(classify(far).pages[14].lines[-1].role, 'text')
+        self.assertEqual(self.misread_book('Is', at=300 + 24 * PITCH + 80).pages[4].lines[-1].role, 'text')
+
+    def order_book(self, marks):
+        pages = [body_page(n) for n in range(1, 60)]
+        for n, text in marks.items():
+            pages[n - 1].lines.append(line(LEFT, 0.9 * HEIGHT, text, height=24, width=150))
+        book = classify(pages)
+        return [n for n in marks if book.pages[n - 1].lines[-1].role == 'text']
+
+    def test_sheet_numbers_with_the_number_of_the_order_go(self):
+        self.assertEqual(self.order_book({5: '3 — 2570', 21: '4.—2570', 53: '5. 2570'}), [])
+        for marks in ({5: '3 — 2570', 21: '4 — 2570'}, {5: '3 — 2570', 21: '2 — 2570', 53: '4 — 2570'}, {5: '3 — 1941', 21: '4 — 1942', 53: '5 — 1943'}):
+            self.assertEqual(self.order_book(marks), list(marks))
 
     def foot_book(self, foot):
         pages = []
