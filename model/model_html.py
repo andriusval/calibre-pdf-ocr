@@ -7,7 +7,7 @@ import unicodedata
 from calibre_plugins.pdf_ocr.model.model_geometry import (
     BODY_WORDS, HEAD_MAX_WORDS, HEAD_SIZE, NOTE_START, PAGE_BODY_LINES, PAGE_NUMBER, REPEAT_SPAN, SAME_TYPE, body_edges, quantile, letters_of, LineMeasures, median, page_parts, line_stats,
     same_type)
-from calibre_plugins.pdf_ocr.model import model_outline
+from calibre_plugins.pdf_ocr.model import model_contents, model_outline
 from calibre_plugins.pdf_ocr.model.model_furniture import _roman, mark_chapter_numbers, mark_furniture, mark_misread_numbers, mark_noise, mark_numbered_edges, mark_numbered_heads, mark_section_numbers, mark_sheet_marks, mark_title_numbers
 from calibre_plugins.pdf_ocr.model.model_labels import CHAPTER_LABEL, LABEL_FIRST, label_order, label_word, label_words, number_order, ordinal_labels, title_numbers
 from calibre_plugins.pdf_ocr.model import book_model
@@ -126,6 +126,8 @@ STANZA_GAP = 1.3
 CONTENTS_LINES = 2
 # A contents found by its page numbers needs this many titles that agree on one page offset.
 CONTENTS_OFFSET_LINES = 3
+# This many titles of the contents that other rules found too give the level of all its titles.
+LISTED_TITLES = 3
 # Body type of one book changes less than this factor from page to page, so a larger type is a page of other type.
 TYPE_CHANGE = 1.25
 # A book has fewer chapters than half its pages; more headings than that are subheadings, unless they are this much larger than most.
@@ -216,6 +218,8 @@ class _Rules:
         self.poems = False
         # The ids of the note lines in the body type that cut a sentence.
         self.cuts = frozenset()
+        # {line id: number of the entry} for the title lines that the printed contents name.
+        self.listed = {}
 
     def indented(self, ln, left):
         return left is not None and INDENT_MIN * self.height <= ln.left - left <= INDENT_MAX * self.height
@@ -545,6 +549,26 @@ def _readable(text, vocabulary, unsure=False):
     return 2 * sum(len(w) for w in words if known(w)) >= letters + marks
 
 
+def _listed_levels(book, listed, new, poems):
+    # The titles that only the contents show get the level of the other titles there, so that equal poems are on one level.
+    lines, first = book.lines_by_page(), {}
+    for b in book.blocks:
+        if b.lines and b.kind != 'page_anchor':
+            first.setdefault(b.lines[0][0], b)
+    heads = [(b, [id(lines[n][i]) for n, i, *_ in b.lines]) for b in book.blocks if b.kind == 'section_header' and b.lines]
+    fresh = [b for b, ids in heads if new.intersection(ids)]
+    known = collections.Counter(b.level for b, ids in heads if not new.intersection(ids) and any(i in listed for i in ids))
+    if sum(known.values()) >= LISTED_TITLES and known.most_common(1)[0][1] * 2 > sum(known.values()):
+        level = known.most_common(1)[0][0]
+    else:
+        # Without such titles, a title starts a chapter when most of them stand at the top of a page below no larger title.
+        level = 1 if not known[1] and 2 * sum(first[b.lines[0][0]] is b for b in fresh) >= len(fresh) else 2
+    for b in fresh:
+        # In prose, a title in the middle of a page is a section of a chapter, because a chapter mostly starts a page.
+        b.level = level if poems or first[b.lines[0][0]] is b else 2
+    return len(fresh)
+
+
 def _title_pages(book):
     # Before the first page of body text, a page with several display lines is a title page, so its lines are no chapters.
     lines = book.lines_by_page()
@@ -857,6 +881,8 @@ def classify(book, log, outline=()):
             # Only body lines make a list, so a footnote or a heading with a number does not complete a run.
             body += [ln for ln in _notes(lines, height, pitch, cuts=rules.cuts)[0] if not rules.heading(ln, left, right)]
     rules.poems = _poem_book(pages, scales, rules, contents)
+    titles_of = model_contents.Titles().find(pages, contents, HEAD_SPACE * pitch)
+    rules.listed = titles_of.lines
     starts = _lowered_starts(pages, scales, pitch)
     c = _Classifier(book, rules, head_pages, _list_items(body), scales, starts)
     c.labels = label_words(pages)
@@ -873,16 +899,25 @@ def classify(book, log, outline=()):
     titles = _title_pages(book)
     _section_levels(book, sections)
     demoted = _levels(book.blocks, len({p[0].number for p in pages if p[1]}))
+    listed = _listed_levels(book, rules.listed, c.new_titles, rules.poems)
+    # A poem without a title has only its first words in the contents, so the reader finds it there, but it gets no heading.
+    headed = {b.lines[0][0] for b in book.blocks if b.kind == 'section_header' and b.lines}
+    book.toc_extra = [(page, text, not book_has_chapters(book)) for page, text in titles_of.first if page not in headed] if rules.poems else []
     if outline:
         found, made, extra = model_outline.apply(book, outline)
         log.info(f'PDF OCR: own HTML: of {len(outline)} PDF bookmarks, {found} are headings, {made} made new headings and {extra} go only to the contents')
     _runs(book.blocks)
     short = _short_files(book.blocks, book.lines_by_page())
     numbered = repaired + number_order(book) + title_numbers(book) + label_order(book, c.labels)
+    log.info(f'PDF OCR: own HTML: the printed contents show {listed} more titles and the first words of {len(titles_of.first)} texts')
     log.info(f'PDF OCR: own HTML: {titles} title page lines are text, {demoted} frequent small headings are subheadings, '
              f'{numbered} chapter numbers repaired by their order, {cut} titles joined to the rest of a split word, {short} titles share the screen of a short text')
     log.info(f'PDF OCR: own HTML: {c.heads} headings, {c.notes} footnote lines, {c.joins} paragraphs joined across a page break, '
              f'{c.glued} words joined at a line end, {c.verses} verse pages, {c.starts} chapters without a title, {c.scenes} scene breaks, {c.gaps} other empty lines')
+
+
+def book_has_chapters(book):
+    return any(b.kind == 'section_header' and b.level == 1 for b in book.blocks)
 
 
 def _cut_titles(book, classifier):
@@ -1162,6 +1197,8 @@ class _Classifier:
         self.cap = None
         self.line_splits = set()
         self.labels = frozenset()
+        # The ids of the first lines of the titles that no other rule finds.
+        self.new_titles = set()
         self.last, self.last_verse, self.item_left, self.shown = None, False, None, None
         self.verse_width = 0
 
@@ -1286,7 +1323,7 @@ class _Classifier:
             # A long title in capitals can fill the line, and the number above it shows that it is a title.
             caps = rules.caps_title(below, None) if below is not None and not re.search(r'[,;:]$', below.text.strip()) else None
             if below is not None and below.top - ln.bottom < LABEL_GAP * pitch and (
-                    caps or below.size >= HEAD_SIZE * size and rules.heading(below, left, right)):
+                    caps or id(below.line) in rules.listed or below.size >= HEAD_SIZE * size and rules.heading(below, left, right)):
                 self.caps_next = {id(x) for x in caps or [below]}
             else:
                 self._flush()
@@ -1323,6 +1360,25 @@ class _Classifier:
         named = ln.words <= HEAD_MAX_WORDS and _title(ln.text) and not ln.text.rstrip().endswith('.') and (
             self.last is None or bool(SENTENCE_END.search(self.last.text))) and any(
             page < n <= page + REPEAT_SPAN for n in self.head_pages.get(letters_of(ln.text), ()))
+        listed = rules.listed.get(id(ln.line))
+        if listed is not None:
+            before = rules.listed.get(id(group[-1].line)) if group else None
+            # A chapter label and the second line of a long title join as in other titles, but two titles of the contents stay apart.
+            joins = group and (before == listed or id(ln) in self.caps_next
+                               or title_line and (before is None or ln.text[:1].islower()))
+            if not joins:
+                self._flush()
+                # A title that only the contents show gets its level after all pages, from the other titles.
+                new = not named and not rules.heading(ln, left, right) and not rules.caps_title(ln, right)
+                self.group_level = 1 if named or ln.size >= HEAD_SIZE * size and not new else 2
+                if new:
+                    self.new_titles.add(id(ln.line))
+            return self._join_group(ln)
+        if self.verse and group and id(group[-1].line) in rules.listed:
+            self._flush()
+            if id(ln.line) not in rules.sections:
+                # The contents give the whole title, so the next line on a page of verse is a dedication or the first verse line.
+                return False
         if id(ln) in self.caps_next:
             return self._join_group(ln)
         # The text of a chapter label or of a running head shows a title in any type size.
@@ -1361,7 +1417,7 @@ class _Classifier:
         if not group:
             return
         title = ' '.join(ln.text for ln in group)
-        if not any(id(ln.line) in self.rules.sections for ln in group) and not (
+        if not any(id(ln.line) in self.rules.sections or id(ln.line) in self.rules.listed for ln in group) and not (
                 _title(title) and (re.fullmatch(CHAPTER_NUMBER, title) or _readable(title, self.rules.vocabulary, _unsure(group)))):
             # A large mark of a picture, such as "*" or "Nd", is text, not a heading.
             for ln in group:

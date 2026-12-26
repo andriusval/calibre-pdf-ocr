@@ -7,7 +7,7 @@ import types
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 import load_plugin  # noqa: F401
-from calibre_plugins.pdf_ocr.model import book_model, model_furniture, model_geometry, model_html, model_labels, model_outline, model_writer
+from calibre_plugins.pdf_ocr.model import book_model, model_contents, model_furniture, model_geometry, model_html, model_labels, model_outline, model_writer
 from calibre_plugins.pdf_ocr.engines import page_run
 from calibre_plugins.pdf_ocr.engines.tesseract import book, page_ocr
 from calibre_plugins.pdf_ocr.page import font_style
@@ -2080,6 +2080,46 @@ class Contents(unittest.TestCase):
         pages.append(page(6, lines))
         index = [text for kind, _, text in blocks(classify(pages)) if kind == 'document_index']
         self.assertEqual(index, ['Turinys'] + [f'{t} {k + 4}' for k, t in enumerate(titles)])
+
+    def poems(self, entries, dots=' ..... '):
+        # Each entry is (contents text, lines above the poem, first line of the poem); the contents stand at the end of the book.
+        pages = [body_page(1)]
+        for k, (_, above, first) in enumerate(entries):
+            lines = [line(LEFT, 300 + j * 2 * PITCH, t, width=30 * len(t)) for j, t in enumerate(above)]
+            top = 300 + 2 * PITCH * len(above)
+            rows = [first] + [f'{w.capitalize()} the {v} by {w}' for w, v in zip(WORDS[k:k + 11], WORDS[k + 5:])]
+            pages.append(page(2 + k, lines + [line(LEFT, top + j * PITCH, t, width=500 + 60 * (j % 4)) for j, t in enumerate(rows)]))
+        lines = [line(1000, 300, 'Turinys', height=60, width=300)]
+        lines += [line(LEFT, 450 + k * PITCH, f'{t}{dots}{k + 5}', width=1500) for k, (t, _, _) in enumerate(entries)]
+        return pages + [page(2 + len(entries), lines)]
+
+    def test_titles_in_the_body_type_that_the_contents_name_are_headings(self):
+        entries = [('Žiema', ['ŽIEMA'], 'white is the hill'), ('Vienas rytas', ['Vienas rytas'], 'cold was the wind'),
+                   ('Laimė', ['Laime'], 'warm is the mill'), ('Paukščių kalba', ['Paukščiu kalba', 'for a friend'], 'who sings there'),
+                   ('(The boats went home...)', [], 'The boats went home at night'), ('II Pasnigus', ['II', 'Pasnigus'], 'snow on the river'),
+                   ('Malūnas', ['Malūnas'], 'old is the wheel'), ('Kelias namo', ['Kelias namo'], 'long was the way')]
+        book = classify(self.poems(entries))
+        self.assertEqual([text for kind, _, text in blocks(book) if kind == 'section_header'], ['ŽIEMA', 'Vienas rytas', 'Laime', 'Paukščiu kalba', 'II Pasnigus', 'Malūnas', 'Kelias namo'])
+        # The first words of a poem without a title stay in the poem, and the contents of the book show them.
+        self.assertEqual([(number, text) for number, text, _ in book.toc_extra], [(6, '(The boats went home...)')])
+        self.assertIn('The boats went home at night', text_of(book))
+        self.assertIn('for a friend', text_of(book))
+
+    def test_page_numbers_that_do_not_agree_name_no_titles(self):
+        entries = [(t, [t], 'white is the hill') for t in ('Žiema', 'Vienas rytas', 'Pasnigus', 'Paukščių kalba', 'Upė ir malūnas')]
+        pages = self.poems(entries)
+        for ln, number in zip(pages[-1].lines[1:], (61, 12, 48, 33, 90)):
+            ln.text = re.sub(r'\d+$', str(number), ln.text)
+        self.assertEqual([text for kind, _, text in blocks(classify(pages)) if kind == 'section_header'], ['Turinys'])
+
+    def test_entries_of_the_printed_contents(self):
+        rows = ['Turinys', 'Pirma dalis', 'Vienas rytas / 7', 'Pasnigus ( 12', '15 Upė ir malūnas', 'Ilgas pavadinimas, kuris nesibaigia ir už-', 'eina toliau .... 21', 'Vakaras', '30']
+        lines = [model_geometry.LineMeasures(None, line(LEFT, 300 + k * PITCH, t), 72 / DPI) for k, t in enumerate(rows)]
+        found = model_contents.read_entries([(page(4, []), lines, [])], {4})
+        self.assertEqual([(e.text, e.number) for e in found], [
+            ('Turinys', None), ('Pirma dalis', None), ('Vienas rytas', 7), ('Pasnigus', 12), ('Upė ir malūnas', 15),
+            ('Ilgas pavadinimas, kuris nesibaigia ir už-', None), ('eina toliau', 21), ('Vakaras', 30)])
+        self.assertEqual(found[6].long, 'ilgaspavadinimaskurisnesibaigiairužeinatoliau')
 
 
 
