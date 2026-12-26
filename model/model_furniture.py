@@ -240,6 +240,7 @@ PLAY_SPEECHES = 5
 PLAY_SHARE = 0.08
 # A person speaks more than once on many pages, but a subheading such as "INGREDIENTS" stands once on its page.
 PLAY_AGAIN = 0.1
+PLAY_GAP = 1.5
 
 
 def play_names(book):
@@ -249,15 +250,19 @@ def play_names(book):
         lines = sorted((ln for ln in page.lines if ln.role == 'text' and ln.text.strip()), key=lambda ln: ln.box[1])
         total += len(lines)
         for k, ln in enumerate(lines):
+            gap = lines[k + 1].box[1] - ln.box[1] if k + 1 < len(lines) else 0
             if ln.text.isupper() and len(ln.text.split()) <= MARK_WORDS and len(letters_of(ln.text)) >= 3 and not re.search(r'\d', ln.text):
-                found[letters_of(ln.text)].append((page.number, EDGE_LINES <= k < len(lines) - EDGE_LINES, ln))
-    names = [rows for rows in found.values() if len(rows) >= PLAY_SPEECHES and 2 * sum(inner for _, inner, _ in rows) >= len(rows)]
+                found[letters_of(ln.text)].append((page.number, EDGE_LINES <= k < len(lines) - EDGE_LINES, ln, gap, k))
+    names = [rows for rows in found.values() if len(rows) >= PLAY_SPEECHES and 2 * sum(inner for _, inner, *_ in rows) >= len(rows)]
     count = sum(map(len, names))
-    again = count - sum(len({number for number, _, _ in rows}) for rows in names)
+    again = count - sum(len({number for number, *_ in rows}) for rows in names)
     if len(names) < PLAY_NAMES or count < PLAY_SHARE * total or again < PLAY_AGAIN * count:
         return frozenset()
     # A stage direction, such as "PAUSE", repeats too, but it often stands at the foot of a page.
-    return frozenset(id(ln) for rows in found.values() if len(rows) >= PLAY_SPEECHES and sum(inner for _, inner, _ in rows) >= 2 for _, _, ln in rows)
+    names = [rows for rows in found.values() if len(rows) >= PLAY_SPEECHES and sum(inner for _, inner, *_ in rows) >= 2]
+    # The title of a play can be a person too, and as a running head it stands farther from the text than from a speech.
+    return frozenset(id(ln) for rows in names for _, _, ln, gap, k in rows
+                     if k or gap <= PLAY_GAP * median([g for _, inner, _, g, _ in rows if inner]))
 
 
 class _Head:

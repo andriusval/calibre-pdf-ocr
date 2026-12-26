@@ -966,6 +966,24 @@ class Plays(unittest.TestCase):
             self.assertEqual(sum(text in names for kind, _, text in found if kind == 'text'), 100, names)
             self.assertFalse([text for kind, _, text in found if kind == 'section_header'], names)
 
+    def test_the_title_of_a_play_stays_a_running_head_when_a_person_has_that_name(self):
+        pages = self.capital_play(('ANNA', 'PETER', 'MARIA'), 5)
+        for p in pages:
+            p.lines.insert(0, line(1000, 60, 'ANNA', height=22, width=200))
+        book = classify(pages)
+        self.assertEqual({p.lines[0].role for p in book.pages}, {'running_head'})
+        self.assertFalse([ln for p in book.pages for ln in p.lines[1:] if ln.role != 'text'])
+
+    def test_a_scene_title_is_a_heading_and_a_note_below_a_name_stays_a_note(self):
+        pages = self.capital_play(('ANNA', 'PETER'), 3)
+        for n, p in enumerate(pages):
+            p.lines.append(line(900, 1500, 'SCENE ' + 'I' * (n % 3 + 1), height=52, width=400))
+            p.lines += prose(1700, 4)
+        pages[4].lines += [line(LEFT, 2200, 'ANNA', height=22, width=200), line(LEFT, 2300, '1. The mill burned down in the summer.', height=26)]
+        found = blocks(classify(pages))
+        self.assertEqual(sum(text.startswith('SCENE') for kind, _, text in found if kind == 'section_header'), 20)
+        self.assertIn('1. The mill burned down in the summer.', [text for kind, _, text in found if kind == 'footnote'])
+
     def test_a_subheading_once_on_each_page_is_no_speaker(self):
         self.assertEqual(model_furniture.play_names(book_model.Book('en', pages=self.capital_play(('INGREDIENTS', 'METHOD'), 2))), frozenset())
 

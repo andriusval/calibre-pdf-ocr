@@ -277,10 +277,14 @@ class _Rules:
     def full(self, ln, right):
         return right is not None and ln.right >= right - SHORT_END * self.height
 
+    def _speaks(self, ln):
+        # The title of a scene repeats in each act, but it has a number or a larger type than a name.
+        return id(ln.line) in self.speakers and ln.size < HEAD_SIZE * self.size and not re.search(r'\s[IVXLC]+\W*$', ln.text)
+
     def heading(self, ln, left, right):
         if id(ln.line) in self.sections:
             return True
-        if id(ln.line) in self.strays or id(ln.line) in self.speakers:
+        if id(ln.line) in self.strays or self._speaks(ln):
             return False
         # A full line of the body is never a heading, even with tall letters.
         if ln.words > HEAD_MAX_WORDS:
@@ -314,7 +318,7 @@ class _Rules:
 
     def caps_title(self, ln, right):
         # Gives the lines of a title in capitals, one to three short lines between two wide gaps, or None.
-        if id(ln.line) in self.speakers:
+        if self._speaks(ln):
             return None
         lines = self._title_lines(ln, CAPS_LINES)
         nxt = lines[-1]
@@ -1569,7 +1573,8 @@ class _Classifier:
         self.text_lines, note_lines = _notes(lines, rules.height, rules.pitch, NOTE_ZONE * page.height * self.scales[page.number], rules.cuts)
         if note_lines and id(note_lines[0].line) in rules.speakers:
             # A speech or a stage direction in small type at the foot is no note.
-            self.text_lines, note_lines = self.text_lines + note_lines, []
+            k = next((i for i, ln in enumerate(note_lines) if NOTE_START.match(ln.text)), len(note_lines))
+            self.text_lines, note_lines = self.text_lines + note_lines[:k], note_lines[k:]
         self.picture_labels = _picture_labels(page, lines, pictures, rules, self.scales[page.number])
         self.centered = _centered(self.text_lines, self.left, rules.height)
         self.ragged = self._ragged(self.text_lines)

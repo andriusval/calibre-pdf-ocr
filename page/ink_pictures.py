@@ -61,6 +61,9 @@ PHOTO_MEDIAN = 195
 PHOTO_LIGHT = 215
 PHOTO_TONES = 40
 PHOTO_SEEN = 0.05
+# Paper has one tone behind its letters, and so has a black ground, but the dark sea of a photo can have one tone too.
+PHOTO_EVEN = 10
+PHOTO_DARK = (50, 120)
 
 
 def _full_photo(page, f):
@@ -74,6 +77,9 @@ def _full_photo(page, f):
     def level(share):
         return values[int(share * (len(values) - 1))]
     if not values or level(0.5) >= PHOTO_MEDIAN or level(0.75) >= PHOTO_LIGHT or level(0.95) - level(0.05) < PHOTO_TONES:
+        return None
+    middle = level(0.5)
+    if not PHOTO_DARK[0] <= middle < PHOTO_DARK[1] and 2 * sum(abs(v - middle) <= PHOTO_EVEN for v in values) >= len(values):
         return None
     return (0, 0, page.width, page.height)
 

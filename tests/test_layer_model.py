@@ -131,6 +131,11 @@ class LinePictures(unittest.TestCase):
         # The upper half is a light sky and the lower half is dark water.
         photo = Image.linear_gradient('L').resize((1500, 1500)).point([80 + v // 2 for v in range(256)]).transpose(Image.Transpose.FLIP_TOP_BOTTOM)
         self.assertEqual(ink_pictures.ink_pictures(None, [], 300, image=photo), [(0, 0, 1500, 1500)])
+        # OCR must still see the print on dark paper with a shadow at the gutter.
+        paper = Image.new('L', (1500, 1500), 190)
+        paper.paste(90, (0, 0, 250, 1500))
+        ImageDraw.Draw(paper).rectangle((600, 600, 1000, 640), fill=20)
+        self.assertNotEqual(ink_pictures.ink_pictures(None, [], 300, image=paper), [(0, 0, 1500, 1500)])
         # A page of one colour has nothing for the book.
         self.assertEqual(ink_pictures.ink_pictures(None, [], 300, image=Image.new('L', (1500, 1500), 180)), [])
         self.assertNotEqual(ink_pictures.ink_pictures(None, [(300, 300, 200, 40, 99.0, 'word', (0,))], 300, image=photo), [(0, 0, 1500, 1500)])
