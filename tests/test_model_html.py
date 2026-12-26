@@ -2181,6 +2181,24 @@ class Paragraphs(unittest.TestCase):
         self.assertEqual(len(texts), 1)
         self.assertIn('down behind the hills.', texts[0])
 
+    def test_free_verse_in_lower_case_keeps_its_lines(self):
+        verse = [('The river ran past', 700), ('the old mill', 450), ('and the boys watched it', 900), ('from the bank', 500),
+                 ('while the sun went down', 880), ('behind', 250), ('the hills.', 380)]
+        poem = page(2, [line(LEFT + 200, 300 + k * PITCH, t, width=w) for k, (t, w) in enumerate(verse)])
+        book = classify([body_page(1), poem, body_page(3)])
+        self.assertEqual([text for kind, _, text in blocks(book) if kind == 'verse'], [' '.join(t for t, _ in verse)])
+        # The end of the poem on the next page has only some lines.
+        end = page(3, [line(LEFT + 200, 300 + k * PITCH, t, width=w) for k, (t, w) in enumerate([('and the wind', 480), ('came cold', 350), ('over the water', 520)])])
+        book = classify([body_page(1), poem, end, body_page(4)])
+        self.assertIn('and the wind came cold over the water', ' '.join(text for kind, _, text in blocks(book) if kind == 'verse'))
+
+    def test_prose_with_a_ragged_edge_is_no_free_verse(self):
+        # Each line ends where the next word has no room.
+        text = [('The river ran past the old mill and the', 1100), ('boys watched it from the bank while the', 1080), ('sun went down behind the hills and the', 1120),
+                ('wind came cold over the water and the', 1090), ('boys ran past the old mill to the', 1040), ('river and watched it.', 600)]
+        book = classify([body_page(1), page(2, [line(LEFT, 300 + k * PITCH, t, width=w) for k, (t, w) in enumerate(text)]), body_page(3)])
+        self.assertFalse([text for kind, _, text in blocks(book) if kind == 'verse'])
+
     def test_split_word_on_a_verse_page_joins(self):
         # The colophon of a verse page keeps its lines, but a word split at a line end is one word.
         verse = ['The River ran past the Mill', 'And the Boys watched it,', 'While the Sun went down', 'Behind the Hills of the siste-',

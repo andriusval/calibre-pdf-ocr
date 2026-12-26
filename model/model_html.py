@@ -80,6 +80,14 @@ SPLIT_END = re.compile(r'([^\W\d_]+)-$')
 PART_NUMBER = re.compile('[IVXLC]+')
 WORD = re.compile(r'[^\W\d_]+(?:-[^\W\d_]+)*')
 VERSE_MIN_LINES = 4
+# Free verse has no capitals at the line starts, so it needs more lines, and this many that go on with a sentence.
+FREE_VERSE_LINES = 6
+FREE_VERSE_PAIRS = 3
+# These parts of the lines start at the left edge, and end where the next word has room.
+FREE_VERSE_ALIGNED = 0.7
+FREE_VERSE_ROOM = 0.4
+# Lines that cover more than this part of the page width are prose with a ragged right edge.
+FREE_VERSE_WIDTH = 0.8
 # Two or more empty lines between paragraphs mark a new scene, but a larger gap is the layout of a title page.
 SCENE_GAP = 2.8
 SCENE_MAX = 6
@@ -349,6 +357,24 @@ def _verse(lines, left, height):
     aligned = sum(1 for ln in lines if ln.left - left <= height)
     n = len(lines)
     return upper * 10 >= 6 * n and dashes * 5 < n and inside * 10 >= 3 * (n - 1) and aligned * 10 >= 6 * n
+
+
+def _free_verse(lines, height, span, before=0):
+    # A poet ends a line where the next word has room, and the end of a poem on the next page can be short.
+    if len(lines) < (FREE_VERSE_PAIRS if before else FREE_VERSE_LINES):
+        return False
+    left, right = quantile([ln.left for ln in lines], 0.2), max(ln.right for ln in lines)
+    aligned = sum(abs(ln.left - left) <= height for ln in lines)
+    dashes = sum(ln.text[:1] in '-–—' for ln in lines)
+    # A list and the names of a colophon have marks or numbers at the start, and prose splits words at the line ends.
+    numbers = sum(ln.text[:1].isdigit() for ln in lines)
+    if (aligned < FREE_VERSE_ALIGNED * len(lines) or (dashes + numbers) * 5 >= len(lines) or right - left > FREE_VERSE_WIDTH * span
+            or sum(bool(SPLIT_END.search(ln.text)) for ln in lines) * 10 >= len(lines)):
+        return False
+    pairs = [(a, b) for a, b in zip(lines, lines[1:]) if a.part is b.part and b.text[:1].islower() and 0 < b.top - a.top <= 2 * STANZA_GAP * height]
+    right = max(right, left + before)
+    room = sum(right - a.right > b.width * (len(b.text.split()[0]) + 1) / len(b.text) for a, b in pairs)
+    return len(pairs) >= (1 if before else FREE_VERSE_PAIRS) and room >= FREE_VERSE_ROOM * len(pairs)
 
 
 def _inside(box, area):
@@ -1082,6 +1108,7 @@ class _Classifier:
         self.line_splits = set()
         self.labels = frozenset()
         self.last, self.last_verse, self.item_left, self.shown = None, False, None, None
+        self.verse_width = 0
 
     def part(self, page, lines, pictures, contents, columns=1):
         rules, w = self.rules, self.w
@@ -1106,7 +1133,9 @@ class _Classifier:
         self.picture_labels = _picture_labels(page, lines, pictures, rules, self.scales[page.number])
         self.centered = _centered(self.text_lines, self.left, rules.height)
         self.ragged = self._ragged(self.text_lines)
-        self.verse = _verse([ln for ln in self.text_lines if not rules.heading(ln, self.left, self.right)], self.left, rules.height)
+        rest = [ln for ln in self.text_lines if not rules.heading(ln, self.left, self.right)]
+        self.verse = _verse(rest, self.left, rules.height) or _free_verse(rest, rules.height, self.span, self.verse_width if self.last_verse else 0)
+        self.verse_width = max(ln.right for ln in rest) - min(ln.left for ln in rest) if self.verse else 0
         # A page with empty lines between all paragraphs uses them as layout, so a one-line scene break needs the only such gap.
         self.line_gaps = sum(SCENE_LINE * rules.pitch <= b.top - a.top <= SCENE_MAX * rules.pitch for a, b in zip(self.text_lines, self.text_lines[1:]))
         self.verses += self.verse
