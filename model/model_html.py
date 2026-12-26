@@ -109,10 +109,11 @@ RUNOVER_SHARE = 0.12
 RUNOVER_STEP = 1.5
 RUNOVER_TIGHT = 0.5
 RUNOVER_FULL = 0.45
+PROSE_EDGE = 0.5
 # A style that covers this part of the letters of a book is its normal type, so it marks no word.
 BOOK_STYLE = 0.8
 # This part of the letters can lose the style by an error, also inside the lines.
-STYLE_NOISE = 0.05
+STYLE_NOISE = 0.03
 # Lines that cover more than this part of the page width are prose with a ragged right edge.
 FREE_VERSE_WIDTH = 0.8
 # Two or more empty lines between paragraphs mark a new scene, but a larger gap is the layout of a title page.
@@ -408,7 +409,7 @@ def _drop_book_style(book):
         # Words of another type inside the lines stand out, so then the style of the book stays.
         inside = sum(len(wd.text) for page in book.pages for ln in page.lines if ln.role == 'text' and any(style in (wd.style or '') for wd in ln.words)
                      for wd in ln.words if style not in (wd.style or ''))
-        if letters and other <= (1 - BOOK_STYLE) * letters and 2 * inside <= max(other, STYLE_NOISE * letters):
+        if letters and other <= (1 - BOOK_STYLE) * letters and (inside <= STYLE_NOISE * letters or 2 * inside <= other):
             for page in book.pages:
                 for ln in page.lines:
                     ln.words = [dataclasses.replace(wd, style=wd.style.replace(style, '')) if style in (wd.style or '') else wd for wd in ln.words]
@@ -437,17 +438,20 @@ def _book_runovers(pages, height):
     return sum(tight for _, tight in ends) >= RUNOVER_TIGHT * max(1, sum(len(sure) for sure, _ in ends))
 
 
-def _runovers(lines, height):
+def _runovers(lines, height, book):
+    # Gives the ends that join the line above, and True when the lines are verse, because the steps of a poet are verse too.
     found, sure, tight = _run_ends(lines, height)
-    if not tight:
-        return set()
+    if len(sure) < max(RUNOVERS, RUNOVER_SHARE * len(lines)):
+        return set(), False
     right = max(ln.right for ln in lines)
     pairs = {id(ln) for pair in found for ln in pair}
-    # In prose, most lines fill the column, also the lines without such an end.
-    full = sum(id(ln) not in pairs and right - ln.right <= 2 * height for ln in lines)
-    if len(sure) < max(RUNOVERS, RUNOVER_SHARE * len(lines)) or full >= RUNOVER_FULL * (len(lines) - len(found)):
-        return set()
-    return {id(b) for _, b in found}
+    # The lines of justified prose share one right edge, but long verse lines end at different places.
+    full = sum(id(ln) not in pairs and right - ln.right <= PROSE_EDGE * height for ln in lines)
+    if full >= RUNOVER_FULL * (len(lines) - len(found)):
+        return set(), False
+    # A clear page decides for itself, and the other pages of the book decide for a page with few sure ends.
+    joins = tight >= RUNOVER_TIGHT * len(sure) or tight and book
+    return {id(b) for _, b in found} if joins else set(), True
 
 
 def _poem_book(pages, scales, rules, contents):
@@ -529,6 +533,15 @@ def _picture_labels(page, lines, pictures, rules, scale):
     return inside | frozenset(id(ln) for ln in lines if ln.size <= limit * rules.size and id(ln.line) not in rules.sections)
 
 
+# A contents line ends with a row of dots, perhaps with a number after it, or with a number after a gap or a slash.
+CONTENTS_LEADER = re.compile(r'[^\W\d_]{3}.*?[.…·_]{5,}[\s.…·_]*\d{0,4}$')
+CONTENTS_END = re.compile(r'[^\W\d_].*[\s.…·_/|(]+(\d{1,4})$')
+CONTENTS_MARK = re.compile(r'[^\W\d_].*(?:[/|(…_]|\.{2}|\s{2})\s*\d{1,4}$')
+CONTENTS_LEADERS = 4
+CONTENTS_ENDS = 5
+MONTH_DAYS = 31
+
+
 def _contents_pages(pages, size, head_pages):
     # A printed table of contents names the headings of other pages, after it or before it at the end of the book.
     titles = {key: list(numbers) for key, numbers in head_pages.items()}
@@ -541,7 +554,8 @@ def _contents_pages(pages, size, head_pages):
     for page, lines, _ in pages:
         for ln in lines:
             shown.setdefault(letters_of(ln.text), set()).add(page.number)
-    named_on, words_on = collections.Counter(), collections.Counter()
+    named_on, words_on, shapes = collections.Counter(), collections.Counter(), {}
+    last = max((page.number for page, _, _ in pages), default=0)
     for page, lines, _ in pages:
         entries = []
         for k, ln in enumerate(lines):
@@ -570,8 +584,31 @@ def _contents_pages(pages, size, head_pages):
         words = [ln for ln in lines if not PAGE_NUMBER.fullmatch(ln.text.strip())]
         named_on[page.number] += named
         words_on[page.number] += len(words)
-    # A page with columns comes as several parts, and a part of footnotes alone does not make the whole page a contents page.
-    return {n for n, named in named_on.items() if named >= CONTENTS_LINES and 2 * named >= words_on[n] - 1}
+        rows = [ln.text.strip() for ln in words if ln.size < HEAD_SIZE * size]
+        shape = shapes.setdefault(page.number, [0, 0, [], set(), set(), 0])
+        shape[0] += len(rows)
+        shape[1] += sum(bool(CONTENTS_LEADER.search(t)) for t in rows)
+        # A year at the end of a line is no page number, and one scan can have two pages.
+        shape[2] += [int(m.group(1)) for m in map(CONTENTS_END.search, rows) if m and int(m.group(1)) <= 2 * last]
+        shape[3] |= {key for key, *_ in entries if len(key) >= 3 and any(n != page.number for n in shown.get(key, ()))}
+        shape[4] |= agreed
+        shape[5] += sum(bool(CONTENTS_MARK.search(t)) for t in rows)
+    # OCR can lose the page numbers after the dots, and long entries take two lines, so the shape of the lines counts too.
+    shaped = {}
+    for n, (rows, leaders, ends, known, agreed, marks) in shapes.items():
+        if ends != sorted(ends) or len(set(ends)) < 2:
+            continue
+        if leaders >= CONTENTS_LEADERS and 2 * leaders >= rows:
+            shaped[n] = len(known) >= 2
+        # The dates of a diary go up too, but without a mark before the number and only to the last day of a month.
+        elif len(ends) >= CONTENTS_ENDS and 4 * len(ends) >= rows and (ends[-1] - ends[0] > MONTH_DAYS or marks >= CONTENTS_ENDS):
+            shaped[n] = len(agreed) >= CONTENTS_OFFSET_LINES
+    found = {n for n, named in named_on.items() if named >= CONTENTS_LINES and 2 * named >= words_on[n] - 1} | {n for n, sure in shaped.items() if sure}
+    # A page of this shape beside a sure page of the contents is the rest of it.
+    for n in sorted(shaped) + sorted(shaped, reverse=True):
+        if n - 1 in found or n + 1 in found:
+            found.add(n)
+    return found
 
 
 def _bold(ln):
@@ -1319,8 +1356,8 @@ class _Classifier:
         self.ragged = self._ragged(self.text_lines)
         rest = [ln for ln in self.text_lines if not rules.heading(ln, self.left, self.right)]
         self.verse = _verse(rest, self.left, rules.height) or _free_verse(rest, rules.height, self.span, self.verse_width if self.last_verse else 0, rules.poems)
-        self.over = _runovers(rest, rules.height) if rules.runovers else set()
-        self.verse = self.verse or bool(self.over)
+        self.over, long_lines = _runovers(rest, rules.height, rules.runovers) if rules.poems else (set(), False)
+        self.verse = self.verse or long_lines
         self.verse_width = max(ln.right for ln in rest) - min(ln.left for ln in rest) if self.verse else 0
         # A page with empty lines between all paragraphs uses them as layout, so a one-line scene break needs the only such gap.
         self.line_gaps = sum(SCENE_LINE * rules.pitch <= b.top - a.top <= SCENE_MAX * rules.pitch for a, b in zip(self.text_lines, self.text_lines[1:]))

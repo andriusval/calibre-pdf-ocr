@@ -10,6 +10,11 @@ from calibre_plugins.pdf_ocr.model.model_geometry import BODY_WORDS, HEAD_MAX_WO
 END_NUMBER = re.compile(r'[\s.…·_/|()\[\]–—-]+(\d{1,4})\W*$')
 START_NUMBER = re.compile(r'\s*(\d{1,4})[\s.…·]+(?=[^\W\d_])')
 LEADER = re.compile(r'(?:[\s.…·_/|(\[–—-]{2,}|[\s/|(\[]+)$')
+# This row of dots stands before a page number, also when OCR lost the number.
+LEADER_ROW = re.compile(r'[.…·_]{5,}[\s.…·_]*\d{0,4}$')
+DOTTED_ENTRIES = 4
+# An entry without a page number stands on one of the pages between its neighbours, which are mostly this near.
+NEAR_PAGES = 8
 # An entry can start with its number in a cycle, such as "II" or "3.", which stands on its own line above the title.
 NUMBERED = re.compile(r'\s*(?:[IVXLivxl]{1,5}|\d{1,2})[.)]?\s+(?=\S)')
 # The entry of a poem without a title has its first words in brackets or with dots at the end.
@@ -19,8 +24,8 @@ AGREE_ENTRIES = 4
 LABEL = re.compile(r'\W*(?:[^\W\d_]{3,}\W{1,2}(?:\d{1,2}|[IVXL]+)|(?:\d{1,2}|[IVXL]+)\W{1,2}[^\W\d_]{3,})\W*')
 LABELS = 3
 # The first line of a long entry is this part of the width of the contents, and the title of a part is mostly shorter.
-FULL_ENTRY = 0.6
-# The title of a part can stand in the centre, so a long entry starts near the left edge.
+FULL_ENTRY = 0.7
+# The title of a part can stand in the centre, so a long entry starts where most entries start.
 ENTRY_INDENT = 0.1
 # A page of the contents has this many page numbers.
 NUMBERED_ENTRIES = 2
@@ -39,10 +44,12 @@ FIRST_LETTERS = 8
 
 
 class Entry:
-    def __init__(self, text, number, before='', full=False):
+    def __init__(self, text, number, before='', full=False, dots=False):
         self.text, self.number = LEADER.sub('', text).strip(), number
+        # OCR can lose a page number of a page with rows of dots, so such an entry can stand on any page between its neighbours.
+        self.dots = dots
         # A line without a page number that fills the width of the contents goes on in the next line.
-        self.goes_on = number is None and full
+        self.goes_on = number is None and full and not LEADER_ROW.search(text)
         self.first = bool(FIRST_WORDS.match(self.text)) or bool(FIRST_WORDS.match(re.sub(r'\s*[\s./|_-]*\d+\W*$', '', text)))
         texts = [self.text, NUMBERED.sub('', self.text)]
         # A long entry starts on the line before, which has no page number, but a capital mostly starts another title.
@@ -62,6 +69,12 @@ def read_entries(pages, contents, below=True):
         if numbered[page.number] < NUMBERED_ENTRIES:
             continue
         left, right = min(ln.left for ln in lines), max(ln.right for ln in lines)
+        # Most lines are chapters, which can stand to the right of the titles of the parts.
+        margin = median([ln.left for ln in lines if letters_of(ln.text)], left)
+        texts = [ln.text.strip() for ln in lines]
+        # When entries have a number at both ends, the first one is the number of the chapter.
+        chapters = sum(bool(START_NUMBER.match(t) and END_NUMBER.search(t)) for t in texts) >= NUMBERED_ENTRIES
+        dots = sum(bool(LEADER_ROW.search(t)) for t in texts) >= DOTTED_ENTRIES
         for k, ln in enumerate(lines):
             text = ln.text.strip()
             if not letters_of(text) or LABEL.fullmatch(text) and labels[letters_of(text)] >= LABELS:
@@ -74,9 +87,9 @@ def read_entries(pages, contents, below=True):
                 number = int(alone.group(1))
             elif end:
                 text = text[:end.start(1)]
-            elif start:
+            elif start and not chapters:
                 number, text = int(start.group(1)), text[start.end():]
-            entry = Entry(text, number, before, ln.left - left <= ENTRY_INDENT * (right - left) and ln.right - left >= FULL_ENTRY * (right - left))
+            entry = Entry(text, number, before, abs(ln.left - margin) <= ENTRY_INDENT * (right - left) and ln.right - left >= FULL_ENTRY * (right - left), dots)
             if entry.keys:
                 out.append(entry)
             before = '' if number is not None else entry.text
@@ -114,8 +127,10 @@ class Titles:
         for page, lines, _ in pages:
             if page.number not in contents:
                 by_page[page.number].append(lines)
-                for ln in lines:
-                    keys[letters_of(ln.text)].add(page.number)
+                for i in range(len(lines)):
+                    # A title can take more lines on its page than in the contents.
+                    for count in range(1, TITLE_LINES + 1):
+                        keys[letters_of(' '.join(ln.text for ln in lines[i:i + count]))].add(page.number)
         entries, steps = [], collections.Counter()
         # A year in a title or a chapter number in its own column looks like a page number, so the reading that agrees better counts.
         for below in (True, False):
@@ -149,8 +164,10 @@ class Titles:
             else:
                 # The title of a part has no number, so it stands between the entries around it.
                 after = next((e.number + step for e in entries[k + 1:] if e.number is not None), last)
-                numbers = list(range(last, after + 1)) if after - last <= 8 else []
-            found = next((f for n in numbers for f in [self._on_page(entry.keys, by_page.get(n, ()), used, gap)] if f), None)
+                numbers = list(range(last, after + 1)) if after - last <= NEAR_PAGES or entry.dots else []
+            # OCR lost the page number after the dots, so in a long row of pages only an equal title counts.
+            exact = entry.number is None and len(numbers) > NEAR_PAGES + 1
+            found = next((f for n in numbers for f in [self._on_page(entry.keys, by_page.get(n, ()), used, gap, exact)] if f), None)
             if found:
                 used.update(id(ln.line) for ln in found)
                 self.lines.update((id(ln.line), k) for ln in found)
@@ -169,7 +186,7 @@ class Titles:
         text = letters_of(ln.text)
         return any(len(key) >= FIRST_LETTERS and (text.startswith(key) or _likeness(key, text[:len(key)])) for key in entry.keys)
 
-    def _on_page(self, keys, parts, used, gap):
+    def _on_page(self, keys, parts, used, gap, exact=False):
         best, title = (0.0, False, 0, 0.0), None
         for lines in parts:
             # Verse can have wider steps than the prose of the book, so the gap of a title follows the lines of its page.
@@ -193,6 +210,6 @@ class Titles:
                     # A title with its number on the line above is better than the title alone.
                     score = (like, apart, sum(bool(letters_of(x.text)) for x in group), ln.size)
                     # A mark of the scan can stand just above a title, but below a line of text, the words are the end of its paragraph.
-                    if score > best and like and (apart or like == 1.0 and lines[i - 1].words < BODY_WORDS):
+                    if score > best and like and (like == 1.0 or not exact) and (apart or like == 1.0 and lines[i - 1].words < BODY_WORDS):
                         best, title = score, group
         return title

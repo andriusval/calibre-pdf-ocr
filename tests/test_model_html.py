@@ -159,7 +159,7 @@ class Separators(unittest.TestCase):
 
     def test_short_lines_beside_separators_stay(self):
         # A number, a word, an omitted line of a poem and the initials of a person are no stars.
-        reads = ['* * *', '* * *', '* * *', '12', 'Ah!', '— — —', 'J. K.', 'IV', '* II *', 'V. *', 'x-y = z', 'a^n = b', 'Ah- no!', 'No- no-']
+        reads = ['* * *', '* * *', '* * *', '12', 'Ah!', '— — —', 'J. K.', 'IV', '* II *', 'V. *', 'x-y = z', 'a^n = b', 'Ah- no!', 'No- no-', 'a* = b*', 'a* b*', '* V* *', 'II* *', 'A- B-']
         book = book_model.Book('en', pages=self.pages(reads))
         self.assertEqual(model_separators.mark_separators(book), 3)
         self.assertEqual([p.lines[12].text for p in book.pages[3:]], reads[3:])
@@ -2259,6 +2259,59 @@ class Contents(unittest.TestCase):
         book = classify(poems[:5] + [page(12, rows)] + poems[5:])
         lines = book.lines_by_page()
         self.assertEqual({b.kind for b in book.blocks for ref in b.lines or [] if 'John Hill' in lines[ref[0]][ref[1]].text}, {'text'})
+
+    def test_long_title_below_the_margin_of_the_parts_is_one_heading(self):
+        titles = [['The Long History of the Great', 'European War in the North']] + [[t] for t in self.PLAIN]
+        rows = ['Part One'] + [r for k, t in enumerate(titles) for r in t[:-1] + [f'{t[-1]} ..... {1 + 2 * k}']]
+        pages = self.chapters(titles, rows)
+        for ln in pages[1].lines[2:]:
+            ln.box = (LEFT + 250, ln.box[1], 1250, ln.box[3])
+        pages[1].lines[1].box = (LEFT, 450, 300, 40)
+        self.assertEqual(self.heads(pages)[0][1], 'The Long History of the Great European War in the North')
+
+    def test_poem_of_long_lines_with_different_ends_is_verse(self):
+        def poem(n, long):
+            rows, y = [], 300
+            for k in range(13):
+                over = long and k % 5 == 0
+                width = RIGHT - LEFT - 20 if over else RIGHT - LEFT - 30 - 13 * (k % 5) if long else 1000 + 40 * (k % 5)
+                rows.append(line(LEFT, y, f'the {WORDS[(n + k) % len(WORDS)]} {n} {k} went over the long white hill', width=width))
+                y += PITCH
+                if over:
+                    rows.append(line(RIGHT - 350, y, f'at night{k}', width=350))
+                    y += PITCH
+            return page(n, rows)
+        pages = [poem(n, n == 6) for n in range(1, 13)]
+        for p in pages:
+            if p.number != 6:
+                for ln in p.lines:
+                    ln.text = ln.text.capitalize()
+        book = classify(pages)
+        self.assertEqual({b.kind for b in book.blocks for ref in b.lines or [] if ref[0] == 6}, {'verse'})
+
+    def test_contents_with_lost_page_numbers_name_the_titles(self):
+        names = self.PLAIN + ('The Garden', 'The Island', 'The Bridge', 'The Market')
+        rows = [f'{k + 1}. {t} ................{f" {1 + 2 * k}" if k in (0, 1, 7, 8, 9) else ""}' for k, t in enumerate(names)]
+        pages = self.chapters([[f'{k + 1}. {t.upper()}'] for k, t in enumerate(names)], rows, height=40)
+        self.assertEqual([text for _, text in self.heads(pages)], [f'{k + 1}. {t.upper()}' for k, t in enumerate(names)])
+
+    def test_entries_on_two_lines_with_a_slash_make_a_contents_page(self):
+        titles = [[f'{t} and the old', f'people of the {w}'] for t, w in zip(self.PLAIN, WORDS)] + [['Birds'], ['Fishes'], ['Horses']]
+        rows = [r for k, t in enumerate(titles) for r in t[:-1] + [f'{t[-1]} / {1 + 2 * k}']]
+        found = [text for _, text in self.heads(self.chapters(titles, rows, height=40))]
+        self.assertEqual(found, [' '.join(t) for t in titles])
+
+    def test_dates_of_a_diary_are_no_contents(self):
+        days = ('Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday')
+        week = page(4, [ln for k, d in enumerate(days) for ln in (line(LEFT, 300 + 4 * k * PITCH, f'{d}, July {20 + k}', width=500), *prose(300 + (4 * k + 1) * PITCH, 2, first=k))])
+        other = [page(n, [line(LEFT, 300, f'{days[(n - 24) % 5]}, July {n - 4}', width=500)] + prose(400, 20, first=n)) for n in range(24, 29)]
+        book = classify([body_page(n) for n in range(1, 4)] + [week] + [body_page(n) for n in range(5, 24)] + other)
+        self.assertFalse([b for b in book.blocks if b.kind == 'document_index'])
+
+    def test_rows_of_dots_in_an_exercise_are_no_contents(self):
+        exercise = page(3, [line(LEFT, 300 + k * PITCH, f'Write the {w} here ....................', width=1500) for k, w in enumerate(WORDS[:12])])
+        book = classify([body_page(1), body_page(2), exercise] + [body_page(n) for n in range(4, 8)])
+        self.assertFalse([b for b in book.blocks if b.kind == 'document_index'])
 
     def test_title_below_a_listed_author_is_no_chapter(self):
         titles = [[f'{t} Hill', f'A story about {w}'] for t, w in zip(('John', 'Mary', 'Anna', 'Peter', 'Ruth', 'Paul'), WORDS)]

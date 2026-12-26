@@ -18,7 +18,9 @@ ORNAMENT_PAGES = 5
 ORNAMENT_READS = 0.8
 ORNAMENT_SIGN = re.compile(r'\W?\w?[\^~*]\W?')
 # OCR reads a star as a sign, perhaps after one or two letters, but a word, a number or a formula is no star.
-MISREAD_STAR = re.compile(r'\W|\*{2,3}|[^\W\d_]{0,2}\^?[-^*]')
+MISREAD_STAR = re.compile(r'[^\w=+<>]|\*{2,3}|[^\W\d_]{0,2}\^?[-^*]')
+SURE_STAR = re.compile(r'[*✱✲⁎∗♦◆❖•■]{1,3}|[xXkK]\^?[-^]')
+ROMAN_STAR = re.compile(r'[IVXLC]+\*')
 
 
 def _middle(page, ln):
@@ -65,8 +67,8 @@ def mark_separators(book):
         for page, row, tokens in rows:
             if id(row) in taken or len(tokens) > most or not all(MISREAD_STAR.fullmatch(t) for t in tokens) or not re.search(r'[^\W\d_]|[*#]', ''.join(tokens)):
                 continue
-            # Two short words with a hyphen can be speech, so without a star each token has one letter.
-            if not any(set(t) & set(STARS) for t in tokens) and any(re.search(r'[^\W\d_]{2}', t) for t in tokens):
+            # A letter with a sign can be speech, a formula or a chapter number, so the row needs one sure star and no such number.
+            if not any(SURE_STAR.fullmatch(t) for t in tokens) or any(ROMAN_STAR.fullmatch(t) for t in tokens):
                 continue
             x, y = (row[0].box[0] + row[-1].box[0] + row[-1].box[2]) / 2 / page.width, row[0].box[1] / page.height
             # One star alone can be the mark of a note, so it needs the height of the other rows too.
