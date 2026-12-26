@@ -18,13 +18,13 @@ DOTTED_ENTRIES = 4
 NEAR_PAGES = 8
 # An entry can start with its number in a cycle, such as "II" or "3.", which stands on its own line above the title.
 NUMBERED = re.compile(r'\s*(?:[IVXLivxl]{1,5}|\d{1,2})[.)]?\s+(?=\S)')
-# The entry of a poem without a title has its first words in brackets or with dots at the end.
-FIRST_WORDS = re.compile(r'\s*\(.*\)\s*$|.*(?:…|\.\.+)\W*$')
 # The entries must agree on one step from the printed number to the page of the PDF this many times.
 AGREE_ENTRIES = 4
 LABEL = re.compile(r'\W*(?:[^\W\d_]{3,}\W{1,2}(?:\d{1,2}|[IVXL]+)|(?:\d{1,2}|[IVXL]+)\W{1,2}[^\W\d_]{3,})\W*')
 LABELS = 3
-CAPTION_ENTRY = re.compile(r'\W*([^\W\d_]{3,})\W{1,3}\d{1,3}(?:[.:–—-]\d{1,3})*\b')
+CAPTION_ENTRY = re.compile(r'\W*(?:([^\W\d_]{3,})\W{1,3}\d{1,3}(?:[.:–—-]\d{1,3})*\b|\d{1,3}(?:[.:–—-]\d{1,3})*\W{1,3}([^\W\d_]{3,})[.:])')
+# A chapter starts its page, so its title stands in this upper part of it.
+PAGE_TOP = 0.4
 CHAPTER_WORD = re.compile(r'chapter|part|book|lesson|unit|kapitel|teil|buch|chapitre|partie|skyrius|dalis|knyga|pamoka|глава|часть|rozdział|część', re.I)
 # The first line of a long entry is this part of the width of the contents, and the title of a part is mostly shorter.
 FULL_ENTRY = 0.7
@@ -56,6 +56,15 @@ def before_dots(text):
     return head if DOT_ROWS.search(text, len(head)) else None
 
 
+def _first_words(text):
+    # The entry of a poem without a title has its first words in brackets or with dots at the end.
+    text = text.strip()
+    end = len(text)
+    while end and not (text[end - 1].isalnum() or text[end - 1] == '_'):
+        end -= 1
+    return text.startswith('(') and text.endswith(')') or '…' in text[end:] or '..' in text[end:]
+
+
 class Entry:
     def __init__(self, text, number, before='', full=False, dots=False):
         self.text, self.number = LEADER.sub('', text).strip(), number
@@ -63,7 +72,7 @@ class Entry:
         self.dots = dots
         # A line without a page number that fills the width of the contents goes on in the next line.
         self.goes_on = number is None and full and before_dots(text) is None
-        self.first = bool(FIRST_WORDS.match(self.text)) or bool(FIRST_WORDS.match(re.sub(r'\s*[\s./|_-]*\d+\W*$', '', text)))
+        self.first = _first_words(self.text) or _first_words(re.sub(r'\s*[\s./|_-]*\d+\W*$', '', text))
         texts = [self.text, NUMBERED.sub('', self.text)]
         # A long entry starts on the line before, which has no page number, but a capital mostly starts another title.
         self.long = letters_of(f'{before} {self.text}') if before and (self.text[:1].islower() or before.endswith('-')) else ''
@@ -112,14 +121,11 @@ def read_entries(pages, contents, below=True, numbered_chapters=True):
     return out
 
 
-def _without_captions(entries):
-    # A list of figures or tables after the contents has one word with a rising number at the start of each entry.
-    words = [m and letters_of(m.group(1)) for m in (CAPTION_ENTRY.match(e.text) for e in entries)]
-    first = {}
-    for k, word in enumerate(words):
-        first.setdefault(word, k)
-    captions = {w for w, n in collections.Counter(words).items() if w and n >= LABELS and first[w] >= AGREE_ENTRIES and not CHAPTER_WORD.fullmatch(w)}
-    return [e for e, w in zip(entries, words) if w not in captions]
+def _caption(text):
+    # Gives the word of a caption with a number, such as "Figure 1" or "1 pav.", but not the word of a chapter.
+    m = CAPTION_ENTRY.match(text)
+    word = m and letters_of(m.group(1) or m.group(2))
+    return word if word and not CHAPTER_WORD.fullmatch(word) else None
 
 
 def _plain(text):
@@ -160,7 +166,7 @@ class Titles:
         entries, steps = [], collections.Counter()
         # A year in a title or a chapter number in its own column looks like a page number, so the reading that agrees better counts.
         for below, chapters in itertools.product((True, False), repeat=2):
-            read = _without_captions(read_entries(pages, contents, below, chapters))
+            read = read_entries(pages, contents, below, chapters)
             count = collections.Counter(s for e in read if e.number is not None for s in {n - e.number for key in e.keys for n in keys.get(key, ())})
             if max(count.values(), default=0) > max(steps.values(), default=0):
                 entries, steps = read, count
@@ -171,7 +177,7 @@ class Titles:
         self.long = {k for k, e in enumerate(entries) if e.goes_on}
         # Plates without a page number change the step inside the book, so each frequent step counts for the pages after the last title.
         others = [s for s, count in steps.most_common() if count >= AGREE_ENTRIES - 1 and abs(s - step) > 1]
-        last, used, done = min(by_page, default=0), set(), set()
+        last, used, done, captions = min(by_page, default=0), set(), set(), collections.defaultdict(list)
         for k, entry in enumerate(entries):
             if k in done:
                 continue
@@ -198,6 +204,7 @@ class Titles:
                 used.update(id(ln.line) for ln in found)
                 self.lines.update((id(ln.line), k) for ln in found)
                 last = found[0].page.number
+                captions[_caption(entry.text)].append(found)
                 if entry.number is not None and last - entry.number in others:
                     others = [step] + [s for s in others if s != last - entry.number]
                     step = last - entry.number
@@ -206,7 +213,16 @@ class Titles:
             if page is not None and len(letters_of(entry.text)) >= FIRST_LETTERS:
                 self.first.append((page, entry.text))
                 last = page
+        for word, places in captions.items():
+            # Letters or lessons start their pages, but the figures of a list stand below text or pictures.
+            low = sum(self._low(found[0], by_page) for found in places)
+            if word and len(places) >= LABELS and 2 * low > len(places):
+                for ln in itertools.chain(*places):
+                    del self.lines[id(ln.line)]
         return self
+
+    def _low(self, ln, by_page):
+        return ln.top > PAGE_TOP * ln.page.height or any(o.top < ln.top and o.words >= BODY_WORDS for lines in by_page[ln.page.number] for o in lines)
 
     def _starts(self, entry, ln):
         text = letters_of(ln.text)

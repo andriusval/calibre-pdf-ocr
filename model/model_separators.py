@@ -67,9 +67,9 @@ def mark_separators(book):
         for page, row, tokens in rows:
             if id(row) in taken or len(tokens) > most or not all(MISREAD_STAR.fullmatch(t) for t in tokens) or not re.search(r'[^\W\d_]|[*#]', ''.join(tokens)):
                 continue
-            # A letter with a sign can be speech, a formula or a chapter number, so half of the row must be sure stars.
+            # A letter with a sign can be speech, a formula or a chapter number, so most of the row must be sure stars.
             stars = sum(bool(SURE_STAR.fullmatch(t)) for t in tokens)
-            if 2 * stars < len(tokens) or any(ROMAN_STAR.fullmatch(t) for t in tokens) or tokens in (['X*'], ['x*']):
+            if 2 * stars <= len(tokens) or any(ROMAN_STAR.fullmatch(t) for t in tokens) or tokens in (['X*'], ['x*']):
                 continue
             x, y = (row[0].box[0] + row[-1].box[0] + row[-1].box[2]) / 2 / page.width, row[0].box[1] / page.height
             # One star alone can be the mark of a note, and letters can be text, so they need the height of the other rows too.

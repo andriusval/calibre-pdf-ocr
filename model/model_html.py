@@ -629,7 +629,7 @@ def _contents_pages(pages, size, head_pages):
             steps = [{k - number for k in numbers} for numbers, number in known if number is not None]
             agree = max((sum(bool(s & {step - 1, step, step + 1}) for s in steps) for step in set().union(*steps)), default=0)
             # A few rows of a table can match by chance, so they need one page offset, but most rows of a contents are titles.
-            shaped[n] = order >= 2 and 3 * order >= 2 * len(known) and (2 * order >= leaders or len(steps) < CONTENTS_OFFSET_LINES or 2 * agree > len(steps))
+            shaped[n] = order >= 2 and 3 * order >= 2 * len(known) and (2 * order >= leaders or len(steps) < 2 or 2 * agree > len(steps))
         # The dates of a diary go up too, but without a mark before the number and only to the last day of a month.
         elif len(ends) >= CONTENTS_ENDS and 4 * len(ends) >= rows and (ends[-1] - ends[0] > MONTH_DAYS or marks >= CONTENTS_ENDS):
             shaped[n] = len(agreed) >= CONTENTS_OFFSET_LINES

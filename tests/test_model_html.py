@@ -161,7 +161,7 @@ class Separators(unittest.TestCase):
 
     def test_short_lines_beside_separators_stay(self):
         # A number, a word, an omitted line of a poem and the initials of a person are no stars.
-        reads = ['* * *', '* * *', '* * *', '12', 'Ah!', '— — —', 'J. K.', 'IV', '* II *', 'V. *', 'x-y = z', 'a^n = b', 'Ah- no!', 'No- no-', 'a* = b*', 'a* b*', '* V* *', 'II* *', 'A- B-', 'k- k-', 'X*', '* ?', 'a* b* *', 'p- q- *']
+        reads = ['* * *', '* * *', '* * *', '12', 'Ah!', '— — —', 'J. K.', 'IV', '* II *', 'V. *', 'x-y = z', 'a^n = b', 'Ah- no!', 'No- no-', 'a* = b*', 'a* b*', '* V* *', 'II* *', 'A- B-', 'k- k-', 'X*', '* ?', 'a* b* *', 'p- q- *', '* -', '* a-', '* * no- in-']
         book = book_model.Book('en', pages=self.pages(reads))
         self.assertEqual(model_separators.mark_separators(book), 3)
         self.assertEqual([p.lines[12].text for p in book.pages[3:]], reads[3:])
@@ -2332,8 +2332,19 @@ class Contents(unittest.TestCase):
         classify([page(n, [dataclasses.replace(ln) for ln in rows]) for n in range(1, 11)])
         self.assertLess(time.monotonic() - start, 5)
 
+    def test_letters_with_numbers_stay_headings(self):
+        letters = [f'Letter {k}. The {w} on the hill' for k, w in enumerate(WORDS[:5], 1)]
+        titles = list(self.PLAIN) + letters
+        rows = [f'{t} ..... {1 + 2 * k}' for k, t in enumerate(titles)]
+        self.assertEqual([text for _, text in self.heads(self.chapters([[t] for t in titles], rows))], titles)
+
     def test_list_of_figures_makes_no_headings(self):
-        figures = [f'Figure {k}. The {w} on the hill' for k, w in enumerate(WORDS[:5], 1)]
+        for form in ('Figure {}. The {} on the hill', '{} pav. The {} on the hill'):
+            with self.subTest(form):
+                self.figures(form)
+
+    def figures(self, form):
+        figures = [form.format(k, w) for k, w in enumerate(WORDS[:5], 1)]
         rows = [f'{t} ..... {1 + 2 * k}' for k, t in enumerate(self.PLAIN)] + [f'{t} ..... {2 + 2 * k}' for k, t in enumerate(figures)]
         pages = self.chapters([[t] for t in self.PLAIN], rows)
         for k, t in enumerate(figures):
