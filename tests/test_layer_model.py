@@ -574,6 +574,12 @@ class Lines(unittest.TestCase):
         lines = page_lines(xml(*left, *self.column(280, 13)))
         self.assertEqual(len(lines), 19)
 
+    def test_columns_stay_apart_below_a_row_that_crosses_the_gutter(self):
+        left, right = self.column(50, 28), self.column(280, 28)
+        across = [item for item in left + right if item[1] == 580]
+        lines = page_lines(xml(*[i for i in left if i[1] < 580], *across, *[i for i in left if i[1] > 580], *[i for i in right if i[1] != 580]))
+        self.assertEqual(len(lines), 55)
+
     def test_a_table_row_of_words_below_columns_stays_one_line(self):
         rows = [(50 + 90 * k, 420 + 20 * n, 30, 16, f'{n}.{k}', 0) for n in range(4) for k in range(5)]
         lines = page_lines(xml(*self.column(50, 12), *self.column(280, 12), *rows))
