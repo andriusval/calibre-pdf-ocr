@@ -355,7 +355,7 @@ class _Furniture:
             side = sorted(self.found[key(ln)].sides[page.number % 2])
             # With an even count, the higher of the two middle places counts, because half of the pages of one side can start short chapters.
             return place == 'top' and bool(side) and self.place_of(ln, place, page) > side[(len(side) - 1) // 2] + HEAD_LOWER * step
-        return [ln for ln in row if key(ln) in self.heads and not opens(ln) and ln.box[3] * scale < HEAD_SIZE * self.height
+        return [ln for ln in row if key(ln) in self.heads and id(ln) not in self.numerals and not opens(ln) and ln.box[3] * scale < HEAD_SIZE * self.height
                 and abs(self.place_of(ln, place, page) - median(self.found[key(ln)].places, 0)) <= HEAD_PLACE * step
                 and self.place_of(ln, place, page) <= self.edge.get((place, page.number % 2), 0) + HEAD_PLACE * step]
 
