@@ -906,6 +906,11 @@ class LayerWords(unittest.TestCase):
         self.assertIn('pažvelgė įjį.', self.repaired(often + '<p>ji pažvelgė įjį.</p>' * 70))
         self.assertIn('pažvelgė įjį.', self.repaired(often + '<p>ji pažvelgė įjį.</p>' * 5, layer_route=False))
 
+    def test_the_end_of_an_ordinal_can_be_repaired_but_not_split(self):
+        from calibre_plugins.pdf_ocr.repair import word_repair
+        self.assertEqual(word_repair._change_words('<body><p>20-mctis</p></body>', lambda *_: {0: 'metis'})[0], '<body><p>20-metis</p></body>')
+        self.assertEqual(word_repair._change_words('<body><p>45-ojo</p></body>', lambda *_: {0: 'o jo'})[0], '<body><p>45-ojo</p></body>')
+
     def test_an_ordinal_a_foreign_word_and_a_rare_word_do_not_split(self):
         often = '<p>' + 'jis o ne o jo su per lig namus ' * 10 + '</p>'
         for text in ('45-ojo namus', 'jis one jo', 'jis is one of', 'jis ligjo namus', 'jis Ligjis namus ' + 'Ligjis ' * 3):

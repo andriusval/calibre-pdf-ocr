@@ -952,7 +952,7 @@ def _change_words(html, find):
     for n, new in sorted(changes.items(), reverse=True):
         i, m = places[n]
         # The letters after a number and a hyphen are the end of an ordinal, such as "45-ojo".
-        if ORDINAL_START_RE.search(parts[i], 0, m.start()):
+        if ' ' in new and ORDINAL_START_RE.search(parts[i], 0, m.start()):
             continue
         parts[i] = parts[i][:m.start()] + new + parts[i][m.end():]
     return ''.join(parts), len(changes)
