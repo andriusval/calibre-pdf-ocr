@@ -23,6 +23,8 @@ EDGE_ROWS = 3
 # A running head stands within this many line steps of its usual place, so a chapter title lower on its first page stays text.
 HEAD_PLACE = 3
 HEAD_LOWER = 1.5
+# The gap between a head and the text is at least this many heights of the head.
+HEAD_CLEAR = 1.5
 # A contents line and a chapter title repeat a head in the body, so a subheading is far more often in the body.
 INNER_SHARE = 2
 # The first words of a head on this many pages are the author or the title of the book, perhaps with a misread letter.
@@ -514,32 +516,60 @@ def mark_numbered_edges(book):
     # A line whose words repeat at one edge and whose number is mostly the page number is a running head of any type size.
     if book.page_offset is None:
         return 0
-    found, scales = {}, book.point_scales()
+    found, scales, heights = {}, book.point_scales(), collections.defaultdict(list)
     for page in book.pages:
         text = [ln for ln in page.lines if ln.role == 'text' and ln.text.strip()]
+        for ln in page.lines:
+            if ln.role == 'running_head':
+                heights['top' if ln.box[1] < page.height / 2 else 'foot'].append(ln.box[3] * scales[page.number])
         if len(text) < 2:
             continue
-        for place, ln in (('top', min(text, key=lambda ln: ln.box[1])), ('foot', max(text, key=lambda ln: ln.box[1]))):
+        for place, edge in (('top', min(text, key=lambda ln: ln.box[1])), ('foot', max(text, key=lambda ln: ln.box[1]))):
+            # A wide gap can cut the number off its head, so the whole row counts.
+            row = sorted((ln for ln in text if abs(ln.box[1] - edge.box[1]) <= edge.box[3] / 2), key=lambda ln: ln.box[0])
+            top, bottom = min(ln.box[1] for ln in row), max(ln.box[1] + ln.box[3] for ln in row)
+            joined = ' '.join(ln.text for ln in row)
             # A mark beside the number, such as a black square, can be a letter in the text, so the key starts at a longer word.
-            words = _head_words(ln.text)
+            words = _head_words(joined)
             long = [k for k, w in enumerate(words) if len(w) > 1]
             if not long or len(long) > FURNITURE_MAX_WORDS:
                 continue
-            want, digits = str(page.number - book.offset_at(page.number)), re.sub(r'[^0-9]', '', ln.text)
+            want, digits = str(page.number - book.offset_at(page.number)), re.sub(r'[^0-9]', '', joined)
             follows = digits.endswith(want) and len(digits) <= len(want) + MISREAD_EXTRA
-            y = (ln.box[1] if place == 'top' else page.height - ln.box[1] - ln.box[3]) * scales[page.number]
-            found.setdefault((place, ''.join(words[long[0]:long[-1] + 1])), []).append((follows, y, ln.box[3] * scales[page.number], ln))
+            gap = min((max(ln.box[1] - bottom, top - ln.box[1] - ln.box[3]) for ln in text if ln not in row), default=0)
+            y = (edge.box[1] if place == 'top' else page.height - edge.box[1] - edge.box[3]) * scales[page.number]
+            # The page number stands alone at one end of the head, not inside a word or a date.
+            ends = joined.strip(SPECKS).split()
+            sure = bool(ends) and want in (ends[0], ends[-1])
+            found.setdefault((place, ''.join(words[long[0]:long[-1] + 1])), []).append(
+                (follows, sure, y, edge.box[3] * scales[page.number], gap >= HEAD_CLEAR * edge.box[3], row, joined))
     marked = 0
-    for reads in found.values():
-        sure = [(y, h) for follows, y, h, _ in reads if follows]
-        if len(sure) < NUMBERED_EDGES or 2 * len(sure) < len(reads):
+    # The usual size of the heads that the other rules found counts too, but one odd head does not.
+    heights = collections.defaultdict(list, {place: [median(sizes)] for place, sizes in heights.items() if len(sizes) >= NUMBERED_EDGES})
+
+    def mark(row):
+        for ln in row:
+            ln.role = 'running_head'
+        return 1
+    for (place, _), reads in found.items():
+        good = [(y, h) for follows, _, y, h, *_ in reads if follows]
+        if len(good) < NUMBERED_EDGES or 2 * len(good) < len(reads):
             continue
-        usual, height = median([y for y, _ in sure]), median([h for _, h in sure])
-        for follows, y, h, ln in reads:
+        usual, height = median([y for y, _ in good]), median([h for _, h in good])
+        heights[place].append(height)
+        for follows, _, y, h, clear, row, joined in reads:
+            same = abs(h - height) <= (HEAD_MAX_SIZE - 1) * height
             # The title of a chapter can have the words of the head, so a line without the page number needs the same place and size.
             if follows and abs(y - usual) <= HEAD_PLACE * height or abs(y - usual) <= height / 2 and h <= HEAD_MAX_SIZE * height:
-                ln.role = 'running_head'
-                marked += 1
+                marked += mark(row)
+            # The crop of a scan can move the whole page, but the size of the head and the gap beside it stay.
+            elif same and clear and (follows or re.search(r'[\d|]', joined)):
+                marked += mark(row)
+    # A short chapter has its head on a few pages only, so the page number and the size of the other heads show it.
+    for (place, _), reads in found.items():
+        for _, sure, _, h, clear, row, _ in reads:
+            if sure and clear and row[0].role == 'text' and any(abs(h - height) <= (HEAD_MAX_SIZE - 1) * height for height in heights[place]):
+                marked += mark(row)
     return marked
 
 

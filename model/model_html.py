@@ -9,6 +9,7 @@ from calibre_plugins.pdf_ocr.model.model_geometry import (
     BODY_WORDS, HEAD_MAX_WORDS, HEAD_SIZE, NOTE_START, PAGE_BODY_LINES, PAGE_NUMBER, REPEAT_SPAN, SAME_TYPE, body_edges, quantile, letters_of, LineMeasures, median, page_parts, line_stats,
     same_type)
 from calibre_plugins.pdf_ocr.model import model_contents, model_outline
+from calibre_plugins.pdf_ocr.model.model_captions import mark_captions
 from calibre_plugins.pdf_ocr.model.model_separators import mark_separators
 from calibre_plugins.pdf_ocr.model.model_furniture import _roman, mark_chapter_numbers, mark_furniture, mark_head_leads, mark_lone_sheet_marks, mark_misread_numbers, mark_noise, mark_numbered_edges, mark_numbered_heads, mark_order_marks, mark_section_numbers, mark_sheet_marks, mark_title_numbers
 from calibre_plugins.pdf_ocr.model.model_labels import CHAPTER_LABEL, LABEL_FIRST, label_order, label_word, label_words, number_order, ordinal_labels, title_numbers
@@ -1122,6 +1123,7 @@ def classify(book, log, outline=()):
     ordinals, repaired = ordinal_labels(book)
     sections |= ordinals
     capitals = _inner_capitals(book)
+    captions = mark_captions(book)
     pages, scales = _book_parts(book)
     every = [ln for _, lines, _ in pages for ln in lines]
     height, size, pitch = line_stats(every)
@@ -1129,7 +1131,7 @@ def classify(book, log, outline=()):
     rules.spaced = _spaced_book(pages, rules)
     rules.speakers = _speakers(every)
     log.info(f'PDF OCR: own HTML: body line height {height:.1f} pt, word height {size:.1f} pt, line pitch {pitch:.1f} pt, '
-             f'{furniture} running heads and page numbers, {noise} noise lines, {separators} separators, {numbers} chapter numbers, {capitals} small letters read as capitals')
+             f'{furniture} running heads and page numbers, {noise} noise lines, {separators} separators, {captions} photo captions, {numbers} chapter numbers, {capitals} small letters read as capitals')
     head_pages = _head_pages(book)
     contents = _contents_pages(pages, size, head_pages)
     rules.cuts = _cutting_notes(pages, scales, height, pitch)

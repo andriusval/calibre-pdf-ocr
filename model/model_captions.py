@@ -1,0 +1,106 @@
+# Finds the captions of the photos on the pages of text, and gives them to their pictures.
+
+import re
+from calibre_plugins.pdf_ocr.model.model_contents import CAPTION_ENTRY
+from calibre_plugins.pdf_ocr.model.model_labels import CHAPTER_LABEL
+from calibre_plugins.pdf_ocr.model.model_geometry import BODY_WORDS, LineMeasures, NOTE_START, letters_of, line_stats, median
+
+# A caption is in a type at most this part of the body type.
+CAPTION_TYPE = 0.96
+# A smaller picture is mostly an ornament, and the text below it is no caption.
+PICTURE_AREA = 0.04
+# A caption stands at most this many line pitches from its picture.
+PICTURE_GAP = 2.5
+# The found box of a photo at the edge of the page can be too small, so its caption can be this far.
+EDGE_GAP = 6
+# The gap between a caption and the text is at least this many line pitches.
+TEXT_GAP = 1.5
+# The caption beside a picture is this near to it, in line heights.
+SIDE_GAP = 3
+# A longer text below a picture is an article in small type.
+CAPTION_LINES = 8
+VERSE_LINES = 3
+
+
+def _groups(lines, pitch):
+    # Gives the runs of lines without a gap between them, from the top to the foot of the page.
+    out = []
+    for ln in sorted(lines, key=lambda ln: (ln.top, ln.left)):
+        if out and ln.top - out[-1][-1].top < TEXT_GAP * pitch:
+            out[-1].append(ln)
+        else:
+            out.append([ln])
+    return out
+
+
+def _joined(lines):
+    text = ''
+    for ln in lines:
+        # A hyphen before a small letter at a line end splits a word.
+        text = text[:-1] + ln.text if re.search(r'\w-$', text) and ln.text[:1].islower() else f'{text} {ln.text}'.strip()
+    return text
+
+
+def _place(group, box, pitch, others):
+    # Tells how far a group is from a picture as (distance, side), or None when it does not stand at the picture.
+    left, top, right, bottom = box
+    x0, x1 = min(ln.left for ln in group), max(ln.right for ln in group)
+    y0, y1 = group[0].top, max(ln.bottom for ln in group)
+    height = group[0].height
+    if min(x1, right) - max(x0, left) > (x1 - x0) / 2:
+        below = y0 + y1 > top + bottom
+        gap = y0 - bottom if below else top - y1
+        # The other text can stand between the group and the picture, or behind the picture.
+        between = any(bottom <= ln.top < y0 if below else y1 <= ln.top < top for ln in others)
+        behind = any(ln.top < top if below else ln.top > bottom for ln in others)
+        near = -height / 2 <= gap <= (PICTURE_GAP if behind else EDGE_GAP) * pitch and not between
+        return (gap, 'below' if below else 'above') if near else None
+    across = max(left - x1, x0 - right)
+    if -height / 2 <= across <= SIDE_GAP * height and top - height <= y0 and y1 <= bottom + height:
+        return across, 'beside'
+    return None
+
+
+def mark_captions(book):
+    # The lines of a caption cut the sentence that goes on around the photo, so they go to the picture and out of the text.
+    scales = book.point_scales()
+    pages = [(page, [LineMeasures(page, ln, scales[page.number]) for ln in page.lines if ln.role == 'text' and ln.text.strip()]) for page in book.pages]
+    body = [ln for _, lines in pages for ln in lines if ln.words >= BODY_WORDS]
+    if not body or not any(page.pictures for page in book.pages):
+        return 0
+    _, size, pitch = line_stats([ln for _, lines in pages for ln in lines])
+    places = {}
+    for page, lines in pages:
+        for ln in lines:
+            places.setdefault(letters_of(re.sub(r'\W*\d+\W*$', '', ln.text)), set()).add(page.number)
+    found = 0
+    for page, lines in pages:
+        scale = scales[page.number]
+        pictures = [(p, (p.box[0] * scale, p.box[1] * scale, (p.box[0] + p.box[2]) * scale, (p.box[1] + p.box[3]) * scale)) for p in page.pictures
+                    if p.kind == 'picture' and p.box[2] * p.box[3] >= PICTURE_AREA * page.width * page.height]
+        # On a page without text in the body type, small type is the text of the page.
+        if not pictures or not any(ln.words >= BODY_WORDS and ln.size > CAPTION_TYPE * size for ln in lines):
+            continue
+        for group in _groups(lines, pitch):
+            text = _joined(group)
+            if (len(group) > CAPTION_LINES or median([ln.size for ln in group]) > CAPTION_TYPE * size or text.isupper() or CHAPTER_LABEL.fullmatch(text) or not re.search(r'[^\W\d_]{3}', text)
+                    or all('b' in w.style for ln in group for w in ln.line.words) or NOTE_START.match(text) and not CAPTION_ENTRY.match(text)):
+                continue
+            # Text in lower case goes on from other text, and two parts of one row are columns or a table.
+            if text[:1].islower() or any(b.top - a.top < a.height / 2 for a, b in zip(group, group[1:])):
+                continue
+            # A title in small type repeats in the contents or in the heads, and verse has a capital in each line.
+            if len(places.get(letters_of(text), ())) > 1 or len(group) >= VERSE_LINES and all(ln.text[:1].isupper() for ln in group):
+                continue
+            near = [(place, n) for n, (_, box) in enumerate(pictures) for place in [_place(group, box, pitch, [ln for ln in lines if ln not in group])] if place]
+            if not near:
+                continue
+            (_, side), n = min(near)
+            picture = pictures[n][0]
+            if picture.caption and side != 'below':
+                continue
+            picture.caption = f'{picture.caption} {text}'.strip()
+            for ln in group:
+                ln.line.role = 'caption'
+            found += 1
+    return found

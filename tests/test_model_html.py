@@ -2261,6 +2261,77 @@ class PictureLabels(unittest.TestCase):
         self.assertEqual(self.heads(lines), ['The old harbour'])
 
 
+class PhotoCaptions(unittest.TestCase):
+    SMALL = round(0.9 * LINE)
+
+    def photo_book(self, caption, box, before=6, after=8, after_top=2300):
+        # A sentence goes on around the photo and its caption.
+        top = prose(300, before, last_full=True)
+        rest = prose(after_top, after, first=3) if after else []
+        photo = page(2, top + caption + rest)
+        photo.pictures = [book_model.Picture(box, 'photo.jpg')]
+        book = classify([body_page(1), photo, body_page(3), body_page(4)])
+        return photo.pictures[0].caption, book
+
+    def small(self, y, *texts, x=LEFT, height=SMALL):
+        return [line(x, y + 50 * k, text, height=height, width=700) for k, text in enumerate(texts)]
+
+    def test_a_caption_below_a_photo_leaves_the_sentence(self):
+        text, book = self.photo_book(self.small(2000, 'The keepers of the light-', 'house in the summer.'), (LEFT, 900, 1800, 1050))
+        self.assertEqual(text, 'The keepers of the lighthouse in the summer.')
+        self.assertNotIn('keepers', text_of(book))
+        self.assertEqual([b.kind for b in book.blocks if b.kind == 'picture'], ['picture'])
+
+    def test_a_caption_above_and_beside_a_photo(self):
+        self.assertEqual(self.photo_book(self.small(900, 'The keepers of the lighthouse'), (LEFT, 1000, 1800, 1100))[0], 'The keepers of the lighthouse')
+        beside = [line(LEFT, 1000 + 50 * k, text, height=self.SMALL, width=300) for k, text in enumerate(('The keepers', 'of the old', 'lighthouse'))]
+        self.assertEqual(self.photo_book(beside, (640, 950, 1500, 1200))[0], 'The keepers of the old lighthouse')
+
+    def test_a_far_caption_belongs_only_to_a_photo_at_the_end_of_the_page(self):
+        caption = self.small(900, 'The keepers of the lighthouse')
+        self.assertEqual(self.photo_book(caption, (LEFT, 1200, 1800, 2200), after=0)[0], 'The keepers of the lighthouse')
+        self.assertEqual(self.photo_book(caption, (LEFT, 1200, 1800, 1000))[0], '')
+
+    def test_other_text_at_a_photo_stays_in_the_text(self):
+        box = (LEFT, 900, 1800, 1050)
+        for caption in (self.small(2000, 'The keepers of the lighthouse', height=LINE), self.small(2000, '1 The keepers of the lighthouse'), self.small(2000, 'THE OLD LIGHTHOUSE'),
+                        self.small(2000, 'and the keepers of the lighthouse'), self.small(2000, 'The keepers', 'Of the light', 'Went home')):
+            text, book = self.photo_book(caption, box)
+            self.assertEqual(text, '')
+            self.assertIn(caption[0].text, ' '.join(ln.text for ln in book.pages[1].lines if ln.role == 'text'))
+        self.assertEqual(self.photo_book(self.small(2000, 'The keepers of the lighthouse'), (1100, 1850, 100, 100))[0], '')
+
+    def test_a_title_that_another_page_names_is_no_caption(self):
+        contents = page(5, [line(LEFT, 300, 'The old lighthouse 2')] + prose(500, 8))
+        photo = page(2, prose(300, 6) + self.small(2000, 'The old lighthouse') + prose(2300, 8))
+        photo.pictures = [book_model.Picture((LEFT, 900, 1800, 1050), 'photo.jpg')]
+        classify([body_page(1), photo, body_page(3), contents])
+        self.assertEqual(photo.pictures[0].caption, '')
+
+
+class HeadsOfMovedPages(unittest.TestCase):
+    def roles(self, heads, count=14, height=30):
+        # The heads give (y, text) by page, and the other pages have a plain page number at the foot, which gives the page offset.
+        pages = []
+        for n in range(1, count + 1):
+            p = body_page(n, top=500)
+            y, text = heads.get(n, (None, None))
+            if text:
+                p.lines[:0] = [line(900 + 700 * k, y, part, height=height, width=600) for k, part in enumerate(text.split('  '))]
+            p.lines.append(line(1200, 500 + 24 * PITCH + 120, str(20 + n), width=60))
+            pages.append(p)
+        book = classify(pages)
+        return [n for n in heads if any(ln.role == 'text' for ln in book.pages[n - 1].lines if ln.box[1] < 480)]
+
+    def test_heads_at_another_height_go(self):
+        heads = {n: (200, f'The Old Mill {20 + n} |') for n in (3, 5, 7, 9)}
+        self.assertEqual(self.roles({**heads, 11: (380, 'The Old Mill 31 |'), 13: (60, 'The Old Mill  33 |')}), [])
+
+    def test_the_title_of_the_chapter_stays(self):
+        heads = {n: (200, f'The Old Mill {20 + n} |') for n in (3, 5, 7, 9)}
+        self.assertEqual(self.roles({**heads, 1: (380, 'The Old Mill')}), [1])
+
+
 class TypeSize(unittest.TestCase):
     def short_line_between_gaps(self, text, height):
         lines = prose(300, 8) + [line(LEFT, 300 + 11 * PITCH, text, height=height, width=400)] + prose(300 + 14 * PITCH, 8, first=5)

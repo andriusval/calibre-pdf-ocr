@@ -22,6 +22,7 @@ def convert(stream, options, log, lang_code, source, make):
         report.step('Finding the chapters and paragraphs', 0.96)
         # The HTML step changes roles, boxes and quote marks, but the saved model keeps the OCR result, so that new rules can use it.
         roles = [[(ln.role, ln.box, ln.text, list(ln.words), [wd.text for wd in ln.words]) for ln in page.lines] for page in model.pages]
+        captions = [[p.caption for p in page.pictures] for page in model.pages]
         title = os.path.splitext(os.path.basename(stream.name))[0]
         # A preview copy has only some pages, so the bookmarks of the whole PDF point to wrong pages.
         outline = [] if preview else model_outline.useful(model_outline.read(stream.name), max((p.number for p in model.pages), default=0))
@@ -38,7 +39,9 @@ def convert(stream, options, log, lang_code, source, make):
             except Exception:
                 log.exception('PDF OCR: the page offset search failed, so the book has no page list')
         if loaded is None and not preview:
-            for page, page_roles in zip(model.pages, roles):
+            for page, page_roles, page_captions in zip(model.pages, roles, captions):
+                for p, caption in zip(page.pictures, page_captions):
+                    p.caption = caption
                 for ln, (role, box, line_text, words, word_texts) in zip(page.lines, page_roles):
                     ln.role, ln.box, ln.text, ln.words = role, box, line_text, words
                     for wd, t in zip(words, word_texts):
