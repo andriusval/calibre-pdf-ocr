@@ -7,7 +7,7 @@ import re
 from calibre_plugins.pdf_ocr.page.common import BODY_MIN, MIN_PAGE_LINES, WORD_RE, is_word_line
 from calibre_plugins.pdf_ocr.model.book_model import Book, Word, point_scale
 from calibre_plugins.pdf_ocr.model.model_geometry import (
-    BODY_WORDS, HEAD_MAX_WORDS, HEAD_SIZE, NOTE_START, PAGE_BODY_LINES, PAGE_NUMBER, REPEAT_SPAN, letters_of, median)
+    BODY_WORDS, HEAD_MAX_WORDS, HEAD_SIZE, NOTE_START, PAGE_BODY_LINES, PAGE_NUMBER, REPEAT_SPAN, letters_of, line_step, median)
 
 # The number of a chapter and the marks beside it are at most this many lines above the title.
 TITLE_ROW = 3
@@ -282,13 +282,15 @@ class _Furniture:
         self.below = {}
         # The pages where a line stands far from the page edges, because a running head never stands in the body of a page.
         self.inner = collections.Counter()
-        steps, heights = [], []
+        steps, heights, after = [], [], []
         for page in book.pages:
             scale = self.scales[page.number]
             text = [ln for ln in page.lines if ln.role == 'text' and ln.text.strip()]
             edge = EDGE_ROWS * EDGE_LINES
             self.inner.update({letters_of(ln.text) for ln in sorted(text, key=lambda ln: ln.box[1])[edge:-edge]})
             tops = sorted(ln.box[1] * scale for ln in text)
+            order = sorted(text, key=lambda ln: ln.box[1])
+            after += [((b.box[1] - a.box[1]) * scale, b.text.strip()) for a, b in zip(order, order[1:])]
             # Only body lines give the step of the page, so a contents line beside its page number does not make it small.
             body = sorted(ln.box[1] * scale for ln in text if len(ln.text.split()) >= BODY_WORDS)
             page_steps = [b - a for a, b in zip(body, body[1:])]
@@ -299,7 +301,8 @@ class _Furniture:
                 self.own[page.number] = (median(page_steps, 1), median(page_heights, 1))
         self.numerals = _rising_numerals(book)
         # The line step of the whole book, because a page with a table or a picture has few lines.
-        self.step, self.height = median(steps, 1), median(heights, 1)
+        self.height = median(heights, 1)
+        self.step = line_step(after, self.height) or median(steps, 1)
 
     def small(self, ln, scale, page):
         # A chapter title has larger type than a running head, but a page of another book can have larger type with its page number.

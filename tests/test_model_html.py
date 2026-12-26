@@ -3133,6 +3133,35 @@ class ShortFiles(unittest.TestCase):
         self.assertEqual(self.breaks(*contents, ('section_header', 'The mill')), [True, True])
 
 
+class SpacedLists(unittest.TestCase):
+    # The sayings fill the line, and every sixth one goes on in a close second line.
+    def sayings(self, number, head):
+        out, y = [line(900, 180, head, 34, 700)], 300
+        for k in range(18):
+            out.append(line(LEFT, y, f'Saying {" ".join(WORDS[(number * 5 + k + j) % len(WORDS)] for j in range(8))}.', width=RIGHT - LEFT))
+            if k % 6 == 0:
+                out[-1].text = out[-1].text[:-1]
+                y += 55
+                out.append(line(LEFT, y, 'to market.', width=200))
+            y += 120
+        return page(number, out)
+
+    def test_each_saying_is_a_paragraph_and_the_head_near_them_goes(self):
+        book = classify([self.sayings(n, 'THE OLD MILL SAYINGS') for n in range(1, 9)])
+        self.assertEqual({p.lines[0].role for p in book.pages}, {'running_head'})
+        texts = [text for kind, _, text in blocks(book) if kind == 'text']
+        self.assertEqual(len(texts), 8 * 18)
+        self.assertEqual(sum(text.endswith('to market.') for text in texts), 8 * 3)
+
+    def test_the_wide_step_stays_the_step_of_a_typescript_with_close_notes(self):
+        steps = [(120, 'the river ran'), (120, 'and the boys'), (120, 'The mill')] * 30
+        self.assertIsNone(model_geometry.line_step(steps + [(55, 'of the works')] * 15, 42))
+        # A script without small letters does not show which lines go on.
+        self.assertIsNone(model_geometry.line_step([(120, '川')] * 90 + [(55, '山')] * 15, 42))
+        self.assertEqual(model_geometry.line_step([(120, 'Saying')] * 90 + [(55, 'the bank')] * 15, 42), 55)
+        self.assertIsNone(model_geometry.line_step([], 42))
+
+
 class DropCaps(unittest.TestCase):
     def test_place_of_a_drop_cap(self):
         # The first two lines start right of the column and the first word lost its large letter.
