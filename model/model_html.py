@@ -55,8 +55,9 @@ TITLE_TYPE = 0.1
 NUMBERED_TITLE = re.compile(r'([IVX]+|\d{1,2})(?:[.)]\s*|\s+)[^\W\d_]')
 # Lines below this part of the usual line height are small type, such as the imprint.
 IMPRINT_SIZE = 0.8
-# The part of the line box that a line in capitals fills.
-CAPITALS_BOX = 0.75
+# The part of the line box that a line fills when no letter goes below the base line.
+SHORT_BOX = 0.75
+DESCENDER = re.compile('[gjpqyąęįųçруфцщд]')
 # OCR can lose the first chapter number of a part.
 PART_FIRST = 2
 # OCR reads a small raised number as a quote mark, a star or a digit.
@@ -753,8 +754,8 @@ def _title_pages(book):
     usual = median([heights[ref] for ref in used if ref in heights], 0)
 
     def small(b):
-        # Capitals have nothing below the base line, so their box is lower than the box of other lines in the same type.
-        return max(heights.get(ref, usual) / (1 if any(c.islower() for c in texts.get(ref, 'a')) else CAPITALS_BOX)
+        # A line without a letter below the base line, such as "Part One", has a lower box than other lines in the same type.
+        return max(heights.get(ref, usual) / (1 if DESCENDER.search(texts.get(ref, 'g')) else SHORT_BOX)
                    for ref in ((n, i) for n, i, *_ in b.lines)) < IMPRINT_SIZE * usual
     for b in book.blocks:
         if not b.lines:
@@ -828,8 +829,9 @@ def _raise_titles(book, sections):
         elif b.level == 1:
             # A number can have a title beside it, such as "V From a Diary" after IV, but "I came home" is a title.
             m = NUMBERED_TITLE.match(' '.join(lines[n][i].text for n, i, *_ in b.lines)) if value is None and last else None
-            if m and _number_value(m[1]) == last + 1:
-                value = last + 1
+            # OCR can lose one number before it.
+            if m and last < _number_value(m[1]) <= last + 2:
+                value = _number_value(m[1])
             if value is None:
                 below = False
             elif below:

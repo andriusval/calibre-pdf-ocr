@@ -1067,7 +1067,7 @@ class SectionNumbers(unittest.TestCase):
         self.assertEqual({level for text, level in levels.items() if text[0].isdigit()}, {2}, levels)
 
     def test_bold_lines_of_the_imprint_are_no_chapters(self):
-        bold = lambda y, text: line(LEFT, y, text, height=26, width=400, style='b')
+        bold = lambda y, text: line(LEFT, y, text, height=19, width=400, style='b')
         small = [line(LEFT, 380 + 500 * k + 40 * j, 'the paper and the print of the book', height=26, width=600) for k in range(3) for j in range(1, 4)]
         imprint = page(1, sorted([bold(300 + 500 * k, text) for k, text in enumerate(('The Editors', 'Print House', 'Second Edition'))] + small + [line(LEFT, 1900, 'The paper of this book comes from an old mill near the river.', width=1200)], key=lambda ln: ln.box[1]))
         book = classify([imprint, page(2, [line(900, 300, 'The Old Mill', height=60, width=600)] + prose(500, 20))] + [body_page(n) for n in range(3, 8)])
@@ -1088,9 +1088,11 @@ class SectionNumbers(unittest.TestCase):
         preface = page(2, [line(LEFT, 300, 'Preface', height=60, width=300)] + prose(500, 20, height=28))
         title = page(1, [line(900, 800, 'The Old Mill', height=90, width=700), line(900, 1100, 'a novel', width=200)])
         label = page(3, [line(LEFT, 300, 'CHAPTER I', height=29, width=300, style='b')] + prose(500, 4))
-        book = classify([title, preface, label] + [body_page(n) for n in range(4, 10)])
-        heads = [text for kind, _, text in blocks(book) if kind == 'section_header']
-        self.assertTrue({'The Old Mill', 'Preface', 'CHAPTER I'} <= set(heads), heads)
+        part = page(4, [line(900, 800, 'Part One', height=29, width=300, style='b')])
+        for first in ([title, preface, label], [title, page(2, []), page(3, []), part]):
+            book = classify(first + [body_page(n) for n in range(len(first) + 1, 11)])
+            heads = [text for kind, _, text in blocks(book) if kind == 'section_header']
+            self.assertTrue({'The Old Mill'} | ({'Part One'} if part in first else {'Preface', 'CHAPTER I'}) <= set(heads), heads)
 
     def test_numbers_that_go_on_below_the_titles_stay_chapters(self):
         for rows in ((['1', '2', '3'], ['4', '5', '6']), (['1', '2', '3', '4', '5'],), (['1', '2', '3', '4', '5'], ['3', '4', '5'])):
