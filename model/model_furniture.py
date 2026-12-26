@@ -290,7 +290,7 @@ class _Furniture:
             self.inner.update({letters_of(ln.text) for ln in sorted(text, key=lambda ln: ln.box[1])[edge:-edge]})
             tops = sorted(ln.box[1] * scale for ln in text)
             order = sorted(text, key=lambda ln: ln.box[1])
-            after += [((b.box[1] - a.box[1]) * scale, b.text.strip()) for a, b in zip(order, order[1:])]
+            after += [((b.box[1] - a.box[1]) * scale, b.text.strip(), b.box[3] * scale, page.number) for a, b in zip(order, order[1:])]
             # Only body lines give the step of the page, so a contents line beside its page number does not make it small.
             body = sorted(ln.box[1] * scale for ln in text if len(ln.text.split()) >= BODY_WORDS)
             page_steps = [b - a for a, b in zip(body, body[1:])]
@@ -302,7 +302,8 @@ class _Furniture:
         self.numerals = _rising_numerals(book)
         # The line step of the whole book, because a page with a table or a picture has few lines.
         self.height = median(heights, 1)
-        self.step = line_step(after, self.height) or median(steps, 1)
+        self.usual = median(steps, 1)
+        self.step = line_step(after, self.height) or self.usual
 
     def small(self, ln, scale, page):
         # A chapter title has larger type than a running head, but a page of another book can have larger type with its page number.
@@ -370,6 +371,9 @@ class _Furniture:
                     order = [ln for ln in order if abs(ln.box[1] * scale - band) >= 0.5 * step]
                     # A page of smaller type than the book has smaller gaps, so its own line step counts for a line alone in its row.
                     apart = gap > FURNITURE_GAP * (min(step, self.own.get(page.number, (step, 0))[0]) if len(row) == 1 else step)
+                    # The number of an item or the name of an author can stand alone at the page edge, with the usual space of the list.
+                    if place == 'foot' or all(PAGE_NUMBER.fullmatch(ln.text.strip()) for ln in row):
+                        apart = apart and gap > FURNITURE_GAP * min(self.usual, self.own.get(page.number, (self.usual, 0))[0])
                     rows.append((row, apart))
                     # A head has a large gap or smaller type, and a next row needs a longer word, so dialogue and footnotes stay text.
                     heads_here = [ln for ln in row if (apart or self.small_type(ln, scale)) and self.candidate(ln, scale, page)

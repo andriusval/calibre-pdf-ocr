@@ -1,5 +1,6 @@
 # The measures of the book model in points: the lines, the line steps, the margins and the columns of a page.
 
+import collections
 import functools
 import re
 import unicodedata
@@ -20,6 +21,8 @@ EDGE_TYPE = 0.9
 # In a list with space between its items, the lines inside an item have at most this part of the usual step.
 CLOSE_STEP = 0.65
 CLOSE_LINES = 10
+# Notes are in smaller type than this part of the body type, so they are no lines of an item.
+CLOSE_TYPE = 0.8
 CLOSE_SHARE = 0.02
 # At least this part of the close lines go on in lower case, and at most this part of the lines after a wide step.
 CLOSE_LOWER = 0.5
@@ -106,12 +109,15 @@ class LineMeasures:
 
 def line_step(steps, height):
     # A list of sayings has more space between the items than inside them; gives the step inside, or None for other books.
-    usual = median([step for step, _ in steps], 1.4 * height)
-    close = [(step, text) for step, text in steps if 0.5 * height < step <= CLOSE_STEP * usual]
+    usual = median([step for step, *_ in steps], 1.4 * height)
+    near = [item for item in steps if 0.5 * height < item[0] <= CLOSE_STEP * usual]
+    # A page with mostly close lines is prose beside poems, such as a preface, and shows no space between items.
+    count, inside = (collections.Counter(page for *_, page in items) for items in (steps, near))
+    close = [(step, text) for step, text, size, page in near if size >= CLOSE_TYPE * height and 2 * inside[page] <= count[page]]
     if len(close) < max(CLOSE_LINES, CLOSE_SHARE * len(steps)):
         return None
     # In a typescript with double spaces and close notes, the text goes on in lower case after a wide step too.
-    wide = [text for step, text in steps if step > CLOSE_STEP * usual]
+    wide = [text for step, text, *_ in steps if step > CLOSE_STEP * usual]
     if _lower_share([text for _, text in close]) < CLOSE_LOWER or _lower_share(wide) > WIDE_LOWER:
         return None
     return median([step for step, _ in close])
@@ -131,7 +137,7 @@ def line_stats(lines):
         if a.page is b.page and 0 < step < 3 * height:
             pitches.append(step)
     # The last line of an item is often one word, so the search for close lines uses the short lines too.
-    steps = [(b.top - a.top, b.text) for a, b in zip(lines, lines[1:]) if a.page is b.page and 0 < b.top - a.top < 3 * height]
+    steps = [(b.top - a.top, b.text, b.height, b.page.number) for a, b in zip(lines, lines[1:]) if a.page is b.page and 0 < b.top - a.top < 3 * height]
     return height, size, line_step(steps, height) or median(pitches, 1.4 * height)
 
 

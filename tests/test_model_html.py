@@ -3154,12 +3154,40 @@ class SpacedLists(unittest.TestCase):
         self.assertEqual(sum(text.endswith('to market.') for text in texts), 8 * 3)
 
     def test_the_wide_step_stays_the_step_of_a_typescript_with_close_notes(self):
-        steps = [(120, 'the river ran'), (120, 'and the boys'), (120, 'The mill')] * 30
-        self.assertIsNone(model_geometry.line_step(steps + [(55, 'of the works')] * 15, 42))
+        def step_of(wide, close, size=42):
+            return model_geometry.line_step([(120, text, 42, n) for n in range(15) for text in wide] + [(55, close, size, n) for n in range(15)], 42)
+        self.assertIsNone(step_of(['the river ran', 'and the boys', 'The mill'] * 2, 'of the works'))
         # A script without small letters does not show which lines go on.
-        self.assertIsNone(model_geometry.line_step([(120, '川')] * 90 + [(55, '山')] * 15, 42))
-        self.assertEqual(model_geometry.line_step([(120, 'Saying')] * 90 + [(55, 'the bank')] * 15, 42), 55)
+        self.assertIsNone(step_of(['川'] * 6, '山'))
+        self.assertEqual(step_of(['Saying'] * 6, 'the bank'), 55)
+        self.assertIsNone(step_of(['Saying'] * 6, 'the bank', size=30))
         self.assertIsNone(model_geometry.line_step([], 42))
+
+    def poem(self, number, notes=0):
+        out = [line(600, 300 + k * PITCH + k // 6 * PITCH, WORDS[(number + k) % len(WORDS)].capitalize() + ' the river ran', width=640 + k % 4 * 50) for k in range(18)]
+        out += [line(LEFT, 1700 + k * 36, '1 The river ran past the old mill' if k == 0 else 'and the boys watched it from', 26, RIGHT - LEFT) for k in range(notes)]
+        return page(number, out)
+
+    def test_poems_with_close_notes_or_a_few_pages_of_prose_keep_their_stanzas(self):
+        plain = [text for kind, _, text in blocks(classify([self.poem(n) for n in range(1, 31)])) if kind == 'text']
+        noted = [text for kind, _, text in blocks(classify([self.poem(n, notes=3) for n in range(1, 31)])) if kind == 'text']
+        self.assertEqual(noted, plain)
+        after = [page(n, prose(300, 40, first=n, height=36, pitch=38)) for n in (31, 32)]
+        mixed = [text for kind, _, text in blocks(classify([self.poem(n) for n in range(1, 31)] + after)) if kind == 'text']
+        self.assertEqual(mixed[:len(plain)], plain)
+
+    def test_the_number_and_the_author_of_an_item_at_the_page_edge_stay(self):
+        pages = []
+        for n in range(1, 21):
+            out, y = [], 300
+            for k in range(6):
+                out.append(line(1200, y, str((n - 1) * 6 + k + 1), width=60))
+                out.append(line(LEFT, y + 120, f'Saying {WORDS[(n * 6 + k) % len(WORDS)]} of the old mill and the boys', width=RIGHT - LEFT))
+                out.append(line(LEFT, y + 175, 'by the bank.', width=400))
+                y += 295
+            pages.append(page(n, out + [line(LEFT, y, 'Matthew' if n % 2 else 'Old saying', width=300)]))
+        book = classify(pages)
+        self.assertEqual({ln.role for p in book.pages for ln in p.lines}, {'text'})
 
 
 class DropCaps(unittest.TestCase):
