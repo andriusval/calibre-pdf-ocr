@@ -3172,6 +3172,30 @@ class FootOfPage(unittest.TestCase):
         body = [model_geometry.LineMeasures(None, ln, 1.0) for ln in prose(300, 10)]
         self.assertEqual(self.note_lines(body, self.lines([30, 36, 30])), ['1 note text', '2 note text', '3 note text'])
 
+    def test_wide_notes_do_not_move_the_margins_of_the_text(self):
+        notes = [line(LEFT - 50, 1000 + k * 40, 'a note in small type that is wider than the text', height=28, width=RIGHT - LEFT + 100) for k in range(14)]
+        lines = [model_geometry.LineMeasures(None, ln, 1.0) for ln in prose(300, 10) + notes]
+        self.assertEqual(model_geometry.body_edges(lines, LINE), (LEFT, RIGHT))
+
+    def test_a_first_mark_read_as_a_letter_is_a_number_again(self):
+        def first(note, mark='', gap=2 * PITCH, more=()):
+            lines = prose(300, 10)
+            lines[4] = line(LEFT, 300 + 4 * PITCH, 'the river ran past the old mill' + mark + ' and the boys', width=RIGHT - LEFT)
+            lines += [line(LEFT, 300 + 9 * PITCH + gap + k * 45, text, height=32) for k, text in enumerate((note, *more))]
+            parts = [model_geometry.LineMeasures(None, ln, 1.0) for ln in lines]
+            model_html._repair_note_marks([(None, parts, None)], LINE, PITCH)
+            return lines[10].text
+        self.assertEqual(first('i. The mill burned down.'), '1. The mill burned down.')
+        self.assertEqual(first('l The mill burned down.', '1', PITCH), '1 The mill burned down.')
+        for args in (('l The mill burned down.',), ('i. The mill burned down.', '', PITCH), ('i. the mill', '1'), ('i. The mill', '', 2 * PITCH, ('ii. The river',))):
+            self.assertEqual(first(*args), args[0])
+
+    def test_an_uneven_line_step_does_not_end_the_notes(self):
+        body = [model_geometry.LineMeasures(None, ln, 1.0) for ln in prose(300, 10)]
+        notes = [model_geometry.LineMeasures(None, line(LEFT, y, text, height=35), 1.0)
+                 for y, text in ((1000, '1. The mill burned down'), (1045, 'in the summer.'), (1102, 'Nobody knew it.'))]
+        self.assertEqual(len(self.note_lines(body, notes)), 3)
+
     def test_body_lines_in_the_body_step_are_no_notes(self):
         body = [model_geometry.LineMeasures(None, ln, 1.0) for ln in prose(300, 10)]
         self.assertEqual(self.note_lines(body, []), [])

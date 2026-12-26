@@ -43,6 +43,7 @@ NOTE_TYPE_SCALE = 0.82
 # A note in a type a little smaller than the body has lines this much lower, and closer together than the body lines.
 NOTE_LINE_SCALE = 0.95
 NOTE_STEP = 0.9
+NOTE_FULL_STEP = 0.97
 # Notes that cut a sentence have at most this many lines, below at least so many lines of the body.
 NOTE_CUT_LINES = 6
 NOTE_BODY_LINES = 5
@@ -66,6 +67,7 @@ MISREAD_MARK = re.compile(r'(?:\d{1,2}\b[.)]?|[*†‡§°^\'"“”‘’]{1,2}
 QUOTES = '\'"“”‘’»«'
 # Notes under the columns of a page start below this share of the page height.
 NOTE_ZONE = 0.6
+MISREAD_ONE = re.compile(r'[il]\.?\s+[\'‘“„"«]?(?![a-ząčęėįšųūž])[^\W\d_]')
 # The text layer glues a raised note mark to the first word of its note, as in "1Cf" or "8'Naturane".
 RAISED_START = re.compile(r'(?:\d{1,3}|[*†‡§])[\'‘“„"«]?[^\W\d_]')
 # A start this far right of the margin is an indent; much farther is text in the middle of the line.
@@ -974,12 +976,35 @@ def _has_mark(lines, note):
                                           for w in getattr(ln.line, 'words', ())) for ln in lines)
 
 
+def _lone_mark(order, k, pitch):
+    # The mark in the body can be misread too, and then a wide gap shows the note; a list goes on with "ii".
+    return order[k].text[1] == '.' and order[k].top - order[k - 1].top >= NOTE_GAP * pitch and not any(re.match(r'\(?(ii|II|11|ll)\b', o.text) for o in order[k:])
+
+
+def _repair_note_marks(pages, height, pitch):
+    # OCR often reads the "1" of the first note as "i" or "l", and the mark in the body shows the right sign.
+    count = 0
+    for _, lines, _ in pages:
+        order = sorted(lines, key=lambda ln: ln.top)
+        for k in range(1, len(order)):
+            ln, words = order[k], getattr(order[k].line, 'words', ())
+            if (MISREAD_ONE.match(ln.text) and words and words[0].text in ('i', 'l', 'i.', 'l.') and all(o.height < NOTE_LINE_SCALE * height for o in order[k:])
+                    and ln.top - order[k - 1].top >= NOTE_STEP * pitch and (_has_mark(order[:k], '1') or _lone_mark(order, k, pitch))):
+                words[0].text = '1' + words[0].text[1:]
+                ln.text = '1' + ln.text[1:]
+                ln.line.text = ln.line.text.replace(ln.line.text.strip(), ln.text, 1)
+                count += 1
+                break
+    return count
+
+
 def _numbered_note(order, height, pitch):
     # Gives the place of the first line of a note with a number and more lines in a type a little smaller than the body.
     k = len(order) - 1
     while k > 0 and order[k].height < NOTE_LINE_SCALE * height:
-        if order[k].top - order[k - 1].top >= NOTE_STEP * pitch:
-            text = order[k].text
+        gap, text = order[k].top - order[k - 1].top, order[k].text
+        # The lines of the notes have no equal steps, so a line without a mark ends the search only after a full line step.
+        if gap >= NOTE_FULL_STEP * pitch or gap >= NOTE_STEP * pitch and NOTE_START.match(text):
             # A quotation or a caption can start with "12 men", so a small letter after the number needs the mark in the body.
             small = text.lstrip('0123456789*†‡§ .)')[:1].islower()
             return k if NOTE_START.match(text) and (not small or _has_mark(order[:k], text)) else len(order)
@@ -1147,13 +1172,14 @@ def classify(book, log, outline=()):
     pages, scales = _book_parts(book)
     every = [ln for _, lines, _ in pages for ln in lines]
     height, size, pitch = line_stats(every)
+    marks = _repair_note_marks(pages, height, pitch)
     rules = _Rules(height, size, pitch, _vocabulary(every), sections, strays)
     rules.spaced = _spaced_book(pages, rules)
     rules.speakers = _speakers(every)
     parts = [WORD.match(b.text) for a, b in zip(every, every[1:]) if SPLIT_END.search(a.text)]
     rules.fragments = collections.Counter(m.group(0).lower() for m in parts if m)
     log.info(f'PDF OCR: own HTML: body line height {height:.1f} pt, word height {size:.1f} pt, line pitch {pitch:.1f} pt, '
-             f'{furniture} running heads and page numbers, {noise} noise lines, {separators} separators, {captions} photo captions, {numbers} chapter numbers, {capitals} small letters read as capitals')
+             f'{furniture} running heads and page numbers, {noise} noise lines, {separators} separators, {captions} photo captions, {numbers} chapter numbers, {capitals} small letters read as capitals, {marks} note marks repaired')
     head_pages = _head_pages(book)
     contents = _contents_pages(pages, size, head_pages)
     rules.cuts = _cutting_notes(pages, scales, height, pitch)

@@ -16,6 +16,7 @@ PAGE_NUMBER = re.compile(r'\W*\d{1,4}\W*')
 NOTE_START = re.compile(r'^(\d{1,3}|[*†‡§])(?:[ .)]*[\'‘“„"«]?[^\W\d_]|\s+[\d(„"«])')
 # A page with this many body lines has enough text to show its own type size.
 PAGE_BODY_LINES = 5
+EDGE_TYPE = 0.9
 # The lines over a gutter at the foot or the top of a page are at most this part of its body lines.
 EDGE_RUN_PART = 4
 # The type of those lines differs from the body type by at least this part of it.
@@ -269,4 +270,9 @@ def body_edges(lines, height):
     body = [ln for ln in lines if ln.words >= BODY_WORDS]
     if len(body) < 3:
         return None, None
+    # The notes at the foot can be wider than the text and have more lines, but a poem in small type inside the text counts.
+    full = [ln for ln in body if ln.height >= EDGE_TYPE * height]
+    if len(full) >= PAGE_BODY_LINES:
+        foot = max(ln.top for ln in full)
+        body = [ln for ln in body if ln.top <= foot]
     return quantile([ln.left for ln in body], 0.2), quantile([ln.right for ln in body], 0.8)
