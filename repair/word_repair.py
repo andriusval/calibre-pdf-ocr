@@ -31,6 +31,8 @@ PREFIX_SHARE = 0.125
 MAX_GLUED_COUNT = 2
 # A text layer can merge most pairs of two short words, such as "į jį", so one right pair for this many merged ones is enough.
 GLUED_SHARE = 3
+# Without a second text, the right pair must be this many times as frequent as the merged word.
+SURE_PAIRS = 5
 # A one-letter word that sticks to the next word is one of this many most frequent words of the book.
 LETTER_WORDS = 30
 WORD_RE = re.compile(r"[^\W\d_]+(?:['’-][^\W\d_]+)*", re.UNICODE)
@@ -232,6 +234,7 @@ def frequent_splits(ocr, texts, layer, recognized, suggest):
 
 # Two words with a comma but no space between them; a number, an address or a one-letter mark is no such pair.
 GLUED_COMMA_RE = re.compile(r'(?<![\w@/.,-])([^\W\d_]{2,}),(?=([^\W\d_]{2,})(?![\w@/]))', re.UNICODE)
+ORDINAL_START_RE = re.compile(r'\d[-–]$')
 # Every comma of every script, such as the Arabic and the ideographic comma, leaves a sentence open.
 COMMAS = ''.join(c for c in map(chr, range(sys.maxunicode + 1))
                  if unicodedata.category(c) == 'Po' and 'COMMA' in unicodedata.name(c, ''))
@@ -882,6 +885,28 @@ def repair_scans(index, log, repair=None):
     return frozenset(t for piece in pieces[1::2] for t in re.split(r'<[^>]*>', piece) if t.strip())
 
 
+def _marked(letter):
+    return len(unicodedata.normalize('NFD', letter)) > 1
+
+
+def _sure_splits(repairs, ocr, recognized):
+    # Without a second text, a foreign word, a name or a rare word looks like a merged word, so a split needs more signs.
+    low = [w.lower() for w in ocr]
+    counts, pairs = collections.Counter(low), collections.Counter(zip(low, low[1:]))
+    common = {w for w, _ in counts.most_common(FREQUENT_WORDS)}
+    sure = {}
+    for n, new in repairs.items():
+        a, b = new.lower().split(' ')
+        # An unknown small word beside it shows a phrase of another language, but that word can be merged too.
+        if any(0 <= k < len(ocr) and k not in repairs and ocr[k][0].islower() and not recognized(ocr[k]) for k in (n - 1, n + 1)):
+            continue
+        # The scan loses the space after a letter with a mark, such as "ą", or before a very frequent word.
+        often = b in common and (counts[low[n]] <= MAX_GLUED_COUNT if ocr[n][0].isupper() else pairs[a, b] >= SURE_PAIRS * counts[low[n]])
+        if _marked(a[-1]) or often and len(low[n]) > 3:
+            sure[n] = new
+    return sure
+
+
 def _space_commas(html, recognized):
     # The text layer of an OCR program can lose the space after a comma, and the dictionary knows both words.
     def fix(m):
@@ -908,7 +933,8 @@ def _repair_words(html, pdf_path, fixer, unsure, layer_route=False):
     def merged(ocr, texts):
         # On the text layer route, the book has the words of the layer, so a merged word there is no sign of a real word.
         words, text = ([], '') if layer_route else (layer, layer_text)
-        return {**frequent_splits(ocr, texts, words, recognized, fixer.suggest), **split_repairs(ocr, texts, text, recognized)}
+        found = {**frequent_splits(ocr, texts, words, recognized, fixer.suggest), **split_repairs(ocr, texts, text, recognized)}
+        return _sure_splits(found, ocr, recognized) if layer_route else found
     html, repaired = _change_words(html, from_layer)
     # The text layer shows the true word, so a guess of the lost marks comes after it, but a split needs the repaired words.
     html, marks = fix_marks(html, recognized, unsure, fixer.valid) if unsure else (html, 0)
@@ -925,6 +951,9 @@ def _change_words(html, find):
     # The places of a text part stay correct only when its last word changes first.
     for n, new in sorted(changes.items(), reverse=True):
         i, m = places[n]
+        # The letters after a number and a hyphen are the end of an ordinal, such as "45-ojo".
+        if ORDINAL_START_RE.search(parts[i], 0, m.start()):
+            continue
         parts[i] = parts[i][:m.start()] + new + parts[i][m.end():]
     return ''.join(parts), len(changes)
 

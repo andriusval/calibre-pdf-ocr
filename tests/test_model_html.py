@@ -893,7 +893,7 @@ class LayerWords(unittest.TestCase):
     def repaired(self, text, layer_route=True):
         from unittest import mock
         from calibre_plugins.pdf_ocr.repair import word_repair
-        known = set('į jį ją jos jis ji ir pažvelgė žiūrėjo plaukus namus'.split())
+        known = set('į jį ją jos jis ji ir pažvelgė žiūrėjo plaukus namus o ne jo su per lig irą'.split())
         fixer = types.SimpleNamespace(recognized=lambda w: w.lower() in known, suggest=lambda w: [], valid=lambda w: w.lower() in known)
         # The merged word is in the layer too, as in each book of the text layer route.
         with mock.patch.object(word_repair, 'text_layer', return_value=re.sub('<[^>]+>', ' ', text)):
@@ -905,6 +905,12 @@ class LayerWords(unittest.TestCase):
         self.assertIn('pažvelgė į jį.', self.repaired(often + '<p>ji pažvelgė įjį.</p>' * 30))
         self.assertIn('pažvelgė įjį.', self.repaired(often + '<p>ji pažvelgė įjį.</p>' * 70))
         self.assertIn('pažvelgė įjį.', self.repaired(often + '<p>ji pažvelgė įjį.</p>' * 5, layer_route=False))
+
+    def test_an_ordinal_a_foreign_word_and_a_rare_word_do_not_split(self):
+        often = '<p>' + 'jis o ne o jo su per lig namus ' * 10 + '</p>'
+        for text in ('45-ojo namus', 'jis one jo', 'jis is one of', 'jis ligjo namus', 'jis Ligjis namus ' + 'Ligjis ' * 3):
+            self.assertIn(text, self.repaired(often + f'<p>{text}</p>'), text)
+        self.assertIn('namus irą jis namus', self.repaired('<p>' + 'irą jis namus ' * 10 + '</p><p>namus irąjis namus</p>'))
 
     def test_a_lost_space_after_a_comma_comes_back_between_two_words(self):
         self.assertIn('plaukus, ji', self.repaired('<p>žiūrėjo plaukus,ji ir</p>'))
@@ -1356,18 +1362,19 @@ class PageNumbers(unittest.TestCase):
         self.assertEqual(classify(far).pages[14].lines[-1].role, 'text')
         self.assertEqual(self.misread_book('Is', at=300 + 24 * PITCH + 80).pages[4].lines[-1].role, 'text')
 
-    def lead_book(self, heads, gap=2 * PITCH):
+    def lead_book(self, heads, gap=2 * PITCH, usual=lambda n: f'JOHN MILLER. The {("Old", "New", "Red", "Low")[n // 6]} River'):
         pages = []
         for n in range(1, 21):
             p = body_page(n)
-            p.lines.insert(0, line(700, 300 - gap, heads.get(n, f'JOHN MILLER. The {("Old", "New")[n > 10]} River'), width=900))
+            p.lines.insert(0, line(700, 300 - gap, heads.get(n, usual(n)), width=900))
             pages.append(p)
         book = classify(pages)
         return [n for n in heads if book.pages[n - 1].lines[0].role == 'text']
 
     def test_a_head_with_the_author_of_the_other_heads_goes(self):
         self.assertEqual(self.lead_book({5: 'JOHN MILLER. The Hills', 14: 'JOHN MILIER. Cold Water'}), [])
-        self.assertEqual(self.lead_book({5: 'PETER BAKER. The Hills', 14: 'The Hills'}), [5, 14])
+        self.assertEqual(self.lead_book({5: 'PETER BAKER. The Hills', 14: 'The Hills', 16: 'JOHN MILLER', 17: 'John Miller was born in Leeds'}), [5, 14, 16, 17])
+        self.assertEqual(self.lead_book({5: 'INTRODUCTIUN TO LOGIC', 14: 'INTRODUCTION TO SECOND PART'}, usual=lambda n: 'INTRODUCTION TO LOGIC'), [14])
 
     def test_a_line_of_the_text_that_starts_with_the_author_stays(self):
         pages = [body_page(n) for n in range(1, 21)]

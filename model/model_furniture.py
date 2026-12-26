@@ -30,6 +30,9 @@ LEAD_WORDS = 2
 LEAD_LETTERS = 8
 LEAD_PAGES = 8
 LEAD_RATIO = 0.85
+# The whole head with a misread letter or two, and the number of different titles below one author.
+LEAD_SAME = 0.92
+LEAD_TITLES = 3
 # A printer's mark below a page number is short, such as a sheet number and the name of the author.
 MARK_WORDS = 4
 # Real text lines have a median word confidence above 70, but a frame or a pattern read as text is below 40.
@@ -465,28 +468,42 @@ def _head_lead(text):
     return ''.join(words) if len(words) == LEAD_WORDS and min(map(len, words)) > 1 and sum(map(len, words)) >= LEAD_LETTERS else None
 
 
+def _alike(a, b, ratio):
+    return a == b or difflib.SequenceMatcher(None, a, b, autojunk=False).ratio() >= ratio
+
+
+def _capital_lead(text):
+    return all(w.isupper() for w in WORD_RE.findall(text)[:LEAD_WORDS])
+
+
 def mark_head_leads(book):
     # A head with the title of a short text can stand on one page only, but its author stands on many pages.
     scales, leads = book.point_scales(), collections.defaultdict(list)
     for page in book.pages:
         heads = [ln for ln in page.lines if ln.role == 'running_head' and ln.box[1] < page.height / 2 and _head_lead(ln.text)]
         for ln in heads[:1]:
-            leads[_head_lead(ln.text)].append((ln.box[1] * scales[page.number], ln.box[3] * scales[page.number]))
-    usual = {lead: (median([y for y, _ in at]), median([h for _, h in at])) for lead, at in leads.items() if len(at) >= LEAD_PAGES}
+            leads[_head_lead(ln.text)].append((ln.box[1] * scales[page.number], ln.box[3] * scales[page.number], ln.text))
+    usual = {}
+    for lead, at in leads.items():
+        if len(at) >= LEAD_PAGES:
+            texts = collections.Counter(letters_of(text) for _, _, text in at)
+            # Only an author in capitals above different titles is sure, because a chapter title can start as the title of the book.
+            author = len([t for t, n in texts.items() if n > 1]) >= LEAD_TITLES and 2 * sum(_capital_lead(text) for _, _, text in at) > len(at)
+            usual[lead] = (median([y for y, _, _ in at]), median([h for _, h, _ in at]), texts.most_common(1)[0][0], author)
     marked = 0
     for page in book.pages if usual else ():
         shown = sorted((ln for ln in page.lines if ln.role != 'marks' and ln.text.strip()), key=lambda ln: ln.box[1])
-        lead = _head_lead(shown[0].text) if len(shown) > 1 and shown[0].role == 'text' else None
+        lead = _head_lead(shown[0].text) if len(shown) > PAGE_BODY_LINES and shown[0].role == 'text' else None
         if not lead or len(_head_words(shown[0].text)) > FURNITURE_MAX_WORDS:
             continue
-        ln, scale = shown[0], scales[page.number]
+        ln, scale, letters = shown[0], scales[page.number], letters_of(shown[0].text)
         steps = [b.box[1] - a.box[1] for a, b in zip(shown[1:], shown[2:]) if b.box[1] - a.box[1] > ln.box[3] / 2]
         # The first line of the text has the step of the page below it, also when it starts with the same name.
         if shown[1].box[1] - ln.box[1] < FURNITURE_GAP * median(steps, ln.box[3]):
             continue
-        for known, (y, height) in usual.items():
-            same = lead == known or difflib.SequenceMatcher(None, lead, known, autojunk=False).ratio() >= LEAD_RATIO
-            if same and abs(ln.box[1] * scale - y) <= height and ln.box[3] * scale <= HEAD_MAX_SIZE * height:
+        for known, (y, height, text, author) in usual.items():
+            titled = author and len(letters) > len(lead) and _capital_lead(ln.text) and _alike(lead, known, LEAD_RATIO)
+            if (titled or _alike(letters, text, LEAD_SAME)) and abs(ln.box[1] * scale - y) <= height and ln.box[3] * scale <= HEAD_MAX_SIZE * height:
                 ln.role = 'running_head'
                 marked += 1
                 break
