@@ -194,6 +194,23 @@ class CacheTest(unittest.TestCase):
             self.assertEqual(reader.lines.call_count, 5)
 
 
+    def test_the_trim_removes_the_oldest_entries_of_the_folders_that_it_looks_at(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(ocr_cache, 'folder', return_value=tmp):
+            for name in ('00', 'ff'):
+                os.mkdir(os.path.join(tmp, name))
+                for age in range(4):
+                    path = os.path.join(tmp, name, f'{age}.gz')
+                    with open(path, 'wb') as f:
+                        f.write(bytes(100))
+                    os.utime(path, (1000 - age, 1000 - age))
+            left = lambda: [sorted(os.listdir(os.path.join(tmp, name))) for name in ('00', 'ff')]
+            ocr_cache.trim(400 * ocr_cache.FOLDERS, folders=ocr_cache.FOLDERS)
+            self.assertEqual(left(), [['0.gz', '1.gz', '2.gz', '3.gz']] * 2)
+            with mock.patch.object(ocr_cache.random, 'sample', return_value=[255]):
+                ocr_cache.trim(250 * ocr_cache.FOLDERS)
+            self.assertEqual(left(), [['0.gz', '1.gz', '2.gz', '3.gz'], ['0.gz', '1.gz']])
+
+
 class LayoutTest(unittest.TestCase):
     def ink(self, *boxes, size=(200, 60)):
         image = Image.new('L', size)

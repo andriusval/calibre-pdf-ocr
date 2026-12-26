@@ -39,6 +39,9 @@ SAME_PLACE = 0.3
 PAD = 0.25
 # A part of a line takes this share of the gap to the next word.
 GAP_PART = 0.6
+# The cut beside a word with an estimated place is this many line heights away.
+FAR = 2.5
+NEARLY = 0.8
 # The letters and digits of a replaced word can change by this factor, because a larger difference means lost or foreign text.
 SIZE_CHANGE = 1.7
 # A read with fewer words than the page can miss a whole word, so there the letters and digits must stay almost the same.
@@ -313,11 +316,19 @@ class Readers:
 
 
 def _parts(ln, numbers, box):
-    # Gives the parts (left, right) of the line that have the words of numbers and the word on each side, which helps the model.
+    # Gives the parts (left, right) of the line that have the words of numbers and the text on each side, which helps the model.
     words, runs = ln.words, []
-    # The places in a text layer and in a split word (equal height and confidence) are estimates, so a cut can go through a letter.
+    # The places in a text layer and in a split word (equal height and confidence) are estimates, so the cut stays far from the word.
     if any(wd.conf < 0 for wd in words) or any((a.box[1], a.box[3], a.conf) == (b.box[1], b.box[3], b.conf) for a, b in zip(words, words[1:])):
-        return [(box[0], box[2])]
+        far = FAR * (box[3] - box[1])
+        for k in sorted(numbers):
+            x0, x1 = max(box[0], int(words[k].box[0] - far)), min(box[2], int(words[k].box[0] + words[k].box[2] + far))
+            if runs and x0 <= runs[-1][1]:
+                runs[-1][1] = max(x1, runs[-1][1])
+            elif x1 > x0:
+                runs.append([x0, x1])
+        # A read of nearly the whole line costs as much as the read of all of it.
+        return [(box[0], box[2])] if sum(b - a for a, b in runs) >= NEARLY * (box[2] - box[0]) else [tuple(run) for run in runs]
     for k in sorted({near for k in numbers for near in (k - 1, k, k + 1) if 0 <= near < len(words)}):
         if runs and runs[-1][1] == k - 1:
             runs[-1][1] = k
@@ -347,12 +358,16 @@ def _read_line(readers, image, ln, numbers, known):
     latin = [word for x0, x1 in parts for word in readers.line('latin', image, (x0, box[1], x1, box[3]))]
     others = []
     if any(unsure(ln.words[k], latin) for k in numbers):
-        # The words of another script can stand beside each other, so their choice needs the Latin read of the whole line.
-        if parts != [(box[0], box[2])]:
-            latin = readers.line('latin', image, box)
-        for model in SCRIPTS:
-            found = script_words(ln, numbers, latin, readers.line(model, image, box), model, known)
-            others.append((sum(conf * len(text) for _, text, conf in found), found))
+        def scripts(parts):
+            for model in SCRIPTS:
+                words = [word for x0, x1 in parts for word in readers.line(model, image, (x0, box[1], x1, box[3]))]
+                found = script_words(ln, numbers, latin, words, model, known)
+                others.append((sum(conf * len(text) for _, text, conf in found), found))
+        scripts(parts)
+        # The words of another script can stand beside each other, so their choice needs the reads of the whole line.
+        if parts != [(box[0], box[2])] and any(found for _, found in others):
+            latin, others = readers.line('latin', image, box), []
+            scripts([(box[0], box[2])])
     other = max(others, key=lambda item: item[0])[1] if others else []
     places = [(wd.box[0], wd.box[0] + wd.box[2]) for wd in ln.words]
     taken, forms = {k for old, _, _ in other for k in old}, {}

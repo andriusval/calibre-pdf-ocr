@@ -1,5 +1,6 @@
 # The measures of the book model in points: the lines, the line steps, the margins and the columns of a page.
 
+import functools
 import re
 import unicodedata
 
@@ -46,6 +47,8 @@ def letters_of(text):
     return ''.join(c.lower() for c in text if c.isalpha())
 
 
+# The rules measure the same words again and again.
+@functools.lru_cache(maxsize=100000)
 def _extent(text):
     # Gives the height of the word box as a part of the capital height, from the letters of the word.
     top = SMALL_EXTENT if set(text) <= SMALL_LETTERS | set('.,;-') else 1.0

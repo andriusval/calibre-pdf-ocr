@@ -3,6 +3,7 @@
 import gzip
 import hashlib
 import os
+import random
 import threading
 import uuid
 from calibre_plugins.pdf_ocr.downloads import file_sha256
@@ -13,6 +14,11 @@ MAX_BYTES = 300 * 1024 * 1024
 ENV_SWITCH = 'PDF_OCR_CACHE'
 # A test bench that converts many books again sets a larger limit in MB, so that the cache keeps all its pages.
 ENV_SIZE = 'PDF_OCR_CACHE_MB'
+
+# The first two letters of a key name its folder, so the folders have equal parts of the cache.
+FOLDERS = 256
+# A full cache has hundreds of thousands of files, so each run looks at a few folders only.
+TRIM_FOLDERS = 8
 
 _lock = threading.Lock()
 _memo = {}
@@ -125,27 +131,23 @@ def limit():
         return MAX_BYTES
 
 
-def trim(max_bytes=None):
-    # Removes the oldest entries when the cache is too large; a failure only leaves the cache larger.
+def trim(max_bytes=None, folders=TRIM_FOLDERS):
+    # Removes the oldest entries of some folders when these are too large; a failure only leaves the cache larger.
     if not enabled():
         return
-    max_bytes = max_bytes or limit()
-    entries = []
-    try:
-        root = folder()
-        for sub in os.scandir(root):
-            if sub.is_dir():
-                for e in os.scandir(sub.path):
-                    st = e.stat()
-                    entries.append((st.st_mtime, st.st_size, e.path))
-    except OSError:
-        return
-    total = sum(size for _, size, _ in entries)
-    for _, size, path in sorted(entries):
-        if total <= max_bytes:
-            break
+    share = (max_bytes or limit()) / FOLDERS
+    for n in random.sample(range(FOLDERS), folders):
         try:
-            os.remove(path)
-            total -= size
+            with os.scandir(os.path.join(folder(), f'{n:02x}')) as found:
+                entries = [(st.st_mtime, st.st_size, e.path) for e in found for st in (e.stat(),)]
         except OSError:
-            pass
+            continue
+        total = sum(size for _, size, _ in entries)
+        for _, size, path in sorted(entries):
+            if total <= share:
+                break
+            try:
+                os.remove(path)
+                total -= size
+            except OSError:
+                pass

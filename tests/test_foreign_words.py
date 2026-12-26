@@ -242,21 +242,27 @@ class ReadLine(unittest.TestCase):
         self.assertEqual(foreign_words._parts(ln, [0, 1, 7], box), [(0, 347), (712, 960)])
         self.assertEqual(foreign_words._parts(ln, [1, 3, 6], box), [(0, 960)])
 
-    def test_a_line_with_estimated_places_is_not_cut(self):
+    def test_a_line_with_estimated_places_is_cut_far_from_the_word(self):
         box = (0, 0, 960, 37)
         # A text layer gives no confidence, and the parts of a split word have the same one.
         for conf in ([90, 91, -1, 93, 94, 95, 96, 97], [90, 91, 92, 93, 94, 95, 97, 97]):
             ln = line(*[('namas', c) for c in conf])
-            self.assertEqual(foreign_words._parts(ln, [4], box), [(0, 960)])
+            self.assertEqual(foreign_words._parts(ln, [4], box), [(387, 672)])
+            self.assertEqual(foreign_words._parts(ln, [1, 6], box), [(27, 312), (627, 912)])
+            self.assertEqual(foreign_words._parts(ln, [1, 4, 7], box), [(0, 960)])
 
     def test_a_word_inside_the_box_of_another_does_not_cut_it(self):
         ln = line(*[('namas', 90 + k) for k in range(5)])
         ln.words[1].box, ln.words[2].box = (100, 0, 200, 30), (120, 0, 50, 30)
         self.assertEqual(foreign_words._parts(ln, [1], (0, 0, 600, 37)), [(0, 307)])
 
-    def test_a_word_of_another_script_gets_the_latin_read_of_the_whole_line(self):
-        _, asked = self.read(line(*[('namas', 90 + k) for k in range(5)], ('MockBa', 30)), [5])
-        self.assertEqual(asked, ['latin', 'latin', 'cyrillic', 'greek'])
+    def test_only_a_line_with_a_word_of_another_script_is_read_as_a_whole(self):
+        ln = line(*[('namas', 90 + k) for k in range(5)], ('MockBa', 30))
+        _, asked = self.read(ln, [5])
+        self.assertEqual(asked, ['latin', 'cyrillic', 'greek'])
+        (_, other), asked = self.read(ln, [5], cyrillic=[('Москва', 600, 700, 0.9)])
+        self.assertEqual(asked, ['latin', 'cyrillic', 'greek'] * 2)
+        self.assertEqual([text for _, text, _ in other], ['Москва'])
 
     def test_a_line_outside_the_page_is_not_read(self):
         self.assertEqual(self.read(line(('Inguiry', 60), y=-90), [0]), (({}, []), []))
