@@ -18,6 +18,8 @@ FIRST_WORDS = re.compile(r'\s*\(.*\)\s*$|.*(?:…|\.\.+)\W*$')
 AGREE_ENTRIES = 4
 LABEL = re.compile(r'\W*(?:[^\W\d_]{3,}\W{1,2}(?:\d{1,2}|[IVXL]+)|(?:\d{1,2}|[IVXL]+)\W{1,2}[^\W\d_]{3,})\W*')
 LABELS = 3
+# The first line of a long entry is this part of the width of the contents, and the title of a part is mostly shorter.
+FULL_ENTRY = 0.6
 # A page of the contents has this many page numbers.
 NUMBERED_ENTRIES = 2
 # An entry and its title differ only by a few OCR errors, and a short text must be equal.
@@ -35,8 +37,10 @@ FIRST_LETTERS = 8
 
 
 class Entry:
-    def __init__(self, text, number, before=''):
+    def __init__(self, text, number, before='', full=False):
         self.text, self.number = LEADER.sub('', text).strip(), number
+        # A line without a page number that fills the width of the contents goes on in the next line.
+        self.goes_on = number is None and full
         self.first = bool(FIRST_WORDS.match(self.text)) or bool(FIRST_WORDS.match(re.sub(r'\s*[\s./|_-]*\d+\W*$', '', text)))
         texts = [self.text, NUMBERED.sub('', self.text)]
         # A long entry starts on the line before, which has no page number, but a capital mostly starts another title.
@@ -44,8 +48,8 @@ class Entry:
         self.keys = list(dict.fromkeys(k for k in map(letters_of, texts) if len(k) >= 2))
 
 
-def read_entries(pages, contents):
-    # Gives the entries of the contents pages in their order, with the page number or None.
+def read_entries(pages, contents, below=True):
+    # Gives the entries in their order with the page number or None; below takes a number on the next line before one in the text.
     out, before = [], ''
     # A title page can name the headings of the book too, but it has no page numbers.
     numbered = collections.Counter(page.number for page, lines, _ in pages if page.number in contents
@@ -55,6 +59,7 @@ def read_entries(pages, contents):
     for page, lines, _ in pages:
         if numbered[page.number] < NUMBERED_ENTRIES:
             continue
+        left, right = min(ln.left for ln in lines), max(ln.right for ln in lines)
         for k, ln in enumerate(lines):
             text = ln.text.strip()
             if not letters_of(text) or LABEL.fullmatch(text) and labels[letters_of(text)] >= LABELS:
@@ -62,14 +67,14 @@ def read_entries(pages, contents):
             alone = re.fullmatch(r'\W*(\d{1,4})\W*', lines[k + 1].text.strip()) if k + 1 < len(lines) else None
             end, start = END_NUMBER.search(text), START_NUMBER.match(text)
             number = int(end.group(1)) if end else None
-            if alone and (not end or end.group(0)[:end.start(1) - end.start()].isspace()):
+            if alone and (not end or below and end.group(0)[:end.start(1) - end.start()].isspace()):
                 # OCR reads the page number as the next line, so a number in the text, such as a year, stays in the title.
                 number = int(alone.group(1))
             elif end:
                 text = text[:end.start(1)]
             elif start:
                 number, text = int(start.group(1)), text[start.end():]
-            entry = Entry(text, number, before)
+            entry = Entry(text, number, before, ln.right - left >= FULL_ENTRY * (right - left))
             if entry.keys:
                 out.append(entry)
             before = '' if number is not None else entry.text
@@ -99,22 +104,28 @@ class Titles:
     def __init__(self):
         # {line id: number of its entry} for the lines of the titles, and the entries that show only the first words of a text.
         self.lines, self.first = {}, []
-        # The numbers of the entries without a page number, which are the parts of the book or the first lines of long titles.
-        self.open = set()
+        # The numbers of the entries without a page number, which are the parts of the book, and of the first lines of long titles.
+        self.open, self.long = set(), set()
 
     def find(self, pages, contents, gap):
-        entries = read_entries(pages, contents)
         by_page, keys = collections.defaultdict(list), collections.defaultdict(set)
         for page, lines, _ in pages:
             if page.number not in contents:
                 by_page[page.number].append(lines)
                 for ln in lines:
                     keys[letters_of(ln.text)].add(page.number)
-        steps = collections.Counter(s for e in entries if e.number is not None for s in {n - e.number for key in e.keys for n in keys.get(key, ())})
+        entries, steps = [], collections.Counter()
+        # A year in a title or a chapter number in its own column looks like a page number, so the reading that agrees better counts.
+        for below in (True, False):
+            read = read_entries(pages, contents, below)
+            count = collections.Counter(s for e in read if e.number is not None for s in {n - e.number for key in e.keys for n in keys.get(key, ())})
+            if max(count.values(), default=0) > max(steps.values(), default=0):
+                entries, steps = read, count
         if not steps or steps.most_common(1)[0][1] < AGREE_ENTRIES:
             return self
         step = steps.most_common(1)[0][0]
         self.open = {k for k, e in enumerate(entries) if e.number is None}
+        self.long = {k for k, e in enumerate(entries) if e.goes_on}
         # Plates without a page number change the step inside the book, so each frequent step counts for the pages after the last title.
         others = [s for s, count in steps.most_common() if count >= AGREE_ENTRIES - 1 and abs(s - step) > 1]
         last, used, done = min(by_page, default=0), set(), set()
@@ -157,7 +168,7 @@ class Titles:
         return any(len(key) >= FIRST_LETTERS and (text.startswith(key) or _likeness(key, text[:len(key)])) for key in entry.keys)
 
     def _on_page(self, keys, parts, used, gap):
-        best, title = (0.0, False, 0.0), None
+        best, title = (0.0, False, 0, 0.0), None
         for lines in parts:
             # Verse can have wider steps than the prose of the book, so the gap of a title follows the lines of its page.
             steps = [ln.below for ln in lines if ln.below is not None]
@@ -177,8 +188,9 @@ class Titles:
                     if group[-1].below is not None and group[-1].below < space:
                         continue
                     like = max((_likeness(key, letters_of(' '.join(x.text for x in group))) for key in keys), default=0.0)
+                    # A title with its number on the line above is better than the title alone.
+                    score = (like, apart, sum(bool(letters_of(x.text)) for x in group), ln.size)
                     # A mark of the scan can stand just above a title, but below a line of text, the words are the end of its paragraph.
-                    score = (like, apart, ln.size)
                     if score > best and like and (apart or like == 1.0 and lines[i - 1].words < BODY_WORDS):
                         best, title = score, group
         return title

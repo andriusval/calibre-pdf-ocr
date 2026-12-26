@@ -159,7 +159,7 @@ class Separators(unittest.TestCase):
 
     def test_short_lines_beside_separators_stay(self):
         # A number, a word, an omitted line of a poem and the initials of a person are no stars.
-        reads = ['* * *', '* * *', '* * *', '12', 'Ah!', '— — —', 'J. K.', 'IV']
+        reads = ['* * *', '* * *', '* * *', '12', 'Ah!', '— — —', 'J. K.', 'IV', '* II *', 'V. *', 'x-y = z', 'a^n = b', 'Ah- no!']
         book = book_model.Book('en', pages=self.pages(reads))
         self.assertEqual(model_separators.mark_separators(book), 3)
         self.assertEqual([p.lines[12].text for p in book.pages[3:]], reads[3:])
@@ -172,6 +172,8 @@ class Separators(unittest.TestCase):
         reads = ['Q^', 'C^', 'c^', 'o^', 'C^,', 'o*,']
         book = book_model.Book('en', pages=self.pages(reads))
         self.assertEqual(model_separators.mark_separators(book), 6)
+        brackets = book_model.Book('en', pages=self.pages(['}', '});', '}', '|', '}', '|', '}']))
+        self.assertEqual(model_separators.mark_separators(brackets), 0)
         words = book_model.Book('en', pages=self.pages(['Oh', 'Ah', 'No', 'C^', 'Yes', 'So']))
         self.assertEqual(model_separators.mark_separators(words), 0)
 
@@ -2213,11 +2215,64 @@ class Contents(unittest.TestCase):
         pages[7].lines = end + [line(LEFT + 300, 300 + 12 * PITCH, 'The Mill', height=64, width=300)] + prose(300 + 15 * PITCH, 10, first=6)
         self.assertEqual([text for _, text in self.heads(pages)], list(self.PLAIN))
 
+    def test_title_of_a_part_does_not_join_the_first_chapter(self):
+        titles = [['Autumn Days', 'The Winter']] + [[t] for t in self.PLAIN[1:]]
+        pages = self.chapters(titles, ['Autumn Days'] + [f'{t} ..... {1 + 2 * k}' for k, t in enumerate(self.PLAIN)])
+        pages[1].lines[1].box = (LEFT, 450, 400, pages[1].lines[1].box[3])
+        self.assertEqual([text for _, text in self.heads(pages)][:2], ['Autumn Days', 'The Winter'])
+
+    def test_chapter_title_below_the_title_of_its_part_is_a_chapter(self):
+        titles = [['Part of Snow', 'The Winter'], ['The Forest'], ['The Mill'], ['Part of Water', 'The Hills'], ['The Coast'], ['The Harbour']]
+        rows = [r for k, t in enumerate(titles) for r in t[:-1] + [f'{t[-1]} ..... {1 + 2 * k}']]
+        pages = self.chapters(titles, rows, height=40)
+        for k in (0, 3):
+            pages[3 + 2 * k].lines[0].box = (LEFT + 300, 180, 430, 40)
+        for ln in pages[1].lines[1:]:
+            if '.....' not in ln.text:
+                ln.box = (LEFT, ln.box[1], 400, ln.box[3])
+        self.assertEqual({level for level, _ in self.heads(pages)}, {1})
+
+    def test_chapter_numbers_in_their_own_column_are_no_page_numbers(self):
+        rows = [r for k, t in enumerate(self.PLAIN) for r in (str(k + 1), f'{t} {1 + 2 * k}')]
+        self.assertEqual([text for _, text in self.heads(self.chapters([[t] for t in self.PLAIN], rows, height=40))], list(self.PLAIN))
+
+    def test_steps_of_the_poet_stay_lines(self):
+        # The second half of each line starts where the first half ends, so its first word has room above.
+        def poem(n, steps):
+            rows = []
+            for k in range(14):
+                second = steps and k % 2
+                rows.append(line(RIGHT - 900 if second else LEFT, 300 + k * PITCH, f'{WORDS[(n + k) % len(WORDS)]} {n} {k} went over the hill', width=900 if second else 1000))
+                if not second:
+                    rows[-1].text = rows[-1].text.capitalize()
+            return page(n, rows)
+        book = classify([poem(n, n in (5, 6)) for n in range(1, 13)])
+        self.assertFalse([ref for b in book.blocks if b.kind == 'verse' for ref in b.lines if ref[2] == 'space'])
+
+    def test_authors_at_the_right_edge_below_quotations_make_no_verse(self):
+        poems = [page(n, [line(LEFT, 300 + k * PITCH, f'{WORDS[(n + k) % len(WORDS)].capitalize()} {n} {k} went over the hill', width=1000 + 40 * (k % 5)) for k in range(14)]) for n in range(1, 12)]
+        rows = []
+        for q in range(5):
+            top = 300 + q * 5 * PITCH
+            rows += [line(LEFT, top + k * PITCH, t, width=RIGHT - LEFT) for k, t in enumerate(['The river ran past the old mill and the boys watched it', 'from the bank while the sun went down behind the hills', 'and the wind came cold over the water of the lake.'])]
+            rows.append(line(RIGHT - 400, top + 3 * PITCH, f'John Hill, {1900 + q}', width=400))
+        book = classify(poems[:5] + [page(12, rows)] + poems[5:])
+        lines = book.lines_by_page()
+        self.assertEqual({b.kind for b in book.blocks for ref in b.lines or [] if 'John Hill' in lines[ref[0]][ref[1]].text}, {'text'})
+
+    def test_style_of_the_whole_book_marks_no_word(self):
+        pages = [body_page(n) for n in range(1, 5)]
+        for p in pages:
+            for ln in p.lines:
+                ln.words = [book_model.Word(t, ln.box, 'bi' if p.number == 2 else 'b') for t in ln.text.split()]
+        classify(pages)
+        self.assertEqual([{w.style for ln in p.lines for w in ln.words} for p in pages], [{''}, {'i'}, {''}, {''}])
+
     def test_end_of_a_long_verse_line_joins_it(self):
         def poem(n, over):
             rows, y = [], 300
             for k in range(12):
-                rows.append(line(LEFT, y, f'{WORDS[(n + k) % len(WORDS)].capitalize()} {n} {k} went over the long white hill', width=1700 if over and k % 3 == 0 else 1100))
+                rows.append(line(LEFT, y, f'{WORDS[(n + k) % len(WORDS)].capitalize()} {n} {k} went over the long white hill', width=RIGHT - LEFT - 60 if over and k % 3 == 0 else 1100))
                 y += PITCH
                 if over and k % 3 == 0:
                     rows.append(line(RIGHT - 350, y, f'at night{k}', width=350))

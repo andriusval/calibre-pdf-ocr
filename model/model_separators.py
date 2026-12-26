@@ -16,7 +16,9 @@ TOP_PLACE = 0.02
 # One ornament at one place on this many pages is a separator too, when most of its reads are signs and not words.
 ORNAMENT_PAGES = 5
 ORNAMENT_READS = 0.8
-ORNAMENT_SIGN = re.compile(r'\W*\w?\W*[\^~<>{}|\\*][\W]*')
+ORNAMENT_SIGN = re.compile(r'\W?\w?[\^~*]\W?')
+# OCR reads a star as a sign, perhaps after one or two letters, but a word, a number or a formula is no star.
+MISREAD_STAR = re.compile(r'[*✱✲⁎∗♦◆❖•■#]|[^\W\d_]{0,2}\^?[-^]')
 
 
 def _middle(page, ln):
@@ -61,13 +63,12 @@ def mark_separators(book):
         taken = {id(row) for row in found}
         places = [((row[0].box[0] + row[-1].box[0] + row[-1].box[2]) / 2 / page.width, row[0].box[1] / page.height) for page, row in sure]
         for page, row, tokens in rows:
-            if id(row) in taken or len(tokens) > most or not any(set(t) & set(STARS) or re.search(r'\w[-^]', t) for t in tokens):
+            if id(row) in taken or len(tokens) > most or not all(MISREAD_STAR.fullmatch(t) for t in tokens) or not re.search(r'[^\W\d_]|[*#]', ''.join(tokens)):
                 continue
             x, y = (row[0].box[0] + row[-1].box[0] + row[-1].box[2]) / 2 / page.width, row[0].box[1] / page.height
-            short = all(len(t) <= STAR_LENGTH and not re.search(r'\d|[^\W_]{3}', t) for t in tokens)
             # One star alone can be the mark of a note, so it needs the height of the other rows too.
             near = any(abs(x - a) <= ROW_PLACE and (len(tokens) > 1 or abs(y - b) <= TOP_PLACE) for a, b in places)
-            if short and near:
+            if near:
                 found.append(row)
     else:
         found += _ornaments(rows)
@@ -89,7 +90,9 @@ def _ornaments(rows):
         x, y = _middle(page, row[0]), row[0].box[1] / page.height
         group = [(p, r) for p, r in short if abs(_middle(p, r[0]) - x) <= TOP_PLACE and abs(r[0].box[1] / p.height - y) <= TOP_PLACE]
         reads = [r for p, r in group if ORNAMENT_SIGN.fullmatch(r[0].text.strip())]
-        if len({p.number for p, _ in group}) >= ORNAMENT_PAGES and len(reads) >= ORNAMENT_READS * len(group):
+        pages = {p.number for p, _ in group}
+        # An ornament stands once on a page and at one place, but a sign of the text stands at any height.
+        if len(pages) >= ORNAMENT_PAGES and len(pages) == len(group) and 2 * len(reads) > len(signs) and len(reads) >= ORNAMENT_READS * len(group):
             used.update(id(r[0]) for r in reads)
             out += reads
     return out

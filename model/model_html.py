@@ -1,6 +1,7 @@
 # The blocks of the book from the book model; the limits are multiples of the body text size, so they fit any type size.
 
 import collections
+import dataclasses
 import html
 import re
 import unicodedata
@@ -106,6 +107,10 @@ RUNOVER_INDENT = 0.2
 RUNOVERS = 2
 RUNOVER_SHARE = 0.12
 RUNOVER_STEP = 1.5
+RUNOVER_TIGHT = 0.5
+RUNOVER_FULL = 0.45
+# A style that covers this part of the letters of a book is its normal type, so it marks no word.
+BOOK_STYLE = 0.8
 # Lines that cover more than this part of the page width are prose with a ragged right edge.
 FREE_VERSE_WIDTH = 0.8
 # Two or more empty lines between paragraphs mark a new scene, but a larger gap is the layout of a title page.
@@ -230,6 +235,8 @@ class _Rules:
         self.listed = {}
         # The numbers of the entries without a page number.
         self.open_entries = frozenset()
+        # The numbers of the entries that go on in the next line of the contents.
+        self.long_entries = frozenset()
 
     def indented(self, ln, left):
         return left is not None and INDENT_MIN * self.height <= ln.left - left <= INDENT_MAX * self.height
@@ -388,16 +395,36 @@ def _verse(lines, left, height):
     return upper * 10 >= 6 * n and dashes * 5 < n and inside * 10 >= 3 * (n - 1) and aligned * 10 >= 6 * n
 
 
+def _drop_book_style(book):
+    # Some fonts of a text layer have the name of a bold or italic type for the whole book, and then the style says nothing.
+    words = [wd for page in book.pages for ln in page.lines if ln.role == 'text' for wd in ln.words]
+    letters = sum(len(wd.text) for wd in words)
+    for style in 'bi':
+        if letters and sum(len(wd.text) for wd in words if style in (wd.style or '')) >= BOOK_STYLE * letters:
+            for page in book.pages:
+                for ln in page.lines:
+                    ln.words = [dataclasses.replace(wd, style=wd.style.replace(style, '')) if style in (wd.style or '') else wd for wd in ln.words]
+
+
 def _runovers(lines, height):
     # The end of a verse line that is too long for the page stands below it at the right edge.
     if not lines:
         return set()
     left, right = min(ln.left for ln in lines), max(ln.right for ln in lines)
     width = right - left
-    found = {id(b) for a, b in zip(lines, lines[1:]) if a.part is b.part and 0 < b.top - a.top <= STANZA_GAP * RUNOVER_STEP * height
+    found = [(a, b) for a, b in zip(lines, lines[1:]) if a.part is b.part and 0 < b.top - a.top <= STANZA_GAP * RUNOVER_STEP * height
              and a.left - left <= RUNOVER_INDENT * width <= b.left - left and right - b.right <= 2 * height
-             and a.right + b.width > right and not b.text[:1] in '-–—•*'}
-    return found if len(found) >= RUNOVERS and len(found) >= RUNOVER_SHARE * len(lines) else set()
+             and a.right + b.width > right and not b.text[:1] in '-–—•*']
+    # A capital after the end of a sentence can be the name of an author, so such a pair is no sign for the page.
+    sure = [(a, b) for a, b in found if not (SENTENCE_END.search(a.text) and b.text[:1].isupper())]
+    # The first word of the end has no room on the line above, but a step of the poet mostly has it.
+    tight = sum(a.right + b.width * (len(b.text.split()[0]) + 1) / len(b.text) > right for a, b in sure)
+    pairs = {id(ln) for pair in found for ln in pair}
+    # In prose, most lines fill the column, also the lines without such an end.
+    full = sum(id(ln) not in pairs and right - ln.right <= 2 * height for ln in lines)
+    if len(sure) < max(RUNOVERS, RUNOVER_SHARE * len(lines)) or tight < RUNOVER_TIGHT * len(sure) or full >= RUNOVER_FULL * (len(lines) - len(found)):
+        return set()
+    return {id(b) for _, b in found}
 
 
 def _poem_book(pages, scales, rules, contents):
@@ -573,15 +600,18 @@ def _readable(text, vocabulary, unsure=False):
 
 def _listed_levels(book, listed, new, poems, open_entries):
     # The titles that only the contents show get the level of the other titles there, so that equal poems are on one level.
-    lines, first = book.lines_by_page(), {}
+    lines, top, text = book.lines_by_page(), set(), set()
+    # Only the headings above the first text of a page start it, so a chapter title below the title of its part counts too.
     for b in book.blocks:
-        if b.lines and b.kind != 'page_anchor':
-            first.setdefault(b.lines[0][0], b)
+        if b.lines and b.kind == 'section_header' and b.lines[0][0] not in text:
+            top.add(id(b))
+        elif b.lines and b.kind != 'page_anchor':
+            text.update(n for n, *_ in b.lines)
     heads = [(b, [id(lines[n][i]) for n, i, *_ in b.lines]) for b in book.blocks if b.kind == 'section_header' and b.lines]
     fresh = [b for b, ids in heads if new.intersection(ids)]
     named = [(b, next(listed[i] for i in ids if i in listed)) for b, ids in heads if not new.intersection(ids) and any(i in listed for i in ids)]
     known = collections.Counter(b.level for b, _ in named)
-    starts = sum(first[b.lines[0][0]] is b for b in fresh)
+    starts = sum(id(b) in top for b in fresh)
     if sum(known.values()) >= LISTED_TITLES and known.most_common(1)[0][1] * 2 > sum(known.values()):
         level = known.most_common(1)[0][0]
     else:
@@ -881,6 +911,7 @@ def classify(book, log, outline=()):
     # Finds the logical blocks of the book: headings, paragraphs, verse, contents, footnotes, pictures and tables.
     book.blocks = []
     separators = mark_separators(book)
+    _drop_book_style(book)
     numbered = mark_numbered_heads(book)
     furniture = numbered + mark_sheet_marks(book) + mark_furniture(book) + mark_numbered_edges(book)
     noise = mark_noise(book)
@@ -910,7 +941,7 @@ def classify(book, log, outline=()):
             body += [ln for ln in _notes(lines, height, pitch, cuts=rules.cuts)[0] if not rules.heading(ln, left, right)]
     rules.poems = _poem_book(pages, scales, rules, contents)
     titles_of = model_contents.Titles().find(pages, contents, HEAD_SPACE * pitch)
-    rules.listed, rules.open_entries = titles_of.lines, titles_of.open
+    rules.listed, rules.open_entries, rules.long_entries = titles_of.lines, titles_of.open, titles_of.long
     starts = _lowered_starts(pages, scales, pitch)
     c = _Classifier(book, rules, head_pages, _list_items(body), scales, starts)
     c.labels = label_words(pages)
@@ -1399,7 +1430,7 @@ class _Classifier:
             before = rules.listed.get(id(group[-1].line)) if group else None
             # A chapter label and the second line of a long title join as in other titles, but two titles of the contents stay apart.
             joins = group and (before == listed or id(ln) in self.caps_next
-                               or title_line and (before is None or ln.text[:1].islower() or listed == before + 1 and before in rules.open_entries))
+                               or title_line and (before is None or ln.text[:1].islower() or listed == before + 1 and before in rules.long_entries))
             if not joins:
                 self._flush()
                 # A title that only the contents show gets its level after all pages, from the other titles.
