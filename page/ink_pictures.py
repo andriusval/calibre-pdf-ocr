@@ -29,6 +29,12 @@ INK_BORDER_FILL = 0.7
 INK_MIN_FILL = 0.15
 # A map of thin lines fills less, but this part of the area inside its edges has ink, unlike a frame around text.
 LINE_MIN_FILL = 0.07
+# A sketch of a few lines is small or almost empty, but two sketches side by side are a picture; the values are in inches.
+SKETCH_LONG = 0.5
+SKETCH_SHORT = 0.2
+SKETCH_GAP = 1.0
+# A lower row can be a heading that OCR did not read, and OCR reads it again later when it is no picture.
+SKETCH_ROW = 0.6
 # The lines of a frame are nearer than this many cells to the edge of its box.
 FRAME_CELLS = 4
 # A box of short lines with this mean confidence is a table with shaded cells, and it stays text.
@@ -160,6 +166,30 @@ def _line_picture(grid, w, x0, y0, x1, y1):
     return sum(sum(grid[y * w + left:y * w + right]) for y in range(top, bottom)) >= LINE_MIN_FILL * (right - left) * (bottom - top)
 
 
+def _sketch_rows(parts, boxes, words, dpi):
+    # Returns the boxes around the sketches that stand side by side, because one alone can also be a mark or the rest of a stamp.
+    def empty(box):
+        return not any(box[0] < x + w and x < box[0] + box[2] and box[1] < y + h and y < box[1] + box[3] for x, y, w, h, *_ in words)
+
+    def beside(a, b):
+        gap = max(a[0], b[0]) - min(a[0] + a[2], b[0] + b[2])
+        common = min(a[1] + a[3], b[1] + b[3]) - max(a[1], b[1])
+        return gap <= SKETCH_GAP * dpi and common >= 0.5 * min(a[3], b[3])
+    rows = []
+    for box in sorted(box for box in parts if empty(box)):
+        near = [row for row in rows if any(beside(box, other) for other in row)]
+        rows = [row for row in rows if not any(row is other for other in near)] + [sum(near, []) + [box]]
+    out = []
+    for row in rows:
+        # A sketch beside a found picture is a part of the same row.
+        row = row + [other for other in boxes if any(beside(box, other) for box in row)]
+        x0, y0 = min(b[0] for b in row), min(b[1] for b in row)
+        box = (x0, y0, max(b[0] + b[2] for b in row) - x0, max(b[1] + b[3] for b in row) - y0)
+        if len(row) > 1 and box[3] >= SKETCH_ROW * dpi and box[2] * box[3] >= PICTURE_MIN_AREA * dpi * dpi and empty(box):
+            out.append(box)
+    return out
+
+
 def ink_pictures(image_path, words, dpi=DPI, contrast=INK_CONTRAST, max_gray=INK_MAX_GRAY, image=None):
     # Returns the picture boxes (left, top, width, height) in pixels from the ink of the page that is not text, or None without Pillow.
     try:
@@ -199,15 +229,21 @@ def ink_pictures(image_path, words, dpi=DPI, contrast=INK_CONTRAST, max_gray=INK
     # A small dilation and erosion join the strokes of a line picture, but they do not join a picture to the text.
     core = core.filter(ImageFilter.MaxFilter(3)).filter(ImageFilter.MinFilter(3))
     side, area = PICTURE_MIN_SIDE * dpi, PICTURE_MIN_AREA * dpi * dpi
-    boxes = []
+    boxes, sketches = [], []
     cells_of_page = bytearray(core.tobytes().translate(ONE))
     for x0, y0, x1, y1, cells in _components(cells_of_page, w, h):
         box = (x0 * f, y0 * f, (x1 - x0) * f, (y1 - y0) * f)
+        # A shadow of the scanner is also long and almost empty, but it is much narrower than a sketch.
+        if SKETCH_LONG * dpi <= max(box[2], box[3]) <= PICTURE_MAX_RATIO * min(box[2], box[3]) and min(box[2], box[3]) >= SKETCH_SHORT * dpi:
+            sketches.append(box)
         if min(box[2], box[3]) < side or box[2] * box[3] < area or max(box[2], box[3]) > PICTURE_MAX_RATIO * min(box[2], box[3]):
             continue
         if cells < INK_MIN_FILL * (x1 - x0) * (y1 - y0) and not _line_picture(cells_of_page, w, x0, y0, x1, y1) or _table(box, text, words):
             continue
         boxes.append(box)
+    # A chapter number can be one sign, and it can stand between two ornaments.
+    signs = [word for word in words if word[4] >= INK_WORD_CONF and re.search(r'[^\W_]', word[5])]
+    boxes += _sketch_rows([box for box in sketches if box not in boxes], boxes, signs, dpi)
     # Two parts of one picture that do not touch can have boxes that overlap, and the book must not show that area twice.
     boxes = _merge_boxes(boxes)
     # calibre puts each picture before the first text below its top, and it expects the pictures of a page in that order.

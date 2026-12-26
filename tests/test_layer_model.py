@@ -104,6 +104,47 @@ class LinePictures(unittest.TestCase):
             draw.line(points, fill=20, width=4)
         return ink_pictures.ink_pictures(None, [], 300, image=image)
 
+    def sketches(self, *lefts, words=(), height=320):
+        try:
+            from PIL import Image, ImageDraw
+        except ImportError:
+            self.skipTest('no Pillow')
+        image = Image.new('L', (1500, 1500), 250)
+        draw = ImageDraw.Draw(image)
+        for left in lefts:
+            draw.line(((left, 400), (left + 30, 380 + height), (left + 160, 400 + height), (left + 130, 400)), fill=20, width=4)
+        return ink_pictures.ink_pictures(None, list(words), 300, image=image)
+
+    def test_a_row_of_small_sketches_is_one_picture(self):
+        found = self.sketches(300, 600, 900)
+        self.assertEqual(len(found), 1)
+        self.assertGreater(found[0][2], 700)
+
+    def test_one_small_sketch_is_no_picture(self):
+        self.assertEqual(self.sketches(300), [])
+
+    def test_a_number_between_two_ornaments_stays_text(self):
+        self.assertEqual(self.sketches(300, 600, words=[(500, 500, 20, 40, 99.0, '5', (0,))]), [])
+
+    def test_a_low_row_can_be_an_unread_heading(self):
+        self.assertEqual(self.sketches(300, 600, 900, height=130), [])
+
+    def test_a_shadow_strip_does_not_make_a_photo_larger(self):
+        try:
+            from PIL import Image, ImageDraw
+        except ImportError:
+            self.skipTest('no Pillow')
+        image = Image.new('L', (2000, 3000), 250)
+        draw = ImageDraw.Draw(image)
+        draw.rectangle((300, 800, 1200, 1500), fill=90)
+        draw.rectangle((1380, 300, 1450, 2700), fill=90)
+        found = ink_pictures.ink_pictures(None, [], 300, image=image)
+        self.assertEqual(len(found), 1)
+        self.assertLess(found[0][3], 800)
+
+    def test_sketches_with_text_between_them_are_no_picture(self):
+        self.assertEqual(self.sketches(300, 600, words=[(470, 500, 90, 40, 99.0, 'word', (0,))]), [])
+
     def test_a_frame_around_text_is_no_picture(self):
         self.assertEqual(self.boxes(), [])
 
