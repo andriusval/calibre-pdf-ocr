@@ -21,8 +21,8 @@ CAPTION_LINES = 8
 VERSE_LINES = 3
 # More small type this many line pitches after a caption shows an article or a letter.
 ARTICLE_GAP = 3
-# A caption such as "5 pav" with a full stop starts with its number like a footnote, but a note goes on with a capital.
-NUMBERED = re.compile(r'\d{1,3}\W{1,3}([^\W\d_]{2,6})\.')
+# A caption such as "5 pav" with a full stop starts with its number like a footnote, so it needs a word for a figure.
+NUMBERED = re.compile(r'\d{1,3}\W{1,3}(?:pav|il|iliustr|nuotr|foto|lent|fig|ill|abb|afb|рис|мал|фото|rys|ryc|obr|zīm|att|joon)\.')
 
 
 def _groups(lines, pitch):
@@ -90,17 +90,13 @@ def mark_captions(book):
             others = [ln for ln in lines if ln not in group]
             return min(((*spot, n) for n, (_, box) in enumerate(pictures) for spot in [_place(group, box, pitch, others)] if spot), default=None)
 
-        def note(text):
-            m = NUMBERED.match(text)
-            return NOTE_START.match(text) and not (m and m.group(1).islower())
-
         def small(group):
             return median([ln.size for ln in group]) <= CAPTION_TYPE * size
 
         for k, group in enumerate(groups):
             text = _joined(group)
             if (len(group) > CAPTION_LINES or not small(group) or text.isupper() or CHAPTER_LABEL.fullmatch(text) or not re.search(r'[^\W\d_]{3}', text)
-                    or all('b' in w.style for ln in group for w in ln.line.words) or note(text)):
+                    or all('b' in w.style for ln in group for w in ln.line.words) or NOTE_START.match(text) and not NUMBERED.match(text)):
                 continue
             # Text in lower case goes on from other text, and two parts of one row are columns or a table.
             if text[:1].islower() or any(b.top - a.top < a.height / 2 for a, b in zip(group, group[1:])):

@@ -1776,6 +1776,8 @@ class Dashes(unittest.TestCase):
         # The second part is a word of the book, or the book has the name with its hyphen.
         self.assertNotIn('glue', joins('and the river ran past the mill of KENT-', 'SUSSEX and the boys watched it from the bank', extra='the road to Sussex'))
         self.assertNotIn('glue', joins('and the river ran past the mill of KENT-', 'SUSSEX and the boys watched it from the bank', extra='the road to Kent-Sussex'))
+        self.assertNotIn('glue', joins('and the river ran past the mill of KENT-', 'SUSSEX and the boys watched it from the bank', extra='the Kents-Sussexes'))
+        self.assertNotIn('glue', joins('and the river ran past the mill of DVD-', 'ROM and the boys watched it from the bank'))
         self.assertNotIn('glue', joins('and the river ran past the mill of L-', 'TOSAS and the boys watched it from the bank'))
 
     def test_compound_inside_a_line_keeps_its_hyphen(self):
@@ -2320,7 +2322,8 @@ class PhotoCaptions(unittest.TestCase):
 
     def test_a_note_below_a_photo_is_no_caption_but_a_figure_number_is(self):
         box = (LEFT, 900, 1800, 1050)
-        self.assertEqual(self.photo_book(self.small(2000, '2 Ibid. p. 14 of the old book'), box, after=0)[0], '')
+        for note in ('2 Ibid. p. 14 of the old book', '2 cf. Smith, The old book'):
+            self.assertEqual(self.photo_book(self.small(2000, note), box, after=0)[0], '')
         self.assertEqual(self.photo_book(self.small(2000, '5 pav. Senas švyturys'), box)[0], '5 pav. Senas švyturys')
 
     def test_a_caption_stays_in_the_plain_text_of_a_book_without_blocks(self):

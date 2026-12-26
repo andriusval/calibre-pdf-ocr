@@ -354,6 +354,17 @@ class _Rules:
         # A page break ends a paragraph after the end of a sentence, unless the next page goes on in lower case.
         return not SENTENCE_END.search(a.text) or b.text[:1].islower()
 
+    def _double_name(self, first, second):
+        # Tells if the book has the second part as a word, or the name with its hyphen, perhaps with other endings.
+        def form(word, part):
+            stem = part[:max(4, len(part) - 2)]
+            return word == part or len(part) >= 4 and word.startswith(stem) and abs(len(word) - len(part)) <= 2
+        for word, count in self.vocabulary.items():
+            parts = word.split('-')
+            if len(parts) == 2 and form(parts[0], first) and form(parts[1], second) or form(word, second) and count > self.fragments.get(word, 0):
+                return True
+        return False
+
     def glue(self, a, b, known=False):
         # A hyphen at a line end goes, unless the book has the same word with its hyphen more often than without it.
         m = SPLIT_END.search(a.text)
@@ -364,8 +375,9 @@ class _Rules:
         hyphened = (m.group(1) + '-' + first.group(0)).lower()
         if min(len(m.group(1)), len(first.group(0))) > 1 and (m.group(1) + first.group(0)).isupper():
             # A double name in capitals can break at its own hyphen, and then its second part is mostly a word of the book too.
-            alone = self.vocabulary.get(first.group(0).lower(), 0) - self.fragments.get(first.group(0).lower(), 0)
-            return self.vocabulary.get(joined, 0) > self.vocabulary.get(hyphened, 0) or not self.vocabulary.get(hyphened, 0) and alone <= 0
+            if self.vocabulary.get(joined, 0) > self.vocabulary.get(hyphened, 0):
+                return True
+            return bool(VOWEL.search(m.group(1))) and not self._double_name(m.group(1).lower(), first.group(0).lower())
         if not b.text[:1].islower():
             return False
         # A split leaves two letters or more on a line, so one letter before the hyphen is a part of a name such as "L-aspartil".
