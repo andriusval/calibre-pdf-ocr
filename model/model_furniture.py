@@ -811,7 +811,7 @@ def mark_section_numbers(book):
     # Gives the ids of the chapter numbers alone between wide gaps, and the ids of the ornaments that OCR read as numbers.
     steps = [b.box[1] - a.box[1] for page in book.pages for a, b in zip(page.lines, page.lines[1:])
              if len(a.text.split()) >= BODY_WORDS and len(b.text.split()) >= BODY_WORDS and b.box[1] > a.box[1]]
-    found, reads, tops, places, side = [], [], [], [], ([], [])
+    found, reads, tops, places, side, near = [], [], [], [], ([], []), ([], [])
     step = median(steps, 0)
     for page in book.pages:
         shown = sorted((ln for ln in page.lines if ln.role in ('text', 'section_mark') and ln.text.strip()), key=lambda ln: ln.box[1])
@@ -831,11 +831,12 @@ def mark_section_numbers(book):
             box = _number_box(ln) if n or ROMAN_LOOKS.fullmatch(re.sub(r'\W', '', ln.text)) else ln.box
             below, above = shown[k + 1].box[1] - ln.box[1], ln.box[1] - shown[k - 1].box[1] if k else float('inf')
             if min(abs(b[0] + b[2] / 2 - middle) for b in (box, ln.box)) > ln.box[3]:
-                if ln.role == 'text' and abs(ln.box[0] - left) <= SIDE_INDENT * step and below >= SIDE_BELOW * step and above >= SECTION_GAP * step:
+                if ln.role == 'text' and abs(ln.box[0] - left) <= SIDE_INDENT * step and below >= SIDE_BELOW * step and above >= SIDE_BELOW * step:
+                    rows = side if above >= SECTION_GAP * step else near
                     if n:
-                        side[0].append((n, page.number, ln))
+                        rows[0].append((n, page.number, ln))
                     elif box is not ln.box or ROMAN_LOOKS.fullmatch(ln.text.strip()):
-                        side[1].append((_roman(ln.text.strip().upper()), page.number, ln))
+                        rows[1].append((_roman(ln.text.strip().upper()), page.number, ln))
                 continue
             if n and below >= SECTION_GAP * step and above >= SECTION_GAP * step:
                 found.append((n, page.number, ln))
@@ -843,7 +844,7 @@ def mark_section_numbers(book):
                 places.append((page.number, ln))
     # An order of roman numbers can take an arabic read such as "11", so it comes first.
     roman = _roman_sections(places)
-    for rows in side:
+    for rows, others in zip(side, near):
         # Chapter numbers at the edge stand under each other, and the numbers of a list or of an exercise make short rows.
         rows = [item for item in rows if item[0]]
         for chain in number_rows(rows):
@@ -852,6 +853,10 @@ def mark_section_numbers(book):
             if (len(chain) < SIDE_NUMBERS or 2 * len({rows[k][1] for k in chain}) <= len(chain) or 2 * sum(b - a == 1 for a, b in zip(numbers, numbers[1:])) < len(chain)
                     or 2 * sum(ln.text.strip(' .').isalnum() for ln in lines) <= len(lines)):
                 continue
+            # A number with a smaller gap above it is sure when it is the only one that the order lacks between two pages.
+            for a, b in zip(chain, chain[1:]):
+                lost = [ln for n, number, ln in others if n == rows[a][0] + 1 == rows[b][0] - 1 and rows[a][1] <= number <= rows[b][1]]
+                lines += lost if len(lost) == 1 else []
             roman |= set(map(id, lines))
             # OCR reads a "V" as a small letter, but a book can also print all its numbers so.
             if 2 * sum(ln.text.islower() for ln in lines) < len(lines):

@@ -353,7 +353,7 @@ def write_html(book):
                 out.append(f'<h2 class="chapter"{page_id}>{text}</h2>')
             else:
                 # calibre breaks the page before each h2, so a chapter title without a break is an h3 that the contents put on the first level.
-                title = ' class="ocr-title"' if b.level == 1 else ''
+                title = ' class="ocr-title"' if b.level == 1 else ' class="chapter"' if b.in_part and b.page_break else ''
                 out.append(f'<h3{title}{page_id}>{text}</h3>')
         elif b.kind in ('picture', 'table'):
             raw = _picture(pictures[b.picture[0]][b.picture[1]])

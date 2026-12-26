@@ -71,6 +71,8 @@ class Block:
     page_break: bool = True
     # True for the first paragraph of a chapter without a title, which starts a file and gets its first words in the contents.
     chapter: bool = False
+    # True for a chapter number of level 2 below the title of its part, which starts a file too.
+    in_part: bool = False
     # True for the first paragraph after a scene break, a wide empty band or an ornament between paragraphs of one page.
     scene: bool = False
     # True for a paragraph after an empty line that is no sure scene break.

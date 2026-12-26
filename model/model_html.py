@@ -50,6 +50,8 @@ NOTE_GAP = 1.3
 SECTION_PAGES = 0.15
 SECTION_CHAPTERS = 3
 SECTION_ROW = 3
+# OCR can lose the first chapter number of a part.
+PART_FIRST = 2
 # OCR reads a small raised number as a quote mark, a star or a digit.
 MISREAD_MARK = re.compile(r'(?:\d{1,2}\b[.)]?|[*†‡§°^\'"“”‘’]{1,2}\.?)\s*[^\W\d_]')
 QUOTES = '\'"“”‘’»«'
@@ -771,7 +773,7 @@ def _section_levels(book, sections):
     tops = [(b, lines[b.lines[0][0]][b.lines[0][1]]) for b in book.blocks if b.kind == 'section_header' and b.level == 1 and b.lines]
     numbers = [len(b.lines) == 1 and id(ln) in sections and re.fullmatch(CHAPTER_NUMBER, ln.text) is not None for b, ln in tops]
     used = [ln[0] for b in book.blocks for ln in b.lines]
-    if not any(numbers) or numbers.count(False) < SECTION_CHAPTERS:
+    if not any(numbers):
         return
     starts = [b.lines[0][0] for b, _ in tops] + [max(used)]
     rows, k = [], 0
@@ -781,7 +783,14 @@ def _section_levels(book, sections):
         if numbers[k] and k and end - k >= SECTION_ROW:
             rows.append((k, end))
         k = end
-    if sum(starts[end] - starts[k] for k, end in rows) < SECTION_PAGES * (max(used) - min(used) + 1):
+    # Numbers that start again below each title are the chapters of the parts, and they keep their page breaks.
+    values = [[int(t) if t.isdigit() else _roman(t.upper()) or 0 for t in (re.sub(r'\W', '', ln.text) for _, ln in tops[k:end])] for k, end in rows]
+    if len(rows) > 1 and all(row[0] < before[-1] and (row[0] <= PART_FIRST or len(rows) > PART_FIRST) for before, row in zip(values, values[1:])):
+        for k, end in rows:
+            for b, _ in tops[k:end]:
+                b.level, b.in_part = 2, True
+        return
+    if numbers.count(False) >= SECTION_CHAPTERS and sum(starts[end] - starts[k] for k, end in rows) < SECTION_PAGES * (max(used) - min(used) + 1):
         for k, end in rows:
             for b, _ in tops[k:end]:
                 b.level = 2
@@ -825,7 +834,7 @@ def _short_files(blocks, lines):
     letters, joined, named = None, 0, set()
     for b in blocks:
         texts = [lines[n][i].text for n, i, *_ in b.lines]
-        if b.kind == 'section_header' and b.level == 1 and b.page_break:
+        if b.kind == 'section_header' and (b.level == 1 or b.in_part) and b.page_break:
             # A line with the same words as the next title is a line of a short printed contents, which keeps its own screen.
             if letters is not None and letters < MIN_FILE_LETTERS and letters_of(' '.join(texts)) not in named:
                 b.page_break = False

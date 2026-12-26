@@ -989,6 +989,34 @@ class SectionNumbers(unittest.TestCase):
         self.assertEqual(levels(5), [2, 2, 2])
         self.assertEqual(levels(0), [1, 1, 1])
 
+    def parts(self, *rows):
+        pages = []
+        for k, numbers in enumerate(rows):
+            pages.append(page(0, [line(900, 300, f'The {("Old", "New", "Red", "Low")[k]} Mill', height=60, width=600)] + prose(500, 20)))
+            pages += section_pages(numbers)
+        for n, p in enumerate(pages, 1):
+            p.number = n
+        book = classify(pages)
+        return [(b.level, b.in_part) for b in book.blocks if b.kind == 'section_header'], model_writer.write_html(book)
+
+    def test_numbers_that_start_again_below_the_titles_are_the_chapters_of_the_parts(self):
+        levels, text = self.parts(['1', '2', '3'], ['1', '2', '3', '4'])
+        self.assertEqual(levels, [(1, False)] + [(2, True)] * 3 + [(1, False)] + [(2, True)] * 4)
+        self.assertEqual((text.count('<h2 class="chapter"'), text.count('<h3 class="chapter"')), (2, 7))
+        self.assertEqual({level for level, _ in self.parts(['3', '4', '5'], ['3', '4', '5', '6'], ['4', '5', '6'])[0]}, {1, 2})
+
+    def test_numbers_that_go_on_below_the_titles_stay_chapters(self):
+        for rows in ((['1', '2', '3'], ['4', '5', '6']), (['1', '2', '3', '4', '5'],), (['1', '2', '3', '4', '5'], ['3', '4', '5'])):
+            self.assertEqual({level for level, _ in self.parts(*rows)[0]}, {1}, rows)
+
+    def test_a_number_with_a_small_gap_above_it_takes_its_place_in_the_row(self):
+        for near, heads in (({3: '4'}, 6), ({3: '7'}, 5), ({5: '6'}, 5)):
+            pages = []
+            for k in range(6):
+                gap = 1.5 * PITCH if k in near else 2 * PITCH
+                pages += [page(3 * k + 1, prose(300, 8) + [line(LEFT, 300 + 7 * PITCH + gap, near.get(k, str(k + 1)), width=30)] + prose(300 + 9 * PITCH + gap, 8, first=5)), body_page(3 * k + 2), body_page(3 * k + 3)]
+            self.assertEqual(len(self.heads(pages)), heads, near)
+
     def test_numbers_with_section_titles_between_them_stay_chapters(self):
         pages = [page(0, [line(900, 300, 'The First Mill', height=60, width=600)] + prose(500, 20))] + section_pages(['1', '2', '3'])
         for k, p in enumerate(pages[2::3]):
