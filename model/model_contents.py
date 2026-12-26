@@ -12,7 +12,7 @@ END_NUMBER = re.compile(r'[\s.…·_/|()\[\]–—-]+(\d{1,4})\W*$')
 START_NUMBER = re.compile(r'\s*(\d{1,4})[\s.…·]+(?=[^\W\d_])')
 LEADER = re.compile(r'(?:[\s.…·_/|(\[–—-]{2,}|[\s/|(\[]+)$')
 # This row of dots stands before a page number, also when OCR lost the number.
-LEADER_ROW = re.compile(r'[.…·_]{5,}[\s.…·_]*\d{0,4}$')
+DOT_ROWS = re.compile(r'[.…·_]{5}')
 DOTTED_ENTRIES = 4
 # An entry without a page number stands on one of the pages between its neighbours, which are mostly this near.
 NEAR_PAGES = 8
@@ -24,6 +24,8 @@ FIRST_WORDS = re.compile(r'\s*\(.*\)\s*$|.*(?:…|\.\.+)\W*$')
 AGREE_ENTRIES = 4
 LABEL = re.compile(r'\W*(?:[^\W\d_]{3,}\W{1,2}(?:\d{1,2}|[IVXL]+)|(?:\d{1,2}|[IVXL]+)\W{1,2}[^\W\d_]{3,})\W*')
 LABELS = 3
+CAPTION_ENTRY = re.compile(r'\W*([^\W\d_]{3,})\W{1,3}\d{1,3}(?:[.:–—-]\d{1,3})*\b')
+CHAPTER_WORD = re.compile(r'chapter|part|book|lesson|unit|kapitel|teil|buch|chapitre|partie|skyrius|dalis|knyga|pamoka|глава|часть|rozdział|część', re.I)
 # The first line of a long entry is this part of the width of the contents, and the title of a part is mostly shorter.
 FULL_ENTRY = 0.7
 # The title of a part can stand in the centre, so a long entry starts where most entries start.
@@ -44,13 +46,23 @@ PAGE_STEPS = 6
 FIRST_LETTERS = 8
 
 
+def before_dots(text):
+    # Gives the text before a row of dots at the end of the line, or None, because one regular expression is slow on long rows.
+    text = text.rstrip()
+    for _ in range(4):
+        if text[-1:].isdigit():
+            text = text[:-1]
+    head = text.rstrip(' \t\xa0.…·_')
+    return head if DOT_ROWS.search(text, len(head)) else None
+
+
 class Entry:
     def __init__(self, text, number, before='', full=False, dots=False):
         self.text, self.number = LEADER.sub('', text).strip(), number
         # OCR can lose a page number of a page with rows of dots, so such an entry can stand on any page between its neighbours.
         self.dots = dots
         # A line without a page number that fills the width of the contents goes on in the next line.
-        self.goes_on = number is None and full and not LEADER_ROW.search(text)
+        self.goes_on = number is None and full and before_dots(text) is None
         self.first = bool(FIRST_WORDS.match(self.text)) or bool(FIRST_WORDS.match(re.sub(r'\s*[\s./|_-]*\d+\W*$', '', text)))
         texts = [self.text, NUMBERED.sub('', self.text)]
         # A long entry starts on the line before, which has no page number, but a capital mostly starts another title.
@@ -75,7 +87,7 @@ def read_entries(pages, contents, below=True, numbered_chapters=True):
         texts = [ln.text.strip() for ln in lines]
         # When entries have a number at both ends, the first one is the number of the chapter.
         chapters = numbered_chapters and sum(bool(START_NUMBER.match(t) and END_NUMBER.search(t)) for t in texts) >= NUMBERED_ENTRIES
-        dots = sum(bool(LEADER_ROW.search(t)) for t in texts) >= DOTTED_ENTRIES
+        dots = sum(before_dots(t) is not None for t in texts) >= DOTTED_ENTRIES
         for k, ln in enumerate(lines):
             text = ln.text.strip()
             if not letters_of(text) or LABEL.fullmatch(text) and labels[letters_of(text)] >= LABELS:
@@ -98,6 +110,16 @@ def read_entries(pages, contents, below=True, numbered_chapters=True):
                 out.append(entry)
             before = '' if number is not None else entry.text
     return out
+
+
+def _without_captions(entries):
+    # A list of figures or tables after the contents has one word with a rising number at the start of each entry.
+    words = [m and letters_of(m.group(1)) for m in (CAPTION_ENTRY.match(e.text) for e in entries)]
+    first = {}
+    for k, word in enumerate(words):
+        first.setdefault(word, k)
+    captions = {w for w, n in collections.Counter(words).items() if w and n >= LABELS and first[w] >= AGREE_ENTRIES and not CHAPTER_WORD.fullmatch(w)}
+    return [e for e, w in zip(entries, words) if w not in captions]
 
 
 def _plain(text):
@@ -138,7 +160,7 @@ class Titles:
         entries, steps = [], collections.Counter()
         # A year in a title or a chapter number in its own column looks like a page number, so the reading that agrees better counts.
         for below, chapters in itertools.product((True, False), repeat=2):
-            read = read_entries(pages, contents, below, chapters)
+            read = _without_captions(read_entries(pages, contents, below, chapters))
             count = collections.Counter(s for e in read if e.number is not None for s in {n - e.number for key in e.keys for n in keys.get(key, ())})
             if max(count.values(), default=0) > max(steps.values(), default=0):
                 entries, steps = read, count

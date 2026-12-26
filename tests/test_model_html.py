@@ -1,8 +1,10 @@
 # Unit tests of the rules of model_html on small book models that the tests make, so no PDF is necessary.
 
+import dataclasses
 import os
 import re
 import tempfile
+import time
 import types
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -159,10 +161,14 @@ class Separators(unittest.TestCase):
 
     def test_short_lines_beside_separators_stay(self):
         # A number, a word, an omitted line of a poem and the initials of a person are no stars.
-        reads = ['* * *', '* * *', '* * *', '12', 'Ah!', '— — —', 'J. K.', 'IV', '* II *', 'V. *', 'x-y = z', 'a^n = b', 'Ah- no!', 'No- no-', 'a* = b*', 'a* b*', '* V* *', 'II* *', 'A- B-', 'k- k-', 'X*']
+        reads = ['* * *', '* * *', '* * *', '12', 'Ah!', '— — —', 'J. K.', 'IV', '* II *', 'V. *', 'x-y = z', 'a^n = b', 'Ah- no!', 'No- no-', 'a* = b*', 'a* b*', '* V* *', 'II* *', 'A- B-', 'k- k-', 'X*', '* ?', 'a* b* *', 'p- q- *']
         book = book_model.Book('en', pages=self.pages(reads))
         self.assertEqual(model_separators.mark_separators(book), 3)
         self.assertEqual([p.lines[12].text for p in book.pages[3:]], reads[3:])
+
+    def test_sheet_marks_at_the_foot_are_no_separators(self):
+        book = book_model.Book('en', pages=self.pages([f'{k}*' for k in range(2, 10)], y=3200))
+        self.assertEqual(model_separators.mark_separators(book), 0)
 
     def test_misread_row_needs_sure_rows(self):
         book = book_model.Book('en', pages=self.pages(['* * *', 'X- X- X-', 'X- *']))
@@ -2319,6 +2325,20 @@ class Contents(unittest.TestCase):
         tables = [page(n, [line(LEFT, 300 + k * PITCH, f'{t} .......... {step * (k + 1)}', width=1500) for k, t in enumerate(names)] + prose(900, 5)) for n, step in ((3, 2), (6, 4))]
         book = classify([body_page(1), body_page(2), tables[0], body_page(4), body_page(5), tables[1], body_page(7)])
         self.assertFalse([b for b in book.blocks if b.kind == 'document_index'])
+
+    def test_long_rows_of_dots_are_fast(self):
+        rows = [line(LEFT, 300 + k * PITCH, 'Answer ' + '.' * 400 + ' (2 points)' + '_' * 400 + ' l2', width=1500) for k in range(20)]
+        start = time.monotonic()
+        classify([page(n, [dataclasses.replace(ln) for ln in rows]) for n in range(1, 11)])
+        self.assertLess(time.monotonic() - start, 5)
+
+    def test_list_of_figures_makes_no_headings(self):
+        figures = [f'Figure {k}. The {w} on the hill' for k, w in enumerate(WORDS[:5], 1)]
+        rows = [f'{t} ..... {1 + 2 * k}' for k, t in enumerate(self.PLAIN)] + [f'{t} ..... {2 + 2 * k}' for k, t in enumerate(figures)]
+        pages = self.chapters([[t] for t in self.PLAIN], rows)
+        for k, t in enumerate(figures):
+            pages[4 + 2 * k] = page(5 + 2 * k, prose(300, 8, first=k) + [line(LEFT + 200, 300 + 10 * PITCH, t, width=900)] + prose(300 + 13 * PITCH, 8, first=k + 2))
+        self.assertEqual([text for _, text in self.heads(pages)], list(self.PLAIN))
 
     def test_dates_of_a_diary_are_no_contents(self):
         days = ('Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday')

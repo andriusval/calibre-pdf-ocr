@@ -16,9 +16,9 @@ TOP_PLACE = 0.02
 # One ornament at one place on this many pages is a separator too, when most of its reads are signs and not words.
 ORNAMENT_PAGES = 5
 ORNAMENT_READS = 0.8
-ORNAMENT_SIGN = re.compile(r'\W?\w?[\^~*]\W?')
+ORNAMENT_SIGN = re.compile(r'\W?[^\W\d]?[\^~*]\W?')
 # OCR reads a star as a sign, perhaps after one or two letters, but a word, a number or a formula is no star.
-MISREAD_STAR = re.compile(r'[^\w=+<>]|\*{2,3}|[^\W\d_]{0,2}\^?[-^*]')
+MISREAD_STAR = re.compile(r'[^\w=+<>?!]|\*{2,3}|[^\W\d_]{0,2}\^?[-^*]')
 SURE_STAR = re.compile(r'[*✱✲⁎∗♦◆❖•■]{1,3}|[xX]\^?[-^*]')
 ROMAN_STAR = re.compile(r'(?!X\*)[IVXLC]+\*')
 
@@ -67,12 +67,14 @@ def mark_separators(book):
         for page, row, tokens in rows:
             if id(row) in taken or len(tokens) > most or not all(MISREAD_STAR.fullmatch(t) for t in tokens) or not re.search(r'[^\W\d_]|[*#]', ''.join(tokens)):
                 continue
-            # A letter with a sign can be speech, a formula or a chapter number, so the row needs one sure star and no such number.
-            if not any(SURE_STAR.fullmatch(t) for t in tokens) or any(ROMAN_STAR.fullmatch(t) for t in tokens) or tokens in (['X*'], ['x*']):
+            # A letter with a sign can be speech, a formula or a chapter number, so half of the row must be sure stars.
+            stars = sum(bool(SURE_STAR.fullmatch(t)) for t in tokens)
+            if 2 * stars < len(tokens) or any(ROMAN_STAR.fullmatch(t) for t in tokens) or tokens in (['X*'], ['x*']):
                 continue
             x, y = (row[0].box[0] + row[-1].box[0] + row[-1].box[2]) / 2 / page.width, row[0].box[1] / page.height
-            # One star alone can be the mark of a note, so it needs the height of the other rows too.
-            near = any(abs(x - a) <= ROW_PLACE and (len(tokens) > 1 or abs(y - b) <= TOP_PLACE) for a, b in places)
+            # One star alone can be the mark of a note, and letters can be text, so they need the height of the other rows too.
+            free = len(tokens) > 1 and not any(c.isalpha() for t in tokens if not SURE_STAR.fullmatch(t) for c in t)
+            near = any(abs(x - a) <= ROW_PLACE and (free or abs(y - b) <= TOP_PLACE) for a, b in places)
             if near:
                 found.append(row)
     else:

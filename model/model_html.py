@@ -534,13 +534,23 @@ def _picture_labels(page, lines, pictures, rules, scale):
 
 
 # A contents line ends with a row of dots, perhaps with a number after it, or with a number after a gap or a slash.
-CONTENTS_LEADER = re.compile(r'[^\W\d_]{3}.*?[.…·_]{5,}[\s.…·_]*\d{0,4}$')
-CONTENTS_END = re.compile(r'[^\W\d_].*[\s.…·_/|(]+(\d{1,4})$')
-CONTENTS_MARK = re.compile(r'[^\W\d_].*(?:[/|(…_]|\.{2}|\s{2})\s*\d{1,4}$')
+CONTENTS_END = re.compile(r'(?<=[\s.…·_/|(])\d{1,4}$')
+CONTENTS_MARK = re.compile(r'(?:[/|(…_]|\.\.|\s\s)\s?$')
 CONTENTS_LEADERS = 4
 CONTENTS_RUN = 6
 CONTENTS_ENDS = 5
 MONTH_DAYS = 31
+
+
+def _leader(text):
+    head = model_contents.before_dots(text)
+    return bool(head and re.search(r'[^\W\d_]{3}', head))
+
+
+def _end_number(text):
+    # Gives the page number at the end of a contents line and the text before it, or None.
+    m = CONTENTS_END.search(text)
+    return (int(m.group()), text[:m.start()]) if m and any(c.isalpha() for c in text[:m.start()]) else None
 
 
 def _contents_pages(pages, size, head_pages):
@@ -555,7 +565,7 @@ def _contents_pages(pages, size, head_pages):
     for page, lines, _ in pages:
         for ln in lines:
             shown.setdefault(letters_of(ln.text), set()).add(page.number)
-            if not CONTENTS_LEADER.search(ln.text):
+            if not _leader(ln.text):
                 plain.setdefault(letters_of(ln.text), set()).add(page.number)
     named_on, words_on, shapes = collections.Counter(), collections.Counter(), {}
     last = max((page.number for page, _, _ in pages), default=0)
@@ -571,8 +581,8 @@ def _contents_pages(pages, size, head_pages):
             number = int(end.group(1)) if end else None
             if number is None and k + 1 < len(lines) and PAGE_NUMBER.fullmatch(lines[k + 1].text.strip()):
                 number = int(re.sub(r'\D', '', lines[k + 1].text))
-            if CONTENTS_LEADER.search(ln.text.strip()) and len(key) >= 3:
-                dotted.append(plain.get(key, set()) - {page.number})
+            if _leader(ln.text) and len(key) >= 3:
+                dotted.append((plain.get(key, set()) - {page.number}, number))
             steps = {n - number for n in shown.get(key, ()) if n != page.number} if number is not None and len(key) >= 3 else set()
             entries.append((key, number, steps, any(n > page.number for n in titles.get(key, ()))))
         # The printed page numbers differ from the pages of the PDF by one offset, so most entries agree on it.
@@ -592,15 +602,16 @@ def _contents_pages(pages, size, head_pages):
         rows = [ln.text.strip() for ln in words if ln.size < HEAD_SIZE * size]
         shape = shapes.setdefault(page.number, [0, 0, [], [], set(), 0, 0])
         shape[0] += len(rows)
-        shape[1] += sum(bool(CONTENTS_LEADER.search(t)) for t in rows)
+        shape[1] += sum(bool(_leader(t)) for t in rows)
         # A year at the end of a line is no page number, and one scan can have two pages.
-        shape[2] += [int(m.group(1)) for m in map(CONTENTS_END.search, rows) if m and int(m.group(1)) <= 2 * last]
-        shape[3] += [numbers for numbers in dotted if numbers]
+        numbered = [_end_number(t) for t in rows]
+        shape[2] += [end[0] for end in numbered if end and end[0] <= 2 * last]
+        shape[3] += [item for item in dotted if item[0]]
         shape[4] |= agreed
-        shape[5] += sum(bool(CONTENTS_MARK.search(t)) for t in rows)
+        shape[5] += sum(bool(end and CONTENTS_MARK.search(end[1])) for end in numbered)
         run = 0
-        for t in rows:
-            run = 0 if CONTENTS_LEADER.search(t) or CONTENTS_END.search(t) else run + 1
+        for t, end in zip(rows, numbered):
+            run = 0 if end or _leader(t) else run + 1
             shape[6] = max(shape[6], run)
     # OCR can lose the page numbers after the dots, and long entries take two lines, so the shape of the lines counts too.
     shaped = {}
@@ -611,11 +622,14 @@ def _contents_pages(pages, size, head_pages):
         if leaders >= CONTENTS_LEADERS and 2 * leaders >= rows:
             # The rows of a table or a form can name words of other pages, but titles stand on the pages in their order.
             place, order = 0, 0
-            for numbers in known:
+            for numbers, _ in known:
                 later = [k for k in numbers if k >= place]
                 if later:
                     place, order = min(later), order + 1
-            shaped[n] = order >= 2 and 3 * order >= 2 * len(known)
+            steps = [{k - number for k in numbers} for numbers, number in known if number is not None]
+            agree = max((sum(bool(s & {step - 1, step, step + 1}) for s in steps) for step in set().union(*steps)), default=0)
+            # A few rows of a table can match by chance, so they need one page offset, but most rows of a contents are titles.
+            shaped[n] = order >= 2 and 3 * order >= 2 * len(known) and (2 * order >= leaders or len(steps) < CONTENTS_OFFSET_LINES or 2 * agree > len(steps))
         # The dates of a diary go up too, but without a mark before the number and only to the last day of a month.
         elif len(ends) >= CONTENTS_ENDS and 4 * len(ends) >= rows and (ends[-1] - ends[0] > MONTH_DAYS or marks >= CONTENTS_ENDS):
             shaped[n] = len(agreed) >= CONTENTS_OFFSET_LINES
@@ -1508,7 +1522,7 @@ class _Classifier:
             self.last is None or bool(SENTENCE_END.search(self.last.text))) and any(
             page < n <= page + REPEAT_SPAN for n in self.head_pages.get(letters_of(ln.text), ()))
         listed = rules.listed.get(id(ln.line))
-        if listed is not None:
+        if listed is not None and id(ln) not in self.picture_labels:
             before = rules.listed.get(id(group[-1].line)) if group else None
             # A chapter label and the second line of a long title join as in other titles, but two titles of the contents stay apart.
             joins = group and (before == listed or id(ln) in self.caps_next
