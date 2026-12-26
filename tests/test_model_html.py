@@ -1709,6 +1709,22 @@ class YearsBelowPoems(unittest.TestCase):
         book = classify([page(n, poem(n) + [line(600, 300 + 14 * PITCH, '1921', width=130), line(1200, 3300, str(n), LINE, 60)]) for n in range(1, 13)])
         self.assertEqual(sum(text.endswith('1921') for _, _, text in blocks(book)), 12)
 
+    def numbered(self, values):
+        # Each page has full text and its number at the foot.
+        return classify([page(n, body_page(n).lines + [line(1200, 3300, value, LINE, 90)]) for n, value in enumerate(values, 1)])
+
+    def left(self, book):
+        return [p.lines[-1].text for p in book.pages if p.lines[-1].role == 'text']
+
+    def test_the_numbers_of_a_part_and_of_a_scan_that_skips_pages_go(self):
+        self.assertEqual(self.left(self.numbered([str(n) for n in [*range(1, 41), *range(1501, 1509)]])), [])
+        self.assertEqual(self.left(self.numbered([str(n) for n in range(1501, 1561) if n % 3])), [])
+
+    def test_one_wrong_digit_is_a_misread_page_number(self):
+        values = [str(n) for n in range(1601, 1641)]
+        values[9], values[19] = '1670', '1920'
+        self.assertEqual(self.left(self.numbered(values)), [])
+
     def test_the_page_numbers_of_a_thick_volume_still_go(self):
         for numbers in ({n: str(1500 + n) for n in range(1, 13)}, {n: str(n) for n in range(1500, 1512)}):
             book = self.pages(numbers, numbers=False, first=min(numbers))

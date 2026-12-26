@@ -122,7 +122,8 @@ SHEET_PAGES = (16, 32, 24, 12, 8)
 SHEET_MARKS = 3
 # The smallest sheet has 8 pages, and one scan can show two of them.
 SHEET_STEP = 4
-YEAR_DIGITS = 4
+# A scan that skips pages has page numbers that go up by at most this many with each scan.
+SKIP_PAGES = 3
 # A caption such as "Fig. 3" has fewer letters than a short title, and this part of a title must stand on a title page.
 SHEET_LETTERS = 5
 SHEET_TITLE = 0.7
@@ -446,13 +447,23 @@ class _Furniture:
     def year(self, ln, page):
         # The year below a poem stands alone above the page number, but it is not the number that the page must have.
         digits = re.sub(r'\D', '', ln.text)
-        if len(digits) != YEAR_DIGITS:
+        if not YEAR.fullmatch(ln.text):
             return False
         if self.book.page_offset is not None:
-            return int(digits) != page.number - self.book.offset_at(page.number)
-        # Without a known page order, the page numbers of a thick volume go up with the pages near them.
-        near = [diffs for number, diffs in self.offsets.items() if number != page.number and abs(number - page.number) <= REPEAT_SPAN]
-        return sum(int(digits) - page.number in diffs for diffs in near) < OFFSET_PAGES
+            want = str(page.number - self.book.offset_at(page.number))
+            if digits == want:
+                return False
+            if any(o is not ln and re.sub(r'\D', '', o.text) == want and PAGE_NUMBER.fullmatch(o.text.strip()) for o in page.lines):
+                return True
+            # One wrong digit is a misread page number.
+            if _near_number(digits, want):
+                return False
+        # A part with its own page numbers, or a scan that skips pages, has numbers that go up with the pages near them.
+        near = [(number - page.number, d + number - int(digits)) for number, diffs in self.offsets.items() for d in diffs
+                if number != page.number and abs(number - page.number) <= REPEAT_SPAN]
+        same = sum(a == b for a, b in near)
+        up = sum(1 <= b / a <= SKIP_PAGES for a, b in near)
+        return same < OFFSET_PAGES - 1 and up < OFFSET_PAGES
 
     def mark(self):
         step, marked = self.step, 0
@@ -783,7 +794,7 @@ def mark_misread_numbers(book):
         away = abs((ln.box[1] + ln.box[3] / 2) / page.height - middle) / size
         there = (away <= NUMBER_PLACE and ln.box[3] / page.height <= NUMBER_SIZE * size
                  and abs((ln.box[0] + ln.box[2] / 2) / page.width - across[page.number % 2]) <= NUMBER_ACROSS)
-        if not alone or not there or len(re.sub(r'\s', '', ln.text)) > len(want) + MISREAD_EXTRA:
+        if not alone or not there or len(re.sub(r'\s', '', ln.text)) > len(want) + MISREAD_EXTRA or YEAR.fullmatch(ln.text) and len(want) < 4 and want not in ln.text:
             continue
         steps = [b.box[1] - a.box[1] for a, b in zip(text, text[1:]) if b.box[1] - a.box[1] > ln.box[3] / 2]
         beside = text[-2] if foot and len(text) > 1 else text[1] if len(text) > 1 else None
