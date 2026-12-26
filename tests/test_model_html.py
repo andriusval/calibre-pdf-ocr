@@ -1364,6 +1364,17 @@ class PageNumbers(unittest.TestCase):
         roles = [p.lines[-1].role for p in book.pages]
         self.assertEqual(roles, ['page_number'] * 6)
 
+    def test_the_head_of_a_page_with_only_a_table_goes(self):
+        pages = []
+        for n in range(1, 8):
+            p = body_page(n, top=460)
+            p.lines[:0] = [line(LEFT, 200, str(20 + n), width=60), line(900, 200, 'NAME OF AUTHOR', width=500)]
+            pages.append(p)
+        pages[4].lines = pages[4].lines[:2]
+        pages[4].pictures = [book_model.Picture((LEFT, 460, 1500, 1200), 't.html', 'table', '', [[str(n), 'word', 'other words'] for n in range(10)], True)]
+        book = classify(pages)
+        self.assertEqual([ln.role for ln in book.pages[4].lines], ['page_number', 'running_head'])
+
     def test_page_number_of_a_page_with_small_type_goes(self):
         pages = [body_page(n) for n in range(1, 7)]
         for p in pages:

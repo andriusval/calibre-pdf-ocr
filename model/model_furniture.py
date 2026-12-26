@@ -1352,6 +1352,15 @@ def mark_spread_numbers(book):
     return marked
 
 
+def _table_lines(page):
+    # The rows of a table are text of the page, so a page with only a table is no short page.
+    out = []
+    for table in page.pictures:
+        x, y, w, h = table.box
+        out += [(x, y + k * h // len(table.rows), w, h // len(table.rows), ' '.join(row), None) for k, row in enumerate(table.rows or ())]
+    return out
+
+
 def mark_numbered_heads(book):
     # The heads with the printed page number give the page offset, so the page list of the book points to printed pages.
     for page in book.pages:
@@ -1360,13 +1369,13 @@ def mark_numbered_heads(book):
             if ln.role in ('running_head', 'page_number'):
                 ln.role = 'text'
     spread = mark_spread_numbers(book)
-    pages = [(page.number, (page.width, page.height, [(*ln.box, ln.text, ln) for ln in page.lines if ln.role != 'page_number'])) for page in book.pages]
+    pages = [(page.number, (page.width, page.height, [(*ln.box, ln.text, ln) for ln in page.lines if ln.role != 'page_number'] + _table_lines(page))) for page in book.pages]
     found, heads, feet, (book.page_offset, book.page_last, book.page_roman, book.page_parts) = numbered_lines(pages, {page.number: page.dpi for page in book.pages})
     if spread:
         # A page of the PDF has two printed pages here, so an offset is only chance and gives a wrong page list.
         book.page_offset, book.page_last, book.page_roman, book.page_parts = None, None, None, ()
     for line in found:
         ln = line[5]
-        if ln.role == 'text':
+        if ln is not None and ln.role == 'text':
             ln.role = 'page_number' if PAGE_NUMBER.fullmatch(ln.text) or roman_values(ln.text) else 'running_head'
     return spread + heads + feet

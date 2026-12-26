@@ -6,8 +6,9 @@ import tempfile
 import unittest
 from unittest import mock
 import load_plugin  # noqa: F401
+from PIL import Image, ImageDraw
 from calibre_plugins.pdf_ocr.model import book_model, layer_model
-from calibre_plugins.pdf_ocr.page import common, font_style, ink_pictures, picture_cut
+from calibre_plugins.pdf_ocr.page import common, font_style, ink_pictures, picture_cut, tables
 from calibre_plugins.pdf_ocr.searchable import layer_lines, layer_pictures
 
 FONTS = '<fontspec id="0" size="12" family="Times" color="#000000"/><fontspec id="1" size="12" family="Times-Italic" color="#000000"/>'
@@ -223,6 +224,42 @@ class NamesUnderPhotos(unittest.TestCase):
         self.assertTrue(ink_pictures._table((0, 0, 1000, 1000), [(100, top, 200, 30, 99.0, 'name', (top,)) for top in (50, 100)], digits))
 
 
+class LayerTables(unittest.TestCase):
+    def page(self, downs):
+        # Four rows with lines between them, as a scan at 300 DPI, and the words of a text layer.
+        image = Image.new('L', (1500, 900), 255)
+        draw = ImageDraw.Draw(image)
+        for y in (100, 200, 300, 400, 500):
+            draw.rectangle((100, y, 1400, y + 3), fill=0)
+        for x in downs:
+            draw.rectangle((x, 100, x + 3, 503), fill=0)
+        words = [(x, y, 120, 30, 99.0, text, n) for n, y in enumerate((130, 230, 330, 430)) for x, text in ((120, str(1960 + n)), (600, 'Name'), (1050, 'Place'))]
+        return image, words
+
+    def test_the_words_go_into_the_cells_of_a_grid(self):
+        for downs in ((100, 500, 1000, 1397), (500, 1000)):
+            image, words = self.page(downs)
+            found, used = tables.from_words(image, words, 300)
+            self.assertEqual([t[4] for t in found], [[[str(1960 + n), 'Name', 'Place'] for n in range(4)]])
+            self.assertEqual(used, {0, 1, 2, 3})
+
+    def test_a_grid_with_a_picture_or_a_line_that_goes_on_stays(self):
+        image, words = self.page((100, 500, 1000, 1397))
+        self.assertEqual(tables.from_words(image, [*words, (1430, 130, 60, 30, 99.0, 'more', 0)], 300), ([], set()))
+        ImageDraw.Draw(image).rectangle((750, 210, 980, 290), fill=0)
+        self.assertEqual(tables.from_words(image, words, 300), ([], set()))
+
+    def test_a_frame_around_text_is_no_table(self):
+        image, words = self.page((100, 1397))
+        self.assertEqual(tables.from_words(image, words, 300), ([], set()))
+
+    def test_a_word_cut_in_a_cell_is_whole_again(self):
+        def word(y, text):
+            return (0, y, 90, 30, 99.0, text, y)
+        self.assertEqual(tables._cell_text([word(0, 'asso-'), word(50, 'ciation')]), 'association')
+        self.assertEqual(tables._cell_text([word(0, '1990-'), word(50, '1995')]), '1990- 1995')
+
+
 class PicturePlaces(unittest.TestCase):
     def book(self, folder, tmp):
         # A page with two lines, and a picture between them whose caption left the lines.
@@ -231,7 +268,7 @@ class PicturePlaces(unittest.TestCase):
         tools = {name: mock.MagicMock() for name in ('calibre', 'calibre.ebooks', 'calibre.ebooks.metadata', 'calibre.ebooks.metadata.pdf')}
         pdf = os.path.join(tmp, 'a.pdf')
         open(pdf, 'w').close()
-        with mock.patch.dict(sys.modules, tools), mock.patch.object(layer_model, '_pictures', lambda job: ((1, cut, [], {}), None)):
+        with mock.patch.dict(sys.modules, tools), mock.patch.object(layer_model, '_pictures', lambda job: ((1, cut, [], {}, []), None)):
             return layer_model.book_from_lines(pdf, 'en', [(1, 600, 800, rows)], tmp, Log(), folder, 'paddle', tables={1: [(10, 300, 100, 50, [['cell']], True)]}).pages[0]
 
     def test_pictures_and_tables_get_their_places(self):

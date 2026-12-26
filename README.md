@@ -176,6 +176,8 @@ Tesseract is more accurate than PaddleOCR on our test pages. We converted 65 pag
   - columns without lines: three or more rows of short cells, with empty gaps between the columns and other text around them.
 
   The plugin removes the lines and the gray fill from the table area, and the engine reads this clean image again. Each word goes into its cell. The book gets an HTML table in its place, also with `--no-images`, because a table is text. A table area with much ink, or with words of a low confidence, is a picture and stays a picture. The log line "Tesseract tables" gives the number of tables.
+
+  In a PDF with a text layer, the plugin finds only the tables with lines, and the words of the layer go into the cells. A table with a picture in a cell, or with fewer than three rows, stays as lines of text.
 - **Bold and italics** (`page/font_style.py`). The OCR engines do not give the style of a word, so the plugin measures each word in the page image:
   - Bold: the ink of a word divided by the number of its ink runs across and down gives the stroke width. A word is bold if its strokes are at least 1.3 times as wide as the usual strokes of the page.
   - Italic: the plugin shears the word to the left and to the right. An italic word has sharp vertical strokes after the shear that sets its letters upright.

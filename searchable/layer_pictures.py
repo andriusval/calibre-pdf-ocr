@@ -52,10 +52,23 @@ def page_image(pdftoppm, tmp, number, dpi):
         os.remove(path)
 
 
+def _layer_tables(gray, cells, scale, dpi, failed):
+    # The text of a page stays as lines when the table search fails.
+    from calibre_plugins.pdf_ocr.page import tables
+    if not cells:
+        return [], set()
+    try:
+        found, used = tables.from_words(gray, [(*(round(v * scale) for v in box), 99.0, text, n) for n, box, text in cells], dpi)
+    except Exception as e:
+        failed.append(e)
+        return [], set()
+    return [(*(v / scale for v in table[:4]), *table[4:]) for table in found], used
+
+
 def page_pictures(job, failed):
-    # Returns (page number, [(box, JPEG, caption, caption area)], [indexes of texts to remove], {text index: (left, width)}) in XML units, and adds errors to failed.
+    # Returns (page number, [(box, JPEG, caption, caption area)], [indexes of texts to remove], {text index: (left, width)}, tables) in XML units; errors go to failed.
     from calibre_plugins.pdf_ocr.page import common, ink_pictures, picture_cut, turned
-    pdftoppm, tmp, texts, number, dpi, tables, turn, body = job
+    pdftoppm, tmp, texts, number, dpi, tables, turn, body, cells = job
     scale = dpi / (72 * common.XML_ZOOM)
     # The search needs only a gray image, which is a third of the size of a colour image, and most pages have no picture.
     gray_path = os.path.join(tmp, common.render(pdftoppm, number, tmp, f'g{number}', dpi=dpi))
@@ -67,18 +80,20 @@ def page_pictures(job, failed):
                 gray = turned.upright(gray, turn)
             paper = ink_pictures.paper_level(gray)
             light = paper >= LIGHT_PAPER
-            for left, top, width, height in tables:
+            new_tables, used = _layer_tables(gray, cells, scale, dpi, failed)
+            for left, top, width, height in [*tables, *(table[:4] for table in new_tables)]:
                 # The lines of a table look like a picture, and the book has the table as text.
                 gray.paste(paper, tuple(round(v * scale) for v in (left, top, left + width, top + height)))
+            # The words in a table count for the picture search, but the caption search must not take them.
             words = _words(texts, scale)
             options = {'contrast': INK_CONTRAST, 'max_gray': 250} if light else {}
             boxes = ink_pictures.ink_pictures(gray_path, words, dpi, image=gray, **options) or []
         if not boxes:
             # Without pictures, the scan of the page has nothing for the book.
-            return number, [], [], {}
+            return number, [], sorted(used), {}, new_tables
         # A lossless colour image, so that each picture gets only one JPEG compression.
         common.render(pdftoppm, number, tmp, f'l{number}', dpi=dpi, colour=True)
-        lines = _lines(texts, scale)
+        lines = [line for line in _lines(texts, scale) if line[4].source not in used]
         with common.open_image(path) as image:
             if turn:
                 image = turned.upright(image, turn)
@@ -92,7 +107,7 @@ def page_pictures(job, failed):
         # A line that lost its caption words is a new object.
         changed = {line[4].source: (round(left[line[4].source][0] / scale), round(left[line[4].source][2] / scale))
                    for line in lines if left.get(line[4].source, line) is not line}
-        return number, found, [line[4].source for line in lines if line[4].source not in left], changed
+        return number, found, [line[4].source for line in lines if line[4].source not in left] + sorted(used), changed, new_tables
     finally:
         for name in (path, gray_path):
             if os.path.exists(name):

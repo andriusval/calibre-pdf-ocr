@@ -17,6 +17,10 @@ BAND_MAX_SPREAD = 18
 BAND_PAPER = 30
 # A column gap of a table is wider than a word gap, which is about a third of the word height.
 COLUMN_GAP = 0.9
+# Ink outside the words and the lines of a table is a picture in a cell or text that the layer lost.
+MAX_OTHER_INK = 0.01
+# A grid with one or two rows is often only the head of a table whose other rows have no lines.
+MIN_LAYER_ROWS = 3
 MIN_ROWS = 2
 MIN_PLAIN_ROWS = 3
 MAX_CELL_WORDS = 3
@@ -68,7 +72,7 @@ def _rules(ink, dpi):
     return across, down
 
 
-def _grids(across, down, dpi):
+def _grids(across, down, dpi, least=3):
     # A grid has three or more horizontal and vertical lines that cross; a frame around a picture has only two of each.
     tol = round(0.03 * dpi)
 
@@ -77,11 +81,11 @@ def _grids(across, down, dpi):
     found = []
     for h in across:
         lines = [v for v in down if cross(h, v)]
-        if len(lines) < 3:
+        if len(lines) < least:
             continue
         hs = [g for g in across if sum(cross(g, v) for v in lines) >= 2]
         vs = [v for v in down if sum(cross(g, v) for g in hs) >= 2]
-        if len(hs) >= 3 and len(vs) >= 3:
+        if len(hs) >= 3 and len(vs) >= least:
             box = (min(v[2] for v in vs), min(g[0] for g in hs), max(v[3] for v in vs), max(g[1] for g in hs))
             # A diagram of boxes has lines that cross, but only a table has a frame around all its cells.
             wide = [g for g in hs if g[3] - g[2] >= FRAME * (box[2] - box[0])]
@@ -91,6 +95,63 @@ def _grids(across, down, dpi):
             if box not in [f[0] for f in found]:
                 found.append((box, sorted({(g[0] + g[1]) // 2 for g in hs}), sorted({(v[2] + v[3]) // 2 for v in vs})))
     return found
+
+
+def _open_sides(grid, across, dpi):
+    # A table without lines at its left and right sides has rows whose lines go on past the outer lines of the grid.
+    box, ys, xs = grid
+    tol = round(0.05 * dpi)
+    lines = [g for g in across if box[1] - tol <= g[0] <= box[3] + tol and g[2] < box[2] and box[0] < g[3]]
+    left, right = median([g[2] for g in lines], box[0]), median([g[3] for g in lines], box[2])
+    if box[0] - left > 2 * tol:
+        xs, box = [round(left), *xs], (round(left), *box[1:])
+    if right - box[2] > 2 * tol:
+        xs, box = [*xs, round(right)], (*box[:2], round(right), box[3])
+    return box, ys, xs
+
+
+def from_words(page, words, dpi):
+    # Returns the ruled tables whose text the PDF has, as (left, top, width, height, rows, ruled), and the indexes of their lines.
+    from PIL import ImageDraw
+    page = page.convert('L')
+    ink = page.point([255 if v < INK_GRAY else 0 for v in range(256)])
+    across, down = _rules(ink, dpi)
+    out, used = [], set()
+    pad = max(2, round(0.02 * dpi))
+    for box, ys, xs in (_open_sides(grid, across, dpi) for grid in _grids(across, down, dpi, 2)):
+        if any(_overlaps(box, (t[0], t[1], t[0] + t[2], t[1] + t[3])) for t in out):
+            continue
+        inside = [w for w in words if box[0] <= w[0] + w[2] / 2 < box[2] and box[1] <= w[1] + w[3] / 2 < box[3]]
+        lines = {w[6] for w in inside}
+        # A line that goes on outside the grid is not a row of the table, and its words must stay together.
+        if len(inside) < sum(w[6] in lines for w in words):
+            continue
+        rows = [[[w for w in inside if y0 <= w[1] + w[3] / 2 < y1 and x0 <= w[0] + w[2] / 2 < x1] for x0, x1 in zip(xs, xs[1:])] for y0, y1 in zip(ys, ys[1:])]
+        # A thick or tilted line counts as two lines, and the narrow strip between them is no row or column.
+        rows = [r for r in rows if any(r)]
+        rows = [list(r) for r in zip(*(c for c in zip(*rows) if any(c)))]
+        cells = [c for r in rows for c in r]
+        # A word on the outer line of the grid has no cell, and it must not go out of the book.
+        if sum(map(len, cells)) < len(inside) or len(rows) < MIN_LAYER_ROWS or len(rows[0]) < 2 or sum(1 for c in cells if c) < MIN_FILLED * len(cells):
+            continue
+        other = ink.crop(box)
+        draw = ImageDraw.Draw(other)
+        for x, y, w, h, *_ in [(l, t, r - l, b - t) for t, b, l, r in across + down] + inside:
+            draw.rectangle((x - box[0] - pad, y - box[1] - pad, x + w - box[0] + pad, y + h - box[1] + pad), fill=0)
+        if other.histogram()[255] > MAX_OTHER_INK * other.width * other.height:
+            continue
+        out.append((box[0], box[1], box[2] - box[0], box[3] - box[1], [[_cell_text(c) for c in r] for r in rows], True))
+        used |= lines
+    return out, used
+
+
+def _cell_text(words):
+    lines = [' '.join(w[5] for w in line) for line in _rows(words)]
+    # A narrow cell cuts many words at the line end, and the other repairs of cut words do not see the cells.
+    text = ''
+    for line in lines:
+        text = text[:-1] + line if re.search(r'[^\W\d_]-$', text) and line[:1].islower() else f'{text} {line}'
+    return text.strip()
 
 
 def _bands(page, paper, dpi):
