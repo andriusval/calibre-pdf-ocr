@@ -1327,7 +1327,8 @@ class _Classifier:
         left, right = self.left, self.right
         if self.verse:
             # A stanza ends at a gap, and a verse page keeps each line.
-            stanza = last is not None and self.last_verse and (last.part is not ln.part or ln.top - last.top <= STANZA_GAP * rules.pitch)
+            over_page = last is not None and last.part is not ln.part and not SENTENCE_END.search(last.text) and not ln.text.isupper()
+            stanza = last is not None and self.last_verse and (over_page or last.part is ln.part and ln.top - last.top <= STANZA_GAP * rules.pitch)
             if not stanza:
                 w.close()
             wide = stanza and self.left is not None and self.right is not None and last.width >= WIDE_LINE * (self.right - self.left)

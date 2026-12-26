@@ -2192,6 +2192,15 @@ class Paragraphs(unittest.TestCase):
         book = classify([body_page(1), poem, end, body_page(4)])
         self.assertIn('and the wind came cold over the water', ' '.join(text for kind, _, text in blocks(book) if kind == 'verse'))
 
+    def test_a_poem_title_on_the_next_page_starts_a_block(self):
+        verse = ['The River ran past the Mill', 'And the Boys watched it', 'While the Sun went down', 'Behind the Hills of Home', 'And the Wind came cold.']
+
+        def poem(number, *texts):
+            return page(number, [line(LEFT, 300 + k * PITCH, t, width=30 * len(t)) for k, t in enumerate(texts)])
+        book = classify([body_page(1), poem(2, *verse), poem(3, 'THE MILL', *verse), body_page(4)])
+        found = [text for kind, _, text in blocks(book) if kind in ('verse', 'section_header')]
+        self.assertFalse([t for t in found if 'cold. THE MILL' in t])
+
     def test_prose_with_a_ragged_edge_is_no_free_verse(self):
         # Each line ends where the next word has no room.
         text = [('The river ran past the old mill and the', 1100), ('boys watched it from the bank while the', 1080), ('sun went down behind the hills and the', 1120),
