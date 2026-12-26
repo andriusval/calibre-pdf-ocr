@@ -1680,6 +1680,9 @@ class PageOffset(unittest.TestCase):
         sections = ['II', 'III', 'IV', 'II', 'III', 'IV', 'V', 'II', 'III']
         book = classify([opened(n, head) for n, head in enumerate(sections, 1)])
         self.assertEqual([p.lines[0].role for p in book.pages], ['text'] * 9)
+        mixed = ['II', 'III', 'IV', 'V', 'VI', 'VII'] + ['II'] * 5
+        book = classify([opened(n, head) for n, head in enumerate(mixed, 1)])
+        self.assertEqual([p.lines[0].role for p in book.pages], ['text'] * 6 + ['running_head'] * 5)
         parts = ['II'] * 5 + ['III'] * 5 + ['IV'] * 5
         book = classify([opened(n, head) for n, head in enumerate(parts, 1)])
         self.assertEqual({p.lines[0].role for p in book.pages}, {'running_head'})

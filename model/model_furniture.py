@@ -1,6 +1,7 @@
 # The running heads, the page numbers and the OCR noise of the book model, which do not go into the book.
 
 import collections
+import itertools
 import difflib
 import re
 from calibre_plugins.pdf_ocr.page.common import BODY_MIN, MIN_PAGE_LINES, WORD_RE, is_word_line
@@ -63,6 +64,7 @@ SECTION_NUMBERS = 3
 ROMAN_ABOVE = 1.5
 ROMAN_BELOW = 1.1
 SECTION_LOST = 2
+NUMERAL_RUN = 3
 # At least this share of the reads of one ornament give the same number.
 ORNAMENT_SHARE = 0.4
 # OCR reads the digits of a page number as letters of a similar shape, such as "9l" for 91 or "H" for 11.
@@ -196,7 +198,11 @@ def _rising_numerals(book):
             found.append((value, id(top)))
     follow = sum(1 for (a, _), (b, _) in zip(found, found[1:]) if b == a + 1)
     same = sum(1 for (a, _), (b, _) in zip(found, found[1:]) if b == a)
-    return frozenset(i for _, i in found) if follow >= SECTION_NUMBERS - 1 and follow > same else frozenset()
+    if follow < SECTION_NUMBERS - 1 or follow <= same:
+        return frozenset()
+    # A part of the book can have a running head with its number, and that number stands on many pages in a row.
+    runs = [list(run) for _, run in itertools.groupby(found, key=lambda item: item[0])]
+    return frozenset(i for run in runs if len(run) < NUMERAL_RUN for _, i in run)
 
 
 class _Head:
