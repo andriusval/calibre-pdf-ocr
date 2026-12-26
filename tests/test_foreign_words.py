@@ -265,6 +265,18 @@ class ReadLine(unittest.TestCase):
         self.assertEqual(asked, ['latin', 'cyrillic', 'greek'] * 2)
         self.assertEqual([text for _, text, _ in other], ['Москва'])
 
+    def test_a_part_with_an_unsure_better_word_gets_a_read_of_the_whole_line(self):
+        for part, conf, asked, form in (('Inquiry', 0.7, 2, 'Inquiry'), ('Inquiry', 0.95, 1, 'Inquiry'), ('Inquiry', 0.3, 1, 'Inguiry'), ('Inguiry', 0.7, 1, 'Inguiry')):
+            ln, boxes = line(*[('namas', -1) for _ in range(9)], ('Inguiry', -1)), []
+
+            def words(model, image, box):
+                boxes.append(box)
+                # The whole line starts at the left edge of the page.
+                return [('Inquiry', 1080, 1180, 0.99)] if box[0] == 0 else [(part, 1080, 1180, conf)]
+            with mock.patch.object(foreign_marks, 'word_marks', return_value=[]), mock.patch.object(foreign_words, 'unsure', return_value=False):
+                found, _ = foreign_words._read_line(types.SimpleNamespace(line=words), types.SimpleNamespace(width=2000, height=3000), ln, [9], lambda word: False)
+            self.assertEqual((len(boxes), found), (asked, {9: form}), (part, conf))
+
     def test_a_line_outside_the_page_is_not_read(self):
         self.assertEqual(self.read(line(('Inguiry', 60), y=-90), [0]), (({}, []), []))
 

@@ -42,6 +42,8 @@ GAP_PART = 0.6
 # The cut beside a word with an estimated place is this many line heights away.
 FAR = 2.5
 NEARLY = 0.8
+# In our test, almost no word below this confidence in a part of a line got a sure read from the whole line.
+CLOSE = 0.5
 # The letters and digits of a replaced word can change by this factor, because a larger difference means lost or foreign text.
 SIZE_CHANGE = 1.7
 # A read with fewer words than the page can miss a whole word, so there the letters and digits must stay almost the same.
@@ -358,6 +360,7 @@ def _read_line(readers, image, ln, numbers, known):
     if box[2] <= box[0] or box[3] <= box[1]:
         return {}, []
     parts = _parts(ln, numbers, box)
+    whole = parts == [(box[0], box[2])]
     latin = [word for x0, x1 in parts for word in readers.line('latin', image, (x0, box[1], x1, box[3]))]
     others = []
     if any(unsure(ln.words[k], latin) for k in numbers):
@@ -368,19 +371,37 @@ def _read_line(readers, image, ln, numbers, known):
                 others.append((sum(conf * len(text) for _, text, conf in found), found))
         scripts(parts)
         # The words of another script can stand beside each other, so their choice needs the reads of the whole line.
-        if parts != [(box[0], box[2])] and any(found for _, found in others):
-            latin, others = readers.line('latin', image, box), []
+        if not whole and any(found for _, found in others):
+            whole, latin, others = True, readers.line('latin', image, box), []
             scripts([(box[0], box[2])])
     other = max(others, key=lambda item: item[0])[1] if others else []
     places = [(wd.box[0], wd.box[0] + wd.box[2]) for wd in ln.words]
-    taken, forms = {k for old, _, _ in other for k in old}, {}
-    for old, new in groups(places, [(a, b) for _, a, b, _ in latin]):
-        k = old[0]
-        core = word_core(ln.words[k].text)
-        if len(old) == len(new) == 1 and k in numbers and k not in taken and core.isalpha():
-            text, _, _, conf = latin[new[0]]
-            text = without_marks(ln.words[k].text, text, known)
-            forms[k] = text if text and better(core, text, conf) and shown(core, text, word_marks(image, ln.words[k].box)) else core
+    taken = {k for old, _, _ in other for k in old}
+
+    def choose(latin):
+        # Gives the forms of the words, and tells if a read that is not sure shows a better form.
+        forms, close = {}, False
+        for old, new in groups(places, [(a, b) for _, a, b, _ in latin]):
+            k = old[0]
+            core = word_core(ln.words[k].text)
+            if len(old) == len(new) == 1 and k in numbers and k not in taken and core.isalpha():
+                text, _, _, conf = latin[new[0]]
+                text = without_marks(ln.words[k].text, text, known)
+                good = conf >= CLOSE and text and better(core, text, max(conf, SURE)) and shown(core, text, word_marks(image, ln.words[k].box))
+                forms[k] = text if good and conf >= SURE else core
+                close = close or bool(good) and conf < SURE
+        return forms, close
+    forms, close = choose(latin)
+    if close and not whole:
+        # The model is surer about a word when it sees the whole line, so a part that shows another word gets a second read.
+        try:
+            again = choose(readers.line('latin', image, box))[0]
+        except Exception:
+            # The sure words of the parts are still good.
+            again = {}
+        for k, new in again.items():
+            if forms.get(k, word_core(ln.words[k].text)) == word_core(ln.words[k].text):
+                forms[k] = new
     return forms, other
 
 
