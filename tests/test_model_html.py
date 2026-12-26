@@ -2221,6 +2221,29 @@ class Paragraphs(unittest.TestCase):
         book = classify([body_page(1), page(2, [line(LEFT, 300 + k * PITCH, t, width=w) for k, (t, w) in enumerate(text)]), body_page(3)])
         self.assertFalse([text for kind, _, text in blocks(book) if kind == 'verse'])
 
+    def test_a_poem_with_long_lines_is_verse_in_a_book_of_poems(self):
+        def poem(number, texts, wide):
+            return page(number, [line(LEFT, 300 + k * PITCH, t, width=wide[k % len(wide)]) for k, t in enumerate(texts)])
+        short = ['The river ran past the mill', 'and the boys watched it', 'while the sun went down', 'behind the hills', 'and the wind came', 'cold over the water', 'to the old house.']
+        long = ['The river ran past the mill.', 'The boys watched it from there', 'And the sun went down.', 'The hills stood behind them', 'all night.', 'The wind came over the water.', 'The house was old.']
+        poems = [poem(n, short, (700, 420, 390, 300, 350, 460, 320)) for n in range(1, 7)]
+        self.assertIn('verse', [kind for kind, _, _ in blocks(classify(poems + [poem(7, long, (1500, 1430, 1290, 1360))]))[-1:]])
+        alone = classify([body_page(1), poem(2, long, (1500, 1430, 1290, 1360)), body_page(3)])
+        self.assertNotIn('verse', [kind for kind, _, _ in blocks(alone)])
+
+    def test_prose_in_a_book_of_poems_stays_prose(self):
+        short = ['The river ran past the mill', 'and the boys watched it', 'while the sun went down', 'behind the hills', 'and the wind came', 'cold over the water', 'to the old house.']
+        poems = [page(n, [line(LEFT, 300 + k * PITCH, t, width=w) for k, (t, w) in enumerate(zip(short, (700, 420, 390, 300, 350, 460, 320)))]) for n in range(1, 9)]
+        prose = ['the men of the village went to the river again and they', 'did not know that the water was high on that long day', 'and the road was closed.']
+        for widths in ((1860, 1860, 700), (1860, 1790, 1830)):
+            lines = [line(LEFT, 300 + k * PITCH, prose[k % 3], width=widths[k % 3]) for k in range(15)]
+            self.assertEqual({kind for kind, _, text in blocks(classify(poems + [page(9, lines)])) if 'village' in text}, {'text'})
+
+    def test_one_long_line_does_not_make_ragged_prose_verse(self):
+        prose = ['the men of the village went to the river again and they', 'did not know that the water was high on that long day', 'and the road to the mill was closed for the whole week']
+        lines = [line(LEFT, 300 + k * PITCH, prose[k % 3], width=(1860, 1780, 1820, 1750)[k % 4] + 260 * (k == 5)) for k in range(18)]
+        self.assertNotIn('verse', [kind for kind, _, _ in blocks(classify([body_page(1), page(2, lines), body_page(3)]))])
+
     def test_justified_lines_in_a_narrow_block_are_no_free_verse(self):
         lines = ['The river ran past the old', 'mill and the boys watched', 'it from the bank while the', 'sun went down behind the', 'hills and the wind came', 'cold over the water and']
         beside = [line(LEFT, 300 + k * PITCH, t, width=800) for k, t in enumerate(lines)]

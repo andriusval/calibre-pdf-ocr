@@ -87,6 +87,18 @@ FREE_VERSE_PAIRS = 3
 FREE_VERSE_ALIGNED = 0.7
 FREE_VERSE_ROOM = 0.4
 FREE_VERSE_EDGE = 0.5
+# With this many pairs, and this part of them with room, the page is verse also with long lines or a few equal line ends.
+FREE_VERSE_SURE = 4
+FREE_VERSE_SURE_ROOM = 0.6
+FREE_VERSE_SURE_EDGE = 0.7
+# A book with this many verse pages, and this part of all pages, is a book of poems.
+POEM_PAGES = 5
+POEM_SHARE = 0.5
+# In such a book, a narrow page is a poem, and a wide page needs line ends with room at different places.
+POEM_NARROW = 0.6
+POEM_WIDTH = 0.72
+POEM_ROOM = 0.25
+POEM_ENDS = 0.4
 # Lines that cover more than this part of the page width are prose with a ragged right edge.
 FREE_VERSE_WIDTH = 0.8
 # Two or more empty lines between paragraphs mark a new scene, but a larger gap is the layout of a title page.
@@ -200,6 +212,8 @@ class _Rules:
         self.strays = strays
         # True when the book has an empty line between most paragraphs, so that it has no meaning.
         self.spaced = False
+        # True when most pages of the book are verse.
+        self.poems = False
         # The ids of the note lines in the body type that cut a sentence.
         self.cuts = frozenset()
 
@@ -360,7 +374,21 @@ def _verse(lines, left, height):
     return upper * 10 >= 6 * n and dashes * 5 < n and inside * 10 >= 3 * (n - 1) and aligned * 10 >= 6 * n
 
 
-def _free_verse(lines, height, span, before=0):
+def _poem_book(pages, scales, rules, contents):
+    # In a book of poems, a page of long or stepped lines is a poem too, although it alone looks like prose.
+    count = verse = 0
+    for page, lines, _ in pages:
+        if page.number in contents:
+            continue
+        left, right = body_edges(lines, rules.height)
+        rest = [ln for ln in _notes(lines, rules.height, rules.pitch, cuts=rules.cuts)[0] if not rules.heading(ln, left, right)]
+        if len(rest) >= FREE_VERSE_LINES:
+            count += 1
+            verse += _verse(rest, left, rules.height) or _free_verse(rest, rules.height, page.width * scales[page.number])
+    return verse >= POEM_PAGES and verse >= POEM_SHARE * count
+
+
+def _free_verse(lines, height, span, before=0, poems=False):
     # A poet ends a line where the next word has room, and the end of a poem on the next page can be short.
     if len(lines) < (FREE_VERSE_PAIRS if before else FREE_VERSE_LINES):
         return False
@@ -369,16 +397,38 @@ def _free_verse(lines, height, span, before=0):
     dashes = sum(ln.text[:1] in '-–—' for ln in lines)
     # A list and the names of a colophon have marks or numbers at the start, and prose splits words at the line ends.
     numbers = sum(ln.text[:1].isdigit() for ln in lines)
-    if (aligned < FREE_VERSE_ALIGNED * len(lines) or (dashes + numbers) * 5 >= len(lines) or right - left > FREE_VERSE_WIDTH * span
-            or sum(bool(SPLIT_END.search(ln.text)) for ln in lines) * 10 >= len(lines)):
+    splits = sum(bool(SPLIT_END.search(ln.text)) for ln in lines)
+    if (dashes + numbers) * 5 >= len(lines) or splits * 10 >= len(lines):
         return False
-    pairs = [(a, b) for a, b in zip(lines, lines[1:]) if a.part is b.part and b.text[:1].islower() and 0 < b.top - a.top <= 2 * STANZA_GAP * height]
-    # Lines that end at one edge are justified prose in a narrow block, such as a quote or the text beside a picture.
-    if pairs and max(sum(abs(a.right - o.right) <= height / 2 for a, _ in pairs) for o, _ in pairs) > max(FREE_VERSE_EDGE * len(pairs), 1):
+    near = [(a, b) for a, b in zip(lines, lines[1:]) if a.part is b.part and 0 < b.top - a.top <= 2 * STANZA_GAP * height]
+    pairs = [(a, b) for a, b in near if b.text[:1].islower()]
+    wide, right = right - left > FREE_VERSE_WIDTH * span, max(right, left + before)
+    # One line that sticks out must not give room to all other lines of a page of prose.
+    margin = quantile([ln.right for ln in lines], 0.9)
+
+    def edge(pairs):
+        # Lines that end at one edge are justified prose in a narrow block, such as a quote or the text beside a picture.
+        return max((sum(abs(a.right - o.right) <= height / 2 for a, _ in pairs) for o, _ in pairs), default=0)
+
+    def room(pairs, right):
+        return sum(right - a.right > b.width * (len(b.text.split()[0]) + 1) / len(b.text) for a, b in pairs)
+    if poems and not splits:
+        # The last line of a paragraph is short in prose too, so only the lines inside a sentence count.
+        inner = [(a, b) for a, b in near if not SENTENCE_END.search(a.text)]
+        ends = sum(abs(a.right - margin) <= height for a, _ in inner)
+        if margin - left <= POEM_NARROW * span:
+            return True
+        if margin - left <= POEM_WIDTH * span:
+            return edge(near) <= FREE_VERSE_EDGE * len(near) or room(inner, margin) >= POEM_ROOM * len(inner)
+        if len(inner) >= FREE_VERSE_PAIRS and ends < POEM_ENDS * len(inner) and room(inner, margin) >= POEM_ROOM * len(inner):
+            return True
+    if aligned < FREE_VERSE_ALIGNED * len(lines):
         return False
-    right = max(right, left + before)
-    room = sum(right - a.right > b.width * (len(b.text.split()[0]) + 1) / len(b.text) for a, b in pairs)
-    return len(pairs) >= (1 if before else FREE_VERSE_PAIRS) and room >= FREE_VERSE_ROOM * len(pairs)
+    # Prose with a ragged edge has long lines too, so long lines need more line ends with room.
+    if len(pairs) >= FREE_VERSE_SURE and room(pairs, margin) >= FREE_VERSE_SURE_ROOM * len(pairs) and room(near, margin) >= len(near) / 2:
+        return edge(pairs) <= FREE_VERSE_SURE_EDGE * len(pairs)
+    return (not wide and len(pairs) >= (1 if before else FREE_VERSE_PAIRS) and room(pairs, right) >= FREE_VERSE_ROOM * len(pairs)
+            and edge(pairs) <= max(FREE_VERSE_EDGE * len(pairs), 1))
 
 
 def _inside(box, area):
@@ -806,6 +856,7 @@ def classify(book, log, outline=()):
             left, right = body_edges(lines, height)
             # Only body lines make a list, so a footnote or a heading with a number does not complete a run.
             body += [ln for ln in _notes(lines, height, pitch, cuts=rules.cuts)[0] if not rules.heading(ln, left, right)]
+    rules.poems = _poem_book(pages, scales, rules, contents)
     starts = _lowered_starts(pages, scales, pitch)
     c = _Classifier(book, rules, head_pages, _list_items(body), scales, starts)
     c.labels = label_words(pages)
@@ -1138,7 +1189,7 @@ class _Classifier:
         self.centered = _centered(self.text_lines, self.left, rules.height)
         self.ragged = self._ragged(self.text_lines)
         rest = [ln for ln in self.text_lines if not rules.heading(ln, self.left, self.right)]
-        self.verse = _verse(rest, self.left, rules.height) or _free_verse(rest, rules.height, self.span, self.verse_width if self.last_verse else 0)
+        self.verse = _verse(rest, self.left, rules.height) or _free_verse(rest, rules.height, self.span, self.verse_width if self.last_verse else 0, rules.poems)
         self.verse_width = max(ln.right for ln in rest) - min(ln.left for ln in rest) if self.verse else 0
         # A page with empty lines between all paragraphs uses them as layout, so a one-line scene break needs the only such gap.
         self.line_gaps = sum(SCENE_LINE * rules.pitch <= b.top - a.top <= SCENE_MAX * rules.pitch for a, b in zip(self.text_lines, self.text_lines[1:]))
