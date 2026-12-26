@@ -418,7 +418,7 @@ def to_lines(lines, sx, sy):
 def _pictures(job):
     # The picture search reads the plain text of each element, and a failed search leaves the page without pictures.
     from calibre_plugins.pdf_ocr.searchable import layer_pictures
-    pdftoppm, tmp, tables, turn, whole, number, width, height, lines = job
+    pdftoppm, tmp, tables, turn, whole, body, number, width, height, lines = job
     from calibre_plugins.pdf_ocr.page import common
     size = (width / ZOOM, height / ZOOM)
     # The search measures the text near a picture by its lines, as in the reflow route, so it gets whole lines.
@@ -428,7 +428,7 @@ def _pictures(job):
             data = layer_pictures.page_image(pdftoppm, tmp, number, common.page_dpi(size if all(size) else None))
             return (number, [((0, 0, width, height), data, '', (0, 0, width, height))], range(len(lines)), {}), None
         failed = []
-        found = layer_pictures.page_pictures((pdftoppm, tmp, texts, number, common.page_dpi(size if all(size) else None), [table[:4] for table in tables], turn), failed)
+        found = layer_pictures.page_pictures((pdftoppm, tmp, texts, number, common.page_dpi(size if all(size) else None), [table[:4] for table in tables], turn, body), failed)
         return found, f'{type(failed[0]).__name__}: {failed[0]}' if failed else None
     except Exception as e:
         return (number, [], [], {}), f'{type(e).__name__}: {e}'
@@ -691,7 +691,9 @@ def book_from_lines(pdf_path, lang, pages, tmp, log, picture_dir, source, fill=N
     found, errors, tables, turns, states = {}, [], tables or {}, turns or {}, states or {}
     if picture_dir is not None:
         with ThreadPoolExecutor(common.workers()) as ex:
-            jobs = [(get_tools()[1], tmp, tables.get(page[0], ()), turns.get(page[0]), page[0] in states.get('picture', ()), *page) for page in pages]
+            # The body type of the book shows which line below a picture is a title.
+            body = model_geometry.median([line[3] for _, _, _, lines in pages for line in lines if len(line[4]) >= model_geometry.BODY_WORDS], 0) or None
+            jobs = [(get_tools()[1], tmp, tables.get(page[0], ()), turns.get(page[0]), page[0] in states.get('picture', ()), body, *page) for page in pages]
             report.step('Looking for pictures', 0.1)
             for (number, cut, gone, changed), error in report.counted(ex.map(_pictures, jobs), len(jobs)):
                 found[number] = (cut, set(gone), changed)

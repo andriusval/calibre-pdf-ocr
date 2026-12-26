@@ -73,6 +73,17 @@ class PictureCaptions(unittest.TestCase):
         text = [(0, 1220 + 25 * n, 1000, 20, 'a whole line of the body text of the page') for n in range(6)]
         self.assertEqual(len(cut(*text)[0]), 6)
 
+    def test_a_title_below_a_drawing_stays_a_line(self):
+        def cut(*texts, body=20):
+            lines = layer_pictures._lines(texts, 1)
+            kept, pictures, _ = picture_cut.cut_pictures(lambda box, lossless: b'data', 300, [(100, 100, 800, 900)], lines, [], marks=False, body=body)
+            return [str(line[4]) for line in kept], [p[5] for p in pictures]
+        title = (500, 1080, 150, 27, 'The young'), (500, 1120, 150, 27, 'miller')
+        self.assertEqual(cut(*title), (['The young', 'miller'], ['']))
+        self.assertEqual(cut((500, 1010, 150, 27, 'Miller')), (['Miller'], ['']))
+        self.assertEqual(cut(*title, body=27), ([], ['The young miller']))
+        self.assertEqual(cut(*title, body=None), ([], ['The young miller']))
+
     def test_only_body_text_goes_out_of_the_image(self):
         lines = layer_pictures._lines([(200, 150, 200, 20, 'a long label of the map')], 1)
         self.assertEqual(picture_cut._text_cover((180, 100, 300, 200), lines, 10), [])

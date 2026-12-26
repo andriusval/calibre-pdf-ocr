@@ -55,7 +55,7 @@ def page_image(pdftoppm, tmp, number, dpi):
 def page_pictures(job, failed):
     # Returns (page number, [(box, JPEG, caption, caption area)], [indexes of texts to remove], {text index: (left, width)}) in XML units, and adds errors to failed.
     from calibre_plugins.pdf_ocr.page import common, ink_pictures, picture_cut, turned
-    pdftoppm, tmp, texts, number, dpi, tables, turn = job
+    pdftoppm, tmp, texts, number, dpi, tables, turn, body = job
     scale = dpi / (72 * common.XML_ZOOM)
     # The search needs only a gray image, which is a third of the size of a colour image, and most pages have no picture.
     gray_path = os.path.join(tmp, common.render(pdftoppm, number, tmp, f'g{number}', dpi=dpi))
@@ -83,7 +83,7 @@ def page_pictures(job, failed):
             if turn:
                 image = turned.upright(image, turn)
             # The words of a text line have no exact boxes here, so no mark beside a word goes.
-            kept, pictures, _ = picture_cut.cut_pictures(picture_cut.image_crop(image), dpi, boxes, lines, failed, marks=False)
+            kept, pictures, _ = picture_cut.cut_pictures(picture_cut.image_crop(image), dpi, boxes, lines, failed, marks=False, body=body and body * scale)
 
         def units(box):
             return tuple(round(v / scale) for v in box)

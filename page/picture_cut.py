@@ -39,6 +39,7 @@ PHOTO_PAGE_TEXT = 0.1
 PHOTO_PAGE_LINES = 3
 # In a text layer, the line boxes of captions can differ by a half, but a title is much larger than its text.
 PHOTO_PAGE_SIZES = 1.6
+TITLE_SIZE = 1.2
 # A photo box can hold the names under a smaller photo at its lower edge, but text higher in the box is a label.
 PHOTO_LABEL_ZONE = 0.75
 
@@ -109,7 +110,7 @@ def _keep_words(line, keep):
     return (x0, y0, x1 - x0, y1 - y0, text)
 
 
-def _caption(box, lines, height, left, width):
+def _caption(box, lines, height, left, width, body=None):
     # Returns the lines without the caption of the picture, which calibre puts inside a paragraph, the caption text, and the box around both.
     bx, by, bw, bh = box
     found, out = [], []
@@ -131,7 +132,8 @@ def _caption(box, lines, height, left, width):
                           and (y0 - CAPTION_GAP * height < other[1] + other[3] <= y0 if below else y1 <= other[1] < y1 + CAPTION_GAP * height)
                           for other in lines)
         if (not apart or text_before or len(part) > CAPTION_WORDS or x1 - x0 > CAPTION_WIDTH * bw
-                or not is_word_line(' '.join(line[4].split(' ')[i] for i in part)) or median([boxes[i][3] for i in part]) > BODY_MAX * height):
+                or not is_word_line(' '.join(line[4].split(' ')[i] for i in part)) or median([boxes[i][3] for i in part]) > BODY_MAX * height
+                or body and median([boxes[i][3] for i in part]) >= TITLE_SIZE * body):
             out.append(line)
             continue
         found.append((y0, x0, ' '.join(str(line[4]).split(' ')[i] for i in part), x1, y1))
@@ -142,7 +144,7 @@ def _caption(box, lines, height, left, width):
     return out, ' '.join(f[2] for f in sorted(found)), (x0, y0, x1 - x0, y1 - y0)
 
 
-def _photo_page(boxes, lines):
+def _photo_page(boxes, lines, body=None):
     # A caption alone with its photo on a page is no part of the sentence that goes over the page.
     texts = [line for line in lines if is_word_line(line[4])]
     if not boxes or not texts or sum(w * h for _, _, w, h, _ in texts) > PHOTO_PAGE_TEXT * sum(w * h for _, _, w, h in boxes):
@@ -150,6 +152,9 @@ def _photo_page(boxes, lines):
     first = min(boxes, key=lambda b: b[1])
     # A title stands above the picture or has only capital letters, and it stays a line for the headings.
     if any(line[1] < first[1] + first[3] / 2 or str(line[4]).isupper() for line in texts):
+        return None
+    # A title below a drawing at the start of a chapter is larger than the text of the book.
+    if body and median([line[3] for line in texts]) >= TITLE_SIZE * body:
         return None
     if len(texts) > PHOTO_PAGE_LINES * len(boxes) or max(line[3] for line in texts) > PHOTO_PAGE_SIZES * min(line[3] for line in texts):
         return None
@@ -212,7 +217,7 @@ def _without_marks(line, box):
     return _keep_words(line, keep)
 
 
-def cut_pictures(crop, dpi, boxes, lines, failed, ink=True, marks=True):
+def cut_pictures(crop, dpi, boxes, lines, failed, ink=True, marks=True, body=None):
     # Returns the lines without captions and picture marks, the pictures as (left, top, width, height, JPEG, caption, caption area), and the removed lines.
     def inside(line, box):
         cx, cy = line[0] + line[2] / 2, line[1] + line[3] / 2
@@ -220,7 +225,7 @@ def cut_pictures(crop, dpi, boxes, lines, failed, ink=True, marks=True):
     pictures, removed = [], 0
     height = median([line[3] for line in lines], 1)
     left, right = page_edges(lines) if lines else (0, 1)
-    photo_page = _photo_page(boxes, lines) if ink else None
+    photo_page = _photo_page(boxes, lines, body) if ink else None
     if photo_page is not None:
         cut = []
         for n, box in enumerate(boxes):
@@ -253,7 +258,7 @@ def cut_pictures(crop, dpi, boxes, lines, failed, ink=True, marks=True):
             lines = [_without_marks(line, box) for line in lines]
         # The book has the caption as text, so its letters go out of the picture too.
         cover = _text_cover(box, lines, PICTURE_EDGE * dpi) if ink else []
-        lines, caption, area = _caption(box, lines, height, left, right - left)
+        lines, caption, area = _caption(box, lines, height, left, right - left, body)
         try:
             data = crop(box, bool(cover))
             pictures.append((*box, _cover_text(data, box, cover) if cover else data, caption, area))
