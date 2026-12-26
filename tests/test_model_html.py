@@ -1674,6 +1674,16 @@ class PageOffset(unittest.TestCase):
         self.assertEqual((book.page_offset, book.page_last), (-10, 6))
         self.assertEqual([p.lines[0].role for p in book.pages], ['page_number'] * 6)
 
+    def test_roman_section_numbers_at_the_top_of_pages_stay(self):
+        def opened(number, head):
+            return page(number, [line(LEFT, 150, head, width=40)] + prose(300, 12))
+        sections = ['II', 'III', 'IV', 'II', 'III', 'IV', 'V', 'II', 'III']
+        book = classify([opened(n, head) for n, head in enumerate(sections, 1)])
+        self.assertEqual([p.lines[0].role for p in book.pages], ['text'] * 9)
+        parts = ['II'] * 5 + ['III'] * 5 + ['IV'] * 5
+        book = classify([opened(n, head) for n, head in enumerate(parts, 1)])
+        self.assertEqual({p.lines[0].role for p in book.pages}, {'running_head'})
+
     def test_running_head_of_three_rows_in_the_type_of_the_text(self):
         # A name in three rows at the corner repeats on each page, so its rows go also where they have the size of the text.
         pages = []

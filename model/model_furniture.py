@@ -185,6 +185,20 @@ def _new_numbers(found, strong, inner):
     return 2 * max(leads.values()) <= len(found) and 2 * follow < len(found)
 
 
+def _rising_numerals(book):
+    # The same section number opens pages of many chapters, but a running head has one part number on page after page.
+    found = []
+    for page in book.pages:
+        shown = [ln for ln in page.lines if ln.role == 'text' and ln.text.strip()]
+        top = min(shown, key=lambda ln: ln.box[1], default=None)
+        value = _roman(re.sub(r'\W', '', top.text)) if top and len(shown) > 1 else None
+        if value:
+            found.append((value, id(top)))
+    follow = sum(1 for (a, _), (b, _) in zip(found, found[1:]) if b == a + 1)
+    same = sum(1 for (a, _), (b, _) in zip(found, found[1:]) if b == a)
+    return frozenset(i for _, i in found) if follow >= SECTION_NUMBERS - 1 and follow > same else frozenset()
+
+
 class _Head:
     # One text at one edge of the pages, with the pages, the places and the note numbers where it stands.
     def __init__(self, text):
@@ -217,6 +231,7 @@ class _Furniture:
             heights += page_heights
             if len(page_steps) >= PAGE_BODY_LINES:
                 self.own[page.number] = (median(page_steps, 1), median(page_heights, 1))
+        self.numerals = _rising_numerals(book)
         # The line step of the whole book, because a page with a table or a picture has few lines.
         self.step, self.height = median(steps, 1), median(heights, 1)
 
@@ -233,7 +248,7 @@ class _Furniture:
 
     def candidate(self, ln, scale, page):
         # Only words of two letters or more count, because a separator, a page number and a spaced word add short tokens.
-        return (letters_of(ln.text) and sum(len(w) >= 2 for w in WORD_RE.findall(ln.text)) <= FURNITURE_MAX_WORDS
+        return (id(ln) not in self.numerals and letters_of(ln.text) and sum(len(w) >= 2 for w in WORD_RE.findall(ln.text)) <= FURNITURE_MAX_WORDS
                 and len(ln.text.split()) <= 2 * FURNITURE_MAX_WORDS and self.small(ln, scale, page))
 
     def pages_of(self, ln, place):
