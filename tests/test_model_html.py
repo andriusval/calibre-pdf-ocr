@@ -2343,6 +2343,22 @@ class Contents(unittest.TestCase):
             with self.subTest(form):
                 self.figures(form)
 
+    def test_captions_low_on_a_page_without_text_are_no_headings(self):
+        figures = [f'Figure {k}. The {w} on the hill' for k, w in enumerate(WORDS[:5], 1)]
+        rows = [f'{t} ..... {1 + 2 * k}' for k, t in enumerate(self.PLAIN)] + [f'{t} ..... {2 + 2 * k}' for k, t in enumerate(figures)]
+        pages = self.chapters([[t] for t in self.PLAIN], rows)
+        for k, t in enumerate(figures):
+            pages[4 + 2 * k] = page(5 + 2 * k, [line(LEFT + 200, 1900, t, width=900)] + prose(2200, 8, first=k))
+        self.assertEqual([text for _, text in self.heads(pages)], list(self.PLAIN))
+
+    def test_equal_captions_do_not_stop_the_book(self):
+        rows = [f'{t} ..... {1 + 2 * k}' for k, t in enumerate(self.PLAIN)] + [f'Figure {k + 1}. View of the old town ..... {2 + 2 * (k // 2)}' for k in range(4)]
+        pages = self.chapters([[t] for t in self.PLAIN], rows)
+        for k in range(2):
+            caption = [line(LEFT + 200, 300 + 10 * PITCH, 'a', width=40), line(LEFT + 200, 300 + 11 * PITCH, f'Figure {2 * k + 1}. View of the old town', width=900)]
+            pages[4 + 2 * k] = page(5 + 2 * k, prose(300, 8, first=k) + caption + prose(300 + 14 * PITCH, 8, first=k + 2))
+        self.assertEqual([text for _, text in self.heads(pages)], list(self.PLAIN))
+
     def figures(self, form):
         figures = [form.format(k, w) for k, w in enumerate(WORDS[:5], 1)]
         rows = [f'{t} ..... {1 + 2 * k}' for k, t in enumerate(self.PLAIN)] + [f'{t} ..... {2 + 2 * k}' for k, t in enumerate(figures)]

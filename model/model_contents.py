@@ -218,11 +218,12 @@ class Titles:
             low = sum(self._low(found[0], by_page) for found in places)
             if word and len(places) >= LABELS and 2 * low > len(places):
                 for ln in itertools.chain(*places):
-                    del self.lines[id(ln.line)]
+                    # Two equal captions can share a line.
+                    self.lines.pop(id(ln.line), None)
         return self
 
     def _low(self, ln, by_page):
-        return ln.top > PAGE_TOP * ln.page.height or any(o.top < ln.top and o.words >= BODY_WORDS for lines in by_page[ln.page.number] for o in lines)
+        return ln.line.box[1] > PAGE_TOP * ln.page.height or any(o.top < ln.top and o.words >= BODY_WORDS for lines in by_page[ln.page.number] for o in lines)
 
     def _starts(self, entry, ln):
         text = letters_of(ln.text)
