@@ -1213,6 +1213,11 @@ class PageNumbers(unittest.TestCase):
             pages.append(p)
         return classify(pages)
 
+    def test_marks_at_the_place_of_the_page_number_go(self):
+        for text in ('716', 'J57', 'QH', 'r n'):
+            self.assertNotEqual(self.misread_book(text).pages[4].lines[-1].role, 'text', text)
+        self.assertEqual(self.misread_book('716', at=300 + 24 * PITCH).pages[4].lines[-1].role, 'text')
+
     def test_misread_page_number_at_the_foot_goes(self):
         book = self.misread_book('2S')
         self.assertEqual(book.page_offset, -20)
@@ -1433,11 +1438,16 @@ class SheetMarks(unittest.TestCase):
         self.assertEqual(self.kept(marks, pages=100), [])
 
     def test_a_small_line_without_the_step_of_the_sheets_stays(self):
-        for marks in ({19: ('2 The river and the mill',), 35: ('3 The river and the mill',)},
+        for marks in ({19: ('The river and the mill 2',), 35: ('The river and the mill 3',)},
                       {19: ('1 The same work of the year',), 35: ('1 The same work of the year',), 51: ('2 The same work of the year',), 67: ('1 The same work of the year',)},
-                      {19: ('2 The river and the mill',), 35: ('3 The hills in the winter',), 51: ('4 An old letter from home',)},
-                      {19: ('2 The river and the mill',), 34: ('3 The river and the mill',), 51: ('4 The river and the mill',)}):
+                      {19: ('The river and the mill 2',), 35: ('3 The hills in the winter',), 51: ('4 An old letter from home',)},
+                      {19: ('River and mill 2',), 34: ('River and mill 3',), 51: ('River and mill 4',)}):
             self.assertEqual(self.kept(marks), list(marks))
+
+    def test_three_marks_with_the_title_go_in_the_row_of_the_page_number_only(self):
+        marks = {19: ('2 The river and the mill',), 34: ('3 The river and the mill',), 51: ('4 The river and the mill',)}
+        self.assertEqual(self.kept(marks), [])
+        self.assertEqual(self.kept(marks, number=lambda n: ''), list(marks))
 
     def test_captions_and_notes_with_numbers_in_order_stay(self):
         for texts in (('1 pav.', '2 pav.', '3 pav.'), ('Fig. 1', 'Fig. 2', 'Fig. 3'), ('1 Ibid., p. 5', '1 Ibid., p. 6', '2 Ibid., p. 7'), ('1 The hills in winter', '2 The hills in winter', '3 The hills in winter')):
@@ -1715,6 +1725,18 @@ class PageOffset(unittest.TestCase):
         book = classify(pages)
         self.assertEqual((book.page_offset, book.page_last), (-10, 6))
         self.assertEqual([p.lines[0].role for p in book.pages], ['page_number'] * 6)
+
+    def test_chapter_numbers_at_the_indent_are_headings(self):
+        def book(numbers, x=LEFT + 60):
+            pages = [page(n, prose(300, 8, first=n) + [line(x, 300 + 10 * PITCH, t, width=30)] + prose(300 + 12 * PITCH, 8, first=n + 3)) for n, t in zip(range(1, 60, 3), numbers)]
+            return [text for kind, _, text in blocks(classify(pages)) if kind == 'section_header']
+        # The second part starts at 2, because OCR lost its first number.
+        parts = [str(n) for n in (2, 3, 4, 5, 6, 2, 3, 4, 5, 6, 7, 8, 9)]
+        self.assertEqual(book(parts), parts)
+        roman = ['I', 'II', 'III', 'IV', 'v', 'VI', 'VII']
+        self.assertEqual(book(roman), [t.upper() for t in roman])
+        self.assertEqual(book(['1', '2', '3']), [])
+        self.assertEqual(book(parts, x=LEFT + 600), [])
 
     def test_roman_section_numbers_at_the_top_of_pages_stay(self):
         def opened(number, head):

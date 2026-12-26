@@ -422,5 +422,13 @@ class SpacedLetters(unittest.TestCase):
         self.assertEqual(self.found((100, labels), (120, head), (140, self.NORMAL * 4)), {})
 
 
+class OwnLetters(unittest.TestCase):
+    def test_a_romanian_letter_in_a_lithuanian_layer_is_the_letter_of_the_language(self):
+        self.assertEqual(layer_model.own_letters('Ţmogus ţino, kaž', 'lt'), 'Žmogus žino, kaž')
+        self.assertEqual(layer_model.own_letters('Žmogus žino, Constanţa', 'lt'), 'Žmogus žino, Constanţa')
+        self.assertEqual(layer_model.own_letters('Constanţa', 'ro'), 'Constanţa')
+        self.assertEqual(layer_model.own_letters('Constanţa', None), 'Constanţa')
+
+
 if __name__ == '__main__':
     unittest.main()

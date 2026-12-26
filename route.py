@@ -135,6 +135,7 @@ def _joined(text):
 def layer_needs_ocr(pdf_path, pages, lang_code, options, log, plugin_path):
     # Returns the engine when it reads clearly better than the text layer, for example a layer without diacritics.
     from calibre_plugins.pdf_ocr import report
+    from calibre_plugins.pdf_ocr.language import CODE_PAGE, own_letters
     from calibre_plugins.pdf_ocr.quality import layer_signals, unknown_share
     texts = {n: t for n, t in enumerate(pages, 1) if len(''.join(t.split())) >= 50}
     from calibre_plugins.pdf_ocr.repair.word_repair import script_traits
@@ -146,6 +147,9 @@ def layer_needs_ocr(pdf_path, pages, lang_code, options, log, plugin_path):
     if not lang_code:
         report.note('text layer check', 'none, no book language')
         return None
+    # The book model gives these letters too, so they are no reason for OCR.
+    marked = own_letters('\n'.join(texts.values()), lang_code) != '\n'.join(texts.values())
+    texts = {n: t.translate(CODE_PAGE) for n, t in texts.items()} if marked else texts
     whole = _joined(' '.join(texts.values()))
     from calibre_plugins.pdf_ocr.repair.word_repair import LETTERS_RE as WORD_RE
     from calibre_plugins.pdf_ocr.repair.spelling import find_dictionary

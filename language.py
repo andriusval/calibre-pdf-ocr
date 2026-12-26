@@ -64,6 +64,7 @@ SCRIPT_CHECK_CONF = 75
 # A turned page or a page of handwriting gives marks with a lower confidence, which are not words of any language.
 MIN_CONF = 50
 SAMPLE_PLACES = (0.3, 0.4, 0.5, 0.6, 0.7)
+CODE_PAGE = str.maketrans('ţŢ', 'žŽ')
 # Japanese text mixes kana with Han letters, and a Chinese text has no kana.
 KANA_SHARE, HAN_SHARE = 0.1, 0.5
 
@@ -79,6 +80,13 @@ def found_text(code, model=None):
     except Exception:
         name = code
     return f'The book has no language, so the plugin used {name} ({code}). If it is wrong, set the book language or the OCR language.'
+
+
+def own_letters(text, lang):
+    # A font with the wrong code page shows a Romanian letter for "ž", and Lithuanian and Latvian do not have that letter.
+    if (lang or '')[:2] in ('lt', 'lv') and sum(map(text.count, 'ţŢ')) > sum(map(text.count, 'žŽ')):
+        return text.translate(CODE_PAGE)
+    return text
 
 
 def fold(word):

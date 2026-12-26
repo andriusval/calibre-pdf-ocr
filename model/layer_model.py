@@ -10,6 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 from calibre_plugins.pdf_ocr.model import book_model, model_geometry
 from calibre_plugins.pdf_ocr.page.common import DPI, PAGE_XML_RE, XML_ZOOM as ZOOM, word_core
 from calibre_plugins.pdf_ocr import conversion_cache
+from calibre_plugins.pdf_ocr.language import own_letters
 
 FONT_RE = re.compile(r'<fontspec id="(\d+)" size="(-?\d+)" family="([^"]*)"')
 TEXT_RE = re.compile(r'<text top="(-?\d+)" left="(-?\d+)" width="(\d+)" height="(\d+)" font="(\d+)">(.*?)</text>', re.S)
@@ -624,9 +625,9 @@ def layer_book(pdf_path, lang, log, picture_dir=None, born_digital=False):
     from calibre_plugins.pdf_ocr.page import common
     with tempfile.TemporaryDirectory(prefix='pdf_ocr_layer_') as tmp:
         conversion_cache.place_pdf(pdf_path, tmp)
-        raw = conversion_cache.text(common.hidden_xml(pdf_path, tmp))
+        raw = own_letters(conversion_cache.text(common.hidden_xml(pdf_path, tmp)), lang)
         pages, joins = _read(raw, _plain_pages(pdf_path, tmp, log), born_digital)
-        bbox = _bbox_words(pdf_path, tmp, log)
+        bbox = own_letters(_bbox_words(pdf_path, tmp, log), lang)
         signs, spaced = _script_signs(bbox), _spaced_words(bbox)
         if joins:
             log.info(f'PDF OCR: {joins} word parts joined at a soft hyphen of the text layer')

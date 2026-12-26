@@ -63,6 +63,10 @@ SECTION_NUMBERS = 3
 # A roman number in the middle is rarely text, so in line steps it needs a smaller gap above it and nearly none below it.
 ROMAN_ABOVE = 1.5
 ROMAN_BELOW = 1.1
+# A chapter number at the left edge of the text, as far in as an indent, needs a longer row than one in the middle.
+SIDE_INDENT = 3
+SIDE_NUMBERS = 5
+SIDE_BELOW = 1.4
 SECTION_LOST = 2
 NUMERAL_RUN = 3
 # At least this share of the reads of one ornament give the same number.
@@ -75,6 +79,9 @@ MISREAD_EXTRA = 1
 # A misread page number stands this many number heights from the height of the other page numbers, and it is at most this much larger.
 NUMBER_PLACE = 1.5
 NUMBER_SIZE = 1.5
+# A page number has more space to the text than a line of the text, in line steps.
+NUMBER_GAP = 1.3
+VOWELS = set('aeiouyąęėįųūäöüáéíóúàèìòùâêîôûåøæœõãаеёиоуыэюя')
 # The middle of a page number moves this part of the page width with the count of its digits.
 NUMBER_ACROSS = 0.05
 # The page numbers of a scan of two printed pages stand in this part of its width at each side.
@@ -102,6 +109,7 @@ TITLE_PAGES = 8
 # The sheet marks stand at one height from the page foot, and a turned scan moves them by this many body line heights.
 SHEET_PLACE = 2
 # A page number in plain digits, because a superscript digit such as "²" is a digit for Python too.
+SHEET_MARK = re.compile(r'\W*\d{1,2}\W+[^\W\d_]')
 PAGE_DIGITS = re.compile(r'\d{1,4}', re.ASCII)
 # A note number or mark before a word, but not a page number that OCR read with a letter such as "3I".
 NOTE_LEAD = re.compile(r'^(\d{1,3}|[*†‡§])[ .)]*[^\W\d_]{2}')
@@ -514,7 +522,13 @@ def mark_sheet_marks(book):
                 group.append(item)
         found = [item for item in found if not any(item is taken for taken in group)]
         groups.append(group)
-    return sum(_mark_sheets(book, group, height, scales) for group in groups if len(group) >= SHEET_MARKS)
+    marked = sum(_mark_sheets(book, group, height, scales) for group in groups if len(group) >= SHEET_MARKS)
+    for page, ln, beside, *_ in itertools.chain(*groups):
+        # A number with the title in the row of the page number is a sheet mark, also when it stands on one page only.
+        if ln.role == 'text' and SHEET_MARK.match(ln.text) and any(PAGE_NUMBER.fullmatch(o.text.strip()) for o in beside):
+            ln.role = 'running_head'
+            marked += 1
+    return marked
 
 
 def _mark_sheets(book, group, height, scales):
@@ -576,8 +590,16 @@ def mark_misread_numbers(book):
         # A short line of the text or a chapter title stands at another place or is larger than the page numbers.
         there = (abs((ln.box[1] + ln.box[3] / 2) / page.height - middle) <= NUMBER_PLACE * size and ln.box[3] / page.height <= NUMBER_SIZE * size
                  and abs((ln.box[0] + ln.box[2] / 2) / page.width - across[page.number % 2]) <= NUMBER_ACROSS)
-        if alone and there and len(re.sub(r'\s', '', ln.text)) <= len(want) + MISREAD_EXTRA and _as_digits(ln.text) == want:
-            ln.role = 'page_number'
+        if not alone or not there or len(re.sub(r'\s', '', ln.text)) > len(want) + MISREAD_EXTRA:
+            continue
+        steps = [b.box[1] - a.box[1] for a, b in zip(text, text[1:]) if b.box[1] - a.box[1] > ln.box[3] / 2]
+        beside = text[-2] if foot and len(text) > 1 else text[1] if len(text) > 1 else None
+        # A few characters apart from the text at the place of the page number are the number, also when no digit is right.
+        apart = beside is not None and abs(ln.box[1] - beside.box[1]) >= NUMBER_GAP * median(steps, 0)
+        # Letters with a vowel can be a word, which stays.
+        sign = any(c.isdigit() for c in ln.text) or not VOWELS & set(ln.text.lower())
+        if _as_digits(ln.text) == want or apart and sign and len(text) >= PAGE_BODY_LINES:
+            ln.role = 'page_number' if _as_digits(ln.text) == want else 'marks'
             marked += 1
     return marked
 
@@ -649,9 +671,9 @@ def _part_rows(found):
     # The longest row comes first, and the numbers before and after it can make rows of their own.
     best = []
     for k, (n, _, _) in enumerate(found):
-        # OCR can lose a number or two between two chapters.
-        before = max((best[j] for j in range(k) if 1 <= n - found[j][0] <= SECTION_LOST + 1), key=len, default=[])
-        best.append(before + [k])
+        # OCR can lose a number or two between two chapters, and the nearest direct neighbour is of the same part of the book.
+        before = max(((len(best[j]), found[j][0], j if n - found[j][0] == 1 else -j) for j in range(k) if 1 <= n - found[j][0] <= SECTION_LOST + 1), default=None)
+        best.append((best[abs(before[2])] if before else []) + [k])
     chain = max(best, key=len, default=[])
     if len(chain) < SECTION_NUMBERS:
         return []
@@ -729,7 +751,7 @@ def mark_section_numbers(book):
     # Gives the ids of the chapter numbers alone between wide gaps, and the ids of the ornaments that OCR read as numbers.
     steps = [b.box[1] - a.box[1] for page in book.pages for a, b in zip(page.lines, page.lines[1:])
              if len(a.text.split()) >= BODY_WORDS and len(b.text.split()) >= BODY_WORDS and b.box[1] > a.box[1]]
-    found, reads, tops, places = [], [], [], []
+    found, reads, tops, places, side = [], [], [], [], ([], [])
     step = median(steps, 0)
     for page in book.pages:
         shown = sorted((ln for ln in page.lines if ln.role in ('text', 'section_mark') and ln.text.strip()), key=lambda ln: ln.box[1])
@@ -741,20 +763,38 @@ def mark_section_numbers(book):
         body = [ln for ln in shown if len(ln.text.split()) >= BODY_WORDS]
         if not body or not step:
             continue
-        middle = (min(ln.box[0] for ln in body) + max(ln.box[0] + ln.box[2] for ln in body)) / 2
+        left = min(ln.box[0] for ln in body)
+        middle = (left + max(ln.box[0] + ln.box[2] for ln in body)) / 2
         for k, ln in enumerate(shown[:-1]):
             n = _chapter_number(ln.text)
             # The last line of a page can be its page number, so a chapter number has text below it.
             box = _number_box(ln) if n or ROMAN_LOOKS.fullmatch(re.sub(r'\W', '', ln.text)) else ln.box
-            if min(abs(b[0] + b[2] / 2 - middle) for b in (box, ln.box)) > ln.box[3]:
-                continue
             below, above = shown[k + 1].box[1] - ln.box[1], ln.box[1] - shown[k - 1].box[1] if k else float('inf')
+            if min(abs(b[0] + b[2] / 2 - middle) for b in (box, ln.box)) > ln.box[3]:
+                if ln.role == 'text' and abs(ln.box[0] - left) <= SIDE_INDENT * step and below >= SIDE_BELOW * step and above >= SECTION_GAP * step:
+                    if n:
+                        side[0].append((n, page.number, ln))
+                    elif box is not ln.box or ROMAN_LOOKS.fullmatch(ln.text.strip()):
+                        side[1].append((_roman(ln.text.strip().upper()), page.number, ln))
+                continue
             if n and below >= SECTION_GAP * step and above >= SECTION_GAP * step:
                 found.append((n, page.number, ln))
             if ln.role == 'text' and below >= ROMAN_BELOW * step and above >= ROMAN_ABOVE * step:
                 places.append((page.number, ln))
     # An order of roman numbers can take an arabic read such as "11", so it comes first.
     roman = _roman_sections(places)
+    for rows in side:
+        # Chapter numbers at the edge stand under each other, and the numbers of a list or of an exercise make short rows.
+        rows = [item for item in rows if item[0]]
+        for chain in number_rows(rows):
+            if len(chain) < SIDE_NUMBERS:
+                continue
+            lines = [rows[k][2] for k in chain]
+            roman |= set(map(id, lines))
+            # OCR reads a "V" as a small letter, but a book can also print all its numbers so.
+            if 2 * sum(ln.text.islower() for ln in lines) < len(lines):
+                for item in [x for ln in lines if ln.text.islower() for x in [ln, *ln.words]]:
+                    item.text = item.text.upper()
     found = [f for f in found if id(f[2]) not in roman]
     ids, chance = set(), set()
     for chain in number_rows(found):
