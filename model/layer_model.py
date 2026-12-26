@@ -139,7 +139,11 @@ def _strands(items):
 def _long_walls(strands):
     # A short piece of a column has too few lines for the search, so a gutter goes on to the next line that crosses it.
     walls = []
-    for x, y0, y1 in _walls(strands):
+    height = model_geometry.median([strand[3] for strand in strands], 0)
+    boxes = [_Box(x, y, x + w, y + h, len(''.join(t for t, _ in runs).split())) for x, y, w, h, runs in strands]
+    found, top, bottom = model_geometry.gutter_span(boxes, height) if height else ([], 0, 0)
+    # A column of a few lines is in no band with enough lines, so the whole page gives gutters too.
+    for x, y0, y1 in (*_walls(strands), *((x, top, bottom) for x in found)):
         crossed = sorted((top, h) for left, top, w, h, _ in strands if left < x < left + w)
         # A title or a table row stays whole, also between the columns.
         starts = [float('-inf')] + [top + h / 2 for top, h in crossed]

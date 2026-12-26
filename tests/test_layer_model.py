@@ -568,6 +568,12 @@ class Lines(unittest.TestCase):
         self.assertEqual(len(lines), 25)
         self.assertEqual({ln[0] for ln in lines}, {200, 50, 280})
 
+    def test_a_short_column_beside_a_long_one_stays_apart(self):
+        # The left column has too few lines in each band of the page, but the whole page shows the gutter.
+        left = self.column(50, 3) + self.column(50, 3, top=300)
+        lines = page_lines(xml(*left, *self.column(280, 13)))
+        self.assertEqual(len(lines), 19)
+
     def test_a_table_row_of_words_below_columns_stays_one_line(self):
         rows = [(50 + 90 * k, 420 + 20 * n, 30, 16, f'{n}.{k}', 0) for n in range(4) for k in range(5)]
         lines = page_lines(xml(*self.column(50, 12), *self.column(280, 12), *rows))
