@@ -11,6 +11,9 @@ PICTURE_MIN_AREA = 1.0
 # A block nearer than this to the page edge, in inches, or longer than this many times its width, is a scan border.
 PICTURE_EDGE = 0.1
 PICTURE_MAX_RATIO = 12
+# A part of a drawing can be narrower than a picture, and it stands at most this far from the drawing, in inches.
+PART_MIN_SIDE = 0.08
+PART_GAP = 0.3
 # Cells of 1/50 inch are fast, and they are small enough that a picture does not join the text near it.
 INK_CELL = 1 / 50
 # One dark pixel can be dust, so a cell must have this many dark pixels to have ink.
@@ -260,7 +263,7 @@ def ink_pictures(image_path, words, dpi=DPI, contrast=INK_CONTRAST, max_gray=INK
     # A small dilation and erosion join the strokes of a line picture, but they do not join a picture to the text.
     core = core.filter(ImageFilter.MaxFilter(3)).filter(ImageFilter.MinFilter(3))
     side, area = PICTURE_MIN_SIDE * dpi, PICTURE_MIN_AREA * dpi * dpi
-    boxes, sketches = [], []
+    boxes, sketches, parts = [], [], []
     solid = core.filter(ImageFilter.MinFilter(SOLID_CELLS))
     cells_of_page = bytearray(core.tobytes().translate(ONE))
     for x0, y0, x1, y1, cells in _components(cells_of_page, w, h):
@@ -268,6 +271,9 @@ def ink_pictures(image_path, words, dpi=DPI, contrast=INK_CONTRAST, max_gray=INK
         # A shadow of the scanner is also long and almost empty, but it is much narrower than a sketch.
         if SKETCH_LONG * dpi <= max(box[2], box[3]) <= PICTURE_MAX_RATIO * min(box[2], box[3]) and min(box[2], box[3]) >= SKETCH_SHORT * dpi:
             sketches.append(box)
+        # A rule is thinner than a strip or a seam of a drawing, and a speck is shorter.
+        if max(box[2], box[3]) >= side and min(box[2], box[3]) >= PART_MIN_SIDE * dpi:
+            parts.append(box)
         if min(box[2], box[3]) < side or box[2] * box[3] < area or max(box[2], box[3]) > PICTURE_MAX_RATIO * min(box[2], box[3]):
             continue
         if cells < INK_MIN_FILL * (x1 - x0) * (y1 - y0) and not _line_picture(cells_of_page, w, x0, y0, x1, y1) or (
@@ -278,9 +284,32 @@ def ink_pictures(image_path, words, dpi=DPI, contrast=INK_CONTRAST, max_gray=INK
     signs = [word for word in words if word[4] >= INK_WORD_CONF and re.search(r'[^\W_]', word[5])]
     boxes += _sketch_rows([box for box in sketches if box not in boxes], boxes, signs, dpi)
     # Two parts of one picture that do not touch can have boxes that overlap, and the book must not show that area twice.
-    boxes = _merge_boxes(boxes)
+    boxes = _merge_boxes(_with_parts(_merge_boxes(boxes), [box for box in parts if box not in boxes], words, PART_GAP * dpi))
     # calibre puts each picture before the first text below its top, and it expects the pictures of a page in that order.
     return sorted(boxes, key=lambda box: (box[1], box[0]))
+
+
+def _with_parts(boxes, parts, words, gap):
+    # A long strip or an empty frame is no picture alone, but beside a drawing it is a part of it.
+    real = [w for w in words if re.search(r'[^\W\d_]{3}', w[5])]
+
+    def texts(box):
+        return sum(box[0] <= w[0] + w[2] / 2 <= box[0] + box[2] and box[1] <= w[1] + w[3] / 2 <= box[1] + box[3] for w in real)
+    parts, found = [box for box in parts if not texts(box)], True
+    while found:
+        found = False
+        for part in parts:
+            for k, box in enumerate(boxes):
+                left, top = min(box[0], part[0]), min(box[1], part[1])
+                both = (left, top, max(box[0] + box[2], part[0] + part[2]) - left, max(box[1] + box[3], part[1] + part[3]) - top)
+                beside = max(box[0], part[0]) - min(box[0] + box[2], part[0] + part[2]) <= gap and max(box[1], part[1]) - min(box[1] + box[3], part[1] + part[3]) <= gap
+                # The text between a drawing and a part must not go into the picture.
+                if beside and texts(both) == texts(box):
+                    boxes, parts, found = [*boxes[:k], both, *boxes[k + 1:]], [p for p in parts if p is not part], True
+                    break
+            if found:
+                break
+    return boxes
 
 
 def _table(box, words, marks=()):

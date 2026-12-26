@@ -224,6 +224,20 @@ class NamesUnderPhotos(unittest.TestCase):
         self.assertTrue(ink_pictures._table((0, 0, 1000, 1000), [(100, top, 200, 30, 99.0, 'name', (top,)) for top in (50, 100)], digits))
 
 
+class DrawingParts(unittest.TestCase):
+    def test_a_strip_beside_a_drawing_joins_it_but_not_over_text(self):
+        drawing, strip = (100, 100, 600, 600), (100, 760, 600, 40)
+        both = (100, 100, 600, 700)
+        self.assertEqual(ink_pictures._with_parts([drawing], [strip], [], 90), [both])
+        self.assertEqual(ink_pictures._with_parts([drawing], [(100, 900, 600, 40)], [], 90), [drawing])
+        # Marks that OCR reads in the drawing do not stop the join, but a line of text does.
+        self.assertEqual(ink_pictures._with_parts([drawing], [strip], [(200, 720, 60, 30, 99.0, 'II', (1,))], 90), [both])
+        self.assertEqual(ink_pictures._with_parts([drawing], [strip], [(200, 720, 200, 30, 99.0, 'caption', (1,))], 90), [drawing])
+
+    def test_a_frame_around_text_does_not_join_a_drawing(self):
+        self.assertEqual(ink_pictures._with_parts([(100, 100, 600, 600)], [(100, 720, 600, 200)], [(200, 800, 200, 30, 99.0, 'text', (1,))], 90), [(100, 100, 600, 600)])
+
+
 class LayerTables(unittest.TestCase):
     def page(self, downs):
         # Four rows with lines between them, as a scan at 300 DPI, and the words of a text layer.
