@@ -86,6 +86,7 @@ FREE_VERSE_PAIRS = 3
 # These parts of the lines start at the left edge, and end where the next word has room.
 FREE_VERSE_ALIGNED = 0.7
 FREE_VERSE_ROOM = 0.4
+FREE_VERSE_EDGE = 0.5
 # Lines that cover more than this part of the page width are prose with a ragged right edge.
 FREE_VERSE_WIDTH = 0.8
 # Two or more empty lines between paragraphs mark a new scene, but a larger gap is the layout of a title page.
@@ -372,6 +373,9 @@ def _free_verse(lines, height, span, before=0):
             or sum(bool(SPLIT_END.search(ln.text)) for ln in lines) * 10 >= len(lines)):
         return False
     pairs = [(a, b) for a, b in zip(lines, lines[1:]) if a.part is b.part and b.text[:1].islower() and 0 < b.top - a.top <= 2 * STANZA_GAP * height]
+    # Lines that end at one edge are justified prose in a narrow block, such as a quote or the text beside a picture.
+    if pairs and max(sum(abs(a.right - o.right) <= height / 2 for a, _ in pairs) for o, _ in pairs) > max(FREE_VERSE_EDGE * len(pairs), 1):
+        return False
     right = max(right, left + before)
     room = sum(right - a.right > b.width * (len(b.text.split()[0]) + 1) / len(b.text) for a, b in pairs)
     return len(pairs) >= (1 if before else FREE_VERSE_PAIRS) and room >= FREE_VERSE_ROOM * len(pairs)

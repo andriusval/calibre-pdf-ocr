@@ -2208,6 +2208,15 @@ class Paragraphs(unittest.TestCase):
         book = classify([body_page(1), page(2, [line(LEFT, 300 + k * PITCH, t, width=w) for k, (t, w) in enumerate(text)]), body_page(3)])
         self.assertFalse([text for kind, _, text in blocks(book) if kind == 'verse'])
 
+    def test_justified_lines_in_a_narrow_block_are_no_free_verse(self):
+        lines = ['The river ran past the old', 'mill and the boys watched', 'it from the bank while the', 'sun went down behind the', 'hills and the wind came', 'cold over the water and']
+        beside = [line(LEFT, 300 + k * PITCH, t, width=800) for k, t in enumerate(lines)]
+        wide = [line(LEFT, 300 + (6 + k) * PITCH, t, width=1450) for k, t in enumerate(['the boys ran past the old mill to the river and', 'watched it from the bank while the sun went down', 'behind the hills.'])]
+        quote = [line(LEFT + 300, 300 + (1 + k) * PITCH, t, width=1000) for k, t in enumerate(lines + ['the ' + t.lower() for t in lines])]
+        for lines in (beside + wide, prose(300, 1) + quote):
+            book = classify([body_page(1), page(2, lines), body_page(3)])
+            self.assertFalse([text for kind, _, text in blocks(book) if kind == 'verse'])
+
     def test_split_word_on_a_verse_page_joins(self):
         # The colophon of a verse page keeps its lines, but a word split at a line end is one word.
         verse = ['The River ran past the Mill', 'And the Boys watched it,', 'While the Sun went down', 'Behind the Hills of the siste-',
