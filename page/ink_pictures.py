@@ -3,7 +3,7 @@
 import contextlib
 import re
 
-from calibre_plugins.pdf_ocr.page.common import DPI, open_image, without_signs
+from calibre_plugins.pdf_ocr.page.common import DPI, is_word_line, open_image, without_signs
 
 # Tesseract marks a picture as a block without words; a smaller block is a rule, a speck or an ornament, in inches.
 PICTURE_MIN_SIDE = 0.4
@@ -46,6 +46,8 @@ SOLID_CELLS = 9
 SOLID_SHARE = 0.1
 # At least this part of the words between the photos stands on the paper.
 PAPER_WORDS = 0.8
+# OCR can read marks of a photo as a few lines without a word, at most this part of the lines.
+DROPPED_LINES = 0.2
 # In the box of a word on the paper, at least this part of the pixels is light.
 PAPER_LIGHT = 0.5
 
@@ -173,14 +175,23 @@ def _line_picture(grid, w, x0, y0, x1, y1):
     return sum(sum(grid[y * w + left:y * w + right]) for y in range(top, bottom)) >= LINE_MIN_FILL * (right - left) * (bottom - top)
 
 
-def _photo_group(cells, solid, text, dark, f):
+def _photo_group(cells, solid, text, words, dark, f):
     # Tells if a box has large dark areas and its words stand beside them, unlike the words in the shaded cells of a table.
     x0, y0, x1, y1 = cells
     if solid.crop(cells).histogram()[255] < SOLID_SHARE * (x1 - x0) * (y1 - y0):
         return False
-    inside = [(x, y, x + w, y + h) for x, y, w, h, *_ in text if x0 * f <= x + w / 2 <= x1 * f and y0 * f <= y + h / 2 <= y1 * f]
-    light = [dark.crop(box).histogram()[0] >= PAPER_LIGHT * (box[2] - box[0]) * (box[3] - box[1]) for box in inside]
-    return sum(light) >= PAPER_WORDS * len(inside)
+
+    def inside(found):
+        return [word for word in found if x0 * f <= word[0] + word[2] / 2 <= x1 * f and y0 * f <= word[1] + word[3] / 2 <= y1 * f]
+    lines = {}
+    for word in inside(words):
+        lines.setdefault(word[6], []).append(word[5])
+    # The cut of a picture drops a line without a real word, so a table with numbers beside its shaded cells stays text.
+    dropped = [line for line in map(' '.join, lines.values()) if re.search(r'[^\W_]', line) and not is_word_line(line)]
+    if any(line[0].isdigit() for line in dropped) or len(dropped) > DROPPED_LINES * len(lines):
+        return False
+    light = [dark.crop((x, y, x + w, y + h)).histogram()[0] >= PAPER_LIGHT * w * h for x, y, w, h, *_ in inside(text)]
+    return sum(light) >= PAPER_WORDS * len(light)
 
 
 def _sketch_rows(parts, boxes, words, dpi):
@@ -257,7 +268,7 @@ def ink_pictures(image_path, words, dpi=DPI, contrast=INK_CONTRAST, max_gray=INK
         if min(box[2], box[3]) < side or box[2] * box[3] < area or max(box[2], box[3]) > PICTURE_MAX_RATIO * min(box[2], box[3]):
             continue
         if cells < INK_MIN_FILL * (x1 - x0) * (y1 - y0) and not _line_picture(cells_of_page, w, x0, y0, x1, y1) or (
-                _table(box, text, words) and not _photo_group((x0, y0, x1, y1), solid, text, dark, f)):
+                _table(box, text, words) and not _photo_group((x0, y0, x1, y1), solid, text, words, dark, f)):
             continue
         boxes.append(box)
     # A chapter number can be one sign, and it can stand between two ornaments.

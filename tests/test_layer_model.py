@@ -166,7 +166,7 @@ class LinePictures(unittest.TestCase):
 
 
 class PhotoGroups(unittest.TestCase):
-    def found(self, *shapes, words=(), shade=250):
+    def found(self, *shapes, words=(), shade=250, names=()):
         try:
             from PIL import Image, ImageDraw
         except ImportError:
@@ -180,7 +180,7 @@ class PhotoGroups(unittest.TestCase):
             draw.rectangle((x - 20, y - 20, x + 220, y + 50), fill=shade)
             for k in range(8):
                 draw.rectangle((x + 25 * k, y, x + 25 * k + 8, y + 30), fill=20)
-            out.append((x, y, 200, 30, 99.0, 'name', (n,)))
+            out.append((x, y, 200, 30, 99.0, names[n] if names else 'name', (n,)))
         return ink_pictures.ink_pictures(None, out, 300, image=image)
 
     def test_photos_that_touch_and_the_names_beside_them_are_one_picture(self):
@@ -188,6 +188,11 @@ class PhotoGroups(unittest.TestCase):
         found = self.found(*photos, words=[(850, 300), (850, 600), (300, 1100), (850, 1700)])
         self.assertEqual(len(found), 1)
         self.assertGreater(found[0][2] * found[0][3], 0.95 * 1000 * 1700)
+
+    def test_a_table_with_numbers_beside_shaded_empty_cells_stays_text(self):
+        photos = (200, 200, 700, 900), (700, 800, 1200, 1500), (200, 1400, 700, 1900)
+        places = [(850, 300), (850, 600), (300, 1100), (850, 1700)]
+        self.assertEqual(self.found(*photos, words=places, names=('name', 'name', '1250', '14')), [])
 
     def test_a_table_with_shaded_cells_stays_text(self):
         words = [(300 + 400 * k, 300 + 200 * n) for k in range(2) for n in range(8)]
