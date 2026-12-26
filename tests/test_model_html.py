@@ -2312,6 +2312,21 @@ class PhotoCaptions(unittest.TestCase):
             self.assertIn(caption[0].text, ' '.join(ln.text for ln in book.pages[1].lines if ln.role == 'text'))
         self.assertEqual(self.photo_book(self.small(2000, 'The keepers of the lighthouse'), (1100, 1850, 100, 100))[0], '')
 
+    def test_an_article_below_a_photo_stays_whole(self):
+        article = self.small(2000, 'The keepers of the light', 'live near the sea.') + self.small(2150, 'They have two boats', 'and an old dog.')
+        text, book = self.photo_book(article, (LEFT, 900, 1800, 1050), after=0)
+        self.assertEqual(text, '')
+        self.assertIn('live near the sea. They have two boats', text_of(book))
+
+    def test_a_note_below_a_photo_is_no_caption_but_a_figure_number_is(self):
+        box = (LEFT, 900, 1800, 1050)
+        self.assertEqual(self.photo_book(self.small(2000, '2 Ibid. p. 14 of the old book'), box, after=0)[0], '')
+        self.assertEqual(self.photo_book(self.small(2000, '5 pav. Senas švyturys'), box)[0], '5 pav. Senas švyturys')
+
+    def test_a_caption_stays_in_the_plain_text_of_a_book_without_blocks(self):
+        _, book = self.photo_book(self.small(2000, 'The keepers of the lighthouse'), (LEFT, 900, 1800, 1050))
+        self.assertIn('The keepers of the lighthouse', model_writer.plain(book, 'Title'))
+
     def test_a_title_that_another_page_names_is_no_caption(self):
         contents = page(5, [line(LEFT, 300, 'The old lighthouse 2')] + prose(500, 8))
         photo = page(2, prose(300, 6) + self.small(2000, 'The old lighthouse') + prose(2300, 8))
@@ -2341,6 +2356,10 @@ class HeadsOfMovedPages(unittest.TestCase):
     def test_the_title_of_the_chapter_stays(self):
         heads = {n: (200, f'The Old Mill {20 + n} |') for n in (3, 5, 7, 9)}
         self.assertEqual(self.roles({**heads, 1: (380, 'The Old Mill')}), [1])
+
+    def test_a_chapter_number_in_the_size_of_the_heads_stays(self):
+        heads = {n: (200 + 12 * n, f'Chapter {n // 4 + 1} {20 + n} |') for n in (3, 5, 7, 9, 11, 13)}
+        self.assertEqual(self.roles({**heads, 15: (420, 'Chapter 5'), 19: (420, 'Chapter 6')}, count=24, height=50), [15, 19])
 
 
 class TypeSize(unittest.TestCase):

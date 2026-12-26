@@ -1,7 +1,6 @@
 # Finds the captions of the photos on the pages of text, and gives them to their pictures.
 
 import re
-from calibre_plugins.pdf_ocr.model.model_contents import CAPTION_ENTRY
 from calibre_plugins.pdf_ocr.model.model_labels import CHAPTER_LABEL
 from calibre_plugins.pdf_ocr.model.model_geometry import BODY_WORDS, LineMeasures, NOTE_START, letters_of, line_stats, median
 
@@ -20,6 +19,10 @@ SIDE_GAP = 3
 # A longer text below a picture is an article in small type.
 CAPTION_LINES = 8
 VERSE_LINES = 3
+# More small type this many line pitches after a caption shows an article or a letter.
+ARTICLE_GAP = 3
+# A caption such as "5 pav" with a full stop starts with its number like a footnote, but a note goes on with a capital.
+NUMBERED = re.compile(r'\d{1,3}\W{1,3}([^\W\d_]{2,6})\.')
 
 
 def _groups(lines, pitch):
@@ -81,10 +84,23 @@ def mark_captions(book):
         # On a page without text in the body type, small type is the text of the page.
         if not pictures or not any(ln.words >= BODY_WORDS and ln.size > CAPTION_TYPE * size for ln in lines):
             continue
-        for group in _groups(lines, pitch):
+        groups = _groups(lines, pitch)
+
+        def place(group):
+            others = [ln for ln in lines if ln not in group]
+            return min(((*spot, n) for n, (_, box) in enumerate(pictures) for spot in [_place(group, box, pitch, others)] if spot), default=None)
+
+        def note(text):
+            m = NUMBERED.match(text)
+            return NOTE_START.match(text) and not (m and m.group(1).islower())
+
+        def small(group):
+            return median([ln.size for ln in group]) <= CAPTION_TYPE * size
+
+        for k, group in enumerate(groups):
             text = _joined(group)
-            if (len(group) > CAPTION_LINES or median([ln.size for ln in group]) > CAPTION_TYPE * size or text.isupper() or CHAPTER_LABEL.fullmatch(text) or not re.search(r'[^\W\d_]{3}', text)
-                    or all('b' in w.style for ln in group for w in ln.line.words) or NOTE_START.match(text) and not CAPTION_ENTRY.match(text)):
+            if (len(group) > CAPTION_LINES or not small(group) or text.isupper() or CHAPTER_LABEL.fullmatch(text) or not re.search(r'[^\W\d_]{3}', text)
+                    or all('b' in w.style for ln in group for w in ln.line.words) or note(text)):
                 continue
             # Text in lower case goes on from other text, and two parts of one row are columns or a table.
             if text[:1].islower() or any(b.top - a.top < a.height / 2 for a, b in zip(group, group[1:])):
@@ -92,10 +108,13 @@ def mark_captions(book):
             # A title in small type repeats in the contents or in the heads, and verse has a capital in each line.
             if len(places.get(letters_of(text), ())) > 1 or len(group) >= VERSE_LINES and all(ln.text[:1].isupper() for ln in group):
                 continue
-            near = [(place, n) for n, (_, box) in enumerate(pictures) for place in [_place(group, box, pitch, [ln for ln in lines if ln not in group])] if place]
-            if not near:
+            spot = place(group)
+            if not spot:
                 continue
-            (_, side), n = min(near)
+            _, side, n = spot
+            near = groups[k + 1:k + 2] if side != 'above' else groups[max(0, k - 1):k]
+            if any(small(g) and not place(g) and max(g[0].top - group[-1].top, group[0].top - g[-1].top) < ARTICLE_GAP * pitch for g in near):
+                continue
             picture = pictures[n][0]
             if picture.caption and side != 'below':
                 continue

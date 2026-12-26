@@ -542,7 +542,7 @@ def mark_numbered_edges(book):
             ends = joined.strip(SPECKS).split()
             sure = bool(ends) and want in (ends[0], ends[-1])
             found.setdefault((place, ''.join(words[long[0]:long[-1] + 1])), []).append(
-                (follows, sure, y, edge.box[3] * scales[page.number], gap >= HEAD_CLEAR * edge.box[3], row, joined))
+                (follows, sure, y, edge.box[3] * scales[page.number], gap >= HEAD_CLEAR * edge.box[3], row))
     marked = 0
     # The usual size of the heads that the other rules found counts too, but one odd head does not.
     heights = collections.defaultdict(list, {place: [median(sizes)] for place, sizes in heights.items() if len(sizes) >= NUMBERED_EDGES})
@@ -557,17 +557,17 @@ def mark_numbered_edges(book):
             continue
         usual, height = median([y for y, _ in good]), median([h for _, h in good])
         heights[place].append(height)
-        for follows, _, y, h, clear, row, joined in reads:
+        for follows, _, y, h, clear, row in reads:
             same = abs(h - height) <= (HEAD_MAX_SIZE - 1) * height
             # The title of a chapter can have the words of the head, so a line without the page number needs the same place and size.
             if follows and abs(y - usual) <= HEAD_PLACE * height or abs(y - usual) <= height / 2 and h <= HEAD_MAX_SIZE * height:
                 marked += mark(row)
             # The crop of a scan can move the whole page, but the size of the head and the gap beside it stay.
-            elif same and clear and (follows or re.search(r'[\d|]', joined)):
+            elif same and clear and follows:
                 marked += mark(row)
     # A short chapter has its head on a few pages only, so the page number and the size of the other heads show it.
     for (place, _), reads in found.items():
-        for _, sure, _, h, clear, row, _ in reads:
+        for _, sure, _, h, clear, row in reads:
             if sure and clear and row[0].role == 'text' and any(abs(h - height) <= (HEAD_MAX_SIZE - 1) * height for height in heights[place]):
                 marked += mark(row)
     return marked

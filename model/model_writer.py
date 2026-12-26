@@ -379,7 +379,7 @@ def plain(book, title):
     # One paragraph per text line, for a book whose own HTML failed, so that the OCR text stays in the book.
     body = []
     for page in book.pages:
-        texts = [html.escape(ln.text) for ln in page.lines if ln.role == 'text' and ln.text.strip()]
+        texts = [html.escape(ln.text) for ln in page.lines if ln.role in ('text', 'caption') and ln.text.strip()]
         body.append(f'<span id="page_{page.number}"></span>' + ''.join(f'\n<p>{t}</p>' for t in texts))
     return html_document(title, '\n'.join(body))
 
