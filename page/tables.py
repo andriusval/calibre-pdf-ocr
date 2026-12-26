@@ -126,16 +126,26 @@ def _hidden_parts(page, places, rows, rules, pad):
     for x, y, w, h, *_ in [(l, t, r - l, b - t) for t, b, l, r in rules] + [w for row in rows for c in row for w in c]:
         draw.rectangle((x - pad, y - pad, x + w + pad, y + h + pad), fill=0)
     dark = ImageChops.multiply(page.point([255 if v < INK_GRAY else 0 for v in range(256)]), free)
+    far, near = dark.copy(), 0.4 * height
+    draw = ImageDraw.Draw(far)
+    for x, y, w, h, *_ in [w for row in rows for c in row for w in c]:
+        draw.rectangle((x - near, y - near, x + w + near, y + h + near), fill=0)
     pale = ImageChops.multiply(page.point([255 if v < paper - PALE_CONTRAST else 0 for v in range(256)]), free)
 
     def ink(image, box):
         return image.crop(box).histogram()[255]
+    # A tilted line leaves some ink at the side of a cell, where no text stands.
+    side = round(0.25 * height)
+    head = next((cells for cells in rows if any(cells)), None)
     for boxes, cells in zip(places, rows):
         for box, cell in zip(boxes, cells):
             if min(box[2] - box[0], box[3] - box[1]) < height:
                 continue
-            # One lost digit is enough in a cell without words, but in the other cells the boxes of the words are not exact.
-            if ink(dark, box) > (LOST_INK if not cell else 1) * height ** 2:
+            # The boxes of the words are not exact, so ink beside a word counts less than one lost digit away from the words.
+            inner = (box[0] + side, box[1] + side, box[2] - side, box[3] - side)
+            # A head that reads upward in a narrow cell is always misread, and the book loses nothing more in a table.
+            upward = cells is head and cell and box[3] - box[1] >= 2 * (box[2] - box[0])
+            if not upward and ink(far, inner) > LOST_INK * height ** 2 or ink(dark, inner) > height ** 2:
                 return True
             share = ink(pale, box) / max(1, ink(free, box))
             # The gray fill of a cell covers it all, but a photo has paper around it.

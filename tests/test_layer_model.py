@@ -256,6 +256,13 @@ class LayerTables(unittest.TestCase):
             words = [w for w in words if not (box[0] <= w[0] + w[2] / 2 and w[1] // 100 == box[1] // 100 and w[0] == 600)]
             self.assertEqual(tables.from_words(image, words, 300), ([], set()), gray)
 
+    def test_a_lost_second_line_in_a_cell_keeps_the_text(self):
+        # The first box is a second line, and the second box is the end of a tilted line at the side of the cell.
+        for box, count in (((610, 270, 640, 290), 0), ((900, 296, 990, 299), 1)):
+            image, words = self.page((100, 500, 1000, 1397))
+            ImageDraw.Draw(image).rectangle(box, fill=0)
+            self.assertEqual(len(tables.from_words(image, [(x, 215 if y == 230 else y, *rest) for x, y, *rest in words], 300)[0]), count)
+
     def test_the_gray_fill_of_a_row_is_no_photo(self):
         image, words = self.page((100, 500, 1000, 1397))
         ImageDraw.Draw(image).rectangle((104, 104, 1396, 199), fill=190)
