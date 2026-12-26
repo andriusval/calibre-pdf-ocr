@@ -14,6 +14,8 @@ HEAD_MAX_WORDS = 15
 BODY_WORDS = 4
 REPEAT_SPAN = 8
 PAGE_NUMBER = re.compile(r'\W*\d{1,4}\W*')
+# The year alone below a poem can be in small type, but it is no footnote and no signature mark of the printer.
+YEAR = re.compile(r'\W*(?:1[5-9]|20)\d\d\W*', re.ASCII)
 NOTE_START = re.compile(r'^(\d{1,3}|[*†‡§])(?:[ .)]*[\'‘“„"«]?[^\W\d_]|\s+[\d(„"«])')
 # A page with this many body lines has enough text to show its own type size.
 PAGE_BODY_LINES = 5

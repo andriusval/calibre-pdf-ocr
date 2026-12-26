@@ -1673,6 +1673,48 @@ class PageNumbers(unittest.TestCase):
         self.assertEqual([[ln.role for ln in book.pages[n - 1].lines[-2:]] for n in marked], [['page_number', 'running_head']] * 3)
 
 
+class YearsBelowPoems(unittest.TestCase):
+    def pages(self, years, numbers=True, size=LINE, first=1):
+        out = []
+        for n in range(first, first + 12):
+            lines = prose(300, 12, first=n)
+            if n in years:
+                lines.append(line(LEFT, 300 + 14 * PITCH, years[n], size, 130))
+            if numbers:
+                lines.append(line(1200, 3300, str(n), LINE, 60))
+            out.append(page(n, lines))
+        return classify(out)
+
+    def roles(self, book, text):
+        return [ln.role for p in book.pages for ln in p.lines if ln.text == text]
+
+    def test_a_year_above_the_page_number_stays_text(self):
+        # The years of poems in their order go up with the pages, as page numbers do.
+        years = {3: '[1915]', 6: '1921', 7: '1922', 8: '1923', 9: '1924'}
+        book = self.pages(years)
+        for text in years.values():
+            self.assertEqual(self.roles(book, text), ['text'])
+            self.assertIn(text, text_of(book))
+        self.assertEqual(self.roles(book, '7'), ['page_number'])
+
+    def test_a_year_stays_on_a_page_without_a_number_and_in_small_type(self):
+        self.assertEqual(self.roles(self.pages({4: '1921'}, numbers=False), '1921'), ['text'])
+        book = self.pages({4: '1921'}, numbers=False, size=24)
+        self.assertEqual(self.roles(book, '1921'), ['text'])
+        self.assertIn(('text', 0, '1921'), blocks(book))
+
+    def test_a_poem_after_the_year_of_the_last_one_is_a_new_block(self):
+        def poem(n):
+            return [line(600, 300 + k * PITCH, WORDS[(n + k) % len(WORDS)].capitalize() + ' the river ran', width=640 + k % 4 * 50) for k in range(12)]
+        book = classify([page(n, poem(n) + [line(600, 300 + 14 * PITCH, '1921', width=130), line(1200, 3300, str(n), LINE, 60)]) for n in range(1, 13)])
+        self.assertEqual(sum(text.endswith('1921') for _, _, text in blocks(book)), 12)
+
+    def test_the_page_numbers_of_a_thick_volume_still_go(self):
+        for numbers in ({n: str(1500 + n) for n in range(1, 13)}, {n: str(n) for n in range(1500, 1512)}):
+            book = self.pages(numbers, numbers=False, first=min(numbers))
+            self.assertEqual({p.lines[-1].role for p in book.pages}, {'page_number'})
+
+
 class SheetMarks(unittest.TestCase):
     FOOT = 300 + 24 * PITCH + 120
 

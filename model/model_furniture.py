@@ -7,7 +7,7 @@ import re
 from calibre_plugins.pdf_ocr.page.common import BODY_MIN, MIN_PAGE_LINES, WORD_RE, is_word_line
 from calibre_plugins.pdf_ocr.model.book_model import Book, Word, point_scale
 from calibre_plugins.pdf_ocr.model.model_geometry import (
-    BODY_WORDS, HEAD_MAX_WORDS, HEAD_SIZE, NOTE_START, PAGE_BODY_LINES, PAGE_NUMBER, REPEAT_SPAN, letters_of, line_step, median)
+    BODY_WORDS, HEAD_MAX_WORDS, HEAD_SIZE, NOTE_START, PAGE_BODY_LINES, PAGE_NUMBER, REPEAT_SPAN, YEAR, letters_of, line_step, median)
 
 # The number of a chapter and the marks beside it are at most this many lines above the title.
 TITLE_ROW = 3
@@ -122,6 +122,7 @@ SHEET_PAGES = (16, 32, 24, 12, 8)
 SHEET_MARKS = 3
 # The smallest sheet has 8 pages, and one scan can show two of them.
 SHEET_STEP = 4
+YEAR_DIGITS = 4
 # A caption such as "Fig. 3" has fewer letters than a short title, and this part of a title must stand on a title page.
 SHEET_LETTERS = 5
 SHEET_TITLE = 0.7
@@ -442,6 +443,17 @@ class _Furniture:
         near = [diffs for number, diffs in self.offsets.items() if abs(number - page.number) <= REPEAT_SPAN]
         return not any(sum(n - page.number in diffs for diffs in near) >= OFFSET_PAGES for n in _end_numbers(ln.text))
 
+    def year(self, ln, page):
+        # The year below a poem stands alone above the page number, but it is not the number that the page must have.
+        digits = re.sub(r'\D', '', ln.text)
+        if len(digits) != YEAR_DIGITS:
+            return False
+        if self.book.page_offset is not None:
+            return int(digits) != page.number - self.book.offset_at(page.number)
+        # Without a known page order, the page numbers of a thick volume go up with the pages near them.
+        near = [diffs for number, diffs in self.offsets.items() if number != page.number and abs(number - page.number) <= REPEAT_SPAN]
+        return sum(int(digits) - page.number in diffs for diffs in near) < OFFSET_PAGES
+
     def mark(self):
         step, marked = self.step, 0
         for place, rows, page, rest in self.edges:
@@ -455,7 +467,7 @@ class _Furniture:
                         ln.role = 'running_head'
                     # A number alone is a page number only away from the body text or beside a running head, so a year of the text stays.
                     elif (PAGE_NUMBER.fullmatch(ln.text.strip()) and (apart or known) and self.small(ln, scale, page)
-                          and not (place == 'top' and self.numbered_elsewhere(ln, page))):
+                          and not self.year(ln, page) and not (place == 'top' and self.numbered_elsewhere(ln, page))):
                         ln.role = 'page_number'
                     else:
                         continue
@@ -1251,7 +1263,7 @@ def _numbered_heads(pages):
         last = max(lines, key=lambda line: line[1] + line[3])
         if re.fullmatch(r'\W*\d{1,4}\W*', str(last[4])):
             # A small number under the text, as the signature mark of the printer, is not text either.
-            small = last[3] < BODY_MIN * median([line[3] for line in lines])
+            small = last[3] < BODY_MIN * median([line[3] for line in lines]) and not YEAR.fullmatch(str(last[4]))
             numbers[number] = (last, int(re.sub(r'\D', '', str(last[4]))), small)
         elif number in footers and len(str(last[4]).split()) <= NUMBERED_HEAD_WORDS:
             # A footer that repeats, with the series name and the page number at one end, gives the offset too; a footnote does not repeat.

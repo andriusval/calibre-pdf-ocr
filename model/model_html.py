@@ -6,7 +6,7 @@ import html
 import re
 import unicodedata
 from calibre_plugins.pdf_ocr.model.model_geometry import (
-    BODY_WORDS, HEAD_MAX_WORDS, HEAD_SIZE, NOTE_START, PAGE_BODY_LINES, PAGE_NUMBER, REPEAT_SPAN, SAME_TYPE, body_edges, quantile, letters_of, LineMeasures, median, page_parts, line_stats,
+    BODY_WORDS, HEAD_MAX_WORDS, HEAD_SIZE, NOTE_START, PAGE_BODY_LINES, PAGE_NUMBER, REPEAT_SPAN, SAME_TYPE, YEAR, body_edges, quantile, letters_of, LineMeasures, median, page_parts, line_stats,
     same_type)
 from calibre_plugins.pdf_ocr.model import model_contents, model_outline
 from calibre_plugins.pdf_ocr.model.model_captions import mark_captions
@@ -1056,6 +1056,8 @@ def _notes(lines, height, pitch, foot=None, cuts=frozenset()):
         notes_from = i
         if first:
             break
+    if notes_from == len(order) - 1 and YEAR.fullmatch(order[-1].text):
+        return lines, []
     if notes_from < len(order) and order[notes_from].top - order[notes_from - 1].bottom > 0.5 * pitch:
         notes = set(map(id, order[notes_from:]))
         return [ln for ln in lines if id(ln) not in notes], order[notes_from:]
@@ -1576,9 +1578,11 @@ class _Classifier:
             k = next((i for i, ln in enumerate(note_lines) if NOTE_START.match(ln.text)), len(note_lines))
             self.text_lines, note_lines = self.text_lines + note_lines[:k], note_lines[k:]
         self.picture_labels = _picture_labels(page, lines, pictures, rules, self.scales[page.number])
-        self.centered = _centered(self.text_lines, self.left, rules.height)
+        # The year at the right edge below a text does not show if the text is verse.
+        poem = [ln for ln in self.text_lines if not YEAR.fullmatch(ln.text)]
+        self.centered = _centered(poem, self.left, rules.height)
         self.ragged = self._ragged(self.text_lines)
-        rest = [ln for ln in self.text_lines if not rules.heading(ln, self.left, self.right)]
+        rest = [ln for ln in poem if not rules.heading(ln, self.left, self.right)]
         self.verse = _verse(rest, self.left, rules.height) or _free_verse(rest, rules.height, self.span, self.verse_width if self.last_verse else 0, rules.poems)
         self.over, long_lines = _runovers(rest, rules.height, rules.runovers) if rules.poems else (set(), False)
         self.verse = self.verse or long_lines
@@ -1793,7 +1797,7 @@ class _Classifier:
         left, right = self.left, self.right
         if self.verse:
             # A stanza ends at a gap, and a verse page keeps each line.
-            over_page = last is not None and last.part is not ln.part and not SENTENCE_END.search(last.text) and not ln.text.isupper()
+            over_page = last is not None and last.part is not ln.part and not SENTENCE_END.search(last.text) and not YEAR.fullmatch(last.text) and not ln.text.isupper()
             stanza = last is not None and self.last_verse and id(ln.line) not in rules.speakers and (over_page or last.part is ln.part and ln.top - last.top <= STANZA_GAP * rules.pitch)
             if not stanza:
                 w.close()
