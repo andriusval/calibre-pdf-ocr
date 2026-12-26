@@ -281,6 +281,27 @@ class Lines(unittest.TestCase):
         self.assertEqual(found[0][:2], ['Alice', 'was'])
         self.assertEqual(found[1][:3], ['by', 'her', 'sister'])
 
+    def words_of_elements(self, cap, first, *rows, height=60):
+        # An OCR program gives each word as an element, and its box of the initial starts below the top of the first line.
+        items = [(50, 114, 27, height, cap, 0)]
+        for k, text in enumerate((first, *rows)):
+            left = 75 if k < 3 else 50
+            for word in text.split():
+                items.append((left, 100 + 22 * k, 9 * len(word), 15, word, 0))
+                left += 9 * len(word) + 6
+        return words(xml(*items))
+
+    def test_large_initial_beside_lines_of_word_elements_keeps_their_order(self):
+        found = self.words_of_elements('A', 'lice was tired of sitting', 'by her sister on the bank', 'and of having nothing to do', 'Then Alice saw the rabbit')
+        self.assertEqual([' '.join(ln) for ln in found], ['Alice was tired of sitting', 'by her sister on the bank', 'and of having nothing to do', 'Then Alice saw the rabbit'])
+
+    def test_letter_of_an_abbreviation_is_no_word(self):
+        rows = ['p. 12 p. 14 p. 16', 'p. 18 p. 20 p. 22', 'po to jis ėjo namo', 'o jis ėjo, o ji ne, o mes']
+        self.assertEqual(self.words_of_elements('P', 'o metų jis grįžo namo', *rows)[0][:2], ['Po', 'metų'])
+
+    def test_large_letter_beside_one_line_stays_in_it(self):
+        self.assertEqual(self.words_of_elements('B', 'vitamin is in the food', height=26)[0][0][:1], 'B')
+
     def test_letter_that_is_a_word_stays_before_a_rare_word(self):
         # "A" is a word of the book, so it joins only a word that the book has elsewhere.
         rows = [(50, 100, 40, 60, 'A', 0), (95, 104, 250, 18, 'sumptuous feast was laid out', 0)]

@@ -30,9 +30,14 @@ TALL_PART = 1.5
 WALL_BAND = 10
 # A letter that the book has this many times as a word can stand alone before the next word.
 INITIAL_WORD = 5
+QUOTES_AND_COMMAS = '"\'„“”«»‚‘’(),;:!?'
 # A large initial is one letter, maybe with quotes, and its line starts within this many line heights of it.
 INITIAL = re.compile(r'\W*[^\W\d_]\W*')
 INITIAL_GAP = 2
+# The font box of a large initial can start this many line heights below the top of its first line.
+INITIAL_RISE = 1.2
+# The box of a large initial can reach this part of a line height into the lines beside it.
+INITIAL_OVER = 0.3
 # A gap this part of the height between two parts is a space between words.
 WORD_GAP = 0.15
 
@@ -170,12 +175,29 @@ def _spaces(items):
     return out
 
 
+def _large_initials(items):
+    # Gives the large letters that stand beside two or more lines, because a join would mix the words of these lines.
+    height = model_geometry.median([item[3] for item in items], 0)
+    out = []
+    for cap in items:
+        left, top, w, h, runs = cap
+        if h <= TALL_PART * height or not INITIAL.fullmatch(''.join(t for t, _ in runs).strip()):
+            continue
+        tops = [item[1] for item in items if item is not cap and item[3] <= TALL_PART * height
+                and -INITIAL_OVER * height <= item[0] - left - w < INITIAL_GAP * height and top - INITIAL_RISE * height <= item[1] < top + h]
+        if tops and max(tops) - min(tops) > height / 2:
+            out.append(cap)
+    return out
+
+
 def _page_lines(items):
     items = [item for item in _spaces(items) if ''.join(t for t, _ in item[4]).strip() and item[2] > 0]
     # A layer with an element for each word comes from an OCR program, which gives the words of a line the same top and height.
     twins = model_geometry.median(len(''.join(t for t, _ in item[4]).split()) for item in items) <= 1
     # Only a layer of whole lines has walls, and only there a large initial stands beside its lines.
     walls = None if twins else _walls(items)
+    initials = _large_initials(items) if twins else []
+    items = [item for item in items if item not in initials]
     # Parts close together are one line of a column, and the gutters between them stop the wider joins.
     near = _rows(items, WORD_GAP_MAX, walls=walls)
     height = model_geometry.median(r[3] - r[1] for r in near) if near else 0
@@ -186,6 +208,10 @@ def _page_lines(items):
     found, top, bottom = model_geometry.gutter_span(boxes, height) if height else ([], 0, 0)
     gutters = [(x, top, bottom) for x in found]
     rows = _absorb(_rows(items, max(reach, WORD_GAP_MAX), gutters, twins, walls) if reach > WORD_GAP_MAX or twins else near)
+    for left, top, w, h, runs in initials:
+        # The letter goes before the lines beside it, and later into the first word of the first of them.
+        place = next((n for n, r in enumerate(rows) if r[0] >= left + w - INITIAL_OVER * height and r[1] >= top - INITIAL_RISE * height), len(rows))
+        rows.insert(place, [left, top, left + w, top + h, [(left, w, h, runs, top)], {(top, h)}])
     lines = [(x0, y0, x1 - x0, y1 - y0, line_words(parts)) for x0, y0, x1, y1, parts, _ in rows]
     return [ln for ln in lines if ln[4]]
 
@@ -281,7 +307,9 @@ def _starts(letter, rest, counts):
 
 def _initials(pages):
     # A large initial is a line of one letter beside its paragraph, and the words of the book tell if it starts the first word.
-    counts = collections.Counter(t for _, _, _, lines in pages for ln in lines for w in ln[4] for t in re.findall(r'[^\W\d_]+', w[0].lower()))
+    counts = collections.Counter(t for _, _, _, lines in pages for ln in lines for w in ln[4] for t in re.findall(r'[^\W\d_]+', w[0].lower())
+                                 # A letter with a period, such as "p.", is an abbreviation, and a letter alone in its line can be a large initial.
+                                 if len(t) > 1 or len(ln[4]) > 1 and w[0].lower().strip(QUOTES_AND_COMMAS) == t)
     for _, _, _, lines in pages:
         height = model_geometry.median([ln[3] for ln in lines], 0)
         for k, ln in enumerate(lines):
@@ -295,7 +323,7 @@ def _initials(pages):
         for cap in [ln for ln in lines if len(ln[4]) == 1 and re.fullmatch(r'[^\W\d_]', ln[4][0][0]) and ln[3] > TALL_PART * height]:
             right = cap[0] + cap[2]
             # The text of a large initial starts close to it, and a line of the next column is farther away.
-            beside = [ln for ln in lines if ln is not cap and ln[4] and 0 <= ln[0] - right < INITIAL_GAP * height and cap[1] - height / 2 <= ln[1] < cap[1] + cap[3]]
+            beside = [ln for ln in lines if ln is not cap and ln[4] and -INITIAL_OVER * height <= ln[0] - right < INITIAL_GAP * height and cap[1] - INITIAL_RISE * height <= ln[1] < cap[1] + cap[3]]
             if not beside:
                 continue
             line = min(beside, key=lambda ln: ln[1])
