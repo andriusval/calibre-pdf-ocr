@@ -65,6 +65,8 @@ SCRIPT_CHECK_CONF = 75
 MIN_CONF = 50
 SAMPLE_PLACES = (0.3, 0.4, 0.5, 0.6, 0.7)
 CODE_PAGE = str.maketrans('ţŢ', 'žŽ')
+# The letter "ž" is about 0.8 % of a Lithuanian text, and a foreign name has one letter.
+OWN_SHARE = 0.002
 # Japanese text mixes kana with Han letters, and a Chinese text has no kana.
 KANA_SHARE, HAN_SHARE = 0.1, 0.5
 
@@ -84,7 +86,7 @@ def found_text(code, model=None):
 
 def own_letters(text, lang):
     # A font with the wrong code page shows a Romanian letter for "ž", and Lithuanian and Latvian do not have that letter.
-    if (lang or '')[:2] in ('lt', 'lv') and sum(map(text.count, 'ţŢ')) > sum(map(text.count, 'žŽ')):
+    if (lang or '')[:2] in ('lt', 'lv') and sum(map(text.count, 'ţŢ')) > max(sum(map(text.count, 'žŽ')), OWN_SHARE * len(text)):
         return text.translate(CODE_PAGE)
     return text
 

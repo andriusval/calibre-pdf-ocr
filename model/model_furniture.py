@@ -81,7 +81,7 @@ NUMBER_PLACE = 1.5
 NUMBER_SIZE = 1.5
 # A page number has more space to the text than a line of the text, in line steps.
 NUMBER_GAP = 1.3
-VOWELS = set('aeiouyąęėįųūäöüáéíóúàèìòùâêîôûåøæœõãаеёиоуыэюя')
+VALUE = re.compile(r'[=+<>%]|\d/\d|\.$')
 # The middle of a page number moves this part of the page width with the count of its digits.
 NUMBER_ACROSS = 0.05
 # The page numbers of a scan of two printed pages stand in this part of its width at each side.
@@ -109,7 +109,7 @@ TITLE_PAGES = 8
 # The sheet marks stand at one height from the page foot, and a turned scan moves them by this many body line heights.
 SHEET_PLACE = 2
 # A page number in plain digits, because a superscript digit such as "²" is a digit for Python too.
-SHEET_MARK = re.compile(r'\W*\d{1,2}\W+[^\W\d_]')
+SHEET_MARK = re.compile(r'\W*\d{1,2}\W+[^\W\d_](?:.*[^\W\d_])?')
 PAGE_DIGITS = re.compile(r'\d{1,4}', re.ASCII)
 # A note number or mark before a word, but not a page number that OCR read with a letter such as "3I".
 NOTE_LEAD = re.compile(r'^(\d{1,3}|[*†‡§])[ .)]*[^\W\d_]{2}')
@@ -522,11 +522,22 @@ def mark_sheet_marks(book):
                 group.append(item)
         found = [item for item in found if not any(item is taken for taken in group)]
         groups.append(group)
-    marked = sum(_mark_sheets(book, group, height, scales) for group in groups if len(group) >= SHEET_MARKS)
-    for page, ln, beside, *_ in itertools.chain(*groups):
-        # A number with the title in the row of the page number is a sheet mark, also when it stands on one page only.
-        if ln.role == 'text' and SHEET_MARK.match(ln.text) and any(PAGE_NUMBER.fullmatch(o.text.strip()) for o in beside):
-            ln.role = 'running_head'
+    return sum(_mark_sheets(book, group, height, scales) for group in groups if len(group) >= SHEET_MARKS)
+
+
+def mark_lone_sheet_marks(book):
+    # A sheet number with the title in the row of a sure page number is a sheet mark, also when only one page has it.
+    scales = book.point_scales()
+    height = median([ln.box[3] * scales[page.number] for page in book.pages for ln in page.lines if ln.role == 'text' and len(ln.text.split()) >= BODY_WORDS], 0)
+    titles, marked = list(zip(book.pages, _title_texts(book))), 0
+    for page in book.pages:
+        mark = _foot_mark(page, height / scales[page.number])
+        if not mark or not SHEET_MARK.fullmatch(mark[0].text.strip()) or not any(o.role == 'page_number' for o in mark[1]):
+            continue
+        letters = letters_of(mark[0].text)
+        # A page of the front does not show its own title, and OCR can misread the last letter.
+        if any(p is not page and _shared_letters(letters, title) >= len(letters) - 1 for p, title in titles):
+            mark[0].role = 'running_head'
             marked += 1
     return marked
 
@@ -596,8 +607,8 @@ def mark_misread_numbers(book):
         beside = text[-2] if foot and len(text) > 1 else text[1] if len(text) > 1 else None
         # A few characters apart from the text at the place of the page number are the number, also when no digit is right.
         apart = beside is not None and abs(ln.box[1] - beside.box[1]) >= NUMBER_GAP * median(steps, 0)
-        # Letters with a vowel can be a word, which stays.
-        sign = any(c.isdigit() for c in ln.text) or not VOWELS & set(ln.text.lower())
+        # Letters alone can be a word or a chapter number, and a full stop or a sign can show a value, so they stay.
+        sign = any(c.isdigit() for c in ln.text) and not VALUE.search(ln.text.strip())
         if _as_digits(ln.text) == want or apart and sign and len(text) >= PAGE_BODY_LINES:
             ln.role = 'page_number' if _as_digits(ln.text) == want else 'marks'
             marked += 1
@@ -663,7 +674,10 @@ def mark_title_numbers(book):
 
 def number_rows(found):
     # Gives the rows of rising numbers as lists of places, and the numbers 1 and 2 start a new part of the book.
-    starts = [0] + [k for k in range(1, len(found) - 1) if found[k][0] == 1 and found[k + 1][0] == 2] + [len(found)]
+    values = [n for n, _, _ in found]
+    # OCR can lose the 1 of a part, so three numbers in order after a larger number start a part too.
+    starts = [0] + [k for k in range(1, len(found) - 1) if values[k:k + 2] == [1, 2]
+                    or values[k] <= values[k - 1] and values[k:k + 3] == list(range(values[k], values[k] + 3))] + [len(found)]
     return [[k + a for k in row] for a, b in zip(starts, starts[1:]) for row in _part_rows(found[a:b])]
 
 
@@ -671,9 +685,9 @@ def _part_rows(found):
     # The longest row comes first, and the numbers before and after it can make rows of their own.
     best = []
     for k, (n, _, _) in enumerate(found):
-        # OCR can lose a number or two between two chapters, and the nearest direct neighbour is of the same part of the book.
-        before = max(((len(best[j]), found[j][0], j if n - found[j][0] == 1 else -j) for j in range(k) if 1 <= n - found[j][0] <= SECTION_LOST + 1), default=None)
-        best.append((best[abs(before[2])] if before else []) + [k])
+        # OCR can lose a number or two between two chapters.
+        before = max((best[j] for j in range(k) if 1 <= n - found[j][0] <= SECTION_LOST + 1), key=len, default=[])
+        best.append(before + [k])
     chain = max(best, key=len, default=[])
     if len(chain) < SECTION_NUMBERS:
         return []
@@ -787,9 +801,11 @@ def mark_section_numbers(book):
         # Chapter numbers at the edge stand under each other, and the numbers of a list or of an exercise make short rows.
         rows = [item for item in rows if item[0]]
         for chain in number_rows(rows):
-            if len(chain) < SIDE_NUMBERS:
+            lines, numbers = [rows[k][2] for k in chain], [rows[k][0] for k in chain]
+            # The exercises of a textbook stand on one page or have a step or a bracket, unlike most chapters.
+            if (len(chain) < SIDE_NUMBERS or 2 * len({rows[k][1] for k in chain}) <= len(chain) or 2 * sum(b - a == 1 for a, b in zip(numbers, numbers[1:])) < len(chain)
+                    or 2 * sum(ln.text.strip(' .').isalnum() for ln in lines) <= len(lines)):
                 continue
-            lines = [rows[k][2] for k in chain]
             roman |= set(map(id, lines))
             # OCR reads a "V" as a small letter, but a book can also print all its numbers so.
             if 2 * sum(ln.text.islower() for ln in lines) < len(lines):

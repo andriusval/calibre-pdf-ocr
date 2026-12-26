@@ -426,6 +426,7 @@ class OwnLetters(unittest.TestCase):
     def test_a_romanian_letter_in_a_lithuanian_layer_is_the_letter_of_the_language(self):
         self.assertEqual(layer_model.own_letters('Ţmogus ţino, kaž', 'lt'), 'Žmogus žino, kaž')
         self.assertEqual(layer_model.own_letters('Žmogus žino, Constanţa', 'lt'), 'Žmogus žino, Constanţa')
+        self.assertEqual(layer_model.own_letters('Constanţa ' + 'upe tek pro nama ' * 50, 'lt')[:9], 'Constanţa')
         self.assertEqual(layer_model.own_letters('Constanţa', 'ro'), 'Constanţa')
         self.assertEqual(layer_model.own_letters('Constanţa', None), 'Constanţa')
 

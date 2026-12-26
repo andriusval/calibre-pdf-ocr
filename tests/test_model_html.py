@@ -1214,8 +1214,10 @@ class PageNumbers(unittest.TestCase):
         return classify(pages)
 
     def test_marks_at_the_place_of_the_page_number_go(self):
-        for text in ('716', 'J57', 'QH', 'r n'):
+        for text in ('716', 'J57', '2Z3'):
             self.assertNotEqual(self.misread_book(text).pages[4].lines[-1].role, 'text', text)
+        for text in ('Mm', 'Jā', 'J.', 'V', 'x=1', '1/2', '9 d.', '***', 'Ні'):
+            self.assertEqual(self.misread_book(text).pages[4].lines[-1].role, 'text', text)
         self.assertEqual(self.misread_book('716', at=300 + 24 * PITCH).pages[4].lines[-1].role, 'text')
 
     def test_misread_page_number_at_the_foot_goes(self):
@@ -1448,6 +1450,9 @@ class SheetMarks(unittest.TestCase):
         marks = {19: ('2 The river and the mill',), 34: ('3 The river and the mill',), 51: ('4 The river and the mill',)}
         self.assertEqual(self.kept(marks), [])
         self.assertEqual(self.kept(marks, number=lambda n: ''), list(marks))
+        for text in ('1 Smith, History of Rome, p. 45.', '12 May 1987, Vilnius', '1. Ibid., p. 12'):
+            self.assertEqual(self.kept({4: (text,)}), [4], text)
+        self.assertEqual(self.kept({20: ('1 The River and the Mill, p. 5',)}), [20])
 
     def test_captions_and_notes_with_numbers_in_order_stay(self):
         for texts in (('1 pav.', '2 pav.', '3 pav.'), ('Fig. 1', 'Fig. 2', 'Fig. 3'), ('1 Ibid., p. 5', '1 Ibid., p. 6', '2 Ibid., p. 7'), ('1 The hills in winter', '2 The hills in winter', '3 The hills in winter')):
@@ -1737,6 +1742,15 @@ class PageOffset(unittest.TestCase):
         self.assertEqual(book(roman), [t.upper() for t in roman])
         self.assertEqual(book(['1', '2', '3']), [])
         self.assertEqual(book(parts, x=LEFT + 600), [])
+        both = [str(n) for n in (1, 2, 3, 4, 5, 6, 2, 3, 4, 5, 6, 7, 8, 9)]
+        self.assertEqual(book(both), both)
+        self.assertEqual(book([str(3 * n) for n in range(1, 9)]), [])
+        self.assertEqual(book([f'{n})' for n in range(1, 9)]), [])
+
+    def test_exercises_of_a_textbook_page_are_no_chapters(self):
+        def exercises(n):
+            return page(n, [ln for k in range(6) for ln in [line(LEFT, 300 + 8 * k * PITCH, str(k + 1), width=30)] + prose(300 + (8 * k + 2) * PITCH, 4, first=n + k)])
+        self.assertEqual([b for b in blocks(classify([exercises(n) for n in range(1, 13)])) if b[0] == 'section_header'], [])
 
     def test_roman_section_numbers_at_the_top_of_pages_stay(self):
         def opened(number, head):
