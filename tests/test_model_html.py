@@ -1068,9 +1068,29 @@ class SectionNumbers(unittest.TestCase):
 
     def test_bold_lines_of_the_imprint_are_no_chapters(self):
         bold = lambda y, text: line(LEFT, y, text, height=26, width=400, style='b')
-        imprint = page(1, [bold(300 + 200 * k, f'Editor number {k}') for k in range(3)] + [line(LEFT, 900 + 40 * k, 'the paper and the print of the book', height=26, width=600) for k in range(12)])
+        small = [line(LEFT, 380 + 500 * k + 40 * j, 'the paper and the print of the book', height=26, width=600) for k in range(3) for j in range(1, 4)]
+        imprint = page(1, sorted([bold(300 + 500 * k, text) for k, text in enumerate(('The Editors', 'Print House', 'Second Edition'))] + small + [line(LEFT, 1900, 'The paper of this book comes from an old mill near the river.', width=1200)], key=lambda ln: ln.box[1]))
         book = classify([imprint, page(2, [line(900, 300, 'The Old Mill', height=60, width=600)] + prose(500, 20))] + [body_page(n) for n in range(3, 8)])
         self.assertEqual([(kind, text) for kind, _, text in blocks(book) if kind == 'section_header'], [('section_header', 'The Old Mill')])
+
+    def test_a_title_that_starts_like_a_number_ends_the_sections(self):
+        for title, level in (('I came home', 1), ('12 Angry Men', 1), ('4 The Letter', 2)):
+            pages = []
+            for name, numbers in (('ANNA BAKER', '123'), ('JOHN MILLER', '123')):
+                pages += [page(0, [line(LEFT, 300, name, height=46, width=500, style='b')] + prose(500, 20))] + section_pages(numbers)
+            pages += [page(0, [line(LEFT, 300, title, height=60, width=600)] + prose(500, 20)), body_page(0)]
+            for n, p in enumerate(pages, 1):
+                p.number = n
+            book = classify(pages)
+            self.assertEqual([lv for kind, lv, text in blocks(book) if kind == 'section_header' and title in text], [level], blocks(book))
+
+    def test_a_preface_in_small_type_and_a_label_in_capitals_stay(self):
+        preface = page(2, [line(LEFT, 300, 'Preface', height=60, width=300)] + prose(500, 20, height=28))
+        title = page(1, [line(900, 800, 'The Old Mill', height=90, width=700), line(900, 1100, 'a novel', width=200)])
+        label = page(3, [line(LEFT, 300, 'CHAPTER I', height=29, width=300, style='b')] + prose(500, 4))
+        book = classify([title, preface, label] + [body_page(n) for n in range(4, 10)])
+        heads = [text for kind, _, text in blocks(book) if kind == 'section_header']
+        self.assertTrue({'The Old Mill', 'Preface', 'CHAPTER I'} <= set(heads), heads)
 
     def test_numbers_that_go_on_below_the_titles_stay_chapters(self):
         for rows in ((['1', '2', '3'], ['4', '5', '6']), (['1', '2', '3', '4', '5'],), (['1', '2', '3', '4', '5'], ['3', '4', '5'])):

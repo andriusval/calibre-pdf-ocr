@@ -52,9 +52,11 @@ SECTION_CHAPTERS = 3
 SECTION_ROW = 3
 # The titles above the numbers have one type size, up to this part of it.
 TITLE_TYPE = 0.1
-NUMBERED_TITLE = re.compile(r'(?:[IVX]+|\d{1,2})(?:[.)]\s*|\s+)[^\W\d_]')
+NUMBERED_TITLE = re.compile(r'([IVX]+|\d{1,2})(?:[.)]\s*|\s+)[^\W\d_]')
 # Lines below this part of the usual line height are small type, such as the imprint.
 IMPRINT_SIZE = 0.8
+# The part of the line box that a line in capitals fills.
+CAPITALS_BOX = 0.75
 # OCR can lose the first chapter number of a part.
 PART_FIRST = 2
 # OCR reads a small raised number as a quote mark, a star or a digit.
@@ -746,11 +748,14 @@ def _title_pages(book):
     # The imprint has many lines in small type, so only lines in the type of the body start the text of the book.
     scales = book.point_scales()
     heights = {(n, i): ln.box[3] * scales[n] for n, page_lines in lines.items() for i, ln in enumerate(page_lines)}
+    texts = {(n, i): ln.text for n, page_lines in lines.items() for i, ln in enumerate(page_lines)}
     used = [(n, i) for b in book.blocks if b.kind != 'section_header' for n, i, *_ in b.lines]
     usual = median([heights[ref] for ref in used if ref in heights], 0)
 
     def small(b):
-        return max(heights.get((n, i), usual) for n, i, *_ in b.lines) < IMPRINT_SIZE * usual
+        # Capitals have nothing below the base line, so their box is lower than the box of other lines in the same type.
+        return max(heights.get(ref, usual) / (1 if any(c.islower() for c in texts.get(ref, 'a')) else CAPITALS_BOX)
+                   for ref in ((n, i) for n, i, *_ in b.lines)) < IMPRINT_SIZE * usual
     for b in book.blocks:
         if not b.lines:
             continue
@@ -759,7 +764,7 @@ def _title_pages(book):
             # A chapter label, such as "CHAPTER I", shows a chapter start, also on a short page.
             page_lines = lines.get(b.lines[0][0], [])
             text = page_lines[b.lines[0][1]].text if b.lines[0][1] < len(page_lines) else ''
-            if (CHAPTER_LABEL.fullmatch(text.strip()) or LABEL_FIRST.match(text)) and not small(b):
+            if CHAPTER_LABEL.fullmatch(text.strip()) or LABEL_FIRST.match(text):
                 labels.add(b.lines[0][0])
         else:
             for ln in b.lines:
@@ -769,7 +774,11 @@ def _title_pages(book):
     if not body:
         return 0
     # A chapter label shows a short first page of a chapter, which stays; an author, a translator and a publisher can fill a title page.
-    front = {n for n, k in heads.items() if n < body[0] and n not in labels and (k >= 2 or other[n])}
+    first = next(n for n in sorted(other) if other[n] >= PAGE_BODY_LINES)
+    front = {n for n, k in heads.items() if n < first and n not in labels and (k >= 2 or other[n])}
+    # One small heading above a full page can be a preface in small type, so it stays.
+    imprint = {n for n, k in heads.items() if first <= n < body[0] and n not in labels and (k >= 2 or other[n] < PAGE_BODY_LINES)} | {
+        n for n in heads if n < first and n not in labels}
     # The largest display line of the front pages, or the first of equal lines, is the book title, so the first file keeps a heading.
     early = [b for b in book.blocks if b.kind == 'section_header' and b.lines and b.lines[0][0] < body[0]]
     other_titles = any(b.kind == 'section_header' and b.lines and not small(b) for b in book.blocks)
@@ -778,7 +787,7 @@ def _title_pages(book):
     changed = 0
     for b in book.blocks:
         # A bold line of the imprint is no chapter, also when it stands alone on its page.
-        if b.kind == 'section_header' and b.lines and b is not title and (b.lines[0][0] in front or b.lines[0][0] < body[0] and small(b)):
+        if b.kind == 'section_header' and b.lines and b is not title and (b.lines[0][0] in front or b.lines[0][0] in imprint and small(b)):
             b.kind, b.level, b.align = 'text', 0, 'center'
             changed += 1
     return changed
@@ -808,16 +817,23 @@ def _raise_titles(book, sections):
     if len(low) < 2 or 2 * len(low) <= len(named) or max(b.size for b in low) - min(b.size for b in low) > TITLE_TYPE * low[0].size:
         return 0
     raised = {id(b) for b, value, top in heads if value is None and top and b.level == 2 and abs(b.size - low[0].size) <= TITLE_TYPE * low[0].size}
-    below, pages, found = False, 0, []
+    # Too many chapters would move all chapters one level down later.
+    if len(raised) + sum(b.level == 1 and value is None for b, value, _ in heads) > HEAD_RATE * len(text):
+        return 0
+    below, last, pages, found = False, 0, 0, []
     ends = [b.lines[0][0] for b, _, _ in heads[1:]] + [max(text)]
     for (b, value, top), end in zip(heads, ends):
         if id(b) in raised:
-            b.level, below = 1, True
+            b.level, below, last = 1, True, 0
         elif b.level == 1:
-            # A number can have a title of its own beside it, such as "V From a Diary".
-            if value is None and not NUMBERED_TITLE.match(' '.join(lines[n][i].text for n, i, *_ in b.lines)):
+            # A number can have a title beside it, such as "V From a Diary" after IV, but "I came home" is a title.
+            m = NUMBERED_TITLE.match(' '.join(lines[n][i].text for n, i, *_ in b.lines)) if value is None and last else None
+            if m and _number_value(m[1]) == last + 1:
+                value = last + 1
+            if value is None:
                 below = False
             elif below:
+                last = value
                 found.append(b)
                 pages += end - b.lines[0][0]
     for b in found:
