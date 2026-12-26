@@ -427,6 +427,8 @@ class OwnLetters(unittest.TestCase):
         self.assertEqual(layer_model.own_letters('Ţmogus ţino, kaž', 'lt'), 'Žmogus žino, kaž')
         self.assertEqual(layer_model.own_letters('Žmogus žino, Constanţa', 'lt'), 'Žmogus žino, Constanţa')
         self.assertEqual(layer_model.own_letters('Constanţa ' + 'upe tek pro nama ' * 50, 'lt')[:9], 'Constanţa')
+        tagged = '<word xMin="28.320000" yMin="5.259720" xMax="66.215640" yMax="31.592280">upetekpronamai</word>' * 10 + '<word>ţmogus</word>'
+        self.assertIn('žmogus', layer_model.own_letters(tagged, 'lt'))
         self.assertEqual(layer_model.own_letters('Constanţa', 'ro'), 'Constanţa')
         self.assertEqual(layer_model.own_letters('Constanţa', None), 'Constanţa')
 

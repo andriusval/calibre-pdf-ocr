@@ -951,6 +951,11 @@ class SectionNumbers(unittest.TestCase):
         for numbers in ([1, 1, 3, 4, 5], [1, 2, 1, 4, 5], [1, 2, 3, 1, 4, 5]):
             self.assertEqual([h for h in self.heads(section_pages(numbers)) if h != '1'], ['2', '3', '4', '5'])
 
+    def test_misread_large_number_does_not_cut_a_row(self):
+        for numbers in ([1, 2, 3, 4, 8, 6, 7, 8, 9], [1, 2, 8, 4, 5, 6, 7], [1, 2, 18, 3, 4, 5, 6, 7], [1, 2, 2, 3, 4, 5, 6]):
+            heads = self.heads(section_pages(numbers))
+            self.assertLessEqual({str(n) for n in range(1, numbers[-1] + 1)}, set(heads), numbers)
+
     def test_arabic_chapters_between_roman_parts_keep_their_numbers(self):
         self.assertEqual(self.heads(section_pages(['I', 8, 9, 'H', 10, 11, 12, 'III', 13, 14, 'IV', 15])),
                          ['I', '8', '9', '10', '11', '12', 'III', '13', '14', 'IV', '15'])
@@ -1216,7 +1221,7 @@ class PageNumbers(unittest.TestCase):
     def test_marks_at_the_place_of_the_page_number_go(self):
         for text in ('716', 'J57', '2Z3'):
             self.assertNotEqual(self.misread_book(text).pages[4].lines[-1].role, 'text', text)
-        for text in ('Mm', 'Jā', 'J.', 'V', 'x=1', '1/2', '9 d.', '***', 'Ні'):
+        for text in ('Mm', 'Jā', 'J.', 'V', 'x=1', '1/2', '9 d.', '3:2', '5,2', 'm²', '***', 'Ні'):
             self.assertEqual(self.misread_book(text).pages[4].lines[-1].role, 'text', text)
         self.assertEqual(self.misread_book('716', at=300 + 24 * PITCH).pages[4].lines[-1].role, 'text')
 
@@ -1452,7 +1457,9 @@ class SheetMarks(unittest.TestCase):
         self.assertEqual(self.kept(marks, number=lambda n: ''), list(marks))
         for text in ('1 Smith, History of Rome, p. 45.', '12 May 1987, Vilnius', '1. Ibid., p. 12'):
             self.assertEqual(self.kept({4: (text,)}), [4], text)
-        self.assertEqual(self.kept({20: ('1 The River and the Mill, p. 5',)}), [20])
+        for text in ('1 The River and the Mill, p. 5', '1 mother', '2 Kaunas'):
+            self.assertEqual(self.kept({20: (text,), 5: ('Kaunas my mother',)}), [20, 5], text)
+        self.assertEqual(self.kept({20: ('2 The River and the Mill',)}), [])
 
     def test_captions_and_notes_with_numbers_in_order_stay(self):
         for texts in (('1 pav.', '2 pav.', '3 pav.'), ('Fig. 1', 'Fig. 2', 'Fig. 3'), ('1 Ibid., p. 5', '1 Ibid., p. 6', '2 Ibid., p. 7'), ('1 The hills in winter', '2 The hills in winter', '3 The hills in winter')):

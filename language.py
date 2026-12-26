@@ -86,9 +86,12 @@ def found_text(code, model=None):
 
 def own_letters(text, lang):
     # A font with the wrong code page shows a Romanian letter for "ž", and Lithuanian and Latvian do not have that letter.
-    if (lang or '')[:2] in ('lt', 'lv') and sum(map(text.count, 'ţŢ')) > max(sum(map(text.count, 'žŽ')), OWN_SHARE * len(text)):
-        return text.translate(CODE_PAGE)
-    return text
+    wrong = sum(map(text.count, 'ţŢ')) if (lang or '')[:2] in ('lt', 'lv') else 0
+    if wrong <= sum(map(text.count, 'žŽ')):
+        return text
+    # The text can be XML, and its tags are no text of the book.
+    letters = sum(c.isalpha() for c in re.sub(r'<[^>]*>', '', text))
+    return text.translate(CODE_PAGE) if wrong > OWN_SHARE * letters else text
 
 
 def fold(word):

@@ -81,7 +81,7 @@ NUMBER_PLACE = 1.5
 NUMBER_SIZE = 1.5
 # A page number has more space to the text than a line of the text, in line steps.
 NUMBER_GAP = 1.3
-VALUE = re.compile(r'[=+<>%]|\d/\d|\.$')
+VALUE = re.compile(r'[=+<>%:,²³]|\d/\d|\.$')
 # The middle of a page number moves this part of the page width with the count of its digits.
 NUMBER_ACROSS = 0.05
 # The page numbers of a scan of two printed pages stand in this part of its width at each side.
@@ -529,15 +529,20 @@ def mark_lone_sheet_marks(book):
     # A sheet number with the title in the row of a sure page number is a sheet mark, also when only one page has it.
     scales = book.point_scales()
     height = median([ln.box[3] * scales[page.number] for page in book.pages for ln in page.lines if ln.role == 'text' and len(ln.text.split()) >= BODY_WORDS], 0)
-    titles, marked = list(zip(book.pages, _title_texts(book))), 0
+    # A note can have a word of any short line, so one mark needs the title in large type.
+    large = [(page, letters_of(' '.join(ln.text for ln in page.lines if ln.box[3] * scales[page.number] >= TITLE_SIZE * height))) for page in book.pages[:TITLE_PAGES]]
+    found = []
     for page in book.pages:
         mark = _foot_mark(page, height / scales[page.number])
         if not mark or not SHEET_MARK.fullmatch(mark[0].text.strip()) or not any(o.role == 'page_number' for o in mark[1]):
             continue
-        letters = letters_of(mark[0].text)
+        found.append((page, mark[0], letters_of(mark[0].text)))
+    counts, short = collections.Counter(letters for _, _, letters in found), list(zip(book.pages, _title_texts(book)))
+    marked = 0
+    for page, ln, letters in found:
         # A page of the front does not show its own title, and OCR can misread the last letter.
-        if any(p is not page and _shared_letters(letters, title) >= len(letters) - 1 for p, title in titles):
-            mark[0].role = 'running_head'
+        if any(p is not page and _shared_letters(letters, title) >= len(letters) - 1 for p, title in (short if counts[letters] > 1 else large)):
+            ln.role = 'running_head'
             marked += 1
     return marked
 
@@ -675,9 +680,13 @@ def mark_title_numbers(book):
 def number_rows(found):
     # Gives the rows of rising numbers as lists of places, and the numbers 1 and 2 start a new part of the book.
     values = [n for n, _, _ in found]
-    # OCR can lose the 1 of a part, so three numbers in order after a larger number start a part too.
-    starts = [0] + [k for k in range(1, len(found) - 1) if values[k:k + 2] == [1, 2]
-                    or values[k] <= values[k - 1] and values[k:k + 3] == list(range(values[k], values[k] + 3))] + [len(found)]
+    starts = [0]
+    for k in range(1, len(found) - 1):
+        # OCR can lose the 1 of a part, so three numbers in order start a part when the part before has them.
+        again = values[k] < values[k - 1] and values[k] in values[starts[-1]:k] and values[k:k + 3] == list(range(values[k], values[k] + 3))
+        if values[k:k + 2] == [1, 2] or again:
+            starts.append(k)
+    starts.append(len(found))
     return [[k + a for k in row] for a, b in zip(starts, starts[1:]) for row in _part_rows(found[a:b])]
 
 
