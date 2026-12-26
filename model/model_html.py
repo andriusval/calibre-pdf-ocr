@@ -111,6 +111,8 @@ RUNOVER_TIGHT = 0.5
 RUNOVER_FULL = 0.45
 # A style that covers this part of the letters of a book is its normal type, so it marks no word.
 BOOK_STYLE = 0.8
+# This part of the letters can lose the style by an error, also inside the lines.
+STYLE_NOISE = 0.05
 # Lines that cover more than this part of the page width are prose with a ragged right edge.
 FREE_VERSE_WIDTH = 0.8
 # Two or more empty lines between paragraphs mark a new scene, but a larger gap is the layout of a title page.
@@ -235,6 +237,8 @@ class _Rules:
         self.listed = {}
         # The numbers of the entries without a page number.
         self.open_entries = frozenset()
+        # True for a book of poems where the ends of long lines stand at the right edge below them.
+        self.runovers = False
         # The numbers of the entries that go on in the next line of the contents.
         self.long_entries = frozenset()
 
@@ -400,16 +404,20 @@ def _drop_book_style(book):
     words = [wd for page in book.pages for ln in page.lines if ln.role == 'text' for wd in ln.words]
     letters = sum(len(wd.text) for wd in words)
     for style in 'bi':
-        if letters and sum(len(wd.text) for wd in words if style in (wd.style or '')) >= BOOK_STYLE * letters:
+        other = sum(len(wd.text) for wd in words if style not in (wd.style or ''))
+        # Words of another type inside the lines stand out, so then the style of the book stays.
+        inside = sum(len(wd.text) for page in book.pages for ln in page.lines if ln.role == 'text' and any(style in (wd.style or '') for wd in ln.words)
+                     for wd in ln.words if style not in (wd.style or ''))
+        if letters and other <= (1 - BOOK_STYLE) * letters and 2 * inside <= max(other, STYLE_NOISE * letters):
             for page in book.pages:
                 for ln in page.lines:
                     ln.words = [dataclasses.replace(wd, style=wd.style.replace(style, '')) if style in (wd.style or '') else wd for wd in ln.words]
 
 
-def _runovers(lines, height):
+def _run_ends(lines, height):
     # The end of a verse line that is too long for the page stands below it at the right edge.
     if not lines:
-        return set()
+        return [], [], 0
     left, right = min(ln.left for ln in lines), max(ln.right for ln in lines)
     width = right - left
     found = [(a, b) for a, b in zip(lines, lines[1:]) if a.part is b.part and 0 < b.top - a.top <= STANZA_GAP * RUNOVER_STEP * height
@@ -419,10 +427,25 @@ def _runovers(lines, height):
     sure = [(a, b) for a, b in found if not (SENTENCE_END.search(a.text) and b.text[:1].isupper())]
     # The first word of the end has no room on the line above, but a step of the poet mostly has it.
     tight = sum(a.right + b.width * (len(b.text.split()[0]) + 1) / len(b.text) > right for a, b in sure)
+    return found, sure, tight
+
+
+def _book_runovers(pages, height):
+    # The printer can move more words than one to the next line, so all pages together show that these ends are no steps.
+    ends = [_run_ends(lines, height) for _, lines, _ in pages]
+    ends = [(sure, tight) for _, sure, tight in ends if len(sure) >= RUNOVERS]
+    return sum(tight for _, tight in ends) >= RUNOVER_TIGHT * max(1, sum(len(sure) for sure, _ in ends))
+
+
+def _runovers(lines, height):
+    found, sure, tight = _run_ends(lines, height)
+    if not tight:
+        return set()
+    right = max(ln.right for ln in lines)
     pairs = {id(ln) for pair in found for ln in pair}
     # In prose, most lines fill the column, also the lines without such an end.
     full = sum(id(ln) not in pairs and right - ln.right <= 2 * height for ln in lines)
-    if len(sure) < max(RUNOVERS, RUNOVER_SHARE * len(lines)) or tight < RUNOVER_TIGHT * len(sure) or full >= RUNOVER_FULL * (len(lines) - len(found)):
+    if len(sure) < max(RUNOVERS, RUNOVER_SHARE * len(lines)) or full >= RUNOVER_FULL * (len(lines) - len(found)):
         return set()
     return {id(b) for _, b in found}
 
@@ -600,11 +623,16 @@ def _readable(text, vocabulary, unsure=False):
 
 def _listed_levels(book, listed, new, poems, open_entries):
     # The titles that only the contents show get the level of the other titles there, so that equal poems are on one level.
-    lines, top, text = book.lines_by_page(), set(), set()
+    lines, top, text, own = book.lines_by_page(), set(), set(), set()
     # Only the headings above the first text of a page start it, so a chapter title below the title of its part counts too.
     for b in book.blocks:
         if b.lines and b.kind == 'section_header' and b.lines[0][0] not in text:
-            top.add(id(b))
+            ids = [id(lines[n][i]) for n, i, *_ in b.lines]
+            # A title below a heading that has its own page number in the contents, such as an author, is a part of it.
+            if b.lines[0][0] not in own:
+                top.add(id(b))
+            if not new.intersection(ids) and any(i in listed and listed[i] not in open_entries for i in ids):
+                own.add(b.lines[0][0])
         elif b.lines and b.kind != 'page_anchor':
             text.update(n for n, *_ in b.lines)
     heads = [(b, [id(lines[n][i]) for n, i, *_ in b.lines]) for b in book.blocks if b.kind == 'section_header' and b.lines]
@@ -940,6 +968,7 @@ def classify(book, log, outline=()):
             # Only body lines make a list, so a footnote or a heading with a number does not complete a run.
             body += [ln for ln in _notes(lines, height, pitch, cuts=rules.cuts)[0] if not rules.heading(ln, left, right)]
     rules.poems = _poem_book(pages, scales, rules, contents)
+    rules.runovers = rules.poems and _book_runovers(pages, rules.height)
     titles_of = model_contents.Titles().find(pages, contents, HEAD_SPACE * pitch)
     rules.listed, rules.open_entries, rules.long_entries = titles_of.lines, titles_of.open, titles_of.long
     starts = _lowered_starts(pages, scales, pitch)
@@ -1290,7 +1319,7 @@ class _Classifier:
         self.ragged = self._ragged(self.text_lines)
         rest = [ln for ln in self.text_lines if not rules.heading(ln, self.left, self.right)]
         self.verse = _verse(rest, self.left, rules.height) or _free_verse(rest, rules.height, self.span, self.verse_width if self.last_verse else 0, rules.poems)
-        self.over = _runovers(rest, rules.height) if rules.poems else set()
+        self.over = _runovers(rest, rules.height) if rules.runovers else set()
         self.verse = self.verse or bool(self.over)
         self.verse_width = max(ln.right for ln in rest) - min(ln.left for ln in rest) if self.verse else 0
         # A page with empty lines between all paragraphs uses them as layout, so a one-line scene break needs the only such gap.

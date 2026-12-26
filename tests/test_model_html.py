@@ -152,14 +152,14 @@ class Separators(unittest.TestCase):
         return out
 
     def test_misread_rows_of_stars_are_separators(self):
-        reads = ['* * *', '* * *', '♦ * *', 'X- X- X-', ['*', '*', '*'], '* x- t^-', '*']
+        reads = ['* * *', '* * *', '♦ * *', 'X- X- X-', ['*', '*', '*'], '* x- t^-', '*', 'ss* X- X-', '* « *', '** *']
         book = classify(self.pages(reads))
-        self.assertEqual([text for _, _, text in blocks(book) if len(text) < 12], ['* * *'] * 7)
+        self.assertEqual([text for _, _, text in blocks(book) if len(text) < 12], ['* * *'] * 10)
         self.assertFalse([b for b in blocks(book) if b[0] == 'section_header'])
 
     def test_short_lines_beside_separators_stay(self):
         # A number, a word, an omitted line of a poem and the initials of a person are no stars.
-        reads = ['* * *', '* * *', '* * *', '12', 'Ah!', '— — —', 'J. K.', 'IV', '* II *', 'V. *', 'x-y = z', 'a^n = b', 'Ah- no!']
+        reads = ['* * *', '* * *', '* * *', '12', 'Ah!', '— — —', 'J. K.', 'IV', '* II *', 'V. *', 'x-y = z', 'a^n = b', 'Ah- no!', 'No- no-']
         book = book_model.Book('en', pages=self.pages(reads))
         self.assertEqual(model_separators.mark_separators(book), 3)
         self.assertEqual([p.lines[12].text for p in book.pages[3:]], reads[3:])
@@ -2259,6 +2259,22 @@ class Contents(unittest.TestCase):
         book = classify(poems[:5] + [page(12, rows)] + poems[5:])
         lines = book.lines_by_page()
         self.assertEqual({b.kind for b in book.blocks for ref in b.lines or [] if 'John Hill' in lines[ref[0]][ref[1]].text}, {'text'})
+
+    def test_title_below_a_listed_author_is_no_chapter(self):
+        titles = [[f'{t} Hill', f'A story about {w}'] for t, w in zip(('John', 'Mary', 'Anna', 'Peter', 'Ruth', 'Paul'), WORDS)]
+        pages = self.chapters(titles, [f'{t} ..... {1 + 2 * k}' for k, pair in enumerate(titles) for t in pair])
+        for p in pages[3::2]:
+            title = p.lines[1]
+            title.box = (LEFT + 300, title.box[1] + 50, 600, 40)
+        self.assertEqual([level for level, _ in self.heads(pages)], [1, 2] * 6)
+
+    def test_few_words_in_another_type_keep_the_style_of_the_book(self):
+        pages = [body_page(n) for n in range(1, 5)]
+        for p in pages:
+            for ln in p.lines:
+                ln.words = [book_model.Word(t, ln.box, '' if k == 3 else 'i') for k, t in enumerate(ln.text.split())]
+        classify(pages)
+        self.assertEqual({w.style for p in pages for ln in p.lines for w in ln.words}, {'', 'i'})
 
     def test_style_of_the_whole_book_marks_no_word(self):
         pages = [body_page(n) for n in range(1, 5)]

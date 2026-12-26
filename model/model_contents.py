@@ -20,6 +20,8 @@ LABEL = re.compile(r'\W*(?:[^\W\d_]{3,}\W{1,2}(?:\d{1,2}|[IVXL]+)|(?:\d{1,2}|[IV
 LABELS = 3
 # The first line of a long entry is this part of the width of the contents, and the title of a part is mostly shorter.
 FULL_ENTRY = 0.6
+# The title of a part can stand in the centre, so a long entry starts near the left edge.
+ENTRY_INDENT = 0.1
 # A page of the contents has this many page numbers.
 NUMBERED_ENTRIES = 2
 # An entry and its title differ only by a few OCR errors, and a short text must be equal.
@@ -74,7 +76,7 @@ def read_entries(pages, contents, below=True):
                 text = text[:end.start(1)]
             elif start:
                 number, text = int(start.group(1)), text[start.end():]
-            entry = Entry(text, number, before, ln.right - left >= FULL_ENTRY * (right - left))
+            entry = Entry(text, number, before, ln.left - left <= ENTRY_INDENT * (right - left) and ln.right - left >= FULL_ENTRY * (right - left))
             if entry.keys:
                 out.append(entry)
             before = '' if number is not None else entry.text
