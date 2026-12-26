@@ -264,6 +264,8 @@ class _Rules:
         self.long_entries = frozenset()
         # The ids of the lines with only the name of a speaker, in a play.
         self.speakers = frozenset()
+        # The counts of the words after a hyphen at a line end, because such a part of a word is no word of the book.
+        self.fragments = {}
 
     def indented(self, ln, left):
         return left is not None and INDENT_MIN * self.height <= ln.left - left <= INDENT_MAX * self.height
@@ -356,10 +358,16 @@ class _Rules:
         # A hyphen at a line end goes, unless the book has the same word with its hyphen more often than without it.
         m = SPLIT_END.search(a.text)
         first = WORD.match(b.text)
-        if not m or not first or not b.text[:1].islower():
+        if not m or not first:
             return False
         joined = (m.group(1) + first.group(0)).lower()
         hyphened = (m.group(1) + '-' + first.group(0)).lower()
+        if min(len(m.group(1)), len(first.group(0))) > 1 and (m.group(1) + first.group(0)).isupper():
+            # A double name in capitals can break at its own hyphen, and then its second part is mostly a word of the book too.
+            alone = self.vocabulary.get(first.group(0).lower(), 0) - self.fragments.get(first.group(0).lower(), 0)
+            return self.vocabulary.get(joined, 0) > self.vocabulary.get(hyphened, 0) or not self.vocabulary.get(hyphened, 0) and alone <= 0
+        if not b.text[:1].islower():
+            return False
         # A split leaves two letters or more on a line, so one letter before the hyphen is a part of a name such as "L-aspartil".
         if len(m.group(1)) == 1:
             return False
@@ -1130,6 +1138,8 @@ def classify(book, log, outline=()):
     rules = _Rules(height, size, pitch, _vocabulary(every), sections, strays)
     rules.spaced = _spaced_book(pages, rules)
     rules.speakers = _speakers(every)
+    parts = [WORD.match(b.text) for a, b in zip(every, every[1:]) if SPLIT_END.search(a.text)]
+    rules.fragments = collections.Counter(m.group(0).lower() for m in parts if m)
     log.info(f'PDF OCR: own HTML: body line height {height:.1f} pt, word height {size:.1f} pt, line pitch {pitch:.1f} pt, '
              f'{furniture} running heads and page numbers, {noise} noise lines, {separators} separators, {captions} photo captions, {numbers} chapter numbers, {capitals} small letters read as capitals')
     head_pages = _head_pages(book)

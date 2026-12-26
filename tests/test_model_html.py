@@ -1767,6 +1767,17 @@ class Dashes(unittest.TestCase):
         with open(path, encoding='utf-8') as f:
             self.assertIn('Jie nenorė tumėte matyti, kaip nenorėtumėte.', f.read())
 
+    def test_name_in_capitals_loses_the_hyphen_of_a_line_end(self):
+        def joins(*texts, extra=''):
+            rows = prose(300, 2, last_full=True)
+            rows += [line(LEFT, 300 + (2 + k) * PITCH, text, width=RIGHT - LEFT) for k, text in enumerate(texts)]
+            return [ref[2] for b in classify([page(1, rows + prose(300 + 12 * PITCH, 5) + [line(LEFT, 2000, extra or 'the end of the day')])]).blocks for ref in b.lines[1:]]
+        self.assertIn('glue', joins('and the river ran past the mill of LO-', 'TOSAS and the boys watched it from the bank'))
+        # The second part is a word of the book, or the book has the name with its hyphen.
+        self.assertNotIn('glue', joins('and the river ran past the mill of KENT-', 'SUSSEX and the boys watched it from the bank', extra='the road to Sussex'))
+        self.assertNotIn('glue', joins('and the river ran past the mill of KENT-', 'SUSSEX and the boys watched it from the bank', extra='the road to Kent-Sussex'))
+        self.assertNotIn('glue', joins('and the river ran past the mill of L-', 'TOSAS and the boys watched it from the bank'))
+
     def test_compound_inside_a_line_keeps_its_hyphen(self):
         from calibre_plugins.pdf_ocr.repair import word_repair
         html = '<body><p>Die Schiller-Straße.</p>'
