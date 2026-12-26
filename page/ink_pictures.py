@@ -41,6 +41,13 @@ FRAME_CELLS = 4
 TABLE_MIN_CONF = 85
 # The lines of a table fill its height, but the names under two photos stand in one part of the box.
 TABLE_MIN_HEIGHT = 0.5
+# In a group of photos, at least this part of the box has solid ink, in squares of so many cells.
+SOLID_CELLS = 9
+SOLID_SHARE = 0.1
+# At least this part of the words between the photos stands on the paper.
+PAPER_WORDS = 0.8
+# In the box of a word on the paper, at least this part of the pixels is light.
+PAPER_LIGHT = 0.5
 
 
 def _merge_boxes(boxes):
@@ -166,6 +173,16 @@ def _line_picture(grid, w, x0, y0, x1, y1):
     return sum(sum(grid[y * w + left:y * w + right]) for y in range(top, bottom)) >= LINE_MIN_FILL * (right - left) * (bottom - top)
 
 
+def _photo_group(cells, solid, text, dark, f):
+    # Tells if a box has large dark areas and its words stand beside them, unlike the words in the shaded cells of a table.
+    x0, y0, x1, y1 = cells
+    if solid.crop(cells).histogram()[255] < SOLID_SHARE * (x1 - x0) * (y1 - y0):
+        return False
+    inside = [(x, y, x + w, y + h) for x, y, w, h, *_ in text if x0 * f <= x + w / 2 <= x1 * f and y0 * f <= y + h / 2 <= y1 * f]
+    light = [dark.crop(box).histogram()[0] >= PAPER_LIGHT * (box[2] - box[0]) * (box[3] - box[1]) for box in inside]
+    return sum(light) >= PAPER_WORDS * len(inside)
+
+
 def _sketch_rows(parts, boxes, words, dpi):
     # Returns the boxes around the sketches that stand side by side, because one alone can also be a mark or the rest of a stamp.
     def empty(box):
@@ -230,6 +247,7 @@ def ink_pictures(image_path, words, dpi=DPI, contrast=INK_CONTRAST, max_gray=INK
     core = core.filter(ImageFilter.MaxFilter(3)).filter(ImageFilter.MinFilter(3))
     side, area = PICTURE_MIN_SIDE * dpi, PICTURE_MIN_AREA * dpi * dpi
     boxes, sketches = [], []
+    solid = core.filter(ImageFilter.MinFilter(SOLID_CELLS))
     cells_of_page = bytearray(core.tobytes().translate(ONE))
     for x0, y0, x1, y1, cells in _components(cells_of_page, w, h):
         box = (x0 * f, y0 * f, (x1 - x0) * f, (y1 - y0) * f)
@@ -238,7 +256,8 @@ def ink_pictures(image_path, words, dpi=DPI, contrast=INK_CONTRAST, max_gray=INK
             sketches.append(box)
         if min(box[2], box[3]) < side or box[2] * box[3] < area or max(box[2], box[3]) > PICTURE_MAX_RATIO * min(box[2], box[3]):
             continue
-        if cells < INK_MIN_FILL * (x1 - x0) * (y1 - y0) and not _line_picture(cells_of_page, w, x0, y0, x1, y1) or _table(box, text, words):
+        if cells < INK_MIN_FILL * (x1 - x0) * (y1 - y0) and not _line_picture(cells_of_page, w, x0, y0, x1, y1) or (
+                _table(box, text, words) and not _photo_group((x0, y0, x1, y1), solid, text, dark, f)):
             continue
         boxes.append(box)
     # A chapter number can be one sign, and it can stand between two ornaments.
