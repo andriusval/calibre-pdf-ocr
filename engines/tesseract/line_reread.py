@@ -6,6 +6,7 @@ import difflib
 import time
 from calibre_plugins.pdf_ocr.engines.tesseract.word_reread import kept_letters
 from calibre_plugins.pdf_ocr.page.common import CORE_RE, WORD_RE, word_core
+from calibre_plugins.pdf_ocr.repair.word_repair import fold
 
 # A word that the book has this many times is a name or a term, not an OCR error.
 BOOK_WORD = 3
@@ -18,6 +19,7 @@ SURE_CONF = 93
 # The line box grows by this part of its height on each side, so that the read sees the marks of the letters.
 PAD = 0.3
 MAX_LENGTH_CHANGE = 2
+SHORT_WORD = 4
 MIN_KEPT = 0.5
 # The hyphen, the soft hyphen, the not sign that OCR reads for it, and the Unicode hyphen.
 HYPHENS = '-' + chr(0xad) + chr(0xac) + chr(0x2010)
@@ -139,6 +141,14 @@ def choose(parts, reads, known, counts):
     return out
 
 
+def foreign_mark(ln, k, new, known):
+    # A new mark on a short word between two unknown words is wrong, because "del" in "Costa del Sol" is a foreign word.
+    core = word_core(ln.words[k].text)
+    beside = [word_core(wd.text) for wd in (*ln.words[max(0, k - 1):k], *ln.words[k + 1:k + 2])]
+    return (len(core) <= SHORT_WORD and fold(core) == fold(word_core(new)) and len(beside) == 2
+            and all(word.isalpha() and not known(word) for word in beside))
+
+
 def split_words(ln):
     # Each word of a line needs its own box, because later steps find the place of a mark by the boxes of the words.
     words = []
@@ -186,6 +196,8 @@ def reread(model, plugin_path, tess, pdf_path, lang_code, log, sure_conf=SURE_CO
     changed = 0
     for parts in found:
         new = choose([ln.words[k].text for _, ln, k in parts], [reads[id(ln)].get(k) for _, ln, k in parts], known, counts)
+        if new and len(parts) == 1 and foreign_mark(*parts[0][1:], new[0], known):
+            continue
         for (_, ln, k), word in zip(parts, new or ()):
             ln.words[k].text = word
         changed += bool(new)

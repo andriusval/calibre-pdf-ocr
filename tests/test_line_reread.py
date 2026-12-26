@@ -69,6 +69,16 @@ class Match(unittest.TestCase):
         self.assertEqual(line_reread.match(['jis', 'namo'], ['jis', 'ėjo', 'namo']), {0: ['jis'], 1: ['namo']})
 
 
+class ForeignMarks(unittest.TestCase):
+    def test_a_short_word_between_foreign_words_gets_no_new_mark(self):
+        def wrong(text, k, new):
+            return line_reread.foreign_mark(model(text).pages[0].lines[0], k, new, known)
+        self.assertTrue(wrong('jis Costa jo Sol', 2, 'jõ'))
+        self.assertFalse(wrong('jis Costa jo namo', 2, 'jõ'))
+        self.assertFalse(wrong('jis Costa jx Sol', 2, 'jo'))
+        self.assertFalse(wrong('jis Costa gatve Sol', 2, 'gatvė'))
+
+
 class Choose(unittest.TestCase):
     def choose(self, parts, reads, book=''):
         return line_reread.choose(parts, reads, known, collections.Counter(book.lower().split()))

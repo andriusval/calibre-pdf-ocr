@@ -17,6 +17,7 @@ MAX_EDITS = 2
 MAX_LENGTH_CHANGE = 1
 # A short OCR word, such as a list mark or an abbreviation, is too often a correct word that the dictionary does not know.
 MIN_WORD_LENGTH = 3
+SHORT_WORD = 4
 ABBREVIATION_LENGTH = 3
 # A PDF with fewer text layer words than this gives no useful comparison.
 MIN_LAYER_WORDS = 50
@@ -794,6 +795,14 @@ def _abbreviation(m):
     return len(m.group(0)) <= ABBREVIATION_LENGTH and after is not None and (after.group(1).islower() or after.group(1) in ',;:)0123456789')
 
 
+def _foreign_place(m, unknown):
+    # A short word between two unknown words is mostly a part of a foreign title or name, such as "Costa del Sol".
+    if len(m.group(0)) > SHORT_WORD:
+        return False
+    before, after = re.search(r'([^\W\d_]+) $', m.string[:m.start()]), re.match(r' ([^\W\d_]+)', m.string[m.end():])
+    return before is not None and after is not None and unknown(before.group(1)) and unknown(after.group(1))
+
+
 def fix_marks(html, recognized, unsure, valid):
     # OCR can lose the mark of a letter, as in "i" for "į", so an unknown unsure word gets its clear form with other marks.
     head, body = _split_body(html)
@@ -812,7 +821,7 @@ def fix_marks(html, recognized, unsure, valid):
 
     def fix(m):
         nonlocal count
-        if m.group(0) not in fixes or _abbreviation(m):
+        if m.group(0) not in fixes or _abbreviation(m) or _foreign_place(m, lambda word: not recognized(word) and word not in fixes):
             return m.group(0)
         count += 1
         return fixes[m.group(0)]

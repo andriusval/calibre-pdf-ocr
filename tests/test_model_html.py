@@ -1891,6 +1891,12 @@ class Dashes(unittest.TestCase):
         # At the end of a sentence, a short word is a usual word.
         self.assertEqual((out, count), ('<body><p>Zr. op. ost., p. 5, ošt ir ošt. Jis</p>', 2))
 
+    def test_short_word_of_a_foreign_title_keeps_its_letters(self):
+        from calibre_plugins.pdf_ocr.repair import word_repair
+        html = '<body><p>Costa del Sol, jis del jo, del Sol</p>'
+        out, count = word_repair.fix_marks(html, {'dėl', 'jis', 'jo'}.__contains__, {'del'}, {'del': 'dėl'}.get)
+        self.assertEqual((out, count), ('<body><p>Costa del Sol, jis dėl jo, dėl Sol</p>', 2))
+
     def test_text_layer_word_with_a_new_capital_does_not_replace_a_word(self):
         from calibre_plugins.pdf_ocr.repair import word_repair
         known = {'jis', 'Kure', 'kūrė', 'namus', 'Išėjo'}
