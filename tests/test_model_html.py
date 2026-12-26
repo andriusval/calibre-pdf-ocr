@@ -1460,6 +1460,8 @@ class SheetMarks(unittest.TestCase):
         for text in ('1 The River and the Mill, p. 5', '1 mother', '2 Kaunas'):
             self.assertEqual(self.kept({20: (text,), 5: ('Kaunas my mother',)}), [20, 5], text)
         self.assertEqual(self.kept({20: ('2 The River and the Mill',)}), [])
+        self.assertEqual(self.kept({20: ('1 river',)}), [20])
+        self.assertEqual(self.kept({20: ('1 mother',), 31: ('3 mother',), 5: ('Kaunas my mother',)}), [20, 31, 5])
 
     def test_captions_and_notes_with_numbers_in_order_stay(self):
         for texts in (('1 pav.', '2 pav.', '3 pav.'), ('Fig. 1', 'Fig. 2', 'Fig. 3'), ('1 Ibid., p. 5', '1 Ibid., p. 6', '2 Ibid., p. 7'), ('1 The hills in winter', '2 The hills in winter', '3 The hills in winter')):

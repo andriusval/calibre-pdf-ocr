@@ -530,7 +530,10 @@ def mark_lone_sheet_marks(book):
     scales = book.point_scales()
     height = median([ln.box[3] * scales[page.number] for page in book.pages for ln in page.lines if ln.role == 'text' and len(ln.text.split()) >= BODY_WORDS], 0)
     # A note can have a word of any short line, so one mark needs the title in large type.
-    large = [(page, letters_of(' '.join(ln.text for ln in page.lines if ln.box[3] * scales[page.number] >= TITLE_SIZE * height))) for page in book.pages[:TITLE_PAGES]]
+    large = []
+    for page in book.pages[:TITLE_PAGES]:
+        shown = [letters_of(ln.text) for ln in page.lines if ln.box[3] * scales[page.number] >= TITLE_SIZE * height and letters_of(ln.text)]
+        large += [(page, ''.join(shown[a:b])) for a in range(len(shown)) for b in range(a + 1, min(a + TITLE_ROW, len(shown)) + 1)]
     found = []
     for page in book.pages:
         mark = _foot_mark(page, height / scales[page.number])
@@ -540,8 +543,9 @@ def mark_lone_sheet_marks(book):
     counts, short = collections.Counter(letters for _, _, letters in found), list(zip(book.pages, _title_texts(book)))
     marked = 0
     for page, ln, letters in found:
-        # A page of the front does not show its own title, and OCR can misread the last letter.
-        if any(p is not page and _shared_letters(letters, title) >= len(letters) - 1 for p, title in (short if counts[letters] > 1 else large)):
+        # The whole title must stand in the mark, and OCR can misread a letter, but the author of many marks can lack the first name.
+        named = any(p is not page and _shared_letters(letters, title) >= max(len(letters), len(title)) - 1 for p, title in large)
+        if named or counts[letters] >= SHEET_MARKS and any(p is not page and _shared_letters(letters, title) >= len(letters) - 1 for p, title in short):
             ln.role = 'running_head'
             marked += 1
     return marked
