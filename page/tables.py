@@ -143,8 +143,8 @@ def _hidden_parts(page, places, rows, rules, pad):
                 continue
             # The boxes of the words are not exact, so ink beside a word counts less than one lost digit away from the words.
             inner = (box[0] + side, box[1] + side, box[2] - side, box[3] - side)
-            # A head that reads upward in a narrow cell is always misread, and the book loses nothing more in a table.
-            upward = cells is head and cell and box[3] - box[1] >= 2 * (box[2] - box[0])
+            # A head that reads upward in a narrow cell gives only misread marks, so a cell with a real word is not such a head.
+            upward = cells is head and cell and not any(re.search(r'[^\W\d_]{2}', w[5]) for w in cell) and box[3] - box[1] >= 2 * (box[2] - box[0])
             if not upward and ink(far, inner) > LOST_INK * height ** 2 or ink(dark, inner) > height ** 2:
                 return True
             share = ink(pale, box) / max(1, ink(free, box))
