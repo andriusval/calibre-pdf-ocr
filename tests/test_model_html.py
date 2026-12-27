@@ -1673,6 +1673,67 @@ class PageNumbers(unittest.TestCase):
         self.assertEqual([[ln.role for ln in book.pages[n - 1].lines[-2:]] for n in marked], [['page_number', 'running_head']] * 3)
 
 
+class NumbersInTheSideMargin(unittest.TestCase):
+    def side_page(self, n, mark, apart=False, first=None):
+        # The number stands in the outer margin beside the first line, in one line with it or alone.
+        p = body_page(n)
+        top = p.lines[0]
+        if first:
+            top = p.lines[0] = line(LEFT, 300, first, width=RIGHT - LEFT)
+        right = n % 2 == 0
+        words = [book_model.Word(t, ((RIGHT + 90 if right else 60) + 50 * k, 300, 40, LINE), '', 90.0) for k, t in enumerate(mark.split())]
+        if apart:
+            p.lines.insert(0, book_model.Line((words[0].box[0], 306, 50 * len(words), LINE), mark, words))
+        else:
+            every = top.words + words if right else words + top.words
+            left = min(w.box[0] for w in every)
+            p.lines[0] = book_model.Line((left, 300, max(w.box[0] + w.box[2] for w in every) - left, LINE), ' '.join(w.text for w in every), every)
+        return p
+
+    def firsts(self, book):
+        return [min((ln for ln in p.lines if ln.role == 'text'), key=lambda ln: ln.box[1]).text for p in book.pages]
+
+    def test_only_the_number_and_its_bar_go(self):
+        for apart in (False, True):
+            pages = [self.side_page(n, f'| {n + 20}' if n % 2 == 0 else f'{n + 20} |', apart) for n in range(1, 13)]
+            book = classify(pages)
+            self.assertEqual(self.firsts(book), [body_page(n).lines[0].text for n in range(1, 13)])
+            self.assertEqual(book.page_offset, -20)
+            self.assertNotRegex(text_of(book), r'\d')
+
+    def test_a_bar_read_as_a_digit_or_a_letter_goes_too(self):
+        marks = {2: '122', 3: '231', 4: 'I 24', 6: '| 2', 8: '| 23'}
+        book = classify([self.side_page(n, marks.get(n, f'| {n + 20}')) for n in range(1, 13)])
+        self.assertEqual(self.firsts(book), [body_page(n).lines[0].text for n in range(1, 13)])
+        self.assertNotRegex(text_of(book), r'\d')
+
+    def test_a_number_that_does_not_go_up_with_the_pages_stays(self):
+        book = classify([self.side_page(n, str(n * n % 90 + 5)) for n in range(1, 13)])
+        self.assertEqual(sum(ln.role == 'page_number' for p in book.pages for ln in p.lines), 0)
+
+    def test_the_first_line_can_have_a_number_of_its_own(self):
+        book = classify([self.side_page(n, f'{n + 20} |' if n % 2 else f'| {n + 20}', first='In 1968 the river ran past the old mill of the town') for n in range(1, 3)]
+                        + [self.side_page(n, f'{n + 20} |' if n % 2 else f'| {n + 20}') for n in range(3, 13)])
+        self.assertEqual(text_of(book).count('1968'), 2)
+
+    def test_a_running_head_beside_the_number_still_goes(self):
+        pages = []
+        for n in range(1, 13):
+            p = self.side_page(n, f'{n + 20} |' if n % 2 else f'| {n + 20}', first='Pictures of the Town')
+            for ln in p.lines[1:]:
+                ln.box = (ln.box[0], ln.box[1] + 80, *ln.box[2:])
+            pages.append(p)
+        self.assertNotIn('Pictures', text_of(classify(pages)))
+
+    def test_the_last_short_line_of_a_note_is_no_running_foot(self):
+        pages = []
+        for n in range(1, 13):
+            p = body_page(n)
+            p.lines += [line(LEFT, 1840, f'{n} John Smith, The river and the mill of the old town, London:', 28, RIGHT - LEFT), line(LEFT, 1882, f'p. {n * 7 + 40}-{n * 7 + 52}.', 28, 180)]
+            pages.append(p)
+        self.assertEqual(text_of(classify(pages)).count('p. '), 12)
+
+
 class YearsBelowPoems(unittest.TestCase):
     def pages(self, years, numbers=True, size=LINE, first=1):
         out = []

@@ -379,7 +379,9 @@ class _Furniture:
                     rows.append((row, apart))
                     # A head has a large gap or smaller type, and a next row needs a longer word, so dialogue and footnotes stay text.
                     heads_here = [ln for ln in row if (apart or self.small_type(ln, scale)) and self.candidate(ln, scale, page)
-                                  and (before is None or len(letters_of(ln.text)) >= 3)]
+                                  and (before is None or len(letters_of(ln.text)) >= 3)
+                                  # The last line of a note can be only a page of a book, which repeats on many pages as a head does.
+                                  and (place == 'top' or apart or len(letters_of(ln.text)) >= 3)]
                     for ln in heads_here:
                         self.note(ln, place, page, lead=True)
                         if before is not None:
@@ -1259,9 +1261,85 @@ def offset_parts(marks):
     return tuple(out)
 
 
-def _numbered_heads(pages):
+# A page number in the side margin, with the bar beside it, which OCR can read as a letter or as the digit 1.
+SIDE_NUMBER = re.compile(r'[^\w\s]*\s*[IĮl]?\W*(\d{1,5})\W*[IĮl]?\W*', re.ASCII)
+# This many near pages have their number at the same place, with numbers that go up with the pages.
+SIDE_PAGES = 3
+# The first line of the text has at most this many usual line steps to the next line, but a running head has more.
+SIDE_STEP = 1.35
+# This part of the other lines leaves the margin free.
+SIDE_FREE = 0.9
+
+
+def _side_values(digits):
+    # The bar beside the number can be read as the digit 1, so the number without it counts too.
+    return {int(d) for d in (digits, digits[1:] if digits[0] == '1' else '', digits[:-1] if digits[-1] == '1' else '') if 0 < len(d) <= 4}
+
+
+def _side_number(page):
+    # Gives the digits of a number in the margin beside the first line, its (line, words) and the text of the row, or None.
+    text = [ln for ln in page.lines if ln.role == 'text' and ln.text.strip()]
+    if len(text) <= PAGE_BODY_LINES or not all(w.box for ln in text for w in ln.words):
+        return None
+    first = min(text, key=lambda ln: ln.box[1])
+    height = median([ln.box[3] for ln in text])
+    row = [ln for ln in text if ln.box[1] - first.box[1] < 0.75 * height]
+    rest = sorted((ln for ln in text if ln not in row), key=lambda ln: ln.box[1])
+    if len(rest) < PAGE_BODY_LINES or any(ln.text.split() != [w.text for w in ln.words] for ln in row):
+        return None
+    steps = [b.box[1] - a.box[1] for a, b in zip(rest, rest[1:]) if b.box[1] - a.box[1] > height / 2]
+    # Many small notes make the usual step small, so the step below the next line counts too.
+    if rest[0].box[1] - max(ln.box[1] for ln in row) > SIDE_STEP * max(median(steps, height), steps[0] if steps else 0):
+        return None
+    lefts, rights = sorted(ln.box[0] for ln in rest), sorted(ln.box[0] + ln.box[2] for ln in rest)
+    k = int((1 - SIDE_FREE) * len(rest))
+    left, right = lefts[k] - height / 2, rights[-1 - k] + height / 2
+    for outside in (lambda w: w.box[0] + w.box[2] <= left, lambda w: w.box[0] >= right):
+        cut = [(ln, [w for w in ln.words if outside(w)]) for ln in row]
+        words = sorted((w for _, found in cut for w in found), key=lambda w: w.box[0])
+        kept = ' '.join(w.text for ln, found in cut for w in ln.words if not any(w is f for f in found))
+        m = SIDE_NUMBER.fullmatch(' '.join(w.text for w in words))
+        if m and WORD_RE.search(kept):
+            return m.group(1), [(ln, found) for ln, found in cut if found], letters_of(kept)
+    return None
+
+
+def cut_side_numbers(book):
+    # A page number in the side margin can be in one line with the text, so only the number goes; returns {page: number}.
+    found = {page.number: side for page in book.pages if (side := _side_number(page))}
+    # A running head repeats, so its line is no text beside a number.
+    heads = collections.Counter(letters for _, _, letters in found.values())
+    found = {number: side for number, side in found.items() if heads[side[2]] < SIDE_PAGES}
+    offsets = {number: {number - v for v in _side_values(side[0])} for number, side in found.items()}
+    count = {number: collections.Counter(d for other, diffs in offsets.items() if other != number and abs(other - number) <= REPEAT_SPAN for d in diffs)
+             for number in found}
+    sure = {number: max((d for d in diffs if count[number][d] >= SIDE_PAGES), key=lambda d: (count[number][d], d), default=None) for number, diffs in offsets.items()}
+    out = {}
+    for number, (digits, cut, _) in found.items():
+        offset = sure[number]
+        if offset is None:
+            # A misread number keeps most of its digits, and the pages near it give the true one.
+            near = [d for other, d in sure.items() if d is not None and abs(other - number) <= REPEAT_SPAN]
+            offset = next((d for d, n in collections.Counter(near).most_common() if n >= SIDE_PAGES
+                           and any(_near_number(str(v), str(number - d)) or str(number - d).startswith(str(v)) for v in _side_values(digits))), None)
+        if offset is None:
+            continue
+        out[number] = number - offset
+        for ln, words in cut:
+            if len(words) == len(ln.words):
+                ln.role, ln.text = 'page_number', str(number - offset)
+                continue
+            # The word list of the line is a new one, because the saved model keeps the old one.
+            ln.words = [w for w in ln.words if not any(w is f for f in words)]
+            left, right = min(w.box[0] for w in ln.words), max(w.box[0] + w.box[2] for w in ln.words)
+            ln.box, ln.text = (left, ln.box[1], right - left, ln.box[3]), ' '.join(w.text for w in ln.words)
+    return out
+
+
+def _numbered_heads(pages, known=None):
     # Returns the lines of the running heads and page numbers, the counts of heads and numbers, and the page offset with its last page.
-    tops, numbers, ends, footers = {}, {}, {}, find_footers(pages)
+    known = known or {}
+    tops, numbers, ends, footers = {}, {}, {number: {value} for number, value in known.items()}, find_footers(pages)
     for number, (_, _, lines) in pages:
         if len(lines) < MIN_PAGE_LINES:
             continue
@@ -1269,14 +1347,15 @@ def _numbered_heads(pages):
         row = sorted((line for line in lines if line[1] < first[1] + first[3] / 2), key=lambda line: line[0])
         below = [line[1] for line in lines if line[1] >= first[1] + first[3] / 2 and is_word_line(line[4])]
         text = ' '.join(str(line[4]) for line in row)
-        if len(text.split()) <= NUMBERED_HEAD_WORDS and below:
+        # The first line beside a known number is text of the page, also when it ends with a number.
+        if len(text.split()) <= NUMBERED_HEAD_WORDS and below and number not in known:
             tops[number] = (row, text, min(below) - first[1])
         last = max(lines, key=lambda line: line[1] + line[3])
         if re.fullmatch(r'\W*\d{1,4}\W*', str(last[4])):
             # A small number under the text, as the signature mark of the printer, is not text either.
             small = last[3] < BODY_MIN * median([line[3] for line in lines]) and not YEAR.fullmatch(str(last[4]))
             numbers[number] = (last, int(re.sub(r'\D', '', str(last[4]))), small)
-        elif number in footers and len(str(last[4]).split()) <= NUMBERED_HEAD_WORDS:
+        elif number in footers and number not in known and len(str(last[4]).split()) <= NUMBERED_HEAD_WORDS:
             # A footer that repeats, with the series name and the page number at one end, gives the offset too; a footnote does not repeat.
             ends[number] = _end_numbers(str(last[4]))
     # The printed page number differs from the page of the PDF by the same offset on all pages of a part.
@@ -1339,14 +1418,14 @@ def _front_numbers(pages, first):
     return found, (offset, lower)
 
 
-def numbered_lines(pages, dpis):
+def numbered_lines(pages, dpis, known=None):
     # Large pages render at a lower DPI, so the search gets the boxes in points, and it gives back the lines of the caller.
     views = []
     for number, (width, height, lines) in pages:
         scale = point_scale(dpis.get(number))
         # The rounding keeps equal pixel places equal, so the choice of the last line does not change.
         views.append((number, (width * scale, height * scale, [(*(round(v * scale, 3) for v in line[:4]), line[4], line) for line in lines])))
-    found, heads, feet, offset = _numbered_heads(views)
+    found, heads, feet, offset = _numbered_heads(views, known)
     return [view[5] for view in found], heads, feet, offset
 
 
@@ -1429,9 +1508,10 @@ def mark_numbered_heads(book):
             # A loaded model can have the roles of an older version, so this search starts again from the text.
             if ln.role in ('running_head', 'page_number'):
                 ln.role = 'text'
+    side = cut_side_numbers(book)
     spread = mark_spread_numbers(book)
     pages = [(page.number, (page.width, page.height, [(*ln.box, ln.text, ln) for ln in page.lines if ln.role != 'page_number'] + _table_lines(page))) for page in book.pages]
-    found, heads, feet, (book.page_offset, book.page_last, book.page_roman, book.page_parts) = numbered_lines(pages, {page.number: page.dpi for page in book.pages})
+    found, heads, feet, (book.page_offset, book.page_last, book.page_roman, book.page_parts) = numbered_lines(pages, {page.number: page.dpi for page in book.pages}, side)
     if spread:
         # A page of the PDF has two printed pages here, so an offset is only chance and gives a wrong page list.
         book.page_offset, book.page_last, book.page_roman, book.page_parts = None, None, None, ()
@@ -1439,4 +1519,4 @@ def mark_numbered_heads(book):
         ln = line[5]
         if ln is not None and ln.role == 'text':
             ln.role = 'page_number' if PAGE_NUMBER.fullmatch(ln.text) or roman_values(ln.text) else 'running_head'
-    return spread + heads + feet
+    return len(side) + spread + heads + feet
