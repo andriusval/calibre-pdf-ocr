@@ -24,6 +24,9 @@ ARTICLE_GAP = 3
 # A page of photos has at least this part of its area in pictures, and all its lines are captions.
 PLATE_AREA = 0.25
 PLATE_LINES = 12
+# Full lines in almost the body type are text of the book, because OCR measures the type of each page a little differently.
+PLATE_TYPE = 0.85
+PLATE_FULL = 0.9
 # A caption such as "5 pav" with a full stop starts with its number like a footnote, so it needs a word for a figure.
 NUMBERED = re.compile(r'\d{1,3}\W{1,3}(?:pav|il|iliustr|nuotr|foto|lent|fig|ill|abb|afb|рис|мал|фото|rys|ryc|obr|zīm|att|joon)\.')
 
@@ -67,12 +70,28 @@ def _place(group, box, pitch, others):
     return None
 
 
+def _bold(ln):
+    return bool(ln.line.words) and all('b' in w.style for w in ln.line.words)
+
+
+def _plate_text(lines, size, pitch, width):
+    # True for the text of the book, a poem, a letter or a table in small type on a page with a photo.
+    rows = sum(abs(b.top - a.top) < a.height / 2 for a, b in zip(lines, lines[1:]))
+    for group in _groups(lines, pitch):
+        full = all(ln.right - ln.left >= PLATE_FULL * width for ln in group[:-1]) and median([ln.size for ln in group]) > PLATE_TYPE * size
+        if len(group) >= VERSE_LINES and (rows >= VERSE_LINES or len(group) > CAPTION_LINES or full or all(ln.text[:1].isupper() for ln in group)):
+            return True
+    return False
+
+
 def _plate(page, lines, pictures, size):
     # A page with photos and a few lines in small type has no text of the book, but a title is no caption.
     area = sum(p.box[2] * p.box[3] for p, _ in pictures)
     return (bool(lines) and len(lines) <= PLATE_LINES and area >= PLATE_AREA * page.width * page.height
             and all(ln.size <= CAPTION_TYPE * size and not NOTE_START.match(ln.text) and not ln.text.isupper()
-                    and not CHAPTER_LABEL.fullmatch(ln.text) and not LABEL_FIRST.match(ln.text) and not all('b' in w.style for w in ln.line.words) for ln in lines))
+                    and not CHAPTER_LABEL.fullmatch(ln.text) and not LABEL_FIRST.match(ln.text) for ln in lines)
+            # Captions can be bold, but a bold line above the photos, with other lines in normal type, is a title.
+            and not (_bold(lines[0]) and not all(map(_bold, lines)) and lines[0].bottom <= min(box[1] for _, box in pictures)))
 
 
 def _plate_captions(lines, pictures, pitch):
@@ -104,6 +123,7 @@ def mark_captions(book):
     if not body or not any(page.pictures for page in book.pages):
         return 0
     _, size, pitch = line_stats([ln for _, lines in pages for ln in lines])
+    width = median([ln.right - ln.left for ln in body])
     places = {}
     for page, lines in pages:
         for ln in lines:
@@ -113,7 +133,7 @@ def mark_captions(book):
         scale = scales[page.number]
         pictures = [(p, (p.box[0] * scale, p.box[1] * scale, (p.box[0] + p.box[2]) * scale, (p.box[1] + p.box[3]) * scale)) for p in page.pictures
                     if p.kind == 'picture' and p.box[2] * p.box[3] >= PICTURE_AREA * page.width * page.height]
-        if pictures and _plate(page, lines, pictures, size):
+        if pictures and _plate(page, lines, pictures, size) and not _plate_text(lines, size, pitch, width):
             found += _plate_captions(lines, pictures, pitch)
             continue
         # On a page without text in the body type, small type is the text of the page.

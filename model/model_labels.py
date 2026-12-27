@@ -48,6 +48,8 @@ SENTENCE_MARKS = tuple('.,;:!?…')
 LABELS_ON_PAGE = 2
 # A label inside a page has a gap of this many line steps above it.
 LABEL_ABOVE = 1.7
+# A number with such a word is the label of a picture or a table, not of a chapter.
+FIGURE_WORD = re.compile(r'pav$|paveiksl|il$|iliustr|illustr|nuotr|foto|phot|fig|lent|tab|schem|diagr|grafik|graph|abb|afb|рис|мал$|малюн|фото|табл|rys|ryc|obr|zīm|att|joon', re.I)
 # A label with a word that is not known as a chapter word has this many line steps below it too.
 LABEL_BELOW = 1.4
 
@@ -199,10 +201,14 @@ def numbered_labels(book):
     for page in book.pages:
         for ln in page.lines:
             label = _numbered_label(ln.text) if ln.role == 'text' else None
-            if label:
+            if label and (label[2] or not FIGURE_WORD.match(label[0])):
                 reads[label[0]].append((page, ln, label[1], label[2]))
     ids, words = set(), set()
     for word, found in reads.items():
+        # The printed contents list the labels of the chapters once more, and they are no sign against the labels in the text.
+        on_page = collections.Counter(item[0].number for item in found)
+        alone = {item[2] for item in found if on_page[item[0].number] <= LABELS_ON_PAGE}
+        found = [item for item in found if on_page[item[0].number] <= LABELS_ON_PAGE or item[2] not in alone]
         # Another word with a number on each page can be a page number, but short chapters can have one page each.
         places = [0 if item[3] else item[0].number for item in found]
         numbers = _ordered([item[2] for item in found], places, found) if len(found) >= LABEL_PAGES else {}

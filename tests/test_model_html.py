@@ -1705,6 +1705,20 @@ class NumberedLabels(unittest.TestCase):
         labels[4], labels[6] = '2S skyrius', '2 7 skyrius'
         self.assertEqual(self.heads(self.book(labels, step=2)), [f'{n} skyrius' for n in range(21, 30)])
 
+    def test_the_label_of_a_table_or_a_picture_is_no_chapter(self):
+        for word in ('lentelė', 'pav.', 'paveikslas', 'schema'):
+            self.assertEqual(self.heads(self.book([f'{n} {word}' for n in range(1, 9)])), [], word)
+
+    def test_the_printed_contents_do_not_hide_the_labels(self):
+        labels = [f'{n} skyrius' for n in range(1, 9)]
+        pages = [page(1, [line(LEFT, 400 + 2 * PITCH * k, label, width=200) for k, label in enumerate(labels)])]
+        for n, label in enumerate(labels, 1):
+            top = prose(300, 8, first=n)
+            pages.append(page(2 * n, top + [line(1100, 960, label, width=200)] + prose(1080, 10, first=n + 3)))
+        book = classify(pages)
+        found = {b.lines[0][0] for b in book.blocks if b.kind == 'section_header'}
+        self.assertLessEqual({2 * n for n in range(1, 9)}, found)
+
     def test_a_number_with_a_word_in_the_text_is_no_label(self):
         for labels in (['12 kartų', '5 kartų', '40 kartų', '3 kartų', '9 kartų'], [f'{n} obuoliai,' for n in range(1, 9)]):
             self.assertEqual(self.heads(self.book(labels)), [])
@@ -1722,9 +1736,15 @@ class PhotoPages(unittest.TestCase):
 
     def test_the_sentence_goes_on_after_a_page_of_photos(self):
         for y, texts in ((2160, ['The mill of the old town', 'in the winter of 1960']), (2600, ['the lower bridge'])):
-            book = self.book([line(900, y + 40 * k, text, 28, 500) for k, text in enumerate(texts)])
+            book = self.book([line(900, y + 40 * k, text, 28, 500, 'bi') for k, text in enumerate(texts)])
             self.assertIn('and the boys watched it', text_of(book))
             self.assertEqual(book.pages[3].pictures[0].caption, ' '.join(texts))
+
+    def test_text_and_verse_below_a_photo_are_no_captions(self):
+        text = prose(2200, 10, height=38)
+        verse = [line(900, 2200 + 40 * k, text, 28, 500) for k, text in enumerate(('The river ran', 'Past the old mill', 'The boys watched', 'And the wind came'))]
+        for lines in (text, verse):
+            self.assertEqual(self.book(lines).pages[3].pictures[0].caption, '')
 
     def test_the_end_of_a_chapter_above_a_picture_stays_text(self):
         book = self.book([line(LEFT, 200, 'to the market.', LINE, 400)])
