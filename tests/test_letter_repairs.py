@@ -5,7 +5,7 @@ import unittest
 import load_plugin  # noqa: F401
 from calibre_plugins.pdf_ocr.repair import word_repair
 
-KNOWN = {'jis', 'ėjo', 'į', 'namus', 'mišką', 'grįžti', 'įvairus', 'reikia', 'eiti', 'vaikai', 'kalbate', 'jau', 'vėl', 'tada', 'ir', 'kol'}
+KNOWN = {'jis', 'ėjo', 'į', 'namus', 'mišką', 'grįžti', 'įvairus', 'reikia', 'eiti', 'vaikai', 'kalbate', 'jau', 'vėl', 'tada', 'ir', 'kol', 'a', 'to', 'gir', 'žvilgte', 'žvilgtelėti', 'taškai', 'senį', 'dalį', 'vardas', 'miestas'}
 
 
 def known(word):
@@ -23,11 +23,26 @@ class LoneLetters(unittest.TestCase):
 
     def test_a_letter_after_a_comma_and_a_bar_are_repaired(self):
         self.assertEqual(self.fix('jis ėjo, j namus'), 'jis ėjo, į namus')
-        self.assertEqual(self.fix('jis ėjo | mišką'), 'jis ėjo į mišką')
+        self.assertEqual(self.fix('jis ėjo | mišką.'), 'jis ėjo į mišką.')
 
     def test_a_bar_beside_a_name_and_a_foreign_word_stay(self):
-        for text in ('Jis | Ėjo namus', 'jis Brill | mišką', 'jis ėjo, j ėst'):
+        for text in ('Jis | Ėjo namus.', 'jis Brill | mišką.', 'jis ėjo, j ėst'):
             self.assertEqual(self.fix(text), text)
+
+    def test_a_foreign_word_before_the_comma_and_an_ampersand_stay(self):
+        for text in ('jis vzdal, j namus', 'jis &amp; j namus'):
+            self.assertEqual(self.fix(text), text)
+        self.assertEqual(self.fix('&quot;ėjo&quot; j namus'), '&quot;ėjo&quot; į namus')
+
+    def test_the_bars_of_a_table_row_and_of_a_title_stay(self):
+        for text in ('vardas | miestas | namus', 'vardas | miestas'):
+            self.assertEqual(self.fix(text), text)
+        self.assertEqual(self.fix('jis ėjo | namus, vaikai ėjo | mišką'), 'jis ėjo į namus, vaikai ėjo į mišką')
+
+    def test_a_letter_of_a_formula_stays(self):
+        self.assertEqual(self.fix('taškai i ir j reikia'), 'taškai i ir j reikia')
+        text = 'jis ėjo j namus ' * 6 + 'j = 1'
+        self.assertEqual(self.fix(text), text)
 
     def test_a_frequent_variable_stays(self):
         self.assertEqual(self.fix('jis ėjo j namus ' * 15), 'jis ėjo j namus ' * 15)
@@ -43,6 +58,12 @@ class LetterJWithoutAVowel(unittest.TestCase):
             self.assertEqual(word_repair.fix_hard_j(body(text), known), (body(text), 0))
 
 
+    def test_a_foreign_sentence_and_a_name_with_other_forms_stay(self):
+        for text in ('na dolgi dalj medal', 'ėjo į Senj ir vėl Senjo'):
+            self.assertEqual(word_repair.fix_hard_j(body(text), known), (body(text), 0))
+        self.assertEqual(word_repair.fix_hard_j(body('jis reikia Senj'), known)[1], 1)
+
+
 class ExclamationMarks(unittest.TestCase):
     def fix(self, text, recognized=known):
         return word_repair.fix_exclamations(body(text), recognized)[0][len('<html><body><p>'):-len('</p></body></html>')]
@@ -54,6 +75,15 @@ class ExclamationMarks(unittest.TestCase):
     def test_a_name_a_foreign_word_and_the_middle_of_a_sentence_stay(self):
         for text in ('jau reikia Vaikail Ir', 'ist eitil Ir', 'jau eitil į mišką'):
             self.assertEqual(self.fix(text), text)
+
+    def test_a_foreign_quote_and_a_word_for_a_sudden_act_stay(self):
+        for text in ('jis a girl Ir', 'jis wants to girl', 'jis jau žvilgtel — ir'):
+            self.assertEqual(self.fix(text), text)
+
+    def test_a_tag_inside_a_sentence_is_no_end(self):
+        self.assertEqual(self.fix('<i>jau reikia eitil</i> į namus'), '<i>jau reikia eitil</i> į namus')
+        self.assertEqual(self.fix('<i>jau reikia eitil</i> Ir jis'), '<i>jau reikia eiti!</i> Ir jis')
+        self.assertEqual(self.fix('jau reikia eitil</p><p>ir jis'), 'jau reikia eiti!</p><p>ir jis')
 
     def test_a_language_with_many_words_in_l_stays(self):
         self.assertEqual(self.fix('jis vėl ėjo kol reikia eitil Ir'), 'jis vėl ėjo kol reikia eitil Ir')

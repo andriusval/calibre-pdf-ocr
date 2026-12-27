@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unicodedata
+from html import unescape
 from calibre_plugins.pdf_ocr.page.common import SAME_SHAPE
 
 # A test on 65 book pages with EPUB text and on a full book allowed only small repairs; larger ones changed names.
@@ -287,6 +288,9 @@ COPYRIGHT_LINE_RE = re.compile(r'((?:<p\b[^>]*>|<br\b[^>]*>)(?:\s*<span\b[^>]*><
 LONE_LETTER_RE = re.compile(r'(?:(?<=[^\W\d_]{2} )|(?<=[^\W\d_]{2}[,;] ))([^\W\d_]|\|)(?= [^\W\d_]{2})', re.UNICODE)
 LONE_LETTER_COUNT = 20
 LONE_LETTER_SHARE = 2
+VARIABLE_SHARE = 5
+# A line with a bar and at most this many words can be a title or a running head.
+BAR_WORDS = 6
 # A vowel always follows the letter "j" inside a word, so a "j" without a vowel can be a misread letter.
 HARD_J_RE = re.compile(r'j(?![aeiouyąęėįųūóéáíúäöüőűôâêîăåæøœ])', re.I)
 # The exclamation mark in many types looks like the letter "l", and a new sentence, a dash or a quote mark follows it.
@@ -345,7 +349,6 @@ def continues(end, start):
 
 def body_text(html):
     # All checks of the script read the same text: the body without tags and with the entities decoded.
-    from html import unescape
     body = re.split(r'<body\b[^>]*>', html, maxsplit=1)[-1]
     return unescape(re.sub(r'<[^>]*>', ' ', body))
 
@@ -712,23 +715,37 @@ def join_layer_splits(html, recognized, scans=frozenset()):
     return head + _text_only(body, lambda text: text if text in scans else fix(text)), joined
 
 
+def _words_near(text, start, end, count=3):
+    # Gives the words before and after a place in a piece of the HTML, without the letters of the entities.
+    before = LETTERS_RE.findall(unescape(re.sub(r'^\S*', '', text[:start][-80:]) if start > 80 else text[:start]))
+    after = LETTERS_RE.findall(unescape(re.sub(r'\S*$', '', text[end:][:80]) if len(text) - end > 80 else text[end:]))
+    return before[-count:], after[:count]
+
+
 def _between_words(m, recognized):
     # A bar can separate two names or two parts of a title, so it is a letter only between known words in small letters.
-    before, after = re.search(r'[^\W\d_]+(?=[,;]? $)', m.string[max(0, m.start() - 40):m.start()]), LETTERS_RE.search(m.string, m.end())
-    return all(w is not None and w.group(0).islower() and recognized(w.group(0)) for w in (before, after))
+    before, after = _words_near(m.string, m.start(), m.end(), 1)
+    if not before or not after or not all(w.islower() and recognized(w) for w in before + after):
+        return False
+    # The cells of a table row and the parts of a short title have a bar between them too, and no sentence.
+    text = unescape(m.string)
+    return re.search(r'[.!?,;:]', text) is not None or '|' not in m.string[:m.start()] + m.string[m.end():] and len(LETTERS_RE.findall(text)) > BAR_WORDS
 
 
 def fix_lone_letters(html, recognized, alternatives):
     # OCR reads a one-letter word with a mark as a plain letter, as "j" for the Lithuanian "į", and the dictionary shows it.
     head, body = _split_body(html)
-    counts = collections.Counter(LETTERS_RE.findall(body_text(html)))
+    shown = body_text(html)
+    counts = collections.Counter(LETTERS_RE.findall(shown))
     fixes = {}
     for letter in {m.group(1) for m in LONE_LETTER_RE.finditer(body)}:
         if letter != '|' and (not letter.islower() or recognized(letter)):
             continue
         known = [o for o in alternatives(letter) if recognized(o)]
-        # The other letter must be a frequent word of the book and much more frequent than the letter, so that a variable stays.
-        if len(known) == 1 and counts[known[0]] >= max(LONE_LETTER_COUNT, LONE_LETTER_SHARE * counts[letter]):
+        # A letter in a formula is a variable of the book, so then the other letter must be much more frequent.
+        share = VARIABLE_SHARE if re.search(rf'(?<![^\W_]){re.escape(letter)}\s?[=<>+]|[=<>+(]\s?{re.escape(letter)}(?![^\W_])', shown) else LONE_LETTER_SHARE
+        # The other letter must be a frequent word of the book and more frequent than the letter, so that a variable stays.
+        if len(known) == 1 and counts[known[0]] >= max(LONE_LETTER_COUNT, share * counts[letter]):
             fixes[letter] = known[0]
     if not fixes:
         return html, 0
@@ -738,8 +755,12 @@ def fix_lone_letters(html, recognized, alternatives):
         nonlocal count
         if m.group(1) not in fixes or m.group(1) == '|' and not _between_words(m, recognized):
             return m.group(0)
+        before, after = _words_near(m.string, m.start(), m.end(), 2)
+        # Two variables stand near each other, as in "i ir j".
+        if m.group(1) != '|' and len(before) == 2 and len(before[0]) == 1 and before[0].islower() and not recognized(before[0]):
+            return m.group(0)
         # After a comma the letter can be a part of a foreign word that has a space in it.
-        if m.string[m.start() - 2] in ',;' and not recognized(LETTERS_RE.search(m.string, m.end()).group(0)):
+        if m.string[m.start() - 2] in ',;' and (m.string[:m.start()].endswith('&amp; ') or not all(map(recognized, before[-1:] + after[:1]))):
             return m.group(0)
         count += 1
         return fixes[m.group(1)]
@@ -749,6 +770,7 @@ def fix_lone_letters(html, recognized, alternatives):
 def fix_hard_j(html, recognized):
     # OCR loses the tail of the Lithuanian "į" inside a word too, as in "jvairus", and the dictionary knows only the right word.
     head, body = _split_body(html)
+    names = {w for w in LETTERS_RE.findall(body_text(html)) if 'j' in w[3:] and w[:1].isupper()}
     count = 0
 
     def fix(m):
@@ -759,9 +781,26 @@ def fix_hard_j(html, recognized):
         new = HARD_J_RE.sub(lambda j: 'į' if j.group(0) == 'j' else 'Į', word)
         if not recognized(new):
             return word
+        # A name such as "Senj" keeps its letter in its other forms, such as "Senjo".
+        if word[:1].isupper() and word[-1:] == 'j' and any(w != word and w.startswith(word) for w in names):
+            return word
+        # A word in a foreign sentence stands between other unknown words.
+        near = [recognized(w) for side in _words_near(m.string, m.start(), m.end(), 2) for w in side]
+        if 2 * sum(near) < len(near):
+            return word
         count += 1
         return new
     return head + _text_only(body, lambda p: LETTERS_RE.sub(fix, p)), count
+
+
+def _goes_on(parts, k):
+    # Tells if the sentence goes on in small letters after the text piece k, because a tag can end inside a sentence.
+    for part in parts[k + 1:]:
+        if re.match(r'</?(?:p|li|div|h[1-6]|ol|ul|table|td|tr)\b', part):
+            return False
+        if not part.startswith('<') and part.strip():
+            return part.lstrip()[:1].islower()
+    return False
 
 
 def fix_exclamations(html, recognized):
@@ -771,17 +810,23 @@ def fix_exclamations(html, recognized):
     if sum(w.endswith('l') for w in known) > L_ENDINGS * len(known):
         return html, 0
     count = 0
+    parts = re.split(r'(<[^>]*>)', body)
 
-    def fix(m):
+    def fix(m, k):
         nonlocal count
         space, word, after = m.groups()
-        before = LETTERS_RE.findall(m.string[max(0, m.start() - 40):m.start()])
-        # A foreign word stands beside other unknown words, and the next sentence starts with a capital.
-        if not word.islower() or after and not after.isupper() or recognized(word + 'l') or not recognized(word) or not before or not recognized(before[-1]):
+        if not word.islower() or after and not after.isupper() or recognized(word + 'l') or not recognized(word):
+            return m.group(0)
+        # A foreign word stands beside other unknown words, and a dictionary can take single letters, such as "a", for words.
+        before = _words_near(m.string, m.start(), m.end())[0]
+        if len(before[-1:] and before[-1]) < 2 or not any(len(w) > 2 for w in before) or not all(map(recognized, before)):
+            return m.group(0)
+        # Lithuanian makes a word for a sudden act from a verb, such as "žvilgtel" from "žvilgtelėti".
+        if recognized(word + 'lėti') or not after and not m.string[m.end():].strip('"“”» \n') and _goes_on(parts, k):
             return m.group(0)
         count += 1
         return f'{space}{word}!'
-    return head + _text_only(body, lambda p: EXCLAMATION_RE.sub(fix, p)), count
+    return head + ''.join(p if p.startswith('<') else EXCLAMATION_RE.sub(lambda m: fix(m, k), p) for k, p in enumerate(parts)), count
 
 
 def _shapes():
