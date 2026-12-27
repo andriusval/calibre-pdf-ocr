@@ -289,6 +289,8 @@ class _Furniture:
         self.found, self.edges, self.firsts, self.own, self.offsets = {}, [], {}, {}, {}
         # The pairs of head rows that stand one below the other, so a next row of a head is known by its place.
         self.below = {}
+        # The pairs of head parts that stand in one row, because a layer can give both parts as one line on some pages.
+        self.beside = set()
         # The pages where a line stands far from the page edges, because a running head never stands in the body of a page.
         self.inner = collections.Counter()
         steps, heights, after = [], [], []
@@ -384,11 +386,14 @@ class _Furniture:
                     if place == 'foot' or all(PAGE_NUMBER.fullmatch(ln.text.strip()) for ln in row):
                         apart = apart and gap > FURNITURE_GAP * min(self.usual, self.own.get(page.number, (self.usual, 0))[0])
                     rows.append((row, apart))
-                    # A head has a large gap or smaller type, and a next row needs a longer word, so dialogue and footnotes stay text.
-                    heads_here = [ln for ln in row if (apart or self.small_type(ln, scale)) and self.candidate(ln, scale, page)
+                    # A head has a large gap or smaller type in a part, and a next row needs a longer word, so dialogue and footnotes stay.
+                    small_row = place == 'top' and len(row) > 1 and any(self.small_type(ln, scale) for ln in row)
+                    heads_here = [ln for ln in row if (apart or small_row or self.small_type(ln, scale)) and self.candidate(ln, scale, page)
                                   and (before is None or len(letters_of(ln.text)) >= 3)
                                   # The last line of a note can be only a page of a book, which repeats on many pages as a head does.
                                   and (place == 'top' or apart or len(letters_of(ln.text)) >= 3)]
+                    if place == 'top' and len(heads_here) == 2:
+                        self.beside.add(tuple(letters_of(ln.text) for ln in sorted(heads_here, key=lambda ln: ln.box[0])))
                     for ln in heads_here:
                         self.note(ln, place, page, lead=True)
                         if before is not None:
@@ -421,6 +426,16 @@ class _Furniture:
         for key, usual in self.alias.items():
             self.found[usual].places = self.found[usual].places + self.found[key].places
             self.found[usual].sides = tuple(a + b for a, b in zip(self.found[usual].sides, self.found[key].sides))
+        pairs = sorted((a, b) for a, b in self.beside if {(a, 'top'), (b, 'top')} <= self.heads)
+        for place, rows, _, _ in self.edges:
+            if place != 'top' or not rows or len(rows[0][0]) != 1:
+                continue
+            key = letters_of(rows[0][0][0].text), place
+            if key not in self.heads and key not in self.alias:
+                both = next((b for a, b in pairs if abs(len(a + b) - len(key[0])) <= HEAD_ALIAS_EXTRA
+                             and difflib.SequenceMatcher(None, key[0], a + b).ratio() >= HEAD_ALIAS_RATIO), None)
+                if both:
+                    self.alias[key] = both, place
 
     def known_of(self, row, place, page, scale):
         # OCR gives one head different heights on different pages, so a known head can be taller, but not as tall as a heading.

@@ -340,7 +340,9 @@ def add_toc(opf, index, log, extra=()):
                 (chapter if not top and chapter is not None else toc).add_item(name, anchor, title)
                 count += 1
                 continue
-            title = _opening(m.group(3)) if m.group(1) == 'p' else html.unescape(re.sub(r'<[^>]*>', '', m.group(3))).strip()
+            # The mark of a footnote is no part of the title in the contents.
+            shown = re.sub(r'<a class="ocr-noteref".*?</a>', '', m.group(3), flags=re.S)
+            title = _opening(shown) if m.group(1) == 'p' else html.unescape(re.sub(r'<[^>]*>', '', shown)).strip()
             if not title:
                 continue
             found = re.search(r'\sid="([^"]+)"', m.group(2))

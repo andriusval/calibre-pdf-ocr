@@ -113,11 +113,13 @@ def _raised(word, words):
 def _note_links(book, lines):
     # Gives {word id: (text before, mark, text after, name)} and {footnote id: [(mark, name or None)]} for the notes of each footnote block.
     refs, notes, used = {}, {}, set()
-    text = {}
+    text, titles = {}, set()
     for b in book.blocks:
         if b.kind in ('text', 'list_item', 'verse', 'section_header'):
             for number, i, _, _ in b.lines:
                 text.setdefault(number, []).append(lines[number][i].words)
+                if b.kind == 'section_header':
+                    titles.update(map(id, lines[number][i].words))
     for b in book.blocks:
         if b.kind != 'footnote' or not b.lines:
             continue
@@ -128,7 +130,7 @@ def _note_links(book, lines):
         marks = [m.group(1)] + [mark for _, _, mark in _inner_cuts(b, lines, m.group(1))]
         notes[id(b)] = []
         for mark in marks:
-            found = _note_ref(text.get(number, ()), mark, used)
+            found = _note_ref(text.get(number, ()), mark, used, titles)
             name = None
             if found:
                 name = f'note_{number}_{len(refs) + 1}'
@@ -195,7 +197,7 @@ def _raised_mark(word):
     return word.text[:m.end(1)], word.text[m.start(2):m.end(2)], word.text[m.end(2):]
 
 
-def _note_ref(paragraphs, mark, used):
+def _note_ref(paragraphs, mark, used, titles=frozenset()):
     for words in paragraphs:
         for k, w in enumerate(words):
             if id(w) in used:
@@ -206,7 +208,11 @@ def _note_ref(paragraphs, mark, used):
                 return w, raised
             glued = NOTE_MARK.fullmatch(w.text)
             # A capital before a digit is a name such as "CO2" or "B12", but a lower-case letter or a mark is a note.
-            if glued and glued.group(2) == mark and (not glued.group(1)[-1].isupper() or not mark.isdigit()):
+            capital = glued and glued.group(1)[-1].isupper()
+            # A long word of a title in capitals is no such name.
+            if capital and id(w) in titles and re.search(r'[^\W\d_]{4}$', glued.group(1)) and k == len(words) - 1:
+                capital = False
+            if glued and glued.group(2) == mark and (not capital or not mark.isdigit()):
                 return w, (glued.group(1), mark, glued.group(3))
             if w.text == mark and k and re.search(r'[^\W\d_]', words[k - 1].text) and (not mark.isdigit() or _raised(w, words)):
                 # A number apart from its word can be a date such as "rugsėjo 8", so it must stand above the line.

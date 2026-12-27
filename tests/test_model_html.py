@@ -1788,6 +1788,45 @@ class NumberedTitles(unittest.TestCase):
         self.assertNotIn('CHAPTER', text_of(classify(pages)))
 
 
+class SmallTableAtTheFoot(unittest.TestCase):
+    def kinds(self, left, *rows):
+        lines = prose(300, 12) + [line(left, 300 + (15 + k) * PITCH, t, height=26, width=600) for k, t in enumerate(rows)]
+        return {text: kind for kind, _, text in blocks(classify([body_page(1), page(2, lines), body_page(3)]))}
+
+    def test_rows_far_inside_the_page_are_text_and_notes_at_the_edge_stay(self):
+        rows = ('18 bushes in the garden 00', 'New bushes 00')
+        self.assertNotIn('footnote', self.kinds(LEFT + 6 * LINE, *rows).values())
+        self.assertIn('footnote', self.kinds(LEFT + LINE, *rows).values())
+
+
+class NoteMarkInATitle(unittest.TestCase):
+    def html(self, title):
+        lines = [line(900, 300, title, height=round(1.4 * LINE), width=700)] + prose(300 + 4 * PITCH, 12) + [line(LEFT, 3200, '1 The old mill stood by the river.', height=28, width=800)]
+        return model_writer.write_html(classify([body_page(1), page(2, lines), body_page(3)]))
+
+    def test_a_capital_word_of_a_title_can_have_a_mark(self):
+        self.assertRegex(self.html('THE OLD MILL1'), r'<h\d[^>]*>(?:<b>)?THE OLD MILL<a class="ocr-noteref"')
+
+    def test_a_short_name_in_a_title_keeps_its_number(self):
+        self.assertNotIn('ocr-noteref', self.html('THE ROAD B1'))
+
+
+class HeadOfTwoParts(unittest.TestCase):
+    def left(self, heights, joined=()):
+        pages = []
+        for n in range(1, 13):
+            parts = ([line(LEFT, 100, 'A. Writer The old mill', height=heights[1], width=1500)] if n in joined
+                     else [line(LEFT, 105, 'A. Writer', height=heights[0], width=200), line(1200, 100, 'The old mill', height=heights[1], width=300)])
+            pages.append(page(n, parts + prose(100 + 1.35 * PITCH, 20)))
+        return [text for _, _, text in blocks(classify(pages)) if 'Writer' in text or 'The old mill' in text]
+
+    def test_a_part_with_a_higher_box_goes_with_the_small_part(self):
+        self.assertEqual(self.left((round(0.78 * LINE), round(0.86 * LINE))), [])
+
+    def test_the_two_parts_in_one_line_are_a_head(self):
+        self.assertEqual(self.left((round(0.78 * LINE), round(0.86 * LINE)), joined=(5, 9)), [])
+
+
 class NotesInNearlyTheBodyType(unittest.TestCase):
     def html(self, words, notes, height=round(LINE * 0.92), step=round(PITCH * 0.89)):
         # The marks stand in one short line of the text, and each note has its lines close below each other.

@@ -50,6 +50,8 @@ NOTE_FULL_STEP = 0.97
 NOTE_CUT_LINES = 6
 NOTE_BODY_LINES = 5
 NOTE_GAP = 1.3
+# The first line of a note starts at most this many line heights right of the text.
+NOTE_INDENT = 4
 # The numbered sections of one chapter fill less than this share of a book with at least so many other chapters.
 SECTION_PAGES = 0.15
 SECTION_CHAPTERS = 3
@@ -1153,6 +1155,10 @@ def _notes(lines, height, pitch, foot=None, cuts=frozenset()):
         if first:
             break
     if notes_from == len(order) - 1 and YEAR.fullmatch(order[-1].text):
+        return lines, []
+    # Notes start near the left edge of the text, so small rows far inside the page need a mark in the body.
+    if NOTE_BODY_LINES <= notes_from < len(order) - 1 and (min(ln.left for ln in order[notes_from:]) - min(ln.left for ln in order[:notes_from]) > NOTE_INDENT * height
+                                        and not (NOTE_START.match(order[notes_from].text) and _has_mark(order[:notes_from], order[notes_from].text))):
         return lines, []
     if notes_from < len(order) and order[notes_from].top - order[notes_from - 1].bottom > 0.5 * pitch:
         notes = set(map(id, order[notes_from:]))
