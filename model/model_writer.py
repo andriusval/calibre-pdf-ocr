@@ -18,6 +18,8 @@ NOTE_NEXT = re.compile(r'[^\W\d_]|[„"«(]')
 CONTENTS_END = re.compile(r'[\s.…·_-]*\d{1,4}\s*$')
 # A note mark follows a word and its marks, such as "word1" or "„word“2" or a star after a full stop.
 NOTE_MARK = re.compile(r'(.*(?:[^\W\d_]|[)\]])[.,;:!?…"\'`“”„‘’‚«»)\]]*?)(\d{1,3}|[*†‡§])([.,;:!?…"\'`“”„‘’‚«»)\]]*)', re.S)
+# A unit or an abbreviation before a number, as in "km15" or "p.15", so that the number is no misread note mark.
+SHORT_WORD = re.compile(r'\W*(?:[^\W\d_]{1,2}|[^\W\d_]{1,4}\.)')
 
 
 # calibre gives one class to all paragraphs of one style, so verse and a chapter start need a style that prose does not have.
@@ -137,25 +139,34 @@ def _note_links(book, lines):
     return refs, notes
 
 
+def _in_turn(number, marks, k):
+    # Tells if the number is next to the number of the note before or after the place k.
+    return k > 0 and marks[k - 1].isdigit() and number == int(marks[k - 1]) + 1 or k + 1 < len(marks) and marks[k + 1].isdigit() and number == int(marks[k + 1]) - 1
+
+
 def _one_digit_off(a, b):
     return len(a) == len(b) and sum(x != y for x, y in zip(a, b)) == 1
 
 
 def _misread_refs(book, text, refs, notes):
     # OCR misreads a digit of a small raised number, as in "18" for "28", and the note at the page foot has the right one.
-    lost = collections.defaultdict(list)
+    lost, every = collections.defaultdict(list), collections.defaultdict(list)
     for b in book.blocks:
         for k, (mark, name) in enumerate(notes.get(id(b), ())):
+            every[b.lines[0][0]].append(mark)
             if name is None and mark.isdigit() and len(mark) > 1:
-                lost[b.lines[0][0]].append((b, k, mark))
+                lost[b.lines[0][0]].append((b, k, mark, len(every[b.lines[0][0]]) - 1))
     for number, items in lost.items():
-        marks = [(w, m) for words in text.get(number, ()) for w in words if id(w) not in refs and (m := NOTE_MARK.fullmatch(w.text)) and not m[1][-1].isupper()]
-        for b, k, mark in items:
+        marks = [(w, m) for words in text.get(number, ()) for w in words if id(w) not in refs and (m := NOTE_MARK.fullmatch(w.text)) and not m[1][-1].isupper() and not SHORT_WORD.fullmatch(m[1])]
+        for b, k, mark, at in items:
             like = [(w, m) for w, m in marks if _one_digit_off(m[2], mark)]
             # Only one number on the page can be the misread one, and it must not be like another lost note.
-            if len(like) != 1 or sum(_one_digit_off(like[0][1][2], other) for _, _, other in items) != 1:
+            if len(like) != 1 or sum(_one_digit_off(like[0][1][2], other) for _, _, other, _ in items) != 1:
                 continue
             w, m = like[0]
+            # The number of the note can be the misread one, and then the number in the text has its place in the order.
+            if _in_turn(int(m[2]), every[number], at) and not _in_turn(int(mark), every[number], at):
+                continue
             name = f'note_{number}_{len(refs) + 1}'
             refs[id(w)] = (m[1], mark, m[3], name)
             notes[id(b)][k] = (mark, name)

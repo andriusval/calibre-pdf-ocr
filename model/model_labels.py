@@ -203,20 +203,31 @@ def _numbered_label(text):
     return (re.sub(r'\W', '', word).lower(), number, True) if number else None
 
 
+def _looks_like_head(page, before, ln):
+    # A running head stands beside the page number or inside a sentence that goes on from the page before.
+    middle = ln.box[1] + ln.box[3] / 2
+    if any(o.role == 'page_number' and o.box[1] <= middle <= o.box[1] + o.box[3] for o in page.lines):
+        return True
+    below = min((o for o in page.lines if o.role == 'text' and o is not ln and o.text.strip() and o.box[1] > middle), key=lambda o: o.box[1], default=None)
+    last = max((o for o in before.lines if o.role == 'text' and o.text.strip()), key=lambda o: o.box[1], default=None) if before else None
+    return below is not None and below.text.strip()[:1].islower() or last is not None and (last.text.rstrip()[-1:].isalpha() or last.text.rstrip()[-1:] in ',;-')
+
+
 def _restore_labels(book):
     # Short chapters have their labels on near pages, and these look like a running head, but a head repeats its number.
     reads = collections.defaultdict(list)
-    for page in book.pages:
+    for before, page in zip([None] + book.pages, book.pages):
         for ln in page.lines:
             label = _numbered_label(ln.text) if ln.role in ('text', 'running_head') else None
             if label and label[2]:
-                reads[label[0]].append((ln, label[1], page.number))
+                reads[label[0]].append((ln, label[1], page.number, _looks_like_head(page, before, ln)))
     for found in reads.values():
         # The printed contents repeat the labels, but they are no head.
-        on_page = collections.Counter(page for _, _, page in found)
-        found = [(ln, number) for ln, number, page in found if on_page[page] <= LABELS_ON_PAGE]
-        if len(found) >= LABEL_PAGES and len({number for _, number in found}) >= ORDERED_SHARE * len(found):
-            for ln, _ in found:
+        on_page = collections.Counter(page for _, _, page, _ in found)
+        found = [(ln, number, head) for ln, number, page, head in found if on_page[page] <= LABELS_ON_PAGE]
+        if (len(found) >= LABEL_PAGES and len({number for _, number, _ in found}) >= ORDERED_SHARE * len(found)
+                and 2 * sum(head for _, _, head in found) < len(found)):
+            for ln, _, _ in found:
                 ln.role = 'text'
 
 

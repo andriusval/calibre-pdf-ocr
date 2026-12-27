@@ -1097,7 +1097,12 @@ def _repair_note_marks(pages, height, pitch):
 
 def _numbered_note(order, height, pitch):
     # Gives the place of the first line of a note with a number and more lines in a type a little smaller than the body.
-    k, found = len(order) - 1, len(order)
+    k, starts = len(order) - 1, []
+
+    def first():
+        # A list or a table in small type has numbers too, so several notes need the mark of one of them in the body.
+        sure = len(starts) > 1 and any(_has_mark(order[:starts[-1]], order[i].text) for i in starts)
+        return starts[-1 if sure else 0] if starts else len(order)
     while k > 0 and order[k].height < NOTE_LINE_SCALE * height:
         gap, text = order[k].top - order[k - 1].top, order[k].text
         # The lines of the notes have no equal steps, so a line without a mark ends the search only after a full line step.
@@ -1108,13 +1113,13 @@ def _numbered_note(order, height, pitch):
             steps = [b.top - a.top for a, b in zip(order[k:], order[k + 1:])]
             uneven = not steps or min(steps) < NOTE_STEP * pitch
             if not (uneven and NOTE_START.match(text) and (not small or _has_mark(order[:k], text))):
-                return found
+                return first()
             # A page can have several notes, so a note close below another small line is not the first one.
-            found = k
+            starts.append(k)
             if gap >= NOTE_GAP * pitch:
-                return found
+                return first()
         k -= 1
-    return found
+    return first()
 
 
 def _notes(lines, height, pitch, foot=None, cuts=frozenset()):
@@ -1770,8 +1775,8 @@ class _Classifier:
         # A large number close above its title goes into one heading with it, so only the other numbers stand alone.
         titled = (below is not None and below.top - ln.bottom < pitch and below.size >= HEAD_SIZE * size and below.words <= HEAD_MAX_WORDS
                   and rules.one_title(ln, below) and not rules.full(below, right))
-        if id(ln.line) in rules.titled:
-            # Many short texts have such a title, so it goes below the chapters and starts no page.
+        if id(ln.line) in rules.titled and ln.size < HEAD_SIZE * size and id(ln.line) not in rules.listed:
+            # Many short texts have such a title in the type of the text, but a title in large type can start a chapter.
             self._flush()
             self.group_level = 2
             more = set(rules.titled[id(ln.line)])
