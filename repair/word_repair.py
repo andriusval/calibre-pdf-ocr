@@ -284,9 +284,15 @@ COPYRIGHT_NEAR = 5
 COPYRIGHT_LINE_RE = re.compile(r'((?:<p\b[^>]*>|<br\b[^>]*>)(?:\s*<span\b[^>]*></span>)*\s*|\d\s+)' + COPYRIGHT_LOOKS + r' (?=[^\W\d_„"«][^<©]{0,120}?,\s*(?:1[89]|20)\d\d(?:\s*<|\s+ISBN|\s+'
                                + COPYRIGHT_LOOKS + r'\s))')
 # A small letter alone between two words, so that an initial, a list mark or letter-spaced text stays.
-LONE_LETTER_RE = re.compile(r'(?<=[^\W\d_]{2} )([^\W\d_])(?= [^\W\d_]{2})', re.UNICODE)
+LONE_LETTER_RE = re.compile(r'(?:(?<=[^\W\d_]{2} )|(?<=[^\W\d_]{2}[,;] ))([^\W\d_]|\|)(?= [^\W\d_]{2})', re.UNICODE)
 LONE_LETTER_COUNT = 20
-LONE_LETTER_SHARE = 5
+LONE_LETTER_SHARE = 2
+# A vowel always follows the letter "j" inside a word, so a "j" without a vowel can be a misread letter.
+HARD_J_RE = re.compile(r'j(?![aeiouyąęėįųūóéáíúäöüőűôâêîăåæøœ])', re.I)
+# The exclamation mark in many types looks like the letter "l", and a new sentence, a dash or a quote mark follows it.
+EXCLAMATION_RE = re.compile(r'(?<=[^\W\d_][ ,])( ?)([^\W\d_]{3,})l(?=["“”»]?(?:\s*$|\s+[—–-]\s|\s+["„«]?([^\W\d_])))', re.UNICODE)
+# Many words of some languages end in "l", so the rule is only for a book where almost no known word does.
+L_ENDINGS = 0.005
 # The capital letters of Latin and Cyrillic that have the shape of a digit.
 DIGIT_LETTERS = {'0': 'OО', '1': 'IĮL', '2': 'ZŽ', '3': 'З', '4': 'AЧ', '5': 'SŠ', '6': 'GБ', '8': 'BВ'}
 # A shorter word with a digit can be a code, such as "H2O" or "B2B", and more digits are a number.
@@ -706,13 +712,19 @@ def join_layer_splits(html, recognized, scans=frozenset()):
     return head + _text_only(body, lambda text: text if text in scans else fix(text)), joined
 
 
+def _between_words(m, recognized):
+    # A bar can separate two names or two parts of a title, so it is a letter only between known words in small letters.
+    before, after = re.search(r'[^\W\d_]+(?=[,;]? $)', m.string[max(0, m.start() - 40):m.start()]), LETTERS_RE.search(m.string, m.end())
+    return all(w is not None and w.group(0).islower() and recognized(w.group(0)) for w in (before, after))
+
+
 def fix_lone_letters(html, recognized, alternatives):
     # OCR reads a one-letter word with a mark as a plain letter, as "j" for the Lithuanian "į", and the dictionary shows it.
     head, body = _split_body(html)
     counts = collections.Counter(LETTERS_RE.findall(body_text(html)))
     fixes = {}
     for letter in {m.group(1) for m in LONE_LETTER_RE.finditer(body)}:
-        if not letter.islower() or recognized(letter):
+        if letter != '|' and (not letter.islower() or recognized(letter)):
             continue
         known = [o for o in alternatives(letter) if recognized(o)]
         # The other letter must be a frequent word of the book and much more frequent than the letter, so that a variable stays.
@@ -724,11 +736,52 @@ def fix_lone_letters(html, recognized, alternatives):
 
     def fix(m):
         nonlocal count
-        if m.group(1) not in fixes:
+        if m.group(1) not in fixes or m.group(1) == '|' and not _between_words(m, recognized):
+            return m.group(0)
+        # After a comma the letter can be a part of a foreign word that has a space in it.
+        if m.string[m.start() - 2] in ',;' and not recognized(LETTERS_RE.search(m.string, m.end()).group(0)):
             return m.group(0)
         count += 1
         return fixes[m.group(1)]
     return head + _text_only(body, lambda p: LONE_LETTER_RE.sub(fix, p)), count
+
+
+def fix_hard_j(html, recognized):
+    # OCR loses the tail of the Lithuanian "į" inside a word too, as in "jvairus", and the dictionary knows only the right word.
+    head, body = _split_body(html)
+    count = 0
+
+    def fix(m):
+        nonlocal count
+        word = m.group(0)
+        if len(word) < 4 or not HARD_J_RE.search(word) or recognized(word):
+            return word
+        new = HARD_J_RE.sub(lambda j: 'į' if j.group(0) == 'j' else 'Į', word)
+        if not recognized(new):
+            return word
+        count += 1
+        return new
+    return head + _text_only(body, lambda p: LETTERS_RE.sub(fix, p)), count
+
+
+def fix_exclamations(html, recognized):
+    # The word must be unknown with the letter and known without it, so that a name such as "Karl" stays.
+    head, body = _split_body(html)
+    known = {w for w in LETTERS_RE.findall(body_text(html)) if w.islower() and len(w) > 2 and recognized(w)}
+    if sum(w.endswith('l') for w in known) > L_ENDINGS * len(known):
+        return html, 0
+    count = 0
+
+    def fix(m):
+        nonlocal count
+        space, word, after = m.groups()
+        before = LETTERS_RE.findall(m.string[max(0, m.start() - 40):m.start()])
+        # A foreign word stands beside other unknown words, and the next sentence starts with a capital.
+        if not word.islower() or after and not after.isupper() or recognized(word + 'l') or not recognized(word) or not before or not recognized(before[-1]):
+            return m.group(0)
+        count += 1
+        return f'{space}{word}!'
+    return head + _text_only(body, lambda p: EXCLAMATION_RE.sub(fix, p)), count
 
 
 def _shapes():
@@ -991,7 +1044,10 @@ def repair_html(index, pdf_path, lang_code, log, line_splits=frozenset(), layer_
         counts['hyphens'] += spaced_splits
         # Only a lost mark counts, because a plain letter, such as the Polish "i" or a variable "c", can be a word.
         marks = {c: o for c, o in VISUAL.items() if has_mark(o)}
-        html, counts['letters'] = fix_lone_letters(html, recognized, lambda c: [marks[c]] if c in marks else [])
+        html, counts['letters'] = fix_lone_letters(html, recognized, lambda c: [marks['j']] if c == '|' else [marks[c]] if c in marks else [])
+        html, inner = fix_hard_j(html, recognized)
+        html, exclamations = fix_exclamations(html, recognized)
+        counts['letters'] += inner + exclamations
         html, counts['shapes'] = fix_shapes(html, recognized, unsure, fixer.rank) if unsure else (html, 0)
         counts['layer'] = counts['merged'] = 0
         html, counts['digits'] = fix_capital_digits(html, recognized, fixer.rank)

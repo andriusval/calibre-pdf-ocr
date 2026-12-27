@@ -81,6 +81,7 @@ calibre loads the plugin from a zip. `build.py` puts the files into the zip with
 | `tests/test_page_reads.py` | The unit tests of the second reads of one page: the lost lines, the large first letters and the scale of the boxes. |
 | `tests/test_split_words.py` | The unit tests of the joins of the words that calibre's reflow leaves split. |
 | `tests/test_second_read.py` | The unit tests of the second read of small parts of the pages. |
+| `tests/test_letter_repairs.py` | The unit tests of the letters that OCR misreads and the dictionary shows. |
 | `tests/test_foreign_marks.py` | The unit tests of the marks of other languages in names. |
 | `tests/test_foreign_words.py` | The unit tests of the second read of the words of other languages and scripts. |
 | `tests/test_report.py` | The unit tests of the progress in calibre's job list. |
