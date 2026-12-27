@@ -74,7 +74,8 @@ def _layer_model(plugin, stream, options, log, lang):
         model = layer_model.layer_book(stream.name, lang, log, pictures, ocr_layer is False)
         # Only OCR text can lose marks and lines, so the words of a born-digital PDF stay as they are.
         if ocr_layer is not False and not getattr(options, 'pdf_ocr_preview', False):
-            from calibre_plugins.pdf_ocr.searchable import lost_lines, mark_vote
+            from calibre_plugins.pdf_ocr.searchable import first_letters, lost_lines, mark_vote
+            letters = {}
             try:
                 with report.part(0.5):
                     mark_vote.vote(model, vote_engine(options, plugin.plugin_path, lang, log), plugin.plugin_path, stream.name, lang, log)
@@ -83,9 +84,15 @@ def _layer_model(plugin, stream, options, log, lang):
                 log.warn(f'PDF OCR: the mark check of the text layer failed, so the layer words stay: {e}')
             try:
                 with report.part(0.6):
-                    lost_lines.read(model, plugin, stream.name, options, log, lang, lambda: vote_engine(options, plugin.plugin_path, lang, log), pictures is not None)
+                    lost_lines.read(model, plugin, stream.name, options, log, lang, lambda: vote_engine(options, plugin.plugin_path, lang, log), pictures is not None, letters)
             except Exception as e:
                 log.warn(f'PDF OCR: the search for lost lines failed, so the layer lines stay as they are: {e}')
+            try:
+                with report.part(0.65):
+                    first_letters.read(model, letters, plugin, stream.name, lang, log)
+            except Exception as e:
+                # A book without a large letter is still a book, so a failed read keeps the lines.
+                log.warn(f'PDF OCR: the read of the large first letters failed, so the lines stay as they are: {e}')
             if lang:
                 from calibre_plugins.pdf_ocr.engines.tesseract import read_layer_names
                 with report.part(0.75):

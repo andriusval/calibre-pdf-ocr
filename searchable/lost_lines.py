@@ -4,7 +4,7 @@ import dataclasses
 import difflib
 import re
 from calibre_plugins.pdf_ocr.page.common import MIN_LOST_LINE_LETTERS, median
-from calibre_plugins.pdf_ocr.searchable import scan_pages
+from calibre_plugins.pdf_ocr.searchable import first_letters, scan_pages
 from calibre_plugins.pdf_ocr.searchable.layer_lines import LAYER_OVERLAP
 
 # A page with fewer text lines is a title page or a picture page, where ink outside the lines is rarely a lost line.
@@ -146,13 +146,19 @@ def add_lines(page, ocr, places):
     return len(added)
 
 
-def read(model, plugin, pdf_path, options, log, lang, engine, pictures=True):
+def read(model, plugin, pdf_path, options, log, lang, engine, pictures=True, letters=None):
     # engine() gives an installed OCR engine or None, because a good text layer must not start its download.
     from calibre_plugins.pdf_ocr import report
     if not lang:
         return []
     pages, errors = {p.number: p for p in model.pages if not p.state and len(p.lines) >= MIN_LINES}, []
-    found = scan_pages.on_page_images(pdf_path, list(pages), lambda n, pgm: (n, bands(pgm, pages[n], None if pictures else PHOTO_HEIGHT)), errors)
+
+    def look(n, pgm):
+        # The search for lost first letters needs the same page images, and each image costs a render.
+        if letters is not None:
+            letters[n] = first_letters.places(pgm, pages[n])
+        return n, bands(pgm, pages[n], None if pictures else PHOTO_HEIGHT)
+    found = scan_pages.on_page_images(pdf_path, list(pages), look, errors)
     if errors:
         log.warn(f'PDF OCR: the search for lost lines failed on {len(errors)} pages, so their layer lines stay as they are: {errors[0][1]}')
     places = {item[0]: item[1] for item in found if item and item[1]}
