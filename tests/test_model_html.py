@@ -3,11 +3,13 @@
 import dataclasses
 import os
 import re
+import sys
 import tempfile
 import time
 import types
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from unittest import mock
 import load_plugin  # noqa: F401
 from calibre_plugins.pdf_ocr.model import book_model, model_contents, model_furniture, model_geometry, model_html, model_labels, model_outline, model_separators, model_writer
 from calibre_plugins.pdf_ocr.engines import page_run
@@ -1798,10 +1800,34 @@ class SmallTableAtTheFoot(unittest.TestCase):
         self.assertNotIn('footnote', self.kinds(LEFT + 6 * LINE, *rows).values())
         self.assertIn('footnote', self.kinds(LEFT + LINE, *rows).values())
 
+    def notes(self, body, left, first='1 See the book.'):
+        foot = [line(left, 300 + 15 * PITCH + 36 * k, t, height=26, width=600) for k, t in enumerate((first, '2 Ibid., p. 4.'))]
+        return [text for kind, _, text in blocks(classify([body_page(1), page(2, body + foot), body_page(3)])) if kind == 'footnote']
+
+    def test_one_line_far_left_does_not_make_the_notes_text(self):
+        # The line is a number in the margin or a title left of a narrow column.
+        self.assertTrue(self.notes([line(LEFT - 6 * LINE, 300 + 5 * PITCH, '5', width=30)] + prose(300, 12), LEFT))
+        self.assertTrue(self.notes([line(LEFT, 120, 'The Old Mill', width=400)] + prose(300, 12, left=LEFT + 500), LEFT + 500))
+
+    def test_a_note_in_the_middle_stays_with_a_sign_or_with_the_mark_of_its_second_line(self):
+        self.assertTrue(self.notes(prose(300, 12), 900, '* See the book.'))
+        body = prose(300, 12)
+        body[4].text += '2'
+        body[4].words[-1].text += '2'
+        self.assertTrue(self.notes(body, 900, '! See the book.'))
+        self.assertFalse(self.notes(prose(300, 12), 900))
+
 
 class NoteMarkInATitle(unittest.TestCase):
-    def html(self, title):
-        lines = [line(900, 300, title, height=round(1.4 * LINE), width=700)] + prose(300 + 4 * PITCH, 12) + [line(LEFT, 3200, '1 The old mill stood by the river.', height=28, width=800)]
+    def html(self, title, body='', after='', mark='1'):
+        text = prose(300 + 4 * PITCH, 12)
+        if body:
+            text[3].text += body
+            text[3].words[-1].text += body
+        if after:
+            text[5].text += ' ' + after
+            text[5].words.append(book_model.Word(after, (2000, text[5].box[1], 150, LINE), '', 90.0))
+        lines = [line(900, 300, title, height=round(1.4 * LINE), width=700)] + text + [line(LEFT, 3200, mark + ' The old mill stood by the river.', height=28, width=800)]
         return model_writer.write_html(classify([body_page(1), page(2, lines), body_page(3)]))
 
     def test_a_capital_word_of_a_title_can_have_a_mark(self):
@@ -1809,6 +1835,40 @@ class NoteMarkInATitle(unittest.TestCase):
 
     def test_a_short_name_in_a_title_keeps_its_number(self):
         self.assertNotIn('ocr-noteref', self.html('THE ROAD B1'))
+
+    def test_a_mark_in_the_text_comes_before_a_name_in_the_title(self):
+        out = self.html('APOLLO11', body='11', mark='11')
+        self.assertIn('>APOLLO11<', out)
+        self.assertEqual(out.count('class="ocr-noteref"'), 1)
+
+    def test_a_name_that_the_text_has_too_keeps_its_number(self):
+        self.assertIn('>APOLLO11<', self.html('APOLLO11', after='Apollo11', mark='11'))
+
+    def test_the_contents_have_the_title_without_its_mark(self):
+        from calibre_plugins.pdf_ocr.repair import structure
+        titles = []
+
+        class Contents:
+            def __init__(self, **kwargs):
+                pass
+
+            def add_item(self, name, anchor, title):
+                titles.append(title)
+                return self
+
+            def render(self, stream, uid):
+                stream.write(b'x')
+        names = ('calibre', 'calibre.ebooks', 'calibre.ebooks.metadata', 'calibre.ebooks.metadata.toc')
+        modules = {name: types.ModuleType(name) for name in names}
+        modules[names[-1]].TOC = Contents
+        mark = '<a class="ocr-noteref" role="doc-noteref" href="#n" id="r"><sup>1</sup></a>'
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(sys.modules, modules):
+            index, opf = os.path.join(tmp, 'index.html'), os.path.join(tmp, 'a.opf')
+            for path, text in ((index, f'<h2>THE OLD MILL{mark}</h2>\n<h2>The mill {mark} by the river</h2>'), (opf, '<package><manifest></manifest><spine></spine></package>')):
+                with open(path, 'w', encoding='utf-8') as f:
+                    f.write(text)
+            self.assertEqual(structure.add_toc(opf, index, Log()), 2)
+        self.assertEqual(titles, ['THE OLD MILL', 'The mill by the river'])
 
 
 class HeadOfTwoParts(unittest.TestCase):
@@ -1822,6 +1882,23 @@ class HeadOfTwoParts(unittest.TestCase):
 
     def test_a_part_with_a_higher_box_goes_with_the_small_part(self):
         self.assertEqual(self.left((round(0.78 * LINE), round(0.86 * LINE))), [])
+
+    def rows(self, first, second, height, numbers, joined=None):
+        # Only some pages start with a row of two parts, and one page can have both words in one line.
+        pages = []
+        for n in range(1, 13):
+            top = [line(LEFT, 105, first, height=round(0.78 * LINE), width=200), line(1200, 100, second, height=height, width=500)] if n in numbers else []
+            top = [line(LEFT, 100, joined, height=round(0.86 * LINE), width=600)] if joined and n == 9 else top
+            pages.append(page(n, top + prose(100 + (1.35 * PITCH if top else 0), 20)))
+        return [text for _, _, text in blocks(classify(pages)) if text.startswith((second, joined or second))]
+
+    def test_text_beside_a_small_part_stays(self):
+        # A table, a dialogue or a letter can have such a first row on some near pages.
+        for height, numbers in ((LINE, (3, 4, 5, 6)), (round(0.86 * LINE), (3, 5))):
+            self.assertTrue(self.rows('Anna', 'Yes, I know.', height, numbers), (height, numbers))
+
+    def test_a_line_that_starts_with_two_short_head_words_stays(self):
+        self.assertTrue(self.rows('Ona', 'Jonas', round(0.86 * LINE), (3, 4, 5), 'Ona, Jonas ir'))
 
     def test_the_two_parts_in_one_line_are_a_head(self):
         self.assertEqual(self.left((round(0.78 * LINE), round(0.86 * LINE)), joined=(5, 9)), [])

@@ -52,6 +52,8 @@ NOTE_BODY_LINES = 5
 NOTE_GAP = 1.3
 # The first line of a note starts at most this many line heights right of the text.
 NOTE_INDENT = 4
+# This part of the body lines starts farther left than such rows, so one number in the margin does not count.
+FAR_LINES = 2 / 3
 # The numbered sections of one chapter fill less than this share of a book with at least so many other chapters.
 SECTION_PAGES = 0.15
 SECTION_CHAPTERS = 3
@@ -1124,6 +1126,17 @@ def _numbered_note(order, height, pitch):
     return first()
 
 
+def _far_inside(body, small, height):
+    # Notes start near the left edge of the text or of their column, so small rows far inside need a mark in the body.
+    edge = min(ln.left for ln in small) - NOTE_INDENT * height
+    left = sum(ln.left < edge for ln in body)
+    # Rows without any mark are a caption or an imprint more often than the rest of a note of the page before.
+    if not left or left < FAR_LINES * len(body) and any(NOTE_START.match(ln.text) for ln in small):
+        return False
+    # A note with a sign such as an asterisk is a note also when OCR lost the small sign in the body.
+    return not any(NOTE_START.match(ln.text) and (not ln.text[0].isdigit() or _has_mark(body, ln.text)) for ln in small)
+
+
 def _notes(lines, height, pitch, foot=None, cuts=frozenset()):
     # The footnotes are the small lines at the foot of the page, below a gap; returns the text lines and the note lines.
     order = sorted(lines, key=lambda ln: ln.top)
@@ -1156,10 +1169,8 @@ def _notes(lines, height, pitch, foot=None, cuts=frozenset()):
             break
     if notes_from == len(order) - 1 and YEAR.fullmatch(order[-1].text):
         return lines, []
-    # Notes start near the left edge of the text, so small rows far inside the page need a mark in the body.
-    if NOTE_BODY_LINES <= notes_from < len(order) - 1 and (min(ln.left for ln in order[notes_from:]) - min(ln.left for ln in order[:notes_from]) > NOTE_INDENT * height
-                                        and not (NOTE_START.match(order[notes_from].text) and _has_mark(order[:notes_from], order[notes_from].text))):
-        return lines, []
+    if NOTE_BODY_LINES <= notes_from < len(order) - 1 and _far_inside(order[:notes_from], order[notes_from:], height):
+        notes_from = len(order)
     if notes_from < len(order) and order[notes_from].top - order[notes_from - 1].bottom > 0.5 * pitch:
         notes = set(map(id, order[notes_from:]))
         return [ln for ln in lines if id(ln) not in notes], order[notes_from:]

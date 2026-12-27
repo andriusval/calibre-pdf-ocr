@@ -63,6 +63,8 @@ HEAD_ALIAS_LETTERS = 5
 HEAD_ALIAS_EXTRA = 3
 # A head of two pages can be a repeated caption, so only a head of more pages takes the rare ways of its letters.
 HEAD_ALIAS_PAGES = 3
+# A line with this part of the usual line height has the size of the text, so a small part beside it proves nothing.
+BODY_SIZE = 0.95
 # Each word of a misread head keeps at least this part of the letters of the true word, as "ččuuskk" for "cusk".
 HEAD_WORD_RATIO = 0.5
 # Two reads of a chapter number that agree with their place in the order of the chapters are no chance.
@@ -290,7 +292,9 @@ class _Furniture:
         # The pairs of head rows that stand one below the other, so a next row of a head is known by its place.
         self.below = {}
         # The pairs of head parts that stand in one row, because a layer can give both parts as one line on some pages.
-        self.beside = set()
+        self.beside = collections.Counter()
+        # The pages where only the small part beside it shows that a line is a head.
+        self.weak = collections.Counter()
         # The pages where a line stands far from the page edges, because a running head never stands in the body of a page.
         self.inner = collections.Counter()
         steps, heights, after = [], [], []
@@ -322,6 +326,9 @@ class _Furniture:
 
     def small_type(self, ln, scale):
         return ln.box[3] * scale < HEAD_SMALL * self.height
+
+    def below_body(self, ln, scale):
+        return ln.box[3] * scale < BODY_SIZE * self.height
 
     def place_of(self, ln, place, page):
         # A foot head is measured from the page bottom, because pages can have different heights.
@@ -388,13 +395,14 @@ class _Furniture:
                     rows.append((row, apart))
                     # A head has a large gap or smaller type in a part, and a next row needs a longer word, so dialogue and footnotes stay.
                     small_row = place == 'top' and len(row) > 1 and any(self.small_type(ln, scale) for ln in row)
-                    heads_here = [ln for ln in row if (apart or small_row or self.small_type(ln, scale)) and self.candidate(ln, scale, page)
+                    heads_here = [ln for ln in row if (apart or self.small_type(ln, scale) or small_row and self.below_body(ln, scale)) and self.candidate(ln, scale, page)
                                   and (before is None or len(letters_of(ln.text)) >= 3)
                                   # The last line of a note can be only a page of a book, which repeats on many pages as a head does.
                                   and (place == 'top' or apart or len(letters_of(ln.text)) >= 3)]
                     if place == 'top' and len(heads_here) == 2:
-                        self.beside.add(tuple(letters_of(ln.text) for ln in sorted(heads_here, key=lambda ln: ln.box[0])))
+                        self.beside[tuple(letters_of(ln.text) for ln in sorted(heads_here, key=lambda ln: ln.box[0]))] += 1
                     for ln in heads_here:
+                        self.weak[letters_of(ln.text), place] += not apart and not self.small_type(ln, scale)
                         self.note(ln, place, page, lead=True)
                         if before is not None:
                             self.below.setdefault((letters_of(before.text), letters_of(ln.text), place), set()).add(page.number)
@@ -417,6 +425,9 @@ class _Furniture:
         self.heads = set()
         for key, head in self.found.items():
             numbers = sorted(set(head.pages))
+            # The same words can start two near pages of a table or a dialogue, so a part that is not small needs more pages.
+            if self.weak[key] >= len(head.pages) and len(numbers) < HEAD_ALIAS_PAGES:
+                continue
             # A section title or dialogue on pages far apart stays text, and so does a subheading that is mostly in the body.
             if (any(numbers[i + REPEAT_PAGES - 1] - numbers[i] <= REPEAT_SPAN for i in range(len(numbers) - REPEAT_PAGES + 1))
                     and not _footnote(head.leads, self.offsets, strong)
@@ -426,9 +437,11 @@ class _Furniture:
         for key, usual in self.alias.items():
             self.found[usual].places = self.found[usual].places + self.found[key].places
             self.found[usual].sides = tuple(a + b for a, b in zip(self.found[usual].sides, self.found[key].sides))
-        pairs = sorted((a, b) for a, b in self.beside if {(a, 'top'), (b, 'top')} <= self.heads)
-        for place, rows, _, _ in self.edges:
-            if place != 'top' or not rows or len(rows[0][0]) != 1:
+        # Two short words can also start a line of the text, so a pair needs more letters and a second page.
+        pairs = sorted((a, b) for (a, b), count in self.beside.items() if count >= REPEAT_PAGES and len(a + b) >= 2 * HEAD_ALIAS_LETTERS
+                       and {(a, 'top'), (b, 'top')} <= self.heads)
+        for place, rows, page, _ in self.edges:
+            if place != 'top' or not rows or len(rows[0][0]) != 1 or not self.below_body(rows[0][0][0], self.scales[page.number]):
                 continue
             key = letters_of(rows[0][0][0].text), place
             if key not in self.heads and key not in self.alias:

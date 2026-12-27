@@ -110,6 +110,10 @@ def _raised(word, words):
     return height > 0 and word.box[3] <= NOTE_MARK_HEIGHT * height and word.box[1] + word.box[3] <= top + NOTE_FOOT * height
 
 
+def _plain(text):
+    return re.sub(r'\W', '', text).upper()
+
+
 def _note_links(book, lines):
     # Gives {word id: (text before, mark, text after, name)} and {footnote id: [(mark, name or None)]} for the notes of each footnote block.
     refs, notes, used = {}, {}, set()
@@ -120,6 +124,9 @@ def _note_links(book, lines):
                 text.setdefault(number, []).append(lines[number][i].words)
                 if b.kind == 'section_header':
                     titles.update(map(id, lines[number][i].words))
+    # A name with its number comes in the text too, but only the capitals of a contents line repeat the mark of a title.
+    known = {_plain(w.text) for parts in text.values() for words in parts for w in words if id(w) not in titles and not w.text.isupper()} if titles else ()
+    titles = {id(w) for parts in text.values() for words in parts for w in words if id(w) in titles and _plain(w.text) not in known}
     for b in book.blocks:
         if b.kind != 'footnote' or not b.lines:
             continue
@@ -130,7 +137,8 @@ def _note_links(book, lines):
         marks = [m.group(1)] + [mark for _, _, mark in _inner_cuts(b, lines, m.group(1))]
         notes[id(b)] = []
         for mark in marks:
-            found = _note_ref(text.get(number, ()), mark, used, titles)
+            # A name such as "WINDOWS95" can be a title, so a mark in the text of the page comes first.
+            found = _note_ref(text.get(number, ()), mark, used) or _note_ref(text.get(number, ()), mark, used, titles)
             name = None
             if found:
                 name = f'note_{number}_{len(refs) + 1}'

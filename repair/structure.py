@@ -341,7 +341,7 @@ def add_toc(opf, index, log, extra=()):
                 count += 1
                 continue
             # The mark of a footnote is no part of the title in the contents.
-            shown = re.sub(r'<a class="ocr-noteref".*?</a>', '', m.group(3), flags=re.S)
+            shown = re.sub(r'\s*<a class="ocr-noteref".*?</a>', '', m.group(3), flags=re.S)
             title = _opening(shown) if m.group(1) == 'p' else html.unescape(re.sub(r'<[^>]*>', '', shown)).strip()
             if not title:
                 continue
