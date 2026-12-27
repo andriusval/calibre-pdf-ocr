@@ -35,7 +35,8 @@ def convert(stream, options, log, lang_code, source, make):
             model.blocks = []
             try:
                 # The page list needs the page offset, and the failed step possibly did not find it.
-                model_furniture.mark_numbered_heads(model)
+                if model.page_offset is None:
+                    model_furniture.mark_numbered_heads(model)
             except Exception:
                 log.exception('PDF OCR: the page offset search failed, so the book has no page list')
         if loaded is None and not preview:

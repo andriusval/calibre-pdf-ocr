@@ -1711,6 +1711,19 @@ class NumbersInTheSideMargin(unittest.TestCase):
         book = classify([self.side_page(n, str(n * n % 90 + 5)) for n in range(1, 13)])
         self.assertEqual(sum(ln.role == 'page_number' for p in book.pages for ln in p.lines), 0)
 
+    def test_the_number_of_an_item_beside_the_first_line_stays(self):
+        pages = []
+        for n in range(1, 13):
+            p = self.side_page(n, f'{n + 40} |')
+            p.lines.append(line(1200, 300 + 24 * PITCH + 120, str(n), width=60))
+            pages.append(p)
+        book = classify(pages)
+        self.assertEqual(book.page_offset, 0)
+        for n in range(1, 13):
+            self.assertIn(str(n + 40), text_of(book))
+        text = text_of(classify([self.side_page(n, f'§ {n + 40}') for n in range(1, 13)]))
+        self.assertEqual(text.count('§'), 12)
+
     def test_the_first_line_can_have_a_number_of_its_own(self):
         book = classify([self.side_page(n, f'{n + 20} |' if n % 2 else f'| {n + 20}', first='In 1968 the river ran past the old mill of the town') for n in range(1, 3)]
                         + [self.side_page(n, f'{n + 20} |' if n % 2 else f'| {n + 20}') for n in range(3, 13)])

@@ -1262,7 +1262,7 @@ def offset_parts(marks):
 
 
 # A page number in the side margin, with the bar beside it, which OCR can read as a letter or as the digit 1.
-SIDE_NUMBER = re.compile(r'[^\w\s]*\s*[IĮl]?\W*(\d{1,5})\W*[IĮl]?\W*', re.ASCII)
+SIDE_NUMBER = re.compile(r'(?!.*[§№])[^\w\s]*\s*[IĮl]?\W*(\d{1,5})\W*[IĮl]?\W*', re.ASCII)
 # This many near pages have their number at the same place, with numbers that go up with the pages.
 SIDE_PAGES = 3
 # The first line of the text has at most this many usual line steps to the next line, but a running head has more.
@@ -1304,6 +1304,23 @@ def _side_number(page):
     return None
 
 
+def _foot_offsets(book):
+    # Gives {page: offset} of the page numbers at the foot, where near pages have the same offset.
+    offsets = {}
+    for page in book.pages:
+        last = max((ln for ln in page.lines if ln.role == 'text' and ln.text.strip()), key=lambda ln: ln.box[1] + ln.box[3], default=None)
+        if last is not None and len(last.text.split()) <= NUMBERED_HEAD_WORDS and not YEAR.fullmatch(last.text):
+            offsets[page.number] = {page.number - v for v in _end_numbers(last.text)}
+    out = {}
+    for page in book.pages:
+        near = collections.Counter(d for n in range(page.number - REPEAT_SPAN, page.number + REPEAT_SPAN + 1) for d in offsets.get(n, ()))
+        best, count = max(near.items(), key=lambda item: item[1], default=(None, 0))
+        # The count has the page itself too.
+        if count > SIDE_PAGES:
+            out[page.number] = best
+    return out
+
+
 def cut_side_numbers(book):
     # A page number in the side margin can be in one line with the text, so only the number goes; returns {page: number}.
     found = {page.number: side for page in book.pages if (side := _side_number(page))}
@@ -1314,9 +1331,13 @@ def cut_side_numbers(book):
     count = {number: collections.Counter(d for other, diffs in offsets.items() if other != number and abs(other - number) <= REPEAT_SPAN for d in diffs)
              for number in found}
     sure = {number: max((d for d in diffs if count[number][d] >= SIDE_PAGES), key=lambda d: (count[number][d], d), default=None) for number, diffs in offsets.items()}
-    out = {}
+    out, feet = {}, _foot_offsets(book)
     for number, (digits, cut, _) in found.items():
         offset = sure[number]
+        if number in feet and offset != feet[number]:
+            # The page has its number at the foot, so the number in the margin is an item, a poem or a year of the text.
+            out[number] = number - feet[number]
+            continue
         if offset is None:
             # A misread number keeps most of its digits, and the pages near it give the true one.
             near = [d for other, d in sure.items() if d is not None and abs(other - number) <= REPEAT_SPAN]
