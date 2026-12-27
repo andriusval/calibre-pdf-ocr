@@ -1,5 +1,6 @@
 # The blocks of the book model as HTML: the paragraphs with their styles, the footnotes, the pictures and the page anchors.
 
+import collections
 import html
 import itertools
 import re
@@ -132,7 +133,32 @@ def _note_links(book, lines):
                 used.add(id(found[0]))
                 refs[id(found[0])] = found[1] + (name,)
             notes[id(b)].append((mark, name))
+    _misread_refs(book, text, refs, notes)
     return refs, notes
+
+
+def _one_digit_off(a, b):
+    return len(a) == len(b) and sum(x != y for x, y in zip(a, b)) == 1
+
+
+def _misread_refs(book, text, refs, notes):
+    # OCR misreads a digit of a small raised number, as in "18" for "28", and the note at the page foot has the right one.
+    lost = collections.defaultdict(list)
+    for b in book.blocks:
+        for k, (mark, name) in enumerate(notes.get(id(b), ())):
+            if name is None and mark.isdigit() and len(mark) > 1:
+                lost[b.lines[0][0]].append((b, k, mark))
+    for number, items in lost.items():
+        marks = [(w, m) for words in text.get(number, ()) for w in words if id(w) not in refs and (m := NOTE_MARK.fullmatch(w.text)) and not m[1][-1].isupper()]
+        for b, k, mark in items:
+            like = [(w, m) for w, m in marks if _one_digit_off(m[2], mark)]
+            # Only one number on the page can be the misread one, and it must not be like another lost note.
+            if len(like) != 1 or sum(_one_digit_off(like[0][1][2], other) for _, _, other in items) != 1:
+                continue
+            w, m = like[0]
+            name = f'note_{number}_{len(refs) + 1}'
+            refs[id(w)] = (m[1], mark, m[3], name)
+            notes[id(b)][k] = (mark, name)
 
 
 def _inner_cuts(block, lines, first):

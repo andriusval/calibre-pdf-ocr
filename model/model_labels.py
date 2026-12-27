@@ -24,7 +24,7 @@ CHAPTER_LABEL = re.compile(r'\W*(?:[IVX]{1,6}|(?:\d{1,3}|[IVX]{1,6})\.?\s+(?:sky
 # English and other languages put the label word before the chapter number.
 LABEL_FIRST = re.compile(r'\W*(?:chapter|part|book|kapitel|teil|chapitre|partie)\s+(?:\d{1,3}|[IVXLC]{1,6})\b', re.I)
 # A label of the book has a short number, perhaps with an ending, and one word after it.
-LABEL_WORD = re.compile(r'(\W*?)([\dIVXLOilS$]{1,5}|[\dIl$]\s[\dIOilS$]{1,2})((?:[.-]\s?[^\W\d_]{0,3})?\.?)\s+([^\W\d_]{3,})\W*')
+LABEL_WORD = re.compile(r'(\W*?)([\dIVXLOilS$]{1,5}|[\dIl$]\s[\dIOilS$]{1,2}|[IVXL]{1,5}\s[IVX]{1,3})((?:[.-]\s?[^\W\d_]{0,3})?\.?)\s+([^\W\d_]{3,})\W*')
 # This step is larger than the numbers that OCR can lose between two labels.
 UNREAD_STEP = 100
 LABEL_SHAPES = str.maketrans('ilIoOS$', '1110055', ' ')
@@ -52,6 +52,14 @@ LABEL_ABOVE = 1.7
 FIGURE_WORD = re.compile(r'pav$|paveiksl|il$|iliustr|illustr|nuotr|foto|phot|fig|lent|tab|schem|diagr|grafik|graph|abb|afb|рис|мал$|малюн|фото|табл|rys|ryc|obr|zīm|att|joon', re.I)
 # A label with a word that is not known as a chapter word has this many line steps below it too.
 LABEL_BELOW = 1.4
+# A title in capitals with its number before it, such as "12 THE OLD MILL".
+NUMBERED_TITLE = re.compile(r'\W{0,2}(\d{1,3})[.)]?\s+(\S.*)')
+# This many titles must go up in their order, because a few lines in capitals can be a list.
+NUMBERED_TITLES = 5
+TITLE_CAPITALS = 0.8
+# A title in capitals can take this many lines.
+TITLE_LINES = 3
+TITLE_WORDS = 10
 
 
 def label_word(text):
@@ -185,8 +193,8 @@ def _numbered_label(text):
     m = LABEL_WORD.fullmatch(text)
     if m:
         digits = m.group(2).translate(LABEL_SHAPES)
-        number = _roman(m.group(2)) or (int(digits) if digits.isdigit() and any(map(str.isdigit, m.group(2))) else None)
-        return (m.group(4).lower(), number, CHAPTER_LABEL.fullmatch(text) is not None) if number and number < 1000 else None
+        number = _roman(re.sub(r'\s', '', m.group(2))) or (int(digits) if digits.isdigit() and any(map(str.isdigit, m.group(2))) else None)
+        return (m.group(4).lower(), number, CHAPTER_LABEL.fullmatch(text.replace(m.group(2), re.sub(r'\s', '', m.group(2)), 1)) is not None) if number and number < 1000 else None
     m = LABEL_FIRST.match(text)
     if not m or re.search(r'\w', text[m.end():]):
         return None
@@ -195,8 +203,65 @@ def _numbered_label(text):
     return (re.sub(r'\W', '', word).lower(), number, True) if number else None
 
 
+def _restore_labels(book):
+    # Short chapters have their labels on near pages, and these look like a running head, but a head repeats its number.
+    reads = collections.defaultdict(list)
+    for page in book.pages:
+        for ln in page.lines:
+            label = _numbered_label(ln.text) if ln.role in ('text', 'running_head') else None
+            if label and label[2]:
+                reads[label[0]].append((ln, label[1], page.number))
+    for found in reads.values():
+        # The printed contents repeat the labels, but they are no head.
+        on_page = collections.Counter(page for _, _, page in found)
+        found = [(ln, number) for ln, number, page in found if on_page[page] <= LABELS_ON_PAGE]
+        if len(found) >= LABEL_PAGES and len({number for _, number in found}) >= ORDERED_SHARE * len(found):
+            for ln, _ in found:
+                ln.role = 'text'
+
+
+def numbered_titles(book):
+    # Gives {id of the first line: ids of its next lines} of the titles such as "12 THE OLD MILL", when their numbers go up.
+    found = []
+    for page in book.pages:
+        lines = sorted((o for o in page.lines if o.role == 'text' and o.text.strip()), key=lambda o: o.box[1])
+        for k, ln in enumerate(lines):
+            m = NUMBERED_TITLE.fullmatch(ln.text.strip())
+            if not m or (_numbered_label(ln.text) or (0, 0, False))[2]:
+                continue
+            more, small = [], not _capitals(m[2])
+            for a, b in () if small else zip(lines[k:], lines[k + 1:k + TITLE_LINES]):
+                if not _capitals(b.text) or NUMBERED_TITLE.fullmatch(b.text.strip()) or not 0 < b.box[1] - a.box[1] < LABEL_ABOVE * a.box[3]:
+                    break
+                more.append(id(b))
+            clear = _starts_part(book, page, ln)
+            if not small or clear and len(m[2].split()) <= TITLE_WORDS and m[2][-1:] not in SENTENCE_MARKS:
+                found.append((page, ln, int(m[1]), more, clear and not small, small))
+    clear = [item for item in found if item[4]]
+    numbers = _ordered([item[2] for item in clear], [0] * len(clear), clear)
+    if len(numbers) < max(NUMBERED_TITLES, ORDERED_SHARE * len(clear)):
+        return {}
+    titles, last = [], None
+    for k, item in enumerate(found):
+        if item[4]:
+            last = item[2]
+            titles.append(item)
+            continue
+        after = next((o[2] for o in found[k + 1:] if o[4]), 0)
+        # A title without a gap above it needs a number between its neighbours, and one in small letters must be the only lost one.
+        if last is not None and last < item[2] < after and (not item[5] or after - last == 2):
+            titles.append(item)
+    return {id(item[1]): item[3] for item in titles}
+
+
+def _capitals(text):
+    letters = [c for c in text if c.isalpha()]
+    return len(letters) >= 3 and sum(map(str.isupper, letters)) >= TITLE_CAPITALS * len(letters)
+
+
 def numbered_labels(book):
     # Gives the ids and the words of the labels such as "12 skyrius" in the type of the text, when their numbers go up.
+    _restore_labels(book)
     reads = collections.defaultdict(list)
     for page in book.pages:
         for ln in page.lines:
@@ -220,6 +285,8 @@ def numbered_labels(book):
         if any(word in map(str.lower, re.findall(r'[^\W\d_]+', ln.text)) for page in book.pages for ln in page.lines if ln.role == 'running_head'):
             continue
         ids.update(id(found[k][1]) for k in good)
+        # A misread number can repeat the next one, but a known chapter word alone between two gaps is still a chapter.
+        ids.update(id(item[1]) for item in found if item[3] and on_page[item[0].number] <= LABELS_ON_PAGE and _starts_part(book, *item[:2], LABEL_BELOW))
         words.add(word)
     return frozenset(ids), frozenset(words)
 

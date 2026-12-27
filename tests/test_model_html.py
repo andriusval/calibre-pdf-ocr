@@ -1725,6 +1725,81 @@ class NumberedLabels(unittest.TestCase):
         self.assertEqual(self.heads(self.book([f'{n} obuoliai' for n in range(1, 9)], gap=PITCH // 2)), [])
 
 
+class NumberedTitles(unittest.TestCase):
+    NAMES = ('THE OLD MILL', 'A LETTER', 'THE WINTER ROAD', 'TWO HORSES', 'THE BELLS', 'ANNA AND JOHN', 'THE RIVER', 'RED APPLES')
+
+    def book(self, titles, gap=2 * PITCH):
+        # Each page has text, a title in capitals between two gaps, and more text.
+        pages = []
+        for n, title in enumerate(titles, 1):
+            lines = prose(300, 6, first=n)
+            y = lines[-1].box[1] + gap
+            for k, text in enumerate(title.split('/')):
+                lines.append(line(900, y + k * PITCH, text, width=500))
+            pages.append(page(n, lines + prose(y + k * PITCH + gap, 8, first=n + 3)))
+        return classify(pages)
+
+    def heads(self, book):
+        return [text for kind, _, text in blocks(book) if kind == 'section_header']
+
+    def test_titles_with_rising_numbers_are_headings_below_the_chapters(self):
+        titles = [f'{n}. {name}' for n, name in enumerate(self.NAMES, 7)]
+        titles[2] += '/AND THE LONG NIGHT'
+        titles[4] = '11. The bells'
+        book = self.book(titles)
+        self.assertEqual(self.heads(book), [t.replace('/', ' ') for t in titles])
+        self.assertEqual({b.level for b in book.blocks if b.kind == 'section_header'}, {2})
+
+    def test_other_lines_in_capitals_are_no_numbered_titles(self):
+        for titles in ([f'{n}. {name}' for n, name in zip((40, 3, 25, 9, 31, 2, 18, 6), self.NAMES)], [f'{n}. {name.lower()}' for n, name in enumerate(self.NAMES, 1)]):
+            self.assertEqual(self.heads(self.book(titles)), [], titles)
+        self.assertEqual(self.heads(self.book([f'{n}. {name}' for n, name in enumerate(self.NAMES, 1)], gap=PITCH)), [])
+
+    def test_chapter_labels_on_near_pages_are_no_running_heads(self):
+        labels = ('XIV', 'XV', 'XVI', 'XVI I', 'XVIII', 'XIX', 'XX')
+        pages = []
+        for k, label in enumerate(labels):
+            top = [line(1000, 300, f'{label} CHAPTER', width=400), line(800, 460, self.NAMES[k], height=52, width=800), line(850, 530, 'OF THE HILLS', height=52, width=700)]
+            pages += [page(4 * k + 1, top + prose(720, 18, first=k))] + [body_page(4 * k + j) for j in (2, 3, 4)]
+        book = classify(pages)
+        self.assertEqual(self.heads(book), [f'{label} CHAPTER {name} OF THE HILLS' for label, name in zip(labels, self.NAMES)])
+        self.assertEqual({b.level for b in book.blocks if b.kind == 'section_header'}, {1})
+
+    def test_a_running_head_with_the_chapter_label_goes(self):
+        pages = [page(n, [line(1000, 160, f'{(n - 1) // 6 + 1} CHAPTER', height=30, width=300)] + body_page(n).lines) for n in range(1, 43)]
+        self.assertNotIn('CHAPTER', text_of(classify(pages)))
+
+
+class NotesInNearlyTheBodyType(unittest.TestCase):
+    def html(self, words, notes, height=round(LINE * 0.92), step=round(PITCH * 0.89)):
+        # The marks stand in one short line of the text, and each note has its lines close below each other.
+        lines = prose(300, 12) + [line(LEFT, 300 + 12 * PITCH, words, width=900)]
+        y = 300 + 15 * PITCH
+        for note in notes:
+            for text in note:
+                lines.append(line(LEFT, y, text, height=height, width=900))
+                y += step
+        book = classify([body_page(1), page(2, lines), body_page(3)])
+        return model_writer.write_html(book), [text for kind, _, text in blocks(book) if kind == 'footnote']
+
+    def test_all_notes_of_the_page_are_notes(self):
+        notes = (('1 Anna was a teacher in the town', 'and she had two sons.'), ('2 John was a farmer from the hills', 'and he had many horses.'), ('3 The mill was old.',))
+        html, found = self.html('She saw Anna1 and John2 at the mill3.', notes)
+        self.assertEqual(found, [' '.join(n) for n in notes])
+        self.assertEqual(html.count('doc-noteref'), 3)
+
+    def test_a_misread_digit_of_a_mark_gets_the_number_of_the_note(self):
+        notes = (('24 Anna was a teacher.',), ('25 John was a farmer.',))
+        html, _ = self.html('She saw Anna14 and John15.', notes)
+        self.assertEqual(re.findall(r'<sup>(\d+)</sup>', html), ['24', '25'])
+        self.assertNotIn('Anna14', html)
+
+    def test_an_unsure_misread_mark_stays(self):
+        for words, notes in (('She saw Anna14 and John34.', (('24 Anna was a teacher.',),)), ('She saw Anna14 at home.', (('24 Anna was a teacher.',), ('15 John was a farmer.',))),
+                             ('She saw the lamp B14 at home.', (('24 Anna was a teacher.',),))):
+            self.assertNotIn('<sup>', self.html(words, notes)[0], words)
+
+
 class PhotoPages(unittest.TestCase):
     def book(self, captions, height=1800):
         pages = [body_page(n) for n in range(1, 7)]

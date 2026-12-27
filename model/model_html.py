@@ -12,7 +12,7 @@ from calibre_plugins.pdf_ocr.model import model_contents, model_outline
 from calibre_plugins.pdf_ocr.model.model_captions import mark_captions
 from calibre_plugins.pdf_ocr.model.model_separators import mark_separators
 from calibre_plugins.pdf_ocr.model.model_furniture import _roman, mark_chapter_numbers, mark_furniture, mark_head_leads, mark_lone_sheet_marks, mark_misread_numbers, mark_noise, mark_numbered_edges, mark_numbered_heads, mark_order_marks, mark_section_numbers, play_names, mark_sheet_marks, mark_title_numbers
-from calibre_plugins.pdf_ocr.model.model_labels import CHAPTER_LABEL, LABEL_FIRST, label_order, label_word, label_words, number_order, numbered_labels, ordinal_labels, title_numbers
+from calibre_plugins.pdf_ocr.model.model_labels import _capitals, CHAPTER_LABEL, LABEL_FIRST, label_order, label_word, label_words, number_order, numbered_labels, numbered_titles, ordinal_labels, title_numbers
 from calibre_plugins.pdf_ocr.model import book_model
 from calibre_plugins.pdf_ocr.model.model_writer import html_document, write_html
 from calibre_plugins.pdf_ocr.page.common import SAME_SHAPE
@@ -21,6 +21,8 @@ from calibre_plugins.pdf_ocr.page.common import SAME_SHAPE
 HEAD_SPACE = 1.3
 # A title in capitals has at most this many lines.
 CAPS_LINES = 3
+# The step between two lines of one title in capitals, as a part of the line height.
+TITLE_STEP = 1.7
 # A title with an end mark is in a type this much larger than the body, such as a chapter title "Pabaiga."
 SENTENCE_HEAD_SIZE = 1.5
 # On a page with pictures on this part of its area, a line in small type is a caption or a label of a map.
@@ -260,6 +262,8 @@ class _Rules:
         self.height, self.size, self.pitch, self.vocabulary = height, size, pitch, vocabulary
         # The ids of the chapter numbers in the type of the body, which their place and their order show.
         self.sections = sections
+        # {id: ids of the next lines} for the first lines of the numbered titles in capitals.
+        self.titled = {}
         # The ids of the numbers that stand as chapter numbers but have no order, such as ornaments that OCR read as numbers.
         self.strays = strays
         # True when the book has an empty line between most paragraphs, so that it has no meaning.
@@ -292,7 +296,7 @@ class _Rules:
         return id(ln.line) in self.speakers and ln.size < HEAD_SIZE * self.size and not re.search(r'\s[IVXLC]+\W*$', ln.text)
 
     def heading(self, ln, left, right):
-        if id(ln.line) in self.sections:
+        if id(ln.line) in self.sections or id(ln.line) in self.titled:
             return True
         if id(ln.line) in self.strays or self._speaks(ln):
             return False
@@ -1093,7 +1097,7 @@ def _repair_note_marks(pages, height, pitch):
 
 def _numbered_note(order, height, pitch):
     # Gives the place of the first line of a note with a number and more lines in a type a little smaller than the body.
-    k = len(order) - 1
+    k, found = len(order) - 1, len(order)
     while k > 0 and order[k].height < NOTE_LINE_SCALE * height:
         gap, text = order[k].top - order[k - 1].top, order[k].text
         # The lines of the notes have no equal steps, so a line without a mark ends the search only after a full line step.
@@ -1103,9 +1107,14 @@ def _numbered_note(order, height, pitch):
             # Lines that all have almost the body step are text in small type, not notes with one uneven step.
             steps = [b.top - a.top for a, b in zip(order[k:], order[k + 1:])]
             uneven = not steps or min(steps) < NOTE_STEP * pitch
-            return k if uneven and NOTE_START.match(text) and (not small or _has_mark(order[:k], text)) else len(order)
+            if not (uneven and NOTE_START.match(text) and (not small or _has_mark(order[:k], text))):
+                return found
+            # A page can have several notes, so a note close below another small line is not the first one.
+            found = k
+            if gap >= NOTE_GAP * pitch:
+                return found
         k -= 1
-    return len(order)
+    return found
 
 
 def _notes(lines, height, pitch, foot=None, cuts=frozenset()):
@@ -1274,6 +1283,7 @@ def classify(book, log, outline=()):
     height, size, pitch = line_stats(every)
     marks = _repair_note_marks(pages, height, pitch)
     rules = _Rules(height, size, pitch, _vocabulary(every), sections, strays)
+    rules.titled = numbered_titles(book)
     rules.spaced = _spaced_book(pages, rules)
     rules.speakers = _speakers(every) | names
     parts = [WORD.match(b.text) for a, b in zip(every, every[1:]) if SPLIT_END.search(a.text)]
@@ -1760,6 +1770,13 @@ class _Classifier:
         # A large number close above its title goes into one heading with it, so only the other numbers stand alone.
         titled = (below is not None and below.top - ln.bottom < pitch and below.size >= HEAD_SIZE * size and below.words <= HEAD_MAX_WORDS
                   and rules.one_title(ln, below) and not rules.full(below, right))
+        if id(ln.line) in rules.titled:
+            # Many short texts have such a title, so it goes below the chapters and starts no page.
+            self._flush()
+            self.group_level = 2
+            more = set(rules.titled[id(ln.line)])
+            self.caps_next = {id(x) for x in text_lines if id(x.line) in more}
+            return self._join_group(ln)
         if id(ln.line) in rules.sections and not titled:
             # A chapter number starts a heading, also right below the title of a part, and the title after it joins.
             self._flush()
@@ -1769,7 +1786,12 @@ class _Classifier:
             caps = rules.caps_title(below, None) if below is not None and not re.search(r'[,;:]$', below.text.strip()) else None
             if below is not None and below.top - ln.bottom < LABEL_GAP * pitch and (
                     caps or id(below.line) in rules.listed or below.size >= HEAD_SIZE * size and rules.heading(below, left, right)):
-                self.caps_next = {id(x) for x in caps or [below]}
+                title = list(caps or [below])
+                # A title in large type has more space between its lines than the text has.
+                while (len(title) < CAPS_LINES and (after := title[-1].next) is not None and id(after.line) not in rules.titled and _capitals(title[-1].text)
+                       and _capitals(after.text) and rules.one_title(after, title[-1]) and 0 < after.top - title[-1].top < TITLE_STEP * title[-1].height):
+                    title.append(after)
+                self.caps_next = {id(x) for x in title}
             else:
                 self._flush()
             return True
@@ -1862,7 +1884,7 @@ class _Classifier:
         if not group:
             return
         title = ' '.join(ln.text for ln in group)
-        if not any(id(ln.line) in self.rules.sections or id(ln.line) in self.rules.listed for ln in group) and not (
+        if not any(id(ln.line) in known for known in (self.rules.sections, self.rules.listed, self.rules.titled) for ln in group) and not (
                 _title(title) and (re.fullmatch(CHAPTER_NUMBER, title) or _readable(title, self.rules.vocabulary, _unsure(group)))):
             # A large mark of a picture, such as "*" or "Nd", is text, not a heading.
             for ln in group:
