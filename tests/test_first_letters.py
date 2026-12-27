@@ -1,10 +1,11 @@
 # The unit tests of the large first letters that an OCR text layer lost, on small models and page images that the tests make.
 
 import unittest
+from unittest import mock
 
 import load_plugin  # noqa: F401
 from calibre_plugins.pdf_ocr.model import book_model
-from calibre_plugins.pdf_ocr.searchable import first_letters
+from calibre_plugins.pdf_ocr.searchable import first_letters, lost_lines
 
 KNOWN = {'Per', 'Kad', 'Vagie', 'Radinys', 'Žadinys', 'Labai'}
 
@@ -50,12 +51,50 @@ class Places(unittest.TestCase):
         first, second = line(400, 'Per the river', 110), line(470, 'and the wood', 200)
         self.assertEqual(self.find(first, (110, 380, 70, 140), second=second), [])
 
+    def test_a_letter_with_three_lines_beside_it_is_found_whole(self):
+        found = first_letters.places(image((110, 380, 70, 190)), page(line(400, 'er the river', 200)))
+        self.assertEqual([round(p[3]) for p in found], [580])
+
+    def test_ink_that_is_no_large_letter_has_no_place(self):
+        # The parts are a margin bar, a list mark of the text size and a drawing far from the line.
+        for left, ink in ((100, (70, 300, 10, 500)), (200, (150, 410, 30, 40)), (200, (80, 380, 50, 120))):
+            self.assertEqual(self.find(line(400, 'er the river', left), ink), [], ink)
+
+    def test_the_letter_of_the_line_above_is_not_for_the_next_line(self):
+        # An abbreviation at the end of the first line looks like the end of a sentence.
+        first, second = line(400, 'Per the river in 1410 a.', 200), line(470, 'as the wood', 200)
+        self.assertEqual(self.find(first, (110, 380, 70, 140), second=second), [])
+
+    def test_a_line_below_the_lines_beside_a_picture_goes_on_with_their_text(self):
+        first, second = line(400, 'The river goes', 300), line(470, 'and the wood')
+        first.box = (300, 400, 600, 50)
+        self.assertEqual(self.find(first, (100, 380, 60, 80), second=second), [])
+
+    def test_a_page_without_capitals_has_no_place(self):
+        p = page(line(400, 'er the river', 200))
+        for ln in p.lines:
+            ln.text = ln.text.lower()
+        self.assertEqual(first_letters.places(image((110, 380, 70, 120)), p), [])
+
 
 class Words(unittest.TestCase):
     def test_the_letter_must_make_a_known_word(self):
         for text, letter, after, inside, new in (('er', 'P', [], False, 'Per'), ('er', 'D', [], False, None), ('er', '', [], False, None), ('id', 'K', ['ad'], False, 'Kad'),
                                                  ('^/adinys', 'Ž', [], True, 'Žadinys'), ('labai', 'L', [], True, 'Labai'), ('^', 'P', [], True, None)):
             self.assertEqual(first_letters.repaired(text, letter, after, inside, KNOWN.__contains__), new, text)
+
+    def test_a_known_word_needs_equal_reads(self):
+        known = {'ir', 'Tir', 'tai', 'Kai', 'Tai'}.__contains__
+        for text, letter, after, inside, sure, new in (('ir', 'T', ['ir'], False, False, None), ('ir', 'T', ['tr'], False, True, None), ('ir', 'T', ['ir'], False, True, 'Tir'),
+                                                       ('tai', 'K', [], True, True, None), ('tai', 'T', [], True, False, 'Tai'), ('/tai', 'T', [], True, False, 'Tai')):
+            self.assertEqual(first_letters.repaired(text, letter, after, inside, known, sure), new, (text, letter, after))
+
+    def test_the_rest_of_the_word_and_its_capitals_stay(self):
+        for text, new in (('er-to', 'Per-to'), ('er,to', 'Per,to'), ("er'9", "Per'9"), ('er,', 'Per,'), ('^ER,', 'PER,')):
+            self.assertEqual(first_letters.repaired(text, 'P', [], False, KNOWN.__contains__), new)
+
+    def test_a_read_of_another_word_does_not_replace_the_word(self):
+        self.assertIsNone(first_letters.repaired('girią', 'P', ['er'], False, KNOWN.__contains__))
 
     def test_a_name_needs_equal_reads(self):
         for after, sure, new in ((['ršakas'], True, 'Aršakas'), (['ršakas'], False, None), (['rsakas'], True, None)):
@@ -68,6 +107,19 @@ class Words(unittest.TestCase):
     def test_a_small_letter_in_the_line_box_is_the_usual_start(self):
         word = [(0, 0, 9, 9, 90.0, 's', ('1',) * 4)]
         self.assertEqual((first_letters._letter(word, True), first_letters._letter(word, False), first_letters._letter(None, False)), ('', 'S', ''))
+
+
+
+class LostLines(unittest.TestCase):
+    def test_a_fault_in_the_letters_does_not_stop_the_search_for_lost_lines(self):
+        model, log, seen = mock.Mock(pages=[page(line(400, 'er the river', 200))]), mock.Mock(), []
+
+        def images(pdf, numbers, use, errors):
+            seen.extend(use(n, image()) for n in numbers)
+            return seen
+        with mock.patch.object(first_letters, 'places', side_effect=ValueError('x')), mock.patch.object(lost_lines.scan_pages, 'on_page_images', images):
+            self.assertEqual(lost_lines.read(model, None, '', None, log, 'en', None, letters={}), [])
+        self.assertEqual((seen, log.warn.call_count), ([(2, [])], 1))
 
 
 if __name__ == '__main__':

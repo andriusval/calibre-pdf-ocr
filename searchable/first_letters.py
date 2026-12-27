@@ -2,6 +2,7 @@
 
 import collections
 import dataclasses
+import difflib
 import re
 from calibre_plugins.pdf_ocr.page.common import median
 from calibre_plugins.pdf_ocr.searchable import scan_pages
@@ -14,15 +15,17 @@ BROKEN_START = re.compile(r'[\^/\\|_~<>{}\[\]]+[^\W\d_]')
 BODY_TYPE = (0.7, 1.4)
 # The large letter is at most this many line heights wide, and its ink beside the line or above it has at least this height.
 LETTER_WIDTH = 2.5
-BESIDE = 0.6
+BESIDE = 1.0
 ABOVE = 0.25
+# The large letter stands at most this many line heights from its line, but a drawing in the margin can be farther away.
+LETTER_GAP = 1
 # A line this many line heights above belongs to the same paragraph.
 NEAR = 2.5
 # The letter in the box of its line has an unknown width, so the read tries these widths in line heights.
 WIDTHS = (1.2, 1.4, 1.6, 1.8)
-# The large letter with its mark reaches this many line heights above the line top, and with two lines beside it this many below.
+# The large letter with its mark reaches this many line heights above the line top, and with three lines beside it fewer than DROP below.
 RISE = 1.8
-DROP = 3
+DROP = 5
 # The small image has soft edges, so the read takes this part of a line height more on each side.
 EDGE = 0.2
 # With such lines on more than this part of the pages, the boxes of the layer do not fit the ink.
@@ -30,16 +33,33 @@ MAX_SHARE = 0.3
 MIN_PAGES = 20
 # Tesseract reads a letter alone with a high confidence, but an empty place gives marks with a low one.
 MIN_CONF = 50
+# A second read of the same word is this similar to the layer word, even when a short word has one wrong letter.
+SAME_WORD = 0.5
+# Fewer letters after the large letter are too weak for a word that is in no dictionary.
+MIN_NAME = 3
 
 
 def places(pgm, page):
     # Gives (line, left edge, top, bottom) for each line that can miss its letter; the edge is None for a letter in the line box.
     lines = [ln for ln in page.lines if ln.role == 'text' and ln.words and re.search(r'[^\W\d_]', ln.text)]
-    if len(lines) < MIN_LINES:
+    # A script or a poem without capitals has small letters at each line start.
+    if len(lines) < MIN_LINES or not any(c.isupper() for ln in lines for c in ln.text):
         return []
     height = median(ln.box[3] for ln in lines)
     starts = [ln for ln in lines if (ln.text[:1].islower() or BROKEN_START.match(ln.text)) and BODY_TYPE[0] * height <= ln.box[3] <= BODY_TYPE[1] * height]
-    if not starts:
+    todo = []
+    for ln in starts:
+        x, y, w, h = ln.box
+        column = [o for o in page.lines if o is not ln and o.box[0] < x + 2 * h and o.box[0] + o.box[2] > x - 2 * h and o.box[1] < y]
+        # The lines beside a picture or a large letter start farther right, but they belong to the paragraph that goes on below.
+        column += [o for o in page.lines if o.box[1] < y and x + 2 * h <= o.box[0] < x + w and o.box[0] + o.box[2] >= x + w - h]
+        last = max(column, key=lambda o: o.box[1], default=None)
+        near = last is not None and y - last.box[1] < NEAR * h
+        # A letter belongs to the first line beside it, so a line of the same paragraph right above has it already.
+        if near and (last.box[0] <= x + h / 2 or last.box[0] + last.box[2] >= x + w - h) and last.text.rstrip()[-1:] not in '.!?…':
+            continue
+        todo.append((ln, last, near))
+    if not todo:
         return []
     wide, high, ink = scan_pages.ink_outside(pgm, scan_pages.page_parts(page, page.lines + page.pictures))
     sx, sy = wide / page.width, high / page.height
@@ -50,17 +70,17 @@ def places(pgm, page):
         rows = [y for y in range(y0, y1) if any(ink[y * wide + x0:y * wide + x1])]
         return rows, [x for x in range(x0, x1) if any(ink[y * wide + x] for y in rows)]
     out = []
-    for ln in starts:
+    for ln, last, near in todo:
         x, y, _, h = ln.box
-        column = [o for o in page.lines if o is not ln and o.box[0] < x + 2 * h and o.box[0] + o.box[2] > x - 2 * h and o.box[1] < y]
-        last = max(column, key=lambda o: o.box[1], default=None)
-        # A letter belongs to the first line beside it, so a line of the same paragraph right above has it already.
-        if last is not None and y - last.box[1] < NEAR * h and last.box[0] <= x + h / 2 and last.text.rstrip()[-1:] not in '.!?…':
-            continue
         above = last.box[1] + last.box[3] if last else 0
         top = max(y - RISE * h, above)
         rows, columns = dark(x - LETTER_WIDTH * h, top, x, y + DROP * h)
         if len(rows) >= BESIDE * h * sy:
+            # A bar, a table rule or a lost column goes on below, and a letter that already belongs to the line above goes on above.
+            if rows[-1] + 1 >= min(high, round((y + DROP * h) * sy)) or near and dark(x - LETTER_WIDTH * h, last.box[1], x, above)[0]:
+                continue
+            if x - (columns[-1] + 1) / sx > LETTER_GAP * h:
+                continue
             out.append((ln, columns[0] / sx - EDGE * h, rows[0] / sy - EDGE * h, (rows[-1] + 1) / sy + EDGE * h))
             continue
         rows, _ = dark(x, top, x + h, y) if y - above >= h else ([], [])
@@ -92,22 +112,39 @@ def _winner(letters):
     return '' if not counts or len(counts) > 1 and counts[0][1] == counts[1][1] else counts[0][0]
 
 
+def _word(text):
+    # Gives the letters at the start of a word without the signs before them, and the rest of the word.
+    text = re.sub(r'^[\W_]+', '', text)
+    core = re.match(r'[^\W\d_]*', text).group(0)
+    return core, text[len(core):]
+
+
 def repaired(text, letter, after, inside, known, sure=False):
     # Gives the first word with its large letter, or None when it is no known word.
-    start = re.match(r'[^\W\d_]+', re.sub(r'^[\W_]+', '', text))
-    if not start or not letter:
+    core, rest = _word(text)
+    if not core or not letter:
         return None
-    core = start.group(0)
-    if inside:
+    signs = not text[:1].isalpha()
+    tails = [core]
+    if known(core):
+        # A known word can be right as it is, so only its own letter or equal reads can change it.
+        if inside:
+            tails = [core[1:]] if letter == core[0].upper() else [core] if signs else []
+        elif not (sure and core in after):
+            tails = []
+    elif inside:
         # The layer can have a wrong letter in the place of the large one, or only signs.
-        tails = [core[1:], core] if text[:1].isalpha() else [core, core[1:]]
+        tails = [core, core[1:]] if signs else [core[1:], core]
     else:
-        tails = [core, *after]
+        tails += [a for a in after if abs(len(a) - len(core)) <= 1 and difflib.SequenceMatcher(None, a.lower(), core.lower(), autojunk=False).ratio() >= SAME_WORD]
     new = next((letter + tail.lower() for tail in tails if tail and known(letter + tail.lower())), None)
-    if new is None and sure and not inside and core in after and not known(core):
+    if new is None and sure and not inside and core in after and len(core) >= MIN_NAME and not known(core):
         # A name is in no dictionary, so the word needs equal reads of the letter and of the text after it.
-        return letter + core
-    return new
+        new = letter + core
+    if new is None:
+        return None
+    # The first words of a chapter can be in capitals, and the second part of a word with a hyphen is not in the letters.
+    return (new.upper() if len(core) > 1 and core.isupper() else new) + rest
 
 
 def read(model, places, plugin, pdf_path, lang, log):
@@ -120,9 +157,12 @@ def read(model, places, plugin, pdf_path, lang, log):
     found = [(pages[n], place) for n, items in sorted(places.items()) for place in items]
     if not found or len(places) >= MIN_PAGES and sum(map(bool, places.values())) > MAX_SHARE * len(places):
         return 0
-    fixer = spell_fixer(lang, re.findall(r'[^\W\d_]+', ' '.join(ln.text for p in model.pages for ln in p.lines if ln.role == 'text')), log)
-    tess = installed_tesseract(plugin.plugin_path, log)[0] if fixer else None
+    # Without Tesseract there is no read, so the dictionary needs no search and no download.
+    tess = installed_tesseract(plugin.plugin_path, log)[0]
     if not tess:
+        return 0
+    fixer = spell_fixer(lang, re.findall(r'[^\W\d_]+', ' '.join(ln.text for p in model.pages for ln in p.lines if ln.role == 'text')), log)
+    if fixer is None:
         return 0
     language = tess_lang(lang)
     tessdata = tessdata_dir(plugin.plugin_path, tess, language, log, 'best', 'Tesseract second read model')
@@ -139,13 +179,12 @@ def read(model, places, plugin, pdf_path, lang, log):
     for n, (_, (line, left, _, _)) in enumerate(found):
         reads = [_letter(words, left is None) for (k, _), words in zip(letters, single) if k == n]
         letter = _winner(reads)
-        after = [re.sub(r'[\W\d_]', '', words[0][5]) for (k, _), words in zip(texts, lines) if k == n and words]
+        after = [_word(words[0][5])[0] for (k, _), words in zip(texts, lines) if k == n and words]
         old = line.words[0].text
         new = repaired(old, letter, after, left is None, fixer.recognized, len(set(reads)) == 1)
         if new is None:
             continue
-        end = re.search(r'[\W\d_]*$', old).group(0)
-        line.words[0] = dataclasses.replace(line.words[0], text=new + end, script='')
+        line.words[0] = dataclasses.replace(line.words[0], text=new, script='')
         line.text = ' '.join(w.text for w in line.words)
         count += 1
     report.note('large first letters', f'{len(found)} places read, {count} letters added')

@@ -153,14 +153,22 @@ def read(model, plugin, pdf_path, options, log, lang, engine, pictures=True, let
         return []
     pages, errors = {p.number: p for p in model.pages if not p.state and len(p.lines) >= MIN_LINES}, []
 
+    failures = []
+
     def look(n, pgm):
         # The search for lost first letters needs the same page images, and each image costs a render.
         if letters is not None:
-            letters[n] = first_letters.places(pgm, pages[n])
+            try:
+                letters[n] = first_letters.places(pgm, pages[n])
+            except Exception as e:
+                # A fault in the search for letters must not stop the search for lost lines.
+                failures.append(e)
         return n, bands(pgm, pages[n], None if pictures else PHOTO_HEIGHT)
     found = scan_pages.on_page_images(pdf_path, list(pages), look, errors)
     if errors:
         log.warn(f'PDF OCR: the search for lost lines failed on {len(errors)} pages, so their layer lines stay as they are: {errors[0][1]}')
+    if failures:
+        log.warn(f'PDF OCR: the search for large first letters failed on {len(failures)} pages: {failures[0]}')
     places = {item[0]: item[1] for item in found if item and item[1]}
     if not places:
         report.note('lost lines', 'no place without a line in the text layer')
