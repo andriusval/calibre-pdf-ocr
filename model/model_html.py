@@ -97,6 +97,12 @@ SPLIT_END = re.compile(r'([^\W\d_]+)-$')
 PART_NUMBER = re.compile('[IVXLC]+')
 WORD = re.compile(r'[^\W\d_]+(?:-[^\W\d_]+)*')
 VERSE_MIN_LINES = 4
+# This part of the lines of a poem starts at its two left edges, when no edge has most of them alone.
+TWO_EDGES = 0.8
+# In a poem between lines of prose, this part of the lines starts with a capital, also inside a sentence.
+POEM_CAPITALS = 0.8
+# This many lines at one indent, and then at another one, are two stanzas.
+STANZA_LINES = 3
 # Free verse has no capitals at the line starts, so it needs more lines, and this many that go on with a sentence.
 FREE_VERSE_LINES = 6
 FREE_VERSE_PAIRS = 3
@@ -449,7 +455,61 @@ def _verse(lines, left, height):
     inside = sum(1 for a, m in zip(texts, starts[1:]) if m and m.group(0).isupper() and (a[-1:].isalpha() or a[-1:] in ',;'))
     aligned = sum(1 for ln in lines if ln.left - left <= height)
     n = len(lines)
-    return upper * 10 >= 6 * n and dashes * 5 < n and inside * 10 >= 3 * (n - 1) and aligned * 10 >= 6 * n
+    if upper * 10 < 6 * n or dashes * 5 >= n or inside * 10 < 3 * (n - 1):
+        return False
+    # A page of prose with a song in it has two edges too, but its lines go on in lower case.
+    goes_on = [m for a, m in zip(texts, starts[1:]) if m and (a[-1:].isalpha() or a[-1:] in ',;-')]
+    return aligned * 10 >= 6 * n or inside >= POEM_CAPITALS * len(goes_on) and _two_edges(lines, height) >= TWO_EDGES * n
+
+
+def _two_edges(lines, height):
+    # A poet can indent each second stanza or line, and then most lines start at one of two left edges.
+    def largest(lefts):
+        return max(([x for x in lefts if abs(x - left) <= SAME_LEFT * height] for left in lefts), key=len, default=[])
+    lefts = [ln.left for ln in lines]
+    first = largest(lefts)
+    return len(first) + len(largest([x for x in lefts if x not in first]))
+
+
+def _poem_parts(lines, left, right, rules):
+    # A song in a page of prose is an indented block of short lines with capitals, and its lines must not become paragraphs.
+    found, run = set(), []
+
+    def close():
+        # The line that names the speaker or the song belongs to the prose.
+        while run and run[0].text.rstrip().endswith(':'):
+            run.pop(0)
+        inside = [b for a, b in zip(run, run[1:]) if a.text.rstrip()[-1:].isalpha() or a.text.rstrip()[-1:] in ',;']
+        upper = [ln for ln in run if ln.text.lstrip(QUOTES + '„ ')[:1].isupper()]
+        if (len(run) >= VERSE_MIN_LINES and len(upper) >= POEM_CAPITALS * len(run) and 10 * len(inside) >= 3 * (len(run) - 1)
+                and sum(ln in upper for ln in inside) >= POEM_CAPITALS * len(inside) and _two_edges(run, rules.height) >= TWO_EDGES * len(run)):
+            found.update(id(ln) for ln in run)
+        run.clear()
+    if left is None or right is None:
+        return found
+    for ln in lines:
+        if run and (run[-1].part is not ln.part or not 0 < ln.top - run[-1].top <= SCENE_GAP * rules.pitch):
+            close()
+        if (ln.left - left >= INDENT_MIN * rules.height and id(ln.line) not in rules.speakers and right - ln.right > SHORT_END * rules.height and not BLOCK_ITEM.match(ln.text) and not SPLIT_END.search(ln.text)
+                and not rules.heading(ln, left, right)):
+            run.append(ln)
+        else:
+            close()
+    close()
+    return found
+
+
+def _indent_stanzas(lines, height):
+    # A poet can set each second stanza further right without an empty line, so the first lines at a new indent start stanzas.
+    runs = []
+    for ln in lines:
+        if runs and runs[-1][-1].part is ln.part and abs(runs[-1][0].left - ln.left) <= SAME_LEFT * height:
+            runs[-1].append(ln)
+        else:
+            runs.append([ln])
+    # A step inside a sentence is a step of the poet, and a turned scan moves the left edge a little.
+    return {id(b[0]) for a, b in zip(runs, runs[1:]) if min(len(a), len(b)) >= STANZA_LINES and a[0].part is b[0].part
+            and SENTENCE_END.search(a[-1].text) and not b[0].text[:1].islower() and abs(a[0].left - b[0].left) >= INDENT_MIN * height}
 
 
 def _drop_book_style(book):
@@ -1588,6 +1648,8 @@ class _Classifier:
         self.over, long_lines = _runovers(rest, rules.height, rules.runovers) if rules.poems else (set(), False)
         self.verse = self.verse or long_lines
         self.verse_width = max(ln.right for ln in rest) - min(ln.left for ln in rest) if self.verse else 0
+        self.poem = set() if self.verse or self.centered else _poem_parts(self.text_lines, self.left, self.right, rules)
+        self.stanzas = _indent_stanzas([ln for ln in rest if self.verse or id(ln) in self.poem], rules.height)
         # A page with empty lines between all paragraphs uses them as layout, so a one-line scene break needs the only such gap.
         self.line_gaps = sum(SCENE_LINE * rules.pitch <= b.top - a.top <= SCENE_MAX * rules.pitch for a, b in zip(self.text_lines, self.text_lines[1:]))
         self.verses += self.verse
@@ -1605,7 +1667,7 @@ class _Classifier:
                 continue
             self._flush()
             # A lowered start without a title starts a chapter, but a sentence that goes on from the page before does not.
-            start = (self.first_part and (ln is self.text_lines[0] or self.mark_first) and page.number in self.starts_at and not self.verse and id(ln.line) not in rules.speakers and not ln.text[:1].islower()
+            start = (self.first_part and (ln is self.text_lines[0] or self.mark_first) and page.number in self.starts_at and not self.verse and id(ln) not in self.poem and id(ln.line) not in rules.speakers and not ln.text[:1].islower()
                      and not self._sentence_goes_on() and not self._after_title())
             self.mark_first = False
             if start:
@@ -1796,10 +1858,10 @@ class _Classifier:
     def _body(self, ln, skip):
         rules, w, last = self.rules, self.w, self.last
         left, right = self.left, self.right
-        if self.verse:
+        if self.verse or id(ln) in self.poem:
             # A stanza ends at a gap, and a verse page keeps each line.
             over_page = last is not None and last.part is not ln.part and not SENTENCE_END.search(last.text) and not YEAR.fullmatch(last.text) and not ln.text.isupper()
-            stanza = last is not None and self.last_verse and id(ln.line) not in rules.speakers and (over_page or last.part is ln.part and ln.top - last.top <= STANZA_GAP * rules.pitch)
+            stanza = last is not None and self.last_verse and id(ln) not in self.stanzas and id(ln.line) not in rules.speakers and (over_page or last.part is ln.part and ln.top - last.top <= STANZA_GAP * rules.pitch)
             if not stanza:
                 w.close()
             wide = stanza and self.left is not None and self.right is not None and last.width >= WIDE_LINE * (self.right - self.left)

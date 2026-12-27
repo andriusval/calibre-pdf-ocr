@@ -1825,6 +1825,49 @@ class NumbersInTheSideMargin(unittest.TestCase):
         self.assertEqual(text_of(classify(pages)).count('p. '), 12)
 
 
+class PoemsInProse(unittest.TestCase):
+    SONG = ('The river sings its song', 'Of hills and winter snow,', 'A mother hears the bells', 'And lets the small birds go.')
+    SECOND = ('Red apples in the grass', 'Lie where the horses sleep,', 'The windmill turns away', 'From wells both cold and deep.')
+
+    def verses(self, rows):
+        # Each row is (its left edge, its text) below one paragraph of prose, and one more paragraph follows the rows.
+        lines = prose(300, 6)
+        lines += [line(x, 300 + (6 + k) * PITCH, text) for k, (x, text) in enumerate(rows)]
+        lines += prose(300 + (6 + len(rows)) * PITCH, 6, first=3)
+        book = classify([body_page(1), page(2, lines), body_page(3)])
+        return [text for kind, _, text in blocks(book) if kind == 'verse'], text_of(book)
+
+    def test_a_song_between_two_paragraphs_keeps_its_lines(self):
+        for left in (LEFT + 150, LEFT + 600):
+            found, text = self.verses([(left, t) for t in self.SONG])
+            self.assertEqual(found, [' '.join(self.SONG)], left)
+
+    def test_a_stanza_at_another_indent_is_a_block_of_its_own(self):
+        found, _ = self.verses([(LEFT + 150, t) for t in self.SONG] + [(LEFT + 250, t) for t in self.SECOND])
+        self.assertEqual(found, [' '.join(self.SONG), ' '.join(self.SECOND)])
+        rows = [(LEFT + 150, t) for t in self.SONG[:3]] + [(LEFT + 250, t) for t in (self.SONG[3],) + self.SECOND]
+        self.assertEqual(self.verses(rows)[0], [' '.join(self.SONG + self.SECOND)])
+        steps = [(LEFT + 150 + 100 * (k % 2), t) for k, t in enumerate(self.SONG + self.SECOND)]
+        self.assertEqual(self.verses(steps)[0], [' '.join(self.SONG + self.SECOND)])
+
+    def test_the_line_that_names_the_song_is_prose(self):
+        found, text = self.verses([(LEFT + 150, 'Then Anna sang:')] + [(LEFT + 150, t) for t in self.SONG])
+        self.assertEqual(found, [' '.join(self.SONG)])
+        self.assertIn('Then Anna sang:', text)
+
+    def test_other_short_indented_lines_are_no_verse(self):
+        for rows in (('- Where is the river?', '- Behind the hills,', '- Is it cold,', '- It is Winter,', '- Then go.'),
+                     ('He came home.', 'She was not there.', 'The house was cold.', 'Nobody spoke.', 'It was late.'),
+                     ('of the river that goes', 'past the old mill and', 'down to the sea, where', 'the ships wait for'),
+                     self.SONG[:3]):
+            self.assertEqual(self.verses([(LEFT + 150, t) for t in rows])[0], [], rows)
+
+    def test_a_whole_page_of_verse_with_two_edges(self):
+        rows = [(LEFT + 600 + 80 * (k // 4 % 2), t) for k, t in enumerate((self.SONG + self.SECOND) * 3)]
+        book = classify([body_page(1), page(2, [line(x, 300 + k * PITCH, t) for k, (x, t) in enumerate(rows)]), body_page(3)])
+        self.assertEqual([text for kind, _, text in blocks(book) if kind == 'verse'], [' '.join(self.SONG), ' '.join(self.SECOND)] * 3)
+
+
 class YearsBelowPoems(unittest.TestCase):
     def pages(self, years, numbers=True, size=LINE, first=1):
         out = []
