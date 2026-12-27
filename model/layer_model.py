@@ -18,6 +18,8 @@ TAG_RE = re.compile(r'<(/?)([bi])>|<[^>]+>|([^<]+)')
 # Parts of one line overlap by this part of the lower part, and a gap of three letter heights separates two columns.
 SAME_ROW = 0.5
 COLUMN_GAP = 3
+# A word in a gap of a line covers this part of the line height, so a line at a different height stays apart.
+SAME_LINE = 0.8
 # The word gaps of an old OCR layer are mostly below this part of the height.
 WORD_GAP_MAX = 1.0
 # A wide word gap of a justified line is at most this many times the usual wide gap of its page.
@@ -175,6 +177,23 @@ def _absorb(rows):
     return [r for r in rows if id(r) not in gone]
 
 
+def _fill_gaps(rows):
+    # Words of one height join over a wide gap, so a word a pixel lower in this gap can stay a row of its own.
+    gone = set()
+    for r in rows:
+        for q in rows:
+            low = min(r[3] - r[1], q[3] - q[1])
+            if (q is r or id(q) in gone or not q[0] < r[0] < r[2] < q[2] or min(r[3], q[3]) - max(r[1], q[1]) < SAME_LINE * low
+                    or max(r[3] - r[1], q[3] - q[1]) > TALL_PART * low or any(p[0] < r[2] and r[0] < p[0] + p[1] for p in q[4])):
+                continue
+            q[1], q[3] = min(q[1], r[1]), max(q[3], r[3])
+            q[4].extend(r[4])
+            q[5] |= r[5]
+            gone.add(id(r))
+            break
+    return [r for r in rows if id(r) not in gone]
+
+
 def _part_gaps(rows):
     # Gives the gaps between the parts of each row as a part of their height.
     for row in rows:
@@ -241,7 +260,7 @@ def _page_lines(items):
     found, top, bottom = model_geometry.gutter_span(boxes, height) if height else ([], 0, 0)
     # The walls of a layer of words already know which lines cross a gutter.
     gutters = [(x, top, bottom) for x in found if not twins or all(abs(x - wall[0]) > height for wall in walls)]
-    rows = _absorb(_rows(items, max(reach, WORD_GAP_MAX), gutters, twins, walls, not twins) if reach > WORD_GAP_MAX or twins else near)
+    rows = _fill_gaps(_absorb(_rows(items, max(reach, WORD_GAP_MAX), gutters, twins, walls, not twins) if reach > WORD_GAP_MAX or twins else near))
     for left, top, w, h, runs in initials:
         # The letter goes before the lines beside it, and later into the first word of the first of them.
         place = next((n for n, r in enumerate(rows) if r[0] >= left + w - INITIAL_OVER * height and r[1] >= top - INITIAL_RISE * height), len(rows))

@@ -442,6 +442,20 @@ class Lines(unittest.TestCase):
         found = words(xml((50, 100, 160, 18, 'he lives in Iowa,', 0), (210, 99, 2, 18, '<b> </b>', 0), (212, 100, 80, 18, 'has three', 0)))
         self.assertEqual(found, [['he', 'lives', 'in', 'Iowa,', 'has', 'three']])
 
+    def test_a_word_a_pixel_lower_in_a_wide_gap_stays_at_its_place(self):
+        def item(left, top, w, text):
+            return (left, top, w, 15, [(text, '')])
+        line = [item(66, 273, 16, '—'), item(90, 273, 47, 'Such'), item(154, 274, 48, 'things'), item(214, 273, 54, 'must'), item(286, 273, 30, 'be')]
+        body = [item(46 + 50 * k, 300 + 21 * n, 46, 'letter') for n in range(12) for k in range(6)]
+        self.assertIn('— Such things must be', [' '.join(w[0] for w in ln[4]) for ln in layer_model._page_lines(line + body)])
+
+    def test_a_row_is_in_a_gap_only_at_the_height_of_its_line(self):
+        def row(left, right, top, *parts):
+            return [left, top, right, top + 15, [(x, w, 15, [('word', '')], top) for x, w in parts], {(top, 15)}]
+        host = [(50, 40), (200, 40)]
+        for top, left, count in ((101, 110, 1), (108, 110, 2), (101, 80, 2), (101, 260, 2)):
+            self.assertEqual(len(layer_model._fill_gaps([row(50, 240, 100, *host), row(left, left + 40, top, (left, 40))])), count, (top, left))
+
     def test_large_initial_starts_its_word_and_keeps_the_line_order(self):
         # A large initial covers the lines beside it, so a join with all of them would mix their words.
         found = words(xml((50, 100, 40, 60, 'A', 0), (95, 104, 250, 18, 'lice was tired of sitting', 0), (95, 124, 250, 18, 'by her sister on the bank', 0),
