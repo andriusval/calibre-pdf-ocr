@@ -1433,6 +1433,12 @@ class PageNumbers(unittest.TestCase):
             pages.append(p)
         return classify(pages)
 
+    def test_a_misread_number_in_a_box_of_the_text_type_goes(self):
+        pages = [body_page(n) for n in range(1, 9)]
+        for p in pages:
+            p.lines.append(line(1200, 300 + 24 * PITCH + 120, 'is' if p.number == 5 else str(20 + p.number), 42 if p.number == 5 else 28, 60))
+        self.assertNotEqual(classify(pages).pages[4].lines[-1].role, 'text')
+
     def test_marks_at_the_place_of_the_page_number_go(self):
         for text in ('716', 'J57', '2Z3', 'aa', 'V', 'i U', 'io^'):
             self.assertNotEqual(self.misread_book(text).pages[4].lines[-1].role, 'text', text)
@@ -1671,6 +1677,58 @@ class PageNumbers(unittest.TestCase):
             pages.append(p)
         book = classify(pages)
         self.assertEqual([[ln.role for ln in book.pages[n - 1].lines[-2:]] for n in marked], [['page_number', 'running_head']] * 3)
+
+
+class NumberedLabels(unittest.TestCase):
+    def book(self, labels, gap=2 * PITCH, width=200, step=1):
+        # Each page has text, then the label in the type of the text, then more text.
+        pages = []
+        for n, label in enumerate(labels, 1):
+            lines = prose(300, 8, first=n)
+            y = lines[-1].box[1] + 2 * gap
+            lines.append(line(1100, y, label, width=width))
+            pages.append(page(n * step, lines + prose(y + gap, 10, first=n + 3)))
+        return classify(pages)
+
+    def heads(self, book):
+        return [text for kind, _, text in blocks(book) if kind == 'section_header']
+
+    def test_a_label_in_the_type_of_the_text_is_a_heading(self):
+        for word, step in (('{} skyrius', 1), ('Chapter {}', 1), ('{} savaitė', 2)):
+            labels = [word.format(n) for n in range(1, 8 * step, step)]
+            book = self.book(labels)
+            self.assertEqual(self.heads(book), labels)
+            self.assertEqual({b.level for b in book.blocks if b.kind == 'section_header'}, {1})
+
+    def test_a_misread_number_gets_its_place_in_the_order(self):
+        labels = [f'{n} skyrius' for n in range(21, 30)]
+        labels[4], labels[6] = '2S skyrius', '2 7 skyrius'
+        self.assertEqual(self.heads(self.book(labels, step=2)), [f'{n} skyrius' for n in range(21, 30)])
+
+    def test_a_number_with_a_word_in_the_text_is_no_label(self):
+        for labels in (['12 kartų', '5 kartų', '40 kartų', '3 kartų', '9 kartų'], [f'{n} obuoliai,' for n in range(1, 9)]):
+            self.assertEqual(self.heads(self.book(labels)), [])
+        self.assertEqual(self.heads(self.book([f'{n} obuoliai' for n in range(1, 9)], gap=PITCH // 2)), [])
+
+
+class PhotoPages(unittest.TestCase):
+    def book(self, captions, height=1800):
+        pages = [body_page(n) for n in range(1, 7)]
+        pages[2].lines[-1] = line(LEFT, pages[2].lines[-1].box[1], 'the river ran past the old mill and the boys', width=RIGHT - LEFT)
+        pages[4].lines[0] = line(LEFT, 300, 'watched it from the bank while the sun went down', width=RIGHT - LEFT)
+        pages[3] = page(4, captions)
+        pages[3].pictures = [book_model.Picture((300, 300, 1800, height), 'p.jpg')]
+        return classify(pages)
+
+    def test_the_sentence_goes_on_after_a_page_of_photos(self):
+        for y, texts in ((2160, ['The mill of the old town', 'in the winter of 1960']), (2600, ['the lower bridge'])):
+            book = self.book([line(900, y + 40 * k, text, 28, 500) for k, text in enumerate(texts)])
+            self.assertIn('and the boys watched it', text_of(book))
+            self.assertEqual(book.pages[3].pictures[0].caption, ' '.join(texts))
+
+    def test_the_end_of_a_chapter_above_a_picture_stays_text(self):
+        book = self.book([line(LEFT, 200, 'to the market.', LINE, 400)])
+        self.assertIn('to the market.', text_of(book))
 
 
 class NumbersInTheSideMargin(unittest.TestCase):

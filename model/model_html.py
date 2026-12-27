@@ -12,7 +12,7 @@ from calibre_plugins.pdf_ocr.model import model_contents, model_outline
 from calibre_plugins.pdf_ocr.model.model_captions import mark_captions
 from calibre_plugins.pdf_ocr.model.model_separators import mark_separators
 from calibre_plugins.pdf_ocr.model.model_furniture import _roman, mark_chapter_numbers, mark_furniture, mark_head_leads, mark_lone_sheet_marks, mark_misread_numbers, mark_noise, mark_numbered_edges, mark_numbered_heads, mark_order_marks, mark_section_numbers, play_names, mark_sheet_marks, mark_title_numbers
-from calibre_plugins.pdf_ocr.model.model_labels import CHAPTER_LABEL, LABEL_FIRST, label_order, label_word, label_words, number_order, ordinal_labels, title_numbers
+from calibre_plugins.pdf_ocr.model.model_labels import CHAPTER_LABEL, LABEL_FIRST, label_order, label_word, label_words, number_order, numbered_labels, ordinal_labels, title_numbers
 from calibre_plugins.pdf_ocr.model import book_model
 from calibre_plugins.pdf_ocr.model.model_writer import html_document, write_html
 from calibre_plugins.pdf_ocr.page.common import SAME_SHAPE
@@ -1183,7 +1183,8 @@ def classify(book, log, outline=()):
     sections, strays = mark_section_numbers(book)
     sections |= titled - strays
     ordinals, repaired = ordinal_labels(book)
-    sections |= ordinals
+    labels, label_names = numbered_labels(book)
+    sections |= ordinals | labels
     capitals = _inner_capitals(book)
     captions = mark_captions(book)
     pages, scales = _book_parts(book)
@@ -1212,7 +1213,7 @@ def classify(book, log, outline=()):
     rules.listed, rules.open_entries, rules.long_entries = titles_of.lines, titles_of.open, titles_of.long
     starts = _lowered_starts(pages, scales, pitch)
     c = _Classifier(book, rules, head_pages, _list_items(body), scales, starts)
-    c.labels = label_words(pages)
+    c.labels = label_words(pages) | label_names
     for page, lines, pictures in pages:
         # The parts beside a part are the other columns, so a column is a part of the page width.
         columns = sum(1 for p, other, _ in pages if p is page and other and lines and other[0].top < lines[-1].bottom and lines[0].top < other[-1].bottom

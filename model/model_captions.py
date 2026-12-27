@@ -1,7 +1,7 @@
 # Finds the captions of the photos on the pages of text, and gives them to their pictures.
 
 import re
-from calibre_plugins.pdf_ocr.model.model_labels import CHAPTER_LABEL
+from calibre_plugins.pdf_ocr.model.model_labels import CHAPTER_LABEL, LABEL_FIRST
 from calibre_plugins.pdf_ocr.model.model_geometry import BODY_WORDS, LineMeasures, NOTE_START, letters_of, line_stats, median
 
 # A caption is in a type at most this part of the body type.
@@ -21,6 +21,9 @@ CAPTION_LINES = 8
 VERSE_LINES = 3
 # More small type this many line pitches after a caption shows an article or a letter.
 ARTICLE_GAP = 3
+# A page of photos has at least this part of its area in pictures, and all its lines are captions.
+PLATE_AREA = 0.25
+PLATE_LINES = 12
 # A caption such as "5 pav" with a full stop starts with its number like a footnote, so it needs a word for a figure.
 NUMBERED = re.compile(r'\d{1,3}\W{1,3}(?:pav|il|iliustr|nuotr|foto|lent|fig|ill|abb|afb|рис|мал|фото|rys|ryc|obr|zīm|att|joon)\.')
 
@@ -64,6 +67,35 @@ def _place(group, box, pitch, others):
     return None
 
 
+def _plate(page, lines, pictures, size):
+    # A page with photos and a few lines in small type has no text of the book, but a title is no caption.
+    area = sum(p.box[2] * p.box[3] for p, _ in pictures)
+    return (bool(lines) and len(lines) <= PLATE_LINES and area >= PLATE_AREA * page.width * page.height
+            and all(ln.size <= CAPTION_TYPE * size and not NOTE_START.match(ln.text) and not ln.text.isupper()
+                    and not CHAPTER_LABEL.fullmatch(ln.text) and not LABEL_FIRST.match(ln.text) and not all('b' in w.style for w in ln.line.words) for ln in lines))
+
+
+def _plate_captions(lines, pictures, pitch):
+    # Each group of lines goes to the nearest photo of the page, so the sentence goes on after the page.
+    groups = []
+    for ln in sorted(lines, key=lambda ln: (ln.top, ln.left)):
+        near = next((g for g in groups if ln.top - g[-1].top < TEXT_GAP * pitch and min(ln.right, g[-1].right) > max(ln.left, g[-1].left)), None)
+        if near:
+            near.append(ln)
+        else:
+            groups.append([ln])
+    for group in groups:
+        def away(item):
+            left, top, right, bottom = item[1]
+            x, y = (group[0].left + group[0].right) / 2, (group[0].top + group[-1].bottom) / 2
+            return max(left - x, x - right, 0) + max(top - y, y - bottom, 0)
+        picture = min(pictures, key=away)[0]
+        picture.caption = f'{picture.caption} {_joined(group)}'.strip()
+        for ln in group:
+            ln.line.role = 'caption'
+    return len(groups)
+
+
 def mark_captions(book):
     # The lines of a caption cut the sentence that goes on around the photo, so they go to the picture and out of the text.
     scales = book.point_scales()
@@ -81,6 +113,9 @@ def mark_captions(book):
         scale = scales[page.number]
         pictures = [(p, (p.box[0] * scale, p.box[1] * scale, (p.box[0] + p.box[2]) * scale, (p.box[1] + p.box[3]) * scale)) for p in page.pictures
                     if p.kind == 'picture' and p.box[2] * p.box[3] >= PICTURE_AREA * page.width * page.height]
+        if pictures and _plate(page, lines, pictures, size):
+            found += _plate_captions(lines, pictures, pitch)
+            continue
         # On a page without text in the body type, small type is the text of the page.
         if not pictures or not any(ln.words >= BODY_WORDS and ln.size > CAPTION_TYPE * size for ln in lines):
             continue

@@ -794,7 +794,7 @@ def mark_misread_numbers(book):
         alone = not any(o is not ln and o.box[1] < ln.box[1] + ln.box[3] and ln.box[1] < o.box[1] + o.box[3] for o in text)
         # A short line of the text or a chapter title stands at another place or is larger than the page numbers.
         away = abs((ln.box[1] + ln.box[3] / 2) / page.height - middle) / size
-        there = (away <= NUMBER_PLACE and ln.box[3] / page.height <= NUMBER_SIZE * size
+        there = (away <= NUMBER_PLACE and ln.box[3] / page.height <= NUMBER_SIZE * size + 1e-9
                  and abs((ln.box[0] + ln.box[2] / 2) / page.width - across[page.number % 2]) <= NUMBER_ACROSS)
         if not alone or not there or len(re.sub(r'\s', '', ln.text)) > len(want) + MISREAD_EXTRA or YEAR.fullmatch(ln.text) and len(want) < 4 and want not in ln.text:
             continue

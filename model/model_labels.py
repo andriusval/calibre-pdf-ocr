@@ -6,7 +6,7 @@ import functools
 import re
 import unicodedata
 from calibre_plugins.pdf_ocr.model.book_model import Word
-from calibre_plugins.pdf_ocr.model.model_furniture import number_rows
+from calibre_plugins.pdf_ocr.model.model_furniture import _roman, number_rows
 from calibre_plugins.pdf_ocr.model.model_geometry import median
 from calibre_plugins.pdf_ocr.page.common import CORE_RE, word_core
 
@@ -24,7 +24,7 @@ CHAPTER_LABEL = re.compile(r'\W*(?:[IVX]{1,6}|(?:\d{1,3}|[IVX]{1,6})\.?\s+(?:sky
 # English and other languages put the label word before the chapter number.
 LABEL_FIRST = re.compile(r'\W*(?:chapter|part|book|kapitel|teil|chapitre|partie)\s+(?:\d{1,3}|[IVXLC]{1,6})\b', re.I)
 # A label of the book has a short number, perhaps with an ending, and one word after it.
-LABEL_WORD = re.compile(r'(\W*?)([\dIVXLOilS$]{1,5}|[I1l$]\s[\dIOilS$]{1,2})((?:[.-]\s?[^\W\d_]{0,3})?\.?)\s+([^\W\d_]{3,})\W*')
+LABEL_WORD = re.compile(r'(\W*?)([\dIVXLOilS$]{1,5}|[\dIl$]\s[\dIOilS$]{1,2})((?:[.-]\s?[^\W\d_]{0,3})?\.?)\s+([^\W\d_]{3,})\W*')
 # This step is larger than the numbers that OCR can lose between two labels.
 UNREAD_STEP = 100
 LABEL_SHAPES = str.maketrans('ilIoOS$', '1110055', ' ')
@@ -48,6 +48,8 @@ SENTENCE_MARKS = tuple('.,;:!?…')
 LABELS_ON_PAGE = 2
 # A label inside a page has a gap of this many line steps above it.
 LABEL_ABOVE = 1.7
+# A label with a word that is not known as a chapter word has this many line steps below it too.
+LABEL_BELOW = 1.4
 
 
 def label_word(text):
@@ -173,6 +175,49 @@ def ordinal_labels(book):
     return frozenset(ids), changed
 
 
+def _numbered_label(text):
+    # Gives (label word, number, whether the word is a known chapter word) of a line that is only a label, or None.
+    text = text.strip()
+    if text[-1:] in ',;:!?…' or len(text.split()) > 3:
+        return None
+    m = LABEL_WORD.fullmatch(text)
+    if m:
+        digits = m.group(2).translate(LABEL_SHAPES)
+        number = _roman(m.group(2)) or (int(digits) if digits.isdigit() and any(map(str.isdigit, m.group(2))) else None)
+        return (m.group(4).lower(), number, CHAPTER_LABEL.fullmatch(text) is not None) if number and number < 1000 else None
+    m = LABEL_FIRST.match(text)
+    if not m or re.search(r'\w', text[m.end():]):
+        return None
+    word, number = m.group(0).split()[-2:]
+    number = int(number) if number.isdigit() else _roman(number)
+    return (re.sub(r'\W', '', word).lower(), number, True) if number else None
+
+
+def numbered_labels(book):
+    # Gives the ids and the words of the labels such as "12 skyrius" in the type of the text, when their numbers go up.
+    reads = collections.defaultdict(list)
+    for page in book.pages:
+        for ln in page.lines:
+            label = _numbered_label(ln.text) if ln.role == 'text' else None
+            if label:
+                reads[label[0]].append((page, ln, label[1], label[2]))
+    ids, words = set(), set()
+    for word, found in reads.items():
+        # Another word with a number on each page can be a page number, but short chapters can have one page each.
+        places = [0 if item[3] else item[0].number for item in found]
+        numbers = _ordered([item[2] for item in found], places, found) if len(found) >= LABEL_PAGES else {}
+        on_page = collections.Counter(item[0].number for item in found)
+        good = [k for k in numbers if on_page[found[k][0].number] <= LABELS_ON_PAGE and _starts_part(book, *found[k][:2], 0 if found[k][3] else LABEL_BELOW)]
+        # A number with a word can end a paragraph a few times, but nearly all labels of chapters stand apart and in their order.
+        if len({numbers[k] for k in good}) < LABEL_PAGES or len(good) < ORDERED_SHARE * len(found):
+            continue
+        if any(word in map(str.lower, re.findall(r'[^\W\d_]+', ln.text)) for page in book.pages for ln in page.lines if ln.role == 'running_head'):
+            continue
+        ids.update(id(found[k][1]) for k in good)
+        words.add(word)
+    return frozenset(ids), frozenset(words)
+
+
 def _join_row(ln, rest):
     ln.words = ln.words + rest.words
     ln.text = ' '.join(w.text for w in ln.words)
@@ -196,11 +241,13 @@ def _put_ordinal(ln, places, ordinal):
     return changed
 
 
-def _starts_part(book, page, ln):
+def _starts_part(book, page, ln, below=0):
     # A chapter label is the first line of its page or has a gap above it, unlike a short last line of a paragraph.
     lines = sorted((o for o in page.lines if o.role == 'text' and o.text.strip()), key=lambda o: o.box[1])
     k = next(k for k, o in enumerate(lines) if o is ln)
     steps = [b.box[1] - a.box[1] for a, b in zip(lines, lines[1:]) if b.box[1] - a.box[1] > ln.box[3] / 2]
+    if below and k + 1 < len(lines) and lines[k + 1].box[1] - ln.box[1] < below * median(steps, 0):
+        return False
     return k == 0 or ln.box[1] - lines[k - 1].box[1] >= LABEL_ABOVE * median(steps, 0)
 
 
