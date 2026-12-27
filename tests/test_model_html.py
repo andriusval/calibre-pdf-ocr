@@ -1867,6 +1867,37 @@ class PoemsInProse(unittest.TestCase):
         book = classify([body_page(1), page(2, [line(x, 300 + k * PITCH, t) for k, (x, t) in enumerate(rows)]), body_page(3)])
         self.assertEqual([text for kind, _, text in blocks(book) if kind == 'verse'], [' '.join(self.SONG), ' '.join(self.SECOND)] * 3)
 
+    def test_a_short_paragraph_beside_the_song_is_prose(self):
+        song = [(LEFT + 150, t) for t in self.SONG]
+        for before, after in (([(LEFT + 70, 'Anna sang aloud.')], []), ([], [(LEFT + 70, 'He stopped here.'), (LEFT + 70, 'She went home.')])):
+            lines = prose(300, 6) + prose(300 + 6 * PITCH, 6, first=2)
+            lines[6] = line(LEFT + 70, lines[6].box[1], lines[6].text, width=RIGHT - LEFT - 70)
+            lines += [line(x, 300 + (12 + k) * PITCH, t) for k, (x, t) in enumerate(before + song + after)]
+            book = classify([body_page(1), page(2, lines + prose(300 + 18 * PITCH, 6, first=3)), body_page(3)])
+            self.assertEqual([text for kind, _, text in blocks(book) if kind == 'verse'], [' '.join(self.SONG)])
+
+    def test_a_poem_can_have_its_first_line_further_left(self):
+        rows = [(LEFT + 100, 'The river sings its song...')] + [(LEFT + 200, t) for t in self.SONG[1:] + self.SECOND]
+        self.assertEqual(self.verses(rows)[0], [' '.join(t for _, t in rows)])
+
+    def test_speeches_and_references_are_no_verse(self):
+        speeches = ('“Where is it,” asked Anna', '“Behind the hills,” he said,', '“Is it cold,” she asked,', '“Yes,” said John')
+        names = ('Anna and John', 'ANNA (sings). How cold it is', 'JOHN. Where', 'ANNA. Behind the hills')
+        for rows in (speeches, names):
+            self.assertEqual(self.verses([(LEFT + 70, t) for t in rows])[0], [], rows)
+        rows = ['Smith, John, The River and the Mill,', 'London, Oxford University Press, 1987,', 'Second Edition'] * 6
+        lines = [line(LEFT + (80 if k % 3 else 0), 300 + k * PITCH, t) for k, t in enumerate(rows)]
+        self.assertNotIn('verse', [kind for kind, _, _ in blocks(classify([body_page(1), page(2, lines), body_page(3)]))])
+
+    def test_a_chapter_can_start_with_a_poem(self):
+        pages = []
+        for n in range(1, 61):
+            rows = [line(LEFT + 700, 1100 + k * PITCH, t) for k, t in enumerate(self.SONG)]
+            pages.append(page(n, rows + prose(1100 + 4 * PITCH, 14, first=n)) if n % 12 == 0 else body_page(n))
+        book = classify(pages)
+        self.assertEqual([b.kind for b in book.blocks if b.chapter], ['verse'] * 4)
+        self.assertEqual(model_writer.write_html(book).count('class="chapter"'), 4)
+
 
 class YearsBelowPoems(unittest.TestCase):
     def pages(self, years, numbers=True, size=LINE, first=1):
@@ -1993,6 +2024,22 @@ class SheetMarks(unittest.TestCase):
         self.assertEqual(self.kept(marks, pages=90, title=None), list(marks))
         marks = {n: (f'{k} J. Smith',) for k, n in enumerate(range(19, 84, 16), 2)} | {99: ('1 Smith, History of Rome',), 60: ('A word of the text',)}
         self.assertEqual(self.kept(marks, pages=110, title=None), [99, 60])
+
+    def test_a_note_or_a_list_with_the_words_of_the_mark_stays(self):
+        # Each note has a line of small type close above its last line, on the first page of a sheet or on another page.
+        def book(words, page_number, rows):
+            pages = [body_page(n) for n in range(1, 101)]
+            for k, n in enumerate(range(19, 100, 16), 2):
+                if n != page_number:
+                    pages[n - 1].lines.append(line(LEFT, self.FOOT, f'{k} {words}', height=24, width=300))
+            pages[page_number - 1].lines += [line(LEFT, self.FOOT - 36 * (len(rows) - 1 - k), text, height=26, width=900) for k, text in enumerate(rows)]
+            return text_of(classify(pages))
+        note = '1 a long note about the text that goes to the next line of'
+        for words, page_number, rows in (('J. Smith', 67, (note, 'Smith, 1952.')), ('J. Smith', 67, (note, '2 J. Smith, Rome.')), ('J. Smith', 60, ('1 J. Smith',)),
+                                         ('The river and the mill', 60, ('1 See The River and the Mill',)),
+                                         ('The river and the mill', 96, ('3 Winter Bells', '4 The River and the Mill', '5 The Horses'))):
+            text = book(words, page_number, rows)
+            self.assertEqual([row for row in rows if row not in text], [], (words, page_number))
 
     def test_a_similar_line_at_another_place_stays(self):
         pages = []

@@ -97,6 +97,10 @@ SPLIT_END = re.compile(r'([^\W\d_]+)-$')
 PART_NUMBER = re.compile('[IVXLC]+')
 WORD = re.compile(r'[^\W\d_]+(?:-[^\W\d_]+)*')
 VERSE_MIN_LINES = 4
+# The marks that open a direct speech.
+OPEN_QUOTES = tuple('"“„«»‘')
+# The name of a speaker in capitals before a speech, also when no other page shows that the book is a play.
+SPEECH_START = re.compile(r'((?:[^\W\d_]{2,} ){0,2}[^\W\d_]{2,})(?:[.:]| \()')
 # This part of the lines of a poem starts at its two left edges, when no edge has most of them alone.
 TWO_EDGES = 0.8
 # In a poem between lines of prose, this part of the lines starts with a capital, also inside a sentence.
@@ -459,16 +463,21 @@ def _verse(lines, left, height):
         return False
     # A page of prose with a song in it has two edges too, but its lines go on in lower case.
     goes_on = [m for a, m in zip(texts, starts[1:]) if m and (a[-1:].isalpha() or a[-1:] in ',;-')]
-    return aligned * 10 >= 6 * n or inside >= POEM_CAPITALS * len(goes_on) and _two_edges(lines, height) >= TWO_EDGES * n
+    if aligned * 10 >= 6 * n:
+        return True
+    # A bibliography and an index have a hanging indent and many capitals too, but also years and page numbers.
+    numbers = sum(any(c.isdigit() for c in t) for t in texts)
+    return numbers * 5 < n and inside >= POEM_CAPITALS * len(goes_on) and _two_edges(lines, height) >= TWO_EDGES * n
 
 
 def _two_edges(lines, height):
     # A poet can indent each second stanza or line, and then most lines start at one of two left edges.
     def largest(lefts):
-        return max(([x for x in lefts if abs(x - left) <= SAME_LEFT * height] for left in lefts), key=len, default=[])
+        return max(([x for x in lefts if abs(x - left) <= SAME_LEFT * height] for left in set(lefts)), key=len, default=[])
     lefts = [ln.left for ln in lines]
     first = largest(lefts)
-    return len(first) + len(largest([x for x in lefts if x not in first]))
+    taken = set(first)
+    return len(first) + len(largest([x for x in lefts if x not in taken]))
 
 
 def _poem_parts(lines, left, right, rules):
@@ -479,9 +488,21 @@ def _poem_parts(lines, left, right, rules):
         # The line that names the speaker or the song belongs to the prose.
         while run and run[0].text.rstrip().endswith(':'):
             run.pop(0)
+        # A short paragraph next to the song starts at the indent of the other paragraphs, left of the song, and is a whole sentence.
+        near, ids = SAME_LEFT * rules.height, {id(ln) for ln in run}
+        edge = median([ln.left for ln in run], 0) - near
+
+        def paragraph(ln):
+            return ln.left < edge and SENTENCE_END.search(ln.text) and any(abs(o.left - ln.left) <= near for o in lines if id(o) not in ids and o.part is ln.part)
+        while run and paragraph(run[0]):
+            run.pop(0)
+        while len(run) > 1 and paragraph(run[-1]) and SENTENCE_END.search(run[-2].text):
+            run.pop()
+        # Each speech of a dialogue starts with a quotation mark, but a poem has it at the start of a speech only.
+        quoted = sum(ln.text.lstrip()[:1] in OPEN_QUOTES for ln in run)
         inside = [b for a, b in zip(run, run[1:]) if a.text.rstrip()[-1:].isalpha() or a.text.rstrip()[-1:] in ',;']
         upper = [ln for ln in run if ln.text.lstrip(QUOTES + '„ ')[:1].isupper()]
-        if (len(run) >= VERSE_MIN_LINES and len(upper) >= POEM_CAPITALS * len(run) and 10 * len(inside) >= 3 * (len(run) - 1)
+        if (len(run) >= VERSE_MIN_LINES and 2 * quoted < len(run) and len(upper) >= POEM_CAPITALS * len(run) and 10 * len(inside) >= 3 * (len(run) - 1)
                 and sum(ln in upper for ln in inside) >= POEM_CAPITALS * len(inside) and _two_edges(run, rules.height) >= TWO_EDGES * len(run)):
             found.update(id(ln) for ln in run)
         run.clear()
@@ -491,6 +512,7 @@ def _poem_parts(lines, left, right, rules):
         if run and (run[-1].part is not ln.part or not 0 < ln.top - run[-1].top <= SCENE_GAP * rules.pitch):
             close()
         if (ln.left - left >= INDENT_MIN * rules.height and id(ln.line) not in rules.speakers and right - ln.right > SHORT_END * rules.height and not BLOCK_ITEM.match(ln.text) and not SPLIT_END.search(ln.text)
+                and not ((name := SPEECH_START.match(ln.text)) and name[1].isupper())
                 and not rules.heading(ln, left, right)):
             run.append(ln)
         else:
@@ -1667,14 +1689,15 @@ class _Classifier:
                 continue
             self._flush()
             # A lowered start without a title starts a chapter, but a sentence that goes on from the page before does not.
-            start = (self.first_part and (ln is self.text_lines[0] or self.mark_first) and page.number in self.starts_at and not self.verse and id(ln) not in self.poem and id(ln.line) not in rules.speakers and not ln.text[:1].islower()
+            start = (self.first_part and (ln is self.text_lines[0] or self.mark_first) and page.number in self.starts_at and not self.verse and id(ln.line) not in rules.speakers and not ln.text[:1].islower()
                      and not self._sentence_goes_on() and not self._after_title())
             self.mark_first = False
             if start:
                 w.close()
                 self.last = None
             self._body(ln, skip)
-            if start and w.kind() == 'text':
+            # A chapter can start with a short poem before its text.
+            if start and w.kind() in ('text', 'verse'):
                 w.para.chapter = True
                 self.starts += 1
         self._flush()

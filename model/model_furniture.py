@@ -134,6 +134,8 @@ SHEET_TITLE = 0.7
 TITLE_PAGES = 8
 # The sheet marks stand at one height from the page foot, and a turned scan moves them by this many body line heights.
 SHEET_PLACE = 2
+# The step from one line of a note to its next line, as a part of the larger line height.
+NOTE_STEP = 1.8
 # A page number in plain digits, because a superscript digit such as "²" is a digit for Python too.
 ORDER_MARK = re.compile(r'\W*(\d{1,2})\W{1,5}(\d{3,6})\W*', re.ASCII)
 ORDER_FOOT = 0.8
@@ -737,6 +739,29 @@ def mark_order_marks(book):
     return marked
 
 
+def _lowest(page, scale, foot, room):
+    # Only the last row can be a mark, and a line of a letter or two can be a misread page number beside it.
+    shown = [ln for ln in page.lines if ln.role == 'page_number' or ln.role == 'text' and len(letters_of(ln.text)) >= 3]
+    text = [ln for ln in shown if ln.role == 'text' and abs((page.height - ln.box[1] - ln.box[3]) * scale - foot) <= room]
+    ln = max(text, key=lambda ln: ln.box[1] + ln.box[3], default=None)
+    return None if ln is None or any(o.box[1] >= ln.box[1] + ln.box[3] for o in shown) else ln
+
+
+def _ends_note(page, ln, height, number):
+    # A line close below another small line ends a note or a list, but the exact number of the sheet shows a mark.
+    lead = SHEET_LEAD.match(ln.text)
+    return not (lead and int(lead[1]) == number) and any(
+        o is not ln and o.role == 'text' and o.text.strip() and o.box[3] < height and 0 < ln.box[1] - o.box[1] <= NOTE_STEP * max(o.box[3], ln.box[3])
+        and o.box[0] < ln.box[0] + ln.box[2] and ln.box[0] < o.box[0] + o.box[2] for o in page.lines)
+
+
+def _next_sheet(number, at, known):
+    # A sheet has some pages, so the number of a note, which starts again at one, is no next number of the series.
+    before = max((page for page in known if page < at), default=None)
+    last, start = (known[before], before) if before is not None else (1, 0)
+    return 0 < number - last <= max(1, (at - start) / SHEET_STEP)
+
+
 def _mark_sheets(book, group, height, scales, titled):
     def printed(page):
         # A scan can skip blank pages, but the printed page numbers count them.
@@ -759,25 +784,33 @@ def _mark_sheets(book, group, height, scales, titled):
     marked = 0
     for page, ln, beside, *_ in sheets:
         number = str((printed(page) - start) // size)
+        if _ends_note(page, ln, height / scales[page.number], int(number)):
+            continue
         for o in [ln] + [o for o in beside if o.role == 'text' and re.sub(r'\D', '', o.text) == number]:
             o.role = 'running_head'
             marked += 1
     # A misread page number beside the mark or a larger box hides some marks, but the known sheets give their pages.
     letters = collections.Counter(item[4] for item in sheets).most_common(1)[0][0]
-    known = {item[0].number for item in sheets}
+    known = {printed(item[0]): (printed(item[0]) - start) // size for item in sheets}
+    done = {item[0].number for item in sheets}
+    same = difflib.SequenceMatcher(None, '', letters, autojunk=False)
     for page in book.pages:
-        if page.number in known:
+        if page.number in done:
             continue
-        first = (printed(page) - start) % size == 0 and printed(page) > start
-        for ln in page.lines:
-            place = (page.height - ln.box[1] - ln.box[3]) * scales[page.number]
-            if ln.role != 'text' or abs(place - foot) > SHEET_PLACE * height or ln.box[3] * scales[page.number] >= height or not letters_of(ln.text):
-                continue
-            alike = difflib.SequenceMatcher(None, letters_of(ln.text), letters, autojunk=False).ratio()
-            # The last sheets of a book can be shorter, so the same words after a number are a mark on each page.
-            if alike >= SHEET_ALIKE and first or alike >= HEAD_ALIAS_RATIO and SHEET_MARK.fullmatch(ln.text.strip()):
-                ln.role = 'running_head'
-                marked += 1
+        at, scale = printed(page), scales[page.number]
+        ln = _lowest(page, scale, foot, SHEET_PLACE * height)
+        if ln is None or ln.box[3] * scale >= height or not letters_of(ln.text):
+            continue
+        first = (at - start) % size == 0 and at > start
+        lead = SHEET_LEAD.match(ln.text)
+        if _ends_note(page, ln, height / scale, (at - start) // size if first else None):
+            continue
+        same.set_seq1(letters_of(ln.text))
+        alike = same.ratio() if same.quick_ratio() >= SHEET_ALIKE else 0
+        # The last sheets of a book can be shorter, so the same words after the next number are a mark on each page.
+        if alike >= SHEET_ALIKE and first or alike >= HEAD_ALIAS_RATIO and SHEET_MARK.fullmatch(ln.text.strip()) and lead and _next_sheet(int(lead[1]), at, known):
+            ln.role = 'running_head'
+            marked += 1
     return marked
 
 
