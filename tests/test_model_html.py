@@ -1935,6 +1935,22 @@ class SheetMarks(unittest.TestCase):
             marks = {n: (text,) for n, text in zip((10, 26, 42), texts)}
             self.assertEqual(self.kept(marks), [10, 26, 42], texts)
 
+    def test_a_series_of_sheets_needs_no_title(self):
+        for words in ('J. Smith', 'Order No. 2819'):
+            marks = {n: (f'{k} {words}',) for k, n in enumerate(range(19, 84, 16), 2)}
+            self.assertEqual(self.kept(marks, title='Tbe Bjver'), [], words)
+        marks = {19: ('2 Order No. 2819',), 35: ('3 Order No. 2819',), 51: ('8 Oider Nc. 28I9',), 67: ('5 Order No. 2819',), 83: ('6 Order No. 2819',), 91: ('7 Order No',)}
+        self.assertEqual(self.kept(marks, pages=100, title=None), [])
+
+    def test_a_series_without_the_title_needs_its_exact_pages(self):
+        for pages in ((19, 35, 51), (19, 34, 52, 67), (19, 35, 51, 70)):
+            marks = {n: (f'{k} The hills in winter',) for k, n in enumerate(pages, 2)}
+            self.assertEqual(self.kept(marks, title=None), list(marks), pages)
+        marks = {n: (f'The hills in winter {k}',) for k, n in enumerate(range(19, 84, 16), 2)}
+        self.assertEqual(self.kept(marks, pages=90, title=None), list(marks))
+        marks = {n: (f'{k} J. Smith',) for k, n in enumerate(range(19, 84, 16), 2)} | {99: ('1 Smith, History of Rome',), 60: ('A word of the text',)}
+        self.assertEqual(self.kept(marks, pages=110, title=None), [99, 60])
+
     def test_a_similar_line_at_another_place_stays(self):
         pages = []
         for n in range(1, 70):

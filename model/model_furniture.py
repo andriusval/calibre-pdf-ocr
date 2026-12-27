@@ -120,6 +120,10 @@ NUMBERED_EDGES = 4
 SHEET_PAGES = (16, 32, 24, 12, 8)
 # This many sheet numbers that go up by one with each sheet are no chance.
 SHEET_MARKS = 3
+# OCR can misread the whole title page, and then this many sheet numbers at their exact pages show the marks.
+SHEET_SERIES = 4
+# On the first page of a known sheet, a line at the place of the marks can be like them in this share only.
+SHEET_ALIKE = 0.6
 # The smallest sheet has 8 pages, and one scan can show two of them.
 SHEET_STEP = 4
 # A scan that skips pages has page numbers that go up by at most this many with each scan.
@@ -133,6 +137,7 @@ SHEET_PLACE = 2
 # A page number in plain digits, because a superscript digit such as "²" is a digit for Python too.
 ORDER_MARK = re.compile(r'\W*(\d{1,2})\W{1,5}(\d{3,6})\W*', re.ASCII)
 ORDER_FOOT = 0.8
+SHEET_LEAD = re.compile(r'\W*(\d{1,2})\W+[^\W\d_]', re.ASCII)
 SHEET_MARK = re.compile(r'\W*\d{1,2}\W+[^\W\d_](?:.*[^\W\d_])?')
 PAGE_DIGITS = re.compile(r'\d{1,4}', re.ASCII)
 # A note number or mark before a word, but not a page number that OCR read with a letter such as "3I".
@@ -671,9 +676,7 @@ def mark_sheet_marks(book):
     groups, titles = [], _title_texts(book)
     # OCR misreads a letter of the title on some pages, so the most frequent text collects the similar ones.
     for letters, _ in collections.Counter(item[4] for item in found).most_common():
-        # A caption or a note can have numbers that go up too, but only the mark repeats the title or the author of the book.
-        if not any(_shared_letters(letters, title) >= SHEET_TITLE * len(letters) for title in titles):
-            continue
+        titled = any(_shared_letters(letters, title) >= SHEET_TITLE * len(letters) for title in titles)
         same = difflib.SequenceMatcher(None, '', letters, autojunk=False)
         group = []
         for item in found:
@@ -681,8 +684,8 @@ def mark_sheet_marks(book):
             if same.quick_ratio() >= HEAD_ALIAS_RATIO and same.ratio() >= HEAD_ALIAS_RATIO:
                 group.append(item)
         found = [item for item in found if not any(item is taken for taken in group)]
-        groups.append(group)
-    return sum(_mark_sheets(book, group, height, scales) for group in groups if len(group) >= SHEET_MARKS)
+        groups.append((group, titled))
+    return sum(_mark_sheets(book, group, height, scales, titled) for group, titled in groups if len(group) >= SHEET_MARKS)
 
 
 def mark_lone_sheet_marks(book):
@@ -734,16 +737,18 @@ def mark_order_marks(book):
     return marked
 
 
-def _mark_sheets(book, group, height, scales):
+def _mark_sheets(book, group, height, scales, titled):
     def printed(page):
         # A scan can skip blank pages, but the printed page numbers count them.
         return page.number - (book.offset_at(page.number) or 0)
     starts = collections.Counter()
     for page, ln, beside, *_ in group:
-        numbers = {n for text in [ln.text] + [o.text for o in beside] for n in _line_numbers(text)}
+        # A caption or a note can have numbers that go up too, so a mark without the title must have its number before its words.
+        lead = SHEET_LEAD.match(ln.text)
+        numbers = {n for text in [ln.text] + [o.text for o in beside] for n in _line_numbers(text)} if titled else {int(lead[1])} if lead else set()
         starts.update({(size, printed(page) - size * n) for size in SHEET_PAGES for n in numbers if n})
     (size, start), votes = starts.most_common(1)[0] if starts else ((0, 0), 0)
-    if votes < SHEET_MARKS:
+    if votes < (SHEET_MARKS if titled else SHEET_SERIES):
         return 0
     foot = median([place * scales[page.number] for page, _, _, place, _ in group if (printed(page) - start) % size == 0])
     there = [item for item in group if abs(item[3] * scales[item[0].number] - foot) <= SHEET_PLACE * height]
@@ -757,6 +762,22 @@ def _mark_sheets(book, group, height, scales):
         for o in [ln] + [o for o in beside if o.role == 'text' and re.sub(r'\D', '', o.text) == number]:
             o.role = 'running_head'
             marked += 1
+    # A misread page number beside the mark or a larger box hides some marks, but the known sheets give their pages.
+    letters = collections.Counter(item[4] for item in sheets).most_common(1)[0][0]
+    known = {item[0].number for item in sheets}
+    for page in book.pages:
+        if page.number in known:
+            continue
+        first = (printed(page) - start) % size == 0 and printed(page) > start
+        for ln in page.lines:
+            place = (page.height - ln.box[1] - ln.box[3]) * scales[page.number]
+            if ln.role != 'text' or abs(place - foot) > SHEET_PLACE * height or ln.box[3] * scales[page.number] >= height or not letters_of(ln.text):
+                continue
+            alike = difflib.SequenceMatcher(None, letters_of(ln.text), letters, autojunk=False).ratio()
+            # The last sheets of a book can be shorter, so the same words after a number are a mark on each page.
+            if alike >= SHEET_ALIKE and first or alike >= HEAD_ALIAS_RATIO and SHEET_MARK.fullmatch(ln.text.strip()):
+                ln.role = 'running_head'
+                marked += 1
     return marked
 
 
