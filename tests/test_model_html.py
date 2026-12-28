@@ -1950,6 +1950,25 @@ class QuotedStanzas(unittest.TestCase):
     def test_single_small_bold_lines_stay_headings(self):
         self.assertIn('section_header', {kind for kind, *_ in self.book(1, 3)})
 
+    def test_a_subheading_with_another_indent_stays_beside_the_stanzas(self):
+        pages = []
+        for n in range(1, 13):
+            y = 300 + 8 * PITCH + 60
+            head = line(LEFT, y, 'The old mill', height=30, width=260, style='b')
+            after = y + 30 + 60
+            stanza = self.stanza(after + 6 * PITCH + 60, left=LEFT + 8 * LINE, style='b')
+            notes = [line(LEFT, 2600 + 36 * k, f'{k + 1} See the book of the old mill and the river.', height=30, width=700) for k in range(3)]
+            pages.append(page(n, [*prose(300, 8, first=n), head, *prose(after, 6, first=n + 1), *stanza, *prose(after + 6 * PITCH + 260, 6, first=n + 2), *notes]))
+        heads = [text for kind, _, text in blocks(classify(pages)) if kind == 'section_header']
+        self.assertEqual(heads, ['The old mill'] * 12)
+
+    def test_the_title_below_a_stanza_does_not_join_the_next_page(self):
+        y = 300 + 13 * PITCH
+        title = line(RIGHT - 300, y + 4 * 36 + 20, '„The Mill"', height=30, width=300)
+        after = prose(300, 12)
+        found = blocks(classify([body_page(1), page(2, prose(300, 12) + self.stanza(y, style='') + [title]), page(3, after), body_page(4)]))
+        self.assertFalse([text for _, _, text in found if 'Mill"' in text and after[0].text in text])
+
     def test_a_stanza_at_the_foot_of_a_page_is_no_note(self):
         def notes(small):
             return [text for kind, _, text in blocks(classify([body_page(1), page(2, prose(300, 12) + small), body_page(3)])) if kind == 'footnote']
@@ -4107,6 +4126,9 @@ class NoteNumbersAfterAQuotation(unittest.TestCase):
 
     def test_a_number_on_the_line_after_a_quoted_sentence_is_the_mark(self):
         self.assertEqual(self.linked('„the river ran past the mill..." 2 and the boys'), '2')
+
+    def test_a_surer_mark_of_the_page_goes_before_a_count(self):
+        self.assertEqual(self.linked('„Go home!" 2 boys came to the old mill.2 Then'), 'mill.2')
 
     def test_a_number_after_a_word_or_a_quoted_title_is_no_mark(self):
         for text in ('on the day of May 2 the boys', 'they read „The Mill" 2 times'):

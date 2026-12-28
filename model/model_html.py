@@ -754,21 +754,33 @@ def _drop_book_style(book):
 def _bold_runs(book, body):
     # Quoted stanzas can be in small bold type while the notes of the same size are plain, and a title seldom takes three lines.
     words, runs = collections.Counter(), collections.Counter()
-    found = collections.defaultdict(list)
+    found, stacked, place = collections.defaultdict(list), set(), {}
     for page in book.pages:
         run = []
         own = sorted((ln for ln in page.lines if ln.role == 'text' and ln.words), key=lambda ln: ln.box[1])
+        scale = 72 / (page.dpi or 72)
+        edge = median([ln.box[0] for ln in own], 0)
         for ln in [*own, None]:
             style = _small_bold_style(ln, page, body) if ln else None
             if run and (style != run[-1][0] or ln.box[1] - run[-1][1].box[1] >= 2 * max(ln.box[3], run[-1][1].box[3])):
                 if len(run) >= BOLD_RUN:
                     runs[run[0][0]] += sum(len(x.words) for _, x in run)
+                    stacked |= {id(x) for _, x in run}
                 run = []
             if style:
                 run.append((style, ln))
                 words[style] += len(ln.words)
                 found[style].append(ln)
-    return [ln for style, lines in found.items() if runs[style] >= max(SMALL_BOLD_WORDS, BOLD_RUN_SHARE * words[style]) for ln in lines]
+                place[id(ln)] = scale * ln.box[3], scale * (ln.box[0] - edge)
+    chosen = []
+    for style, lines in found.items():
+        if runs[style] < max(SMALL_BOLD_WORDS, BOLD_RUN_SHARE * words[style]):
+            continue
+        # A single line is a part of a stanza only with the size and the indent of the runs, because a subheading has its own.
+        size, indent = (median([place[id(ln)][k] for ln in lines if id(ln) in stacked]) for k in (0, 1))
+        chosen += [ln for ln in lines if id(ln) in stacked
+                   or abs(place[id(ln)][0] - size) <= 0.1 * size and abs(place[id(ln)][1] - indent) <= 2 * size]
+    return chosen
 
 
 def _small_bold_style(ln, page, body):
@@ -2572,6 +2584,10 @@ class _Classifier:
     def _goes_on(self, a, b, skip=0.0, length=0):
         rules = self.rules
         if id(a.line) in rules.speakers or id(b.line) in rules.speakers or id(b.line) in rules.speeches:
+            return False
+        # The title of a quoted poem stands in small type at the right below it, and the next page starts new text.
+        if (a.part is not b.part and a.edges[0] is not None and a.left - a.edges[0] > INDENT_MAX * rules.height
+                and a.height < NOTE_TYPE_SCALE * rules.height and not SPLIT_END.search(a.text)):
             return False
         # Each name of a list stands on its own line, and only a line in lower case goes on with the name above it.
         if not b.text[:1].islower() and (id(a) in self.names_before or a.part is b.part and {id(a), id(b)} & self.names):

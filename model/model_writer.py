@@ -208,6 +208,7 @@ def _raised_mark(word):
 
 
 def _note_ref(paragraphs, mark, used, titles=frozenset()):
+    quoted = None
     for words in paragraphs:
         for k, w in enumerate(words):
             if id(w) in used:
@@ -224,10 +225,13 @@ def _note_ref(paragraphs, mark, used, titles=frozenset()):
                 capital = False
             if glued and glued.group(2) == mark and (not capital or not mark.isdigit()):
                 return w, (glued.group(1), mark, glued.group(3))
-            if w.text == mark and k and re.search(r'[^\W\d_]', words[k - 1].text) and (not mark.isdigit() or _raised(w, words) or QUOTE_CLOSED.search(words[k - 1].text)):
-                # A number apart from its word can be a date such as "rugsėjo 8", so it must stand above the line or after a quotation.
+            if w.text == mark and k and re.search(r'[^\W\d_]', words[k - 1].text) and (not mark.isdigit() or _raised(w, words)):
+                # A number apart from its word can be a date such as "rugsėjo 8", so it must stand above the line.
                 return w, ('', mark, '')
-    return None
+            if quoted is None and w.text == mark and k and QUOTE_CLOSED.search(words[k - 1].text):
+                # The number after a quoted sentence can be a count, so each surer mark of the page goes first.
+                quoted = w, ('', mark, '')
+    return quoted
 
 def _join(a, b):
     # Two parts of one word in the same style get one tag, so that no reader puts a space between them.
