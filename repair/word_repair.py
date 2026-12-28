@@ -1354,6 +1354,10 @@ def join_year_digits(html):
     return head + _text_only(body, lambda text: YEAR_RANGE_RE.sub(fix, text)), count
 
 
+def _short_capitals(word):
+    return word.isupper() and len(word) <= ABBREVIATION_LENGTH
+
+
 def fix_marked_capitals(html, recognized, alphabet):
     # OCR loses the mark of a capital more often, as in "Sis" for "Šis", and the same word in small letters shows it.
     head, body = _split_body(html)
@@ -1372,19 +1376,36 @@ def fix_marked_capitals(html, recognized, alphabet):
         # A name such as "Silas" must stay, so the book has the word in small letters many times more than this form.
         if len(found) == 1 and counts[min(found).lower()] >= CAPITAL_MARK_COUNT * counts[word]:
             fixes[word] = found.pop()
+    text = body_text(html)
+    for m in LETTERS_RE.finditer(text):
+        word = m.group(0)
+        # A short name such as "CIA" also stands beside small letters, and then its headings must keep it too.
+        if word in fixes and _short_capitals(word) and not any(w.isupper() for w in sum(_words_near(text, m.start(), m.end(), 1), [])):
+            del fixes[word]
     count = 0
+
+    def piece(m):
+        # A hyphen, a digit or a tag beside a word shows a code, a part of a word or a spelled name.
+        before, after = m.string[:m.start()], m.string[m.end():]
+        if len(m.group(0)) <= ABBREVIATION_LENGTH and any(c in HYPHENS for c in before[-1:] + after[:1]) or before[-1:].isdigit() or after[:1].isdigit():
+            return True
+        # A name can stand inside a sentence, so only the first word of a sentence is a common word with a capital.
+        return m.group(0).istitle() and (not after or before == ' ' or bool(re.search(r'[\w,]\s*$', before)))
 
     def fix(m):
         nonlocal count
         word = m.group(0)
-        if word not in fixes:
+        if word not in fixes or piece(m):
             return word
         near = sum(_words_near(m.string, m.start(), m.end(), 1), [])
+        # A short Latin or foreign word can stand before one word that the dictionary knows.
+        if len(word) == 2 and not all(recognized(w) or recognized(w.lower()) or w in fixes for w in _words_near(m.string, m.start(), m.end(), 2)[1]):
+            return word
         # A short form in a foreign text or beside initials is no word of the book language.
         if not near or not all(len(w) > 1 and (recognized(w) or recognized(w.lower()) or w in fixes) for w in near):
             return word
         # A short word in capitals alone in a sentence is mostly the name of a model or a company.
-        if word.isupper() and len(word) <= ABBREVIATION_LENGTH and not any(w.isupper() for w in near):
+        if _short_capitals(word) and not any(w.isupper() for w in near):
             return word
         count += 1
         return fixes[word]

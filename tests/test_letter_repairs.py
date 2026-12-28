@@ -190,9 +190,15 @@ class LostAndExtraSpaces(unittest.TestCase):
         for old, new in (('jau. Sis ėjo', 'jau. Šis ėjo'), ('Cia jau', 'Čia jau'), ('JAU MISKAS ĖJO', 'JAU MIŠKAS ĖJO'), ('JAU AS ĖJO', 'JAU AŠ ĖJO')):
             self.assertEqual(fix(old), new)
         # A name, a word that is rare in small letters, foreign text, a model in capitals, an initial and an inner letter.
-        for text in ('jau Silas ėjo', 'jau Sis Xqzt', 'Xqzt Sis jau', 'jau IS ėjo', 'jau S. ėjo', 'jau Is ėjo', 'jau sis ėjo'):
+        for text in ('jau. Silas ėjo', 'jau. Sis Xqzt', 'Xqzt. Sis jau', 'jau IS ėjo', 'jau S. ėjo', 'jau Is ėjo', 'jau sis ėjo'):
             self.assertEqual(fix(text), text)
-        self.assertEqual(fix('jau Sis ėjo', ' jau Sis ėjo šis šis šis šis'), 'jau Sis ėjo')
+        # A part of a name, a code, a word that a tag cuts, a name inside a sentence and Latin.
+        for text in ('JAU AS-ĖJO', 'jau. Sis-126 ėjo', 'jau. Sis28 ėjo', 'jau. Sis<i>jau</i>', 'jau Sis ėjo', 'jau, Sis ėjo', '<i>jau</i> Sis ėjo', 'Is jau xqzt'):
+            self.assertEqual(fix(text), text)
+        self.assertEqual(fix('jau. Sis ėjo', ' jau. Sis ėjo šis šis šis šis'), 'jau. Sis ėjo')
+        # The same short form beside small letters is a name.
+        self.assertEqual(fix('JAU CIA ĖJO'), 'JAU ČIA ĖJO')
+        self.assertEqual(fix('JAU CIA ĖJO', ' jau CIA ėjo' + ' čia' * 9), 'JAU CIA ĖJO')
 
     def test_the_letter_of_the_printed_sheets(self):
         def fix(text):
