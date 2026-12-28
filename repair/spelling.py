@@ -342,6 +342,7 @@ def _known_count(d, sample, log):
 # Languages whose dictionary download failed in this process, so that one conversion does not try twice.
 _failed_downloads = set()
 FAILED_MARK_SECONDS = 24 * 3600
+RETRY_SECONDS = (2, 6)
 
 
 def _valid_dictionary(path):
@@ -394,6 +395,19 @@ def _with_deadline(job, seconds):
         raise error[0]
 
 
+def _with_retries(job):
+    # A busy server answers with an error 5xx for a short time, and without the dictionary the split words of the book stay split.
+    import time
+    for wait in RETRY_SECONDS:
+        try:
+            return job()
+        except Exception as e:
+            if not 500 <= (getattr(e, 'code', None) or 0) < 600:
+                raise
+            time.sleep(wait)
+    return job()
+
+
 def _download_dictionary(locale, log):
     # calibre's own Download dictionaries uses this catalog, function and nickname, so the result is an ordinary calibre dictionary.
     import tempfile
@@ -436,7 +450,7 @@ def _download_dictionary(locale, log):
         report.message('Downloading the spelling dictionary')
         # calibre writes the locales file before it downloads the word list, so the download goes to a folder that calibre does not read.
         with tempfile.TemporaryDirectory(prefix='.pdf_ocr_download-', dir=folder) as tmp:
-            _with_deadline(lambda: import_from_online(entry['directory'], nick, dest_dir=tmp), DOWNLOAD_SECONDS)
+            _with_deadline(lambda: _with_retries(lambda: import_from_online(entry['directory'], nick, dest_dir=tmp)), DOWNLOAD_SECONDS)
             good = [name for name in os.listdir(tmp) if _valid_dictionary(os.path.join(tmp, name))]
             if not good:
                 with open(mark, 'w', encoding='utf-8') as f:

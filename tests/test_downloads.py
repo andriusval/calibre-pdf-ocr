@@ -7,6 +7,7 @@ import unittest
 from unittest import mock
 import load_plugin  # noqa: F401
 from calibre_plugins.pdf_ocr import downloads
+from calibre_plugins.pdf_ocr.repair import spelling
 
 
 class Log:
@@ -15,6 +16,26 @@ class Log:
 
     def info(self, text):
         self.lines.append(text)
+
+
+class Busy(Exception):
+    def __init__(self, code):
+        self.code = code
+
+
+class Retries(unittest.TestCase):
+    def run_job(self, *answers):
+        job = mock.Mock(side_effect=answers)
+        with mock.patch('time.sleep'):
+            try:
+                return spelling._with_retries(job), job.call_count
+            except Busy as e:
+                return e.code, job.call_count
+
+    def test_a_busy_server_gets_a_new_request(self):
+        self.assertEqual(self.run_job(Busy(503), 'done'), ('done', 2))
+        self.assertEqual(self.run_job(Busy(503), Busy(502), Busy(503)), (503, 3))
+        self.assertEqual(self.run_job(Busy(404), 'done'), (404, 1))
 
 
 CURRENT = 'tool-0.3.79-'
