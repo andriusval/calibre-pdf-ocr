@@ -2196,6 +2196,25 @@ class PoemsInProse(unittest.TestCase):
                      ('The man who came from the town', 'brought a letter with him and', 'put it on the table where we', 'could see it from the window')):
             self.assertEqual(self.verses([(LEFT + 400, t) for t in rows])[0], [], rows)
 
+    def test_a_few_verse_lines_at_the_paragraph_indent_with_gaps(self):
+        def found(*rows, gap=PITCH // 2, tail=(), end='sang:'):
+            first = prose(300, 6)
+            first[-1] = line(LEFT, first[-1].box[1], f'and the old man {end}', width=700)
+            y = 300 + 6 * PITCH + gap
+            verse = [line(LEFT + 60, y + k * PITCH, t) for k, t in enumerate(rows)]
+            y += len(rows) * PITCH + (0 if tail else gap)
+            after = [line(LEFT + 1300, y, t, width=200) for t in tail]
+            rest = [line(LEFT + 60, y + len(tail) * (PITCH + gap), 'Then the river ran past the old mill and the', width=RIGHT - LEFT - 60), *prose(y + len(tail) * (PITCH + gap) + PITCH, 6, first=3)]
+            book = classify([body_page(1), page(2, first + verse + after + rest), body_page(3)])
+            return [text for kind, _, text in blocks(book) if kind == 'verse']
+        song = ('The river sings its song,', 'And lets the small birds go.')
+        self.assertEqual(found(*song), [' '.join(song)])
+        self.assertEqual(found(*song, tail=('(p. 12)',)), [' '.join(song)])
+        self.assertEqual(found(*song, gap=0), [])
+        for rows in (('Where is the river?', 'It is there.'), ('- The river sings,', '- And the birds go.'), ('The square of the town', 'Anna and the old man'), ('ANNA. The river sings', 'JOHN. And the birds go.'),
+                     ('The Mill Street 12', 'London, the old town.'), ('The river sings its song,', 'and lets the birds go.')):
+            self.assertEqual(found(*rows), [], rows)
+
     def test_a_whole_page_of_verse_with_two_edges(self):
         rows = [(LEFT + 600 + 80 * (k // 4 % 2), t) for k, t in enumerate((self.SONG + self.SECOND) * 3)]
         book = classify([body_page(1), page(2, [line(x, 300 + k * PITCH, t) for k, (x, t) in enumerate(rows)]), body_page(3)])

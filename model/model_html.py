@@ -137,6 +137,10 @@ DEEP_PROSE = 4
 DEEP_LINES = 2
 DEEP_STARTS = 0.6
 DEEP_ENDS = 0.6
+# A few verse lines at the paragraph indent have this gap in line steps around them, and this part of the width is free.
+SET_OFF_GAP = 1.25
+SET_OFF_ROOM = 0.1
+SET_OFF_LINES = 12
 SPEAKER_MARK = re.compile(r'[^\W\d_]+\.?:')
 # Free verse has no capitals at the line starts, so it needs more lines, and this many that go on with a sentence.
 FREE_VERSE_LINES = 6
@@ -575,6 +579,55 @@ def _deep_poems(lines, left, right, rules):
             close(run)
             run = []
     close(run)
+    return found
+
+
+def _set_off_poems(lines, left, right, rules):
+    # A few verse lines in an essay can start at the paragraph indent, and then only the gaps above and below show them.
+    found = set()
+    if left is None or right is None:
+        return found
+    height, gap = rules.height, SET_OFF_GAP * rules.pitch
+
+    def verse(run, before, after):
+        first, last = run[0], run[-1]
+        n, below = len(run), after is not None and after.part is last.part
+        if n < DEEP_LINES or n > SET_OFF_LINES or before is None or before.part is not first.part or first.top - before.top < gap:
+            return False
+        # The source of a poem can stand below it at the right side.
+        source = below and after.left > (left + right) / 2
+        if below and not source and after.top - last.top < gap or not below and not before.text.rstrip().endswith(':'):
+            return False
+        starts = [ln.text.lstrip(QUOTES + '„ ') for ln in run]
+        if (any(ln.text[:1] in '-–—' or ln.text.isupper() or SPEAKER_MARK.match(ln.text) or SPLIT_END.search(ln.text) or ln.words < 2 for ln in run)
+                or sum(text[:1].isupper() for text in starts) < POEM_CAPITALS * n or 2 * sum(ln.text.lstrip()[:1] in OPEN_QUOTES for ln in run) > n):
+            return False
+        # An address, a list and the lines of a table have numbers.
+        if any(c.isdigit() for ln in run for c in ln.text):
+            return False
+        # The scene headings of a play have no mark at their end, and its speeches start with a name in capitals.
+        if last.text.rstrip()[-1:].isalpha() or any((name := WORD.match(ln.text)) and len(name[0]) > 2 and name[0].isupper() for ln in run):
+            return False
+        # Short paragraphs end a sentence on each line, and the lines of a poem go on.
+        return any(not SENTENCE_END.search(ln.text) for ln in run[:-1])
+    run, before = [], None
+
+    def close(after):
+        if run and verse(run, before, after):
+            found.update(id(ln) for ln in run)
+        run.clear()
+    last = None
+    for ln in lines:
+        inset = (INDENT_MIN * height <= ln.left - left <= INDENT_MAX * height and right - ln.right > SET_OFF_ROOM * (right - left)
+                 and id(ln.line) not in rules.speakers and not BLOCK_ITEM.match(ln.text) and not rules.heading(ln, left, right))
+        if run and not (inset and ln.part is run[-1].part and 0 < ln.top - run[-1].top < gap and abs(ln.left - run[0].left) <= SAME_LEFT * height):
+            close(ln)
+        if inset:
+            if not run:
+                before = last
+            run.append(ln)
+        last = ln
+    close(None)
     return found
 
 
@@ -2014,7 +2067,8 @@ class _Classifier:
         if not (self.verse or self.centered):
             # The text beside a picture has a far left edge and ragged ends too.
             deep = _deep_poems(self.text_lines, self.left, self.right, rules) - set(self.side) - self.wrapped
-            self.poem = _poem_parts(self.text_lines, self.left, self.right, rules) | deep
+            set_off = _set_off_poems(self.text_lines, self.left, self.right, rules) - set(self.side) - self.wrapped if self.prose else set()
+            self.poem = _poem_parts(self.text_lines, self.left, self.right, rules) | deep | set_off
         self.stanzas = _indent_stanzas([ln for ln in rest if self.verse or id(ln) in self.poem], rules.height)
         # A page with empty lines between all paragraphs uses them as layout, so a one-line scene break needs the only such gap.
         self.line_gaps = sum(SCENE_LINE * rules.pitch <= b.top - a.top <= SCENE_MAX * rules.pitch for a, b in zip(self.text_lines, self.text_lines[1:]))
