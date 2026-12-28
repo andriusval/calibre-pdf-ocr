@@ -242,6 +242,12 @@ CALL_RE = re.compile(r'[^\W\d_]{2,}\.[^\W\d_]{2,}\(')
 CODE_RE = re.compile(r'://|[^\W\d_]\.[^\W\d_]+\s*[=;{]')
 YEAR_RANGE_RE = re.compile(r'(?<![\w.,:/–—-])(?<!\d )([12](?: ?\d){3}) ?([—–-]) ?([12](?: ?\d){3})(?! ?\d)(?!\w)', re.ASCII)
 LONGEST_RANGE = 150
+SLASH_RE = re.compile(r'(?<=\s)//?(?=\s)')
+# The marks of italic text can stand between the "H" and the words beside it.
+SLASH_H_RE = re.compile(
+    r'(?P<before>[^\W\d_A-Z][^\w\s<>&]{0,3}(?:</?(?:i|b|em|strong|span)\b[^<>]*>)*\s(?:</?(?:i|b|em|strong|span)\b[^<>]*>)*)H'
+    r'(?P<after>(?:</?(?:i|b|em|strong|span)\b[^<>]*>)*\s(?:</?(?:i|b|em|strong|span)\b[^<>]*>)*(?=[„“"«]?(?P<word>[^\W\d_a-z][^\W\d_A-Z]{2,})))')
+SLASH_COUNT = 3
 # A mark alone between two words, or a star or a caret at the end of the first one.
 SPECK_RE = re.compile(r'(?<![^\s„“"(«])(?P<before>[^\W\d_]{2,})(?P<comma>,?)(?:\s(?P<mark>[■□▪•^*.])|(?P<glued>[*^]))\s(?=(?P<after>[^\W\d_]{2,})(?![^\W_]))')
 # A speck that touches a dash, or that touches the second of two words.
@@ -1270,6 +1276,16 @@ def lower_inner_i(html, recognized):
     return head + _text_only(body, lambda text: INNER_I_RE.sub(fix, text)), count
 
 
+def restore_slashes(html):
+    # OCR reads "//" between a title and its journal, or between two stanzas in one line, as one "H".
+    head, body = _split_body(html)
+    # Only a book that has slashes of its own shows them, because a lone H can be an initial or a vitamin.
+    if len(SLASH_RE.findall(body)) < SLASH_COUNT or len(SLASH_H_RE.findall(body)) < SLASH_COUNT:
+        return html, 0
+    body, count = SLASH_H_RE.subn(lambda m: m.group('before') + '//' + m.group('after'), body)
+    return head + body, count
+
+
 def join_year_digits(html):
     # OCR puts spaces between the digits of spaced type, as in "19 0 4—1 973", and two years with a dash show the numbers.
     head, body = _split_body(html)
@@ -1390,6 +1406,8 @@ def repair_html(index, pdf_path, lang_code, log, line_splits=frozenset(), layer_
             log.info('PDF OCR: the script has no capital letters, so the text layer repairs and word splits do not run')
         html, years = join_year_digits(html)
         counts['spaces'] = counts.get('spaces', 0) + years
+        html, slashes = restore_slashes(html)
+        counts['shapes'] += slashes
         if cased:
             # A star can be a closing quote, so the quotes come before the specks.
             html, quotes = repair_quotes(html)

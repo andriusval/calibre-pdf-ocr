@@ -162,6 +162,18 @@ class LostAndExtraSpaces(unittest.TestCase):
         for text in ('namus.vaikai', 'namus.Vaikai(ėjo)', 'www.namus.Vaikai', 'namus.Vaikai.jau', 'to.Vaikai', 'namus.Xqzt', 'Namus.Vaikai', 'ėjo namus.Vaikai ir namus.Vaikai', 'namus.Vaikai = jau', 'http://jau namus.Vaikai', 'namus.Vaikai ir jis.eiti()'):
             self.assertEqual(fix(text), text)
 
+    def test_a_lone_h_between_a_title_and_a_journal_is_two_slashes(self):
+        def fix(text, more=' / jau / ir / kol' + ' jau. H Vaikai' * 3):
+            return word_repair.restore_slashes(body(text + more))[0][len('<html><body><p>'):][:len(text)]
+        for old, new in (('į mišką. H Vaikai', 'į mišką. // Vaika'), ('<i>mišką</i> H <i>Vaikai</i>', '<i>mišką</i> // <i>Vaikai</i'), ('mišką“ H „Namai“', 'mišką“ // „Namai')):
+            self.assertEqual(fix(old), new)
+        # An initial, a vitamin, a number of an index and a letter in a row.
+        for text in ('Kai H. Vaikai', 'Kai H B Vaikai', 'jau H vitaminas', '74 H Hadas', 'A. H Hadas', 'G H Hadas', 'jau H VAIKAI'):
+            self.assertEqual(fix(text), text)
+        # A book without slashes, or with few such places, does not change.
+        self.assertEqual(fix('mišką. H Vaikai', ' jau. H Vaikai' * 5), 'mišką. H Vaikai')
+        self.assertEqual(fix('mišką. H Vaikai', ' / jau / ir / kol'), 'mišką. H Vaikai')
+
     def test_the_digits_of_two_years_join(self):
         def fix(text):
             return word_repair.join_year_digits(body(text))[0][len('<html><body><p>'):-len('</p></body></html>')]
