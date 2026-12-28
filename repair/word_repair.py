@@ -245,9 +245,18 @@ LONGEST_RANGE = 150
 SLASH_RE = re.compile(r'(?<=\s)//?(?=\s)')
 # The marks of italic text can stand between the "H" and the words beside it.
 SLASH_H_RE = re.compile(
-    r'(?<![^\W_])(?P<letter>[^\W\d_]{1,40})(?P<mark>[.,;!?…)“”"»]{0,3}(?:</(?:i|b|em|strong|span)>)*)(?P<gap>\s(?:</?(?:i|b|em|strong|span)\b[^<>]*>)*)H'
-    r'(?P<after>(?:</?(?:i|b|em|strong|span)\b[^<>]*>)*\s(?:</?(?:i|b|em|strong|span)\b[^<>]*>)*(?=[„“"«]?(?P<word>[^\W\d_]{3,})))')
-SOURCE_YEAR_RE = re.compile(r'(?:(?!</?(?:p|div|li|td|h\d)\b).){0,90}?[.–—-]\s+(?:1[89]|20)\d\d\b', re.S)
+    r'(?<![^\W_])(?P<letter>[^\W\d_]{1,40})(?P<mark>[.,;!?…)“”"»]{0,3}(?:</(?:i|b|em|strong|span)>)*)(?P<gap>\s(?:</?(?:i|b|em|strong|span)\b[^<>]*>)*)(?P<read>H|II|ll)'
+    r'(?P<after>(?:</?(?:i|b|em|strong|span)\b[^<>]*>)*\s(?:</?(?:i|b|em|strong|span)\b[^<>]*>)*(?=[„“"«]?(?P<word>[^\W\d_]{2,})))')
+# The slashes of a quoted poem or of one journal repeat, so another one near the place or before the same word shows them.
+SLASH_NEAR = 80
+SLASH_WORD_RE = re.compile(r'(?<=\s)//\s(?:</?(?:i|b|em|strong|span)\b[^<>]*>)*[„“"«]?([^\W\d_]{3,})')
+BLOCK_TAG_RE = re.compile(r'<(?:/?(?:p|div|li|td|h\d|blockquote)|br)\b')
+# The word before another Roman number of the book, such as "tomas" or "act", can have its "II" too.
+NUMBERED_RE = re.compile(r'(?<![^\W_])([^\W\d_]{1,40})[.,]?\s(?:I|III|IV|VI{0,3}|IX|X)(?![^\W_])')
+# A source without a year repeats after this many titles, but a vitamin or a musical key has one or two words before it.
+SLASH_TITLES = 3
+STEM_LETTERS = 4
+SOURCE_YEAR_RE = re.compile(r'(?:(?!</?(?:p|div|li|td|h\d)\b).){0,90}?[.–—-](?:</?(?:i|b|em|strong|span)\b[^<>]*>)*\s+(?:</?(?:i|b|em|strong|span)\b[^<>]*>\s*)*(?:1[89]|20)\d\d\b', re.S)
 SLASH_COUNT = 3
 # A mark alone between two words, or a star or a caret at the end of the first one.
 SPECK_RE = re.compile(r'(?<![^\s„“"(«])(?P<before>[^\W\d_]{2,})(?P<comma>,?)(?:\s(?P<mark>[■□▪•^*.])|(?P<glued>[*^]))\s(?=(?P<after>[^\W\d_]{2,})(?![^\W_]))')
@@ -1278,23 +1287,41 @@ def lower_inner_i(html, recognized):
 
 
 def restore_slashes(html):
-    # OCR reads "//" between a title and its journal, or between two stanzas in one line, as one "H".
+    # OCR reads "//" between a title and its journal, or between two stanzas in one line, as one "H" or as "II".
     head, body = _split_body(html)
     # Only a book that has slashes of its own shows them, because a lone H can be an initial, a key or a vitamin.
     if len(SLASH_RE.findall(body)) < SLASH_COUNT:
         return html, 0
 
+    known = set(SLASH_WORD_RE.findall(body))
+
+    numbered = {w.lower() for w in NUMBERED_RE.findall(body)}
+
+    def near(m):
+        before, after = BLOCK_TAG_RE.split(body[max(0, m.start() - SLASH_NEAR):m.start('read')])[-1], BLOCK_TAG_RE.split(body[m.end():m.end() + SLASH_NEAR])[0]
+        found = [s for text in (before, after) for s in SLASH_RE.findall(re.sub(r'<[^<>]*>', '', text))]
+        # One slash can stand in a measure beside a Roman number.
+        return bool(found) and (m.group('read') == 'H' or len(found) > 1 or '//' in found)
+
+    def shaped(m):
+        if m.group('read') == 'II' and (len(m.group('letter')) < 3 or m.group('letter') in numbered):
+            return False
+        return m.group('letter')[0].islower() and m.group('letter')[-1].islower() and m.group('word').istitle()
+
     def slashes(m):
-        # A comma can show a list of names, so then the title after the "H" needs a dash or a dot before its year.
-        return (m.group('letter')[0].islower() and m.group('letter')[-1].islower() and m.group('word').istitle()
-                and (m.group('mark').strip(',;') or SOURCE_YEAR_RE.match(body, m.end())))
+        # A comma can show a list of names, and "II" can be a number, so these need the year or a known journal.
+        return shaped(m) and bool(m.group('mark') and near(m) or len(m.group('word')) > 2 and (m.group('read') == 'H' and m.group('mark').strip(',;') or m.group('word') in known or SOURCE_YEAR_RE.match(body, m.end())))
     if sum(bool(slashes(m)) for m in SLASH_H_RE.finditer(body)) < SLASH_COUNT:
         return html, 0
+    befores = collections.defaultdict(set)
+    for m in SLASH_H_RE.finditer(body):
+        if shaped(m) and len(m.group('word')) > 3:
+            befores[m.group('word')].add(m.group('letter')[:STEM_LETTERS])
     count = 0
 
     def fix(m):
         nonlocal count
-        if not slashes(m):
+        if not (slashes(m) or m.group('read') == 'H' and shaped(m) and len(befores[m.group('word')]) >= SLASH_TITLES and ',' not in m.group('mark')):
             return m.group(0)
         count += 1
         return m.group('letter') + m.group('mark') + m.group('gap') + '//' + m.group('after')

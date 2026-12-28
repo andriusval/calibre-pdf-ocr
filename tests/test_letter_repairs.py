@@ -163,12 +163,19 @@ class LostAndExtraSpaces(unittest.TestCase):
             self.assertEqual(fix(text), text)
 
     def test_a_lone_h_between_a_title_and_a_journal_is_two_slashes(self):
-        def fix(text, more=' / jau / ir / kol' + ' jau. H Vaikai' * 3):
+        def fix(text, more='</p><p>jau / ir / kol / jau' + ' jau. H Upės' * 3):
             return word_repair.restore_slashes(body(text + more))[0][len('<html><body><p>'):][:len(text)]
         for old, new in (('į mišką. H Vaikai', 'į mišką. // Vaika'), ('<i>mišką</i> H <i>Vaikai</i>', '<i>mišką</i> // <i>Vaikai</i'), ('mišką“ H „Namai“', 'mišką“ // „Namai'), ('mišką H Vaikai. – 1929', 'mišką // Vaikai. – 192')):
             self.assertEqual(fix(old), new)
         # An initial, a vitamin, a number of an index and a letter in a row.
         for text in ('Kai H. Vaikai', 'Kai H B Vaikai', 'jau H vitaminas', '74 H Hadas', 'A. H Hadas', 'G H Hadas', 'jau. H VAIKAI', 'in H Dur', 'Anna H Miller', 'vitamin H Biotin', 'jau. H šuo', 'Š H Namai', 'слово H слово', 'jis, H Vaikai', 'Jis H Vaikai (1890)', 'jis H Vaikai 1749', 'vitamin H Biotin was found in 1927'):
+            self.assertEqual(fix(text), text)
+        for old, new in (('mišką II Vaikai. – 1929', 'mišką // Vaikai. – 1929'), ('mišką ll Vaikai.</i> <i>1929', 'mišką // Vaikai.</i> <i>1929'), ('mišką, H Kitas ėjo / jau', 'mišką, // Kitas ėjo / ja'), ('jau, II Ir ėjo / jau / ir', 'jau, // Ir ėjo / jau / ir'), ('jau / ėjo, H Kitas', 'jau / ėjo, // Kita'),
+                         ('jau // Kitas ir jis II Kitas', 'jau // Kitas ir jis // Kitas'), ('jau H Printed ir jis H Printed, mišką H Printed', 'jau // Printed ir jis // Printed, mišką // Prin')):
+            self.assertEqual(fix(old), new)
+        # A number, a slash in another paragraph and a word that repeats after one word only.
+        for text in ('karo II Dalis', 'jau. II Dalis', 'Paulius II Vaikai. – 1929', 'jis II Kitas / jau', 'jis, II Kitas</p><p>jau / jau', 'vitaminas H Biotin, vitamino H Biotin, vitaminui H Biotin', 'jau, H Printed, jis, H Printed, mišką, H Printed',
+                     'tomas I ir tomas II Vilnius. – 1965', 't. II Vilnius. – 1965', 'opera Il Trovatore. – 1853', 'mišką, II Vaikai 5 / 6', '<img alt="a / b / c"/>jau, II Vaikai', 'jau / ir / kol<br/>jau, II Vaikai', 'jis II Printed, jau II Printed, mišką II Printed'):
             self.assertEqual(fix(text), text)
         # A book without slashes, or with few such places, does not change.
         self.assertEqual(fix('mišką. H Vaikai', ' jau. H Vaikai' * 5), 'mišką. H Vaikai')
