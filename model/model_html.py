@@ -1192,6 +1192,26 @@ def _title_pages(book):
     return changed
 
 
+def _quoted_speakers(book):
+    # An essay can quote a scene, and there the same name in capitals comes back on the page, but a title does not.
+    lines, pages = book.lines_by_page(), collections.defaultdict(list)
+    for b in book.blocks:
+        if b.kind == 'section_header' and len(b.lines) == 1:
+            text = lines[b.lines[0][0]][b.lines[0][1]].text.strip()
+            if text.isupper() and not any(c.isdigit() for c in text) and len(text.split()) <= SPEAKER_WORDS and not CHAPTER_LABEL.fullmatch(text):
+                pages[b.lines[0][0]].append((b, letters_of(text)))
+    found = 0
+    for heads in pages.values():
+        # The name of the other speaker stands between the two, so a title that OCR read twice stays.
+        names = [name for _, name in heads]
+        size = median([b.size for i, (b, name) in enumerate(heads) if name in names[i + 2:]], 0)
+        for b, _ in heads:
+            if size and abs(b.size - size) <= AUTHOR_SAME * size:
+                b.kind, b.level, b.align, b.page_break, b.in_part = 'text', 0, 'center', False, False
+                found += 1
+    return found
+
+
 def _repeated_heads(book, size):
     # A line that comes again and again, such as "Characters" below the title of each play or "Pause", is no chapter.
     lines, heads, texts, near = book.lines_by_page(), collections.defaultdict(list), collections.Counter(), None
@@ -1735,7 +1755,7 @@ def classify(book, log, outline=()):
     cut = _cut_titles(book, c)
     authors = _author_titles(book)
     titles = _title_pages(book)
-    repeated = _repeated_heads(book, size)
+    repeated = _quoted_speakers(book) + _repeated_heads(book, size)
     _caps_levels(book, c.caps_titles)
     # A sign or a telegram can stand at the indent, so these lines are chapters only when most of them start pages.
     _caps_levels(book, c.indented_titles, indented=True)

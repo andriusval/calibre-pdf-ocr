@@ -2194,6 +2194,22 @@ class ProseBetweenPoems(unittest.TestCase):
         self.assertFalse([text for kind, text in self.kinds(rows) if 'poet wrote' in text and kind != 'verse'])
 
 
+class QuotedSpeakers(unittest.TestCase):
+    def heads_of(self, *names):
+        lines, y = [], 300
+        for name in names:
+            lines += [line(1050, y + PITCH, name, style='b'), *prose(y + 3 * PITCH, 4)]
+            y += 8 * PITCH
+        return [text for kind, _, text in blocks(classify([body_page(1), page(2, lines), body_page(3)])) if kind == 'section_header']
+
+    def test_names_that_come_back_on_a_page_are_no_titles(self):
+        self.assertEqual(self.heads_of('ANNA', 'JOHN', 'ANNA'), [])
+
+    def test_other_titles_of_a_page_stay(self):
+        for names in (['ANNA', 'JOHN', 'THE MILL'], ['ANNA', 'ANNA'], ['Anna', 'John', 'Anna']):
+            self.assertEqual(self.heads_of(*names), names)
+
+
 class ArticleAuthors(unittest.TestCase):
     def titles(self, count, name='JOHN MILLER', scale=2):
         pages = [body_page(1)]
