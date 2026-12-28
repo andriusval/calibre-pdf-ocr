@@ -1138,6 +1138,14 @@ class SectionNumbers(unittest.TestCase):
         # In small type that is mostly not bold, the bold words are real.
         self.assertEqual(book(''), [''] * 12 + ['b', 'b', 'b'])
 
+    def test_real_bold_type_stays_bold(self):
+        # Subheadings in small type stand alone, and a bold page in the body type is not small.
+        titles = [line(LEFT, 300 + 400 * k, 'The names of the old river', height=36, width=700, style='b') for k in range(7)]
+        texts = [ln for k in range(6) for ln in prose(400 + 400 * k, 4, first=k)]
+        full = page(4, [line(LEFT, 300 + 50 * k, 'The river ran past the old mill.', height=LINE - 2, width=900, style='b') for k in range(12)])
+        made = classify([body_page(1), page(2, sorted(titles + texts, key=lambda ln: ln.box[1])), page(3, sorted(titles[:6] + texts, key=lambda ln: ln.box[1])), full, body_page(5)])
+        self.assertEqual(sum(w.style == 'b' for p in made.pages for ln in p.lines for w in ln.words), 13 * 6 + 12 * 7)
+
     def test_bold_lines_of_the_imprint_are_no_chapters(self):
         bold = lambda y, text: line(LEFT, y, text, height=19, width=400, style='b')
         small = [line(LEFT, 380 + 500 * k + 40 * j, 'the paper and the print of the book', height=26, width=600) for k in range(3) for j in range(1, 4)]

@@ -172,8 +172,8 @@ BOOK_STYLE = 0.8
 STYLE_NOISE = 0.03
 # Below this part of the body size, a size with this part of bold words has a bold font for its normal text.
 SMALL_BOLD_TYPE, SMALL_BOLD = 0.93, 0.9
-# Fewer words in long lines than this can be only the titles and captions of the book.
-SMALL_BOLD_WORDS = 60
+# Fewer words than this in long lines that follow each other can be only the titles and captions of the book.
+SMALL_BOLD_WORDS = 30
 # Lines that cover more than this part of the page width are prose with a ragged right edge.
 FREE_VERSE_WIDTH = 0.8
 # Two or more empty lines between paragraphs mark a new scene, but a larger gap is the layout of a title page.
@@ -656,8 +656,15 @@ def _drop_small_bold(book):
         if size < SMALL_BOLD_TYPE * body:
             sizes.setdefault(size, []).append(ln)
     small = {size: own for size, own in sizes.items() if sum('b' in (wd.style or '') for ln in own for wd in ln.words) >= SMALL_BOLD * sum(len(ln.words) for ln in own)}
-    # Titles and captions can be bold in small type, but they have few long lines.
-    if sum(len(ln.words) for own in small.values() for ln in own if len(ln.words) >= BODY_WORDS) < SMALL_BOLD_WORDS:
+    # A bold title or caption in small type stands alone, but the notes have such lines one below the other.
+    chosen = {id(ln) for own in small.values() for ln in own if len(ln.words) >= BODY_WORDS}
+    stacked = set()
+    for page in book.pages:
+        own = sorted((ln for ln in page.lines if ln.role == 'text' and ln.words), key=lambda ln: ln.box[1])
+        for a, b in zip(own, own[1:]):
+            if id(a) in chosen and id(b) in chosen and b.box[1] - a.box[1] < 2 * max(a.box[3], b.box[3]):
+                stacked |= {id(a), id(b)}
+    if sum(len(ln.words) for own in small.values() for ln in own if id(ln) in stacked) < SMALL_BOLD_WORDS:
         return
     for own in small.values():
         for ln in own:
