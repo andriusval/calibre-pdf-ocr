@@ -245,9 +245,9 @@ LONGEST_RANGE = 150
 SLASH_RE = re.compile(r'(?<=\s)//?(?=\s)')
 # The marks of italic text can stand between the "H" and the words beside it.
 SLASH_H_RE = re.compile(
-    r'(?P<letter>[^\W\d_])(?P<mark>[.,;!?…)“”"»]{0,3}(?:</(?:i|b|em|strong|span)>)*)(?P<gap>\s(?:</?(?:i|b|em|strong|span)\b[^<>]*>)*)H'
+    r'(?<![^\W_])(?P<letter>[^\W\d_]{1,40})(?P<mark>[.,;!?…)“”"»]{0,3}(?:</(?:i|b|em|strong|span)>)*)(?P<gap>\s(?:</?(?:i|b|em|strong|span)\b[^<>]*>)*)H'
     r'(?P<after>(?:</?(?:i|b|em|strong|span)\b[^<>]*>)*\s(?:</?(?:i|b|em|strong|span)\b[^<>]*>)*(?=[„“"«]?(?P<word>[^\W\d_]{3,})))')
-SOURCE_YEAR_RE = re.compile(r'(?:(?!</?(?:p|div|li|td|h\d)\b).){0,90}\b(?:1[89]|20)\d\d\b', re.S)
+SOURCE_YEAR_RE = re.compile(r'(?:(?!</?(?:p|div|li|td|h\d)\b).){0,90}?[.–—-]\s+(?:1[89]|20)\d\d\b', re.S)
 SLASH_COUNT = 3
 # A mark alone between two words, or a star or a caret at the end of the first one.
 SPECK_RE = re.compile(r'(?<![^\s„“"(«])(?P<before>[^\W\d_]{2,})(?P<comma>,?)(?:\s(?P<mark>[■□▪•^*.])|(?P<glued>[*^]))\s(?=(?P<after>[^\W\d_]{2,})(?![^\W_]))')
@@ -1285,8 +1285,9 @@ def restore_slashes(html):
         return html, 0
 
     def slashes(m):
-        # Without a mark before it, the "H" stands in a source only if a year comes after the title of the journal.
-        return m.group('letter').islower() and m.group('word').istitle() and (m.group('mark') or SOURCE_YEAR_RE.match(body, m.end()))
+        # A comma can show a list of names, so then the title after the "H" needs a dash or a dot before its year.
+        return (m.group('letter')[0].islower() and m.group('letter')[-1].islower() and m.group('word').istitle()
+                and (m.group('mark').strip(',;') or SOURCE_YEAR_RE.match(body, m.end())))
     if sum(bool(slashes(m)) for m in SLASH_H_RE.finditer(body)) < SLASH_COUNT:
         return html, 0
     count = 0

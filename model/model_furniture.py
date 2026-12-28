@@ -1387,11 +1387,12 @@ def _side_number(page, foot=False):
     return None
 
 
-def _foot_offsets(book):
-    # Gives {page: offset} of the page numbers at the foot, where near pages have the same offset.
+def _end_offsets(book, foot):
+    # Gives {page: offset} of the page numbers in the last or the first line, where near pages have the same offset.
     offsets = {}
     for page in book.pages:
-        last = max((ln for ln in page.lines if ln.role == 'text' and ln.text.strip()), key=lambda ln: ln.box[1] + ln.box[3], default=None)
+        text = [ln for ln in page.lines if ln.role == 'text' and ln.text.strip()]
+        last = max(text, key=lambda ln: ln.box[1] + ln.box[3], default=None) if foot else min(text, key=lambda ln: ln.box[1], default=None)
         if last is not None and len(last.text.split()) <= NUMBERED_HEAD_WORDS and not YEAR.fullmatch(last.text):
             offsets[page.number] = {page.number - v for v in _end_numbers(last.text)}
     out = {}
@@ -1406,24 +1407,31 @@ def _foot_offsets(book):
 
 def cut_side_numbers(book):
     # A page number in the side margin can be in one line with the text, so only the number goes; returns {page: number}.
-    found = {page.number: side for page in book.pages if (side := _side_number(page) or _side_number(page, foot=True))}
+    found = {page.number: side for page in book.pages if (side := _side_number(page))}
+    # A year below a text is no page number.
+    low = {page.number: side for page in book.pages if page.number not in found and (side := _side_number(page, foot=True)) and not YEAR.fullmatch(side[0])}
+    found.update(low)
     # A running head repeats, so its line is no text beside a number.
     heads = collections.Counter(letters for _, _, letters in found.values())
     found = {number: side for number, side in found.items() if heads[side[2]] < SIDE_PAGES}
     offsets = {number: {number - v for v in _side_values(side[0])} for number, side in found.items()}
     count = {number: collections.Counter(d for other, diffs in offsets.items() if other != number and abs(other - number) <= REPEAT_SPAN for d in diffs)
              for number in found}
-    sure = {number: max((d for d in diffs if count[number][d] >= SIDE_PAGES), key=lambda d: (count[number][d], d), default=None) for number, diffs in offsets.items()}
-    out, feet = {}, _foot_offsets(book)
+    # The digits 121 can be 21 with a bar, and the offset of most pages of the book shows the right number.
+    whole = collections.Counter(d for diffs in offsets.values() for d in diffs)
+    sure = {number: max((d for d in diffs if count[number][d] >= SIDE_PAGES), key=lambda d: (count[number][d], whole[d], -d), default=None) for number, diffs in offsets.items()}
+    out, feet, heads = {}, _end_offsets(book, True), _end_offsets(book, False)
     for number, (digits, cut, _) in found.items():
         offset = sure[number]
-        if number in feet and offset != feet[number]:
-            # The page has its number at the foot, so the number in the margin is an item, a poem or a year of the text.
-            out[number] = number - feet[number]
+        # The last line can end with the item itself, so the number of the head counts first there.
+        known = heads.get(number, feet.get(number)) if number in low else feet.get(number)
+        if known is not None and offset != known:
+            # The page has its number at another place, so the number in the margin is an item, a poem or a year of the text.
+            out[number] = number - known
             continue
         if offset is None:
             # A misread number keeps most of its digits, and the pages near it give the true one.
-            near = [d for other, d in sure.items() if d is not None and abs(other - number) <= REPEAT_SPAN]
+            near = [d for other, d in sure.items() if d is not None and abs(other - number) <= REPEAT_SPAN and (other in low) == (number in low)]
             offset = next((d for d, n in collections.Counter(near).most_common() if n >= SIDE_PAGES
                            and any(_near_number(str(v), str(number - d)) or str(number - d).startswith(str(v)) for v in _side_values(digits))), None)
         if offset is None:

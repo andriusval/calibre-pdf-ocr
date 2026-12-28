@@ -168,7 +168,7 @@ class LostAndExtraSpaces(unittest.TestCase):
         for old, new in (('į mišką. H Vaikai', 'į mišką. // Vaika'), ('<i>mišką</i> H <i>Vaikai</i>', '<i>mišką</i> // <i>Vaikai</i'), ('mišką“ H „Namai“', 'mišką“ // „Namai'), ('mišką H Vaikai. – 1929', 'mišką // Vaikai. – 192')):
             self.assertEqual(fix(old), new)
         # An initial, a vitamin, a number of an index and a letter in a row.
-        for text in ('Kai H. Vaikai', 'Kai H B Vaikai', 'jau H vitaminas', '74 H Hadas', 'A. H Hadas', 'G H Hadas', 'jau. H VAIKAI', 'in H Dur', 'Anna H Miller', 'vitamin H Biotin', 'jau. H šuo', 'Š H Namai', 'слово H слово'):
+        for text in ('Kai H. Vaikai', 'Kai H B Vaikai', 'jau H vitaminas', '74 H Hadas', 'A. H Hadas', 'G H Hadas', 'jau. H VAIKAI', 'in H Dur', 'Anna H Miller', 'vitamin H Biotin', 'jau. H šuo', 'Š H Namai', 'слово H слово', 'jis, H Vaikai', 'Jis H Vaikai (1890)', 'jis H Vaikai 1749', 'vitamin H Biotin was found in 1927'):
             self.assertEqual(fix(text), text)
         # A book without slashes, or with few such places, does not change.
         self.assertEqual(fix('mišką. H Vaikai', ' jau. H Vaikai' * 5), 'mišką. H Vaikai')

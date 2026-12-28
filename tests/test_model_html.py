@@ -2038,10 +2038,21 @@ class NumbersInTheSideMargin(unittest.TestCase):
         book = classify([foot_page(n, str(n + 20)) for n in range(1, 13)])
         self.assertNotRegex(text_of(book), r'\d')
         self.assertEqual(text_of(book), text_of(classify([body_page(n) for n in range(1, 13)])))
+        # An item that goes up with the pages stays when the head has the page number, and so does a year.
+        for first, add in ((41, 60), (0, 1900)):
+            pages = [foot_page(n, str(n + add)) for n in range(1, 13)]
+            for p in pages if first else ():
+                p.lines.insert(0, line(LEFT, 200, f'Pictures of the Town {p.number + first}', LINE, 600))
+            text = text_of(classify(pages)).split()
+            self.assertEqual([n for n in range(1, 13) if str(n + add) not in text], [], first)
         # The numbers of a table or of notes do not go up with the pages.
         values = [str(n * n % 90 + 5) for n in range(1, 13)]
         text = text_of(classify([foot_page(n, v) for n, v in enumerate(values, 1)]))
         self.assertEqual([v for v in values if v not in text.split()], [])
+
+    def test_a_number_above_a_hundred_keeps_its_first_digit(self):
+        book = classify([self.side_page(n, str(n + 108)) for n in range(1, 24)])
+        self.assertEqual(book.page_offset, -108)
 
     def test_a_number_that_does_not_go_up_with_the_pages_stays(self):
         book = classify([self.side_page(n, str(n * n % 90 + 5)) for n in range(1, 13)])
