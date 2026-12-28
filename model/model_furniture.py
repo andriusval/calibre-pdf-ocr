@@ -1358,20 +1358,21 @@ def _side_values(digits):
     return {int(d) for d in (digits, digits[1:] if digits[0] == '1' else '', digits[:-1] if digits[-1] == '1' else '') if 0 < len(d) <= 4}
 
 
-def _side_number(page):
-    # Gives the digits of a number in the margin beside the first line, its (line, words) and the text of the row, or None.
+def _side_number(page, foot=False):
+    # Gives the digits of a number in the margin beside the first or last line, its (line, words) and the row text, or None.
     text = [ln for ln in page.lines if ln.role == 'text' and ln.text.strip()]
     if len(text) <= PAGE_BODY_LINES or not all(w.box for ln in text for w in ln.words):
         return None
-    first = min(text, key=lambda ln: ln.box[1])
+    first = max(text, key=lambda ln: ln.box[1]) if foot else min(text, key=lambda ln: ln.box[1])
     height = median([ln.box[3] for ln in text])
-    row = [ln for ln in text if ln.box[1] - first.box[1] < 0.75 * height]
+    row = [ln for ln in text if abs(ln.box[1] - first.box[1]) < 0.75 * height]
     rest = sorted((ln for ln in text if ln not in row), key=lambda ln: ln.box[1])
     if len(rest) < PAGE_BODY_LINES or any(ln.text.split() != [w.text for w in ln.words] for ln in row):
         return None
     steps = [b.box[1] - a.box[1] for a, b in zip(rest, rest[1:]) if b.box[1] - a.box[1] > height / 2]
     # Many small notes make the usual step small, so the step below the next line counts too.
-    if rest[0].box[1] - max(ln.box[1] for ln in row) > SIDE_STEP * max(median(steps, height), steps[0] if steps else 0):
+    gap = min(ln.box[1] for ln in row) - rest[-1].box[1] if foot else rest[0].box[1] - max(ln.box[1] for ln in row)
+    if gap > SIDE_STEP * max(median(steps, height), steps[-1 if foot else 0] if steps else 0):
         return None
     lefts, rights = sorted(ln.box[0] for ln in rest), sorted(ln.box[0] + ln.box[2] for ln in rest)
     k = int((1 - SIDE_FREE) * len(rest))
@@ -1405,7 +1406,7 @@ def _foot_offsets(book):
 
 def cut_side_numbers(book):
     # A page number in the side margin can be in one line with the text, so only the number goes; returns {page: number}.
-    found = {page.number: side for page in book.pages if (side := _side_number(page))}
+    found = {page.number: side for page in book.pages if (side := _side_number(page) or _side_number(page, foot=True))}
     # A running head repeats, so its line is no text beside a number.
     heads = collections.Counter(letters for _, _, letters in found.values())
     found = {number: side for number, side in found.items() if heads[side[2]] < SIDE_PAGES}

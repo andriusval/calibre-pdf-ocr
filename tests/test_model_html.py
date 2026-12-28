@@ -2026,6 +2026,23 @@ class NumbersInTheSideMargin(unittest.TestCase):
         self.assertEqual(self.firsts(book), [body_page(n).lines[0].text for n in range(1, 13)])
         self.assertNotRegex(text_of(book), r'\d')
 
+    def test_a_number_beside_the_last_line_goes_too(self):
+        def foot_page(n, value):
+            p = body_page(n)
+            last, right = p.lines[-1], n % 2 == 0
+            mark = book_model.Word(value, (RIGHT + 90 if right else 60, last.box[1], 40, LINE), '', 90.0)
+            every = last.words + [mark] if right else [mark] + last.words
+            left = min(w.box[0] for w in every)
+            p.lines[-1] = book_model.Line((left, last.box[1], max(w.box[0] + w.box[2] for w in every) - left, LINE), ' '.join(w.text for w in every), every)
+            return p
+        book = classify([foot_page(n, str(n + 20)) for n in range(1, 13)])
+        self.assertNotRegex(text_of(book), r'\d')
+        self.assertEqual(text_of(book), text_of(classify([body_page(n) for n in range(1, 13)])))
+        # The numbers of a table or of notes do not go up with the pages.
+        values = [str(n * n % 90 + 5) for n in range(1, 13)]
+        text = text_of(classify([foot_page(n, v) for n, v in enumerate(values, 1)]))
+        self.assertEqual([v for v in values if v not in text.split()], [])
+
     def test_a_number_that_does_not_go_up_with_the_pages_stays(self):
         book = classify([self.side_page(n, str(n * n % 90 + 5)) for n in range(1, 13)])
         self.assertEqual(sum(ln.role == 'page_number' for p in book.pages for ln in p.lines), 0)
