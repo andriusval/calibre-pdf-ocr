@@ -144,6 +144,7 @@ SET_OFF_LINES = 12
 # A title has at least this part of the type size of the author above it, in at least this number of articles.
 AUTHOR_TITLE = 1.5
 AUTHOR_TITLES = 5
+AUTHOR_SAME, AUTHOR_SHARE = 0.1, 0.5
 AUTHOR_NAME = re.compile(r'[^\W\d_][^\d:;!?]*[^\W\d_.]')
 SPEAKER_MARK = re.compile(r'[^\W\d_]+\.?:')
 # Free verse has no capitals at the line starts, so it needs more lines, and this many that go on with a sentence.
@@ -1086,7 +1087,13 @@ def _author_titles(book):
         name = ' '.join(lines[ln[0]][ln[1]].text for ln in a.lines).strip()
         if b.size >= AUTHOR_TITLE * a.size and AUTHOR_NAME.fullmatch(name) and name.isupper() and not CHAPTER_LABEL.fullmatch(name):
             pairs.append((a, b))
-    if len(pairs) < AUTHOR_TITLES:
+    # A section title above an author can look like an author too, so a line that has its own title below is no title.
+    owners = {id(a) for a, _ in pairs}
+    pairs = [(a, b) for a, b in pairs if id(b) not in owners]
+    # The name of a section stands only above its first title, but an author stands above most titles.
+    usual = median([b.size for _, b in pairs], 0)
+    titles = sum(b.kind == 'section_header' and abs(b.size - usual) <= AUTHOR_SAME * usual for b in blocks)
+    if len(pairs) < max(AUTHOR_TITLES, AUTHOR_SHARE * titles):
         return []
     gone = set()
     for a, b in pairs:

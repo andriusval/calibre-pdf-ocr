@@ -330,7 +330,8 @@ def _contents_links(book, lines):
         if b.kind == 'section_header':
             texts = [lines[n][i].text for n, i, *_ in b.lines]
             name = f'page_{b.anchor}' if b.anchor is not None else f'heading_{k}'
-            heads.append((k, b, name, {letters_of(' '.join(texts))} | {letters_of(t) for t in texts}))
+            # The contents can print a title of two lines without the author above it.
+            heads.append((k, b, name, {letters_of(' '.join(texts[i:])) for i in range(len(texts))} | {letters_of(t) for t in texts}))
     entries = []
     for k, b in enumerate(book.blocks):
         if b.kind != 'document_index' or not b.lines:

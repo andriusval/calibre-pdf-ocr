@@ -2162,6 +2162,32 @@ class ArticleAuthors(unittest.TestCase):
     def test_the_author_above_a_title_goes_into_its_heading(self):
         self.assertEqual(self.titles(5), [(1, f'JOHN MILLER{x} The River and the Mill') for x in 'ABCDE'])
 
+    def test_the_contents_without_authors_link_to_a_title_of_two_lines(self):
+        # The titles of one line show that the page is a contents page.
+        titles, pages = [['Green Fields'], ['Quiet Water'], ['Narrow Roads'], ['Distant Hills'], ['Golden Leaves'], ['The Old Mill', 'and the River']], [body_page(1)]
+        for n, title in enumerate(titles):
+            top = [line(600, 200, 'JOHN MILLER' + 'ABCDEF'[n], style='b')] + [line(600, 330 + 110 * k, t, height=2 * LINE) for k, t in enumerate(title)]
+            pages += [page(2 + 2 * n, top + prose(440 + 5 * PITCH, 18)), body_page(3 + 2 * n)]
+        index = [line(1000, 300, 'Turinys', height=60, width=300)]
+        index += [line(LEFT, 520 + n * 180, f"{' '.join(title)} {2 + 2 * n}", width=1800) for n, title in enumerate(titles)]
+        out = model_writer.write_html(classify([*pages, page(14, index)]))
+        self.assertEqual([f'<a href="#page_{2 + 2 * n}">{title[0]}' in out for n, title in enumerate(titles)], [True] * 6)
+
+    def test_no_line_is_lost_when_three_titles_stand_together(self):
+        pages = [body_page(1)]
+        for n in range(6):
+            title = [line(600, 150, 'ANNA BAKER' + 'ABCDEF'[n], height=30, style='b'), line(600, 230, 'THE OLD MILL', height=50), line(600, 330, 'Green Fields', height=80)]
+            pages += [page(2 + 2 * n, title + prose(330 + 5 * PITCH, 20)), body_page(3 + 2 * n)]
+        text = text_of(classify(pages))
+        self.assertEqual([text.count(t) for t in ('ANNA BAKER', 'THE OLD MILL', 'Green Fields')], [6, 6, 6])
+
+    def test_a_section_name_above_its_first_title_is_no_author(self):
+        pages = [body_page(1)]
+        for n in range(18):
+            name = [line(600, 200, 'FIRST DAYS' + 'ABCDEF'[n // 3], style='b')] if n % 3 == 0 else []
+            pages += [page(2 + 2 * n, [*name, line(600, 330, 'The River and the Mill', height=2 * LINE), *prose(330 + 5 * PITCH, 20)]), body_page(3 + 2 * n)]
+        self.assertFalse([text for kind, _, text in blocks(classify(pages)) if kind == 'section_header' and 'DAYS' in text and 'Mill' in text])
+
     def test_other_lines_above_a_title_keep_their_own_heading(self):
         for args in ((4,), (5, 'PLACE 2'), (5, 'JOHN MILLER', 1.3)):
             self.assertEqual({len(text.split()) for _, text in self.titles(*args)}, {2, 5}, args)
