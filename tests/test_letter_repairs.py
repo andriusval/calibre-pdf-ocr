@@ -124,8 +124,11 @@ class SpecksBetweenWords(unittest.TestCase):
         for old, new in ((',.Mano namus“ ėjo', '„Mano namus“ ėjo'), ('ėjo ,namus“', 'ėjo „namus“'), ('.Ne“', '„Ne“'), ('„Namus* ėjo', '„Namus“ ėjo'), ('„jis ėjo**.', '„jis ėjo“.')):
             self.assertEqual(fix(old), new)
         for text in ('ėjo, namus“', '.Ne', '„Namus“ ėjo* ir', '„Namus ėjo', '... .namus“', '„Jis ėjo .NET namus“', '„Jis ėjo ,jau‘ namus“', '„Jis <i>ėjo ,jau</i> namus“', 'jis .NET “jau” ėjo',
-                     '„Namus* ėjo“', '„Namus*“ ėjo', '„Namus*, <i>ėjo</i>“', '„Jau namus*.txt“'):
+                     '„Namus* ėjo“', '„Namus*“ ėjo', '„Namus*, <i>ėjo</i>“', '„Jau namus*.txt“',
+                     '„Jis „ėjo“ ir .NET namus“', '“Jis ėjo .NET namus”', '”Jis ėjo ,jau namus”', '„Namus* ėjo' + ' ir' * 200 + '“', '„Namus* ėjo</p><p>jau“'):
             self.assertEqual(fix(text), text)
+        # A paragraph with an open quote starts again after a lost end mark.
+        self.assertEqual(fix('„Jis ėjo</p><p>„Jau“ ir ,.namus“'), '„Jis ėjo</p><p>„Jau“ ir „namus“')
         # A star note and a book with other quote marks show no error.
         self.assertEqual(fix('„Namus* ėjo</p><p>* eiti'), '„Namus* ėjo</p><p>* eiti')
         self.assertEqual(fix(',Mano namus“', ''), ',Mano namus“')

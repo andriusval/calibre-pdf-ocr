@@ -242,10 +242,11 @@ SPECK_RE = re.compile(r'(?<![^\s„“"(«])(?P<before>[^\W\d_]{2,})(?P<comma>,?
 GLUED_SPECK_RE = re.compile(
     r'(?:(?P<dash>[—–])(?P<mark>[•■□^])|(?P<mark2>[•■□^])(?P<dash2>[—–]))(?=\s+[^\W\d_])'
     r'|(?<![^\s„“"(«])(?P<before>[^\W\d_]{2,})(?P<comma>,?)\s(?P<mark3>[•■□^])(?P<after>[^\W\d_]{2,})(?![^\W_])')
-# A tag, a quote mark, a comma or a dot before quoted words, or a star without an end mark after it.
+# A tag, a quote mark, a comma or a dot before quoted words, or a star after a word.
 QUOTE_PART_RE = re.compile(
     r'<[^>]*>|[„“”]|(?<![^\s(—–>])(?<![.„]\s)(?:,\.|[,.])(?=[^\W\d_][^„“”"«»<]{0,80}(?<!\s)[“”])'
-    r'|(?<=[^\W_])\*{1,2}(?![*\w]|\.\w|[^„“”]{0,300}[“”])')
+    r'|(?<=[^\W_])\*{1,2}(?![*\w]|\.\w)')
+PARAGRAPH_RE = re.compile(r'<p\b[^<>]*>\Z')
 QUOTE_LENGTH = 80
 QUOTE_COUNT = 5
 BRACE_RE = re.compile(r'(?<![^\s„“"(«])\{(?:(?P<word>[^\W\d_]{2,})(?![^\W_])|(?=\s(?P<next>[^\W\d_]{2,})))')
@@ -1177,19 +1178,29 @@ def repair_quotes(html):
     stars = STAR_NOTE_RE.search(body) is not None
     # The book shows its own end mark, because each language has another one.
     end_mark = max('“”', key=body.count)
-    count, is_open, start = 0, False, None
+    parts = list(QUOTE_PART_RE.finditer(body))
+    following, after = '', {}
+    for m in reversed(parts):
+        after[m.start()] = following
+        following = m.group(0) if m.group(0) in '„“”' else following
+    # An inner quote is one level deeper, so its end does not end the outer one.
+    count, depth, start = 0, 0, None
 
     def fix(m):
-        nonlocal count, is_open, start
-        part, new = m.group(0), m.group(0)
+        nonlocal count, depth, start
+        part = new = m.group(0)
         if part[0] == '<':
             start = None
-        elif part in '„“”':
-            is_open, start = part == '„', m.end()
-        elif part[0] != '*' and not is_open:
-            new, is_open, start = '„', True, m.end()
-        elif part[0] == '*' and is_open and not stars and start is not None and m.start() - start <= QUOTE_LENGTH:
-            new, is_open = end_mark, False
+        elif part == '„':
+            # A paragraph with a quote mark at its start begins again, so one lost end mark does not stop the repairs.
+            depth, start = 1 if PARAGRAPH_RE.search(body, max(0, m.start() - 200), m.start()) else depth + 1, m.end()
+        elif part in '“”':
+            opens = not depth and body[m.end():m.end() + 1].isalpha() and (not m.start() or body[m.start() - 1] in ' \n>([—–')
+            depth, start = 1 if opens else max(0, depth - 1), None
+        elif part[0] != '*' and not depth:
+            new, depth, start = '„', 1, m.end()
+        elif part[0] == '*' and depth and not stars and start is not None and m.start() - start <= QUOTE_LENGTH and after[m.start()] in ('', '„'):
+            new, depth, start = end_mark, depth - 1, None
         count += new != part
         return new
     return head + QUOTE_PART_RE.sub(fix, body), count
