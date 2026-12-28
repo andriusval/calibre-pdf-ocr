@@ -152,5 +152,25 @@ class SpecksBetweenWords(unittest.TestCase):
         self.assertEqual(fix('jau reikia Ir eiti', ' ir' * 60 + ' jau Ir Namus' * 5), 'jau reikia Ir eiti')
 
 
+class LostAndExtraSpaces(unittest.TestCase):
+    def test_a_sentence_gets_its_space(self):
+        def fix(text):
+            return word_repair._space_commas(body(text), known)[0][len('<html><body><p>'):-len('</p></body></html>')]
+        for old, new in (('jau reikia.Vaikai ėjo', 'jau reikia. Vaikai ėjo'), ('ėjo namus?Jau', 'ėjo namus? Jau'), ('ėjo namus...Jau', 'ėjo namus... Jau')):
+            self.assertEqual(fix(old), new)
+        # A file name, a call in code, an address, an abbreviation and an unknown word.
+        for text in ('namus.vaikai', 'namus.Vaikai(ėjo)', 'www.namus.Vaikai', 'namus.Vaikai.jau', 'to.Vaikai', 'namus.Xqzt', 'Namus.Vaikai'):
+            self.assertEqual(fix(text), text)
+
+    def test_the_digits_of_two_years_join(self):
+        def fix(text):
+            return word_repair.join_year_digits(body(text))[0][len('<html><body><p>'):-len('</p></body></html>')]
+        for old, new in (('19 0 4—1 973', '1904—1973'), ('(1 940— 1 9 66)', '(1940—1966)'), ('1947-19 51 m.', '1947-1951 m.')):
+            self.assertEqual(fix(old), new)
+        # Right years, a sum, a range that goes down, a longer number and a phone number.
+        for text in ('1904 — 1973', '1 000—2 000', '1 200–1 300', '1 973—1 904', '5 1 904—1 973', '1 904—1 973 000', '8-1 904—1 973'):
+            self.assertEqual(fix(text), text)
+
+
 if __name__ == '__main__':
     unittest.main()

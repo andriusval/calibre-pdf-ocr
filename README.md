@@ -230,6 +230,8 @@ OCR often loses or changes the marks on letters (pradejo for pradėjo, hektary f
 - A speck of the paper can give a mark between two words of a sentence, as in "jau • reikia" or "jau* reikia". The mark goes when the dictionary knows both words. A row of such marks and the stars of a book with star notes stay.
 - OCR can read the low quote mark as a comma or a dot, and the high one as a star. The other mark of the pair shows the error, as in ",.Vagos“" for "„Vagos“".
 - OCR can read "į" as an open brace, as in "{domu" for "įdomu". The dictionary must know the new word, and a book with a closing brace does not change.
+- Spaced type gives spaces between the digits of years, as in "19 0 4—1 973". The digits join when two years with a dash stand there.
+- A text layer can lose the space after a comma or a sentence. The space comes back when the dictionary knows the words on both sides.
 - A line break can split a word: "sody- bas" or "sody bas". If the joined word is in the dictionary, or a change of marks makes it known, the two parts become one word. Without a hyphen, the plugin joins the parts only if one of them is not a valid word alone.
 - OCR can give ¬ or ‐ for the hyphen at the end of a line. The plugin reads these as a hyphen. An en dash (–) is punctuation, so it stays.
 - For "X- Y" with a joined word that the dictionary does not know, the plugin decides in this order:

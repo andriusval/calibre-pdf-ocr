@@ -236,6 +236,10 @@ def frequent_splits(ocr, texts, layer, recognized, suggest):
 
 # Two words with a comma but no space between them; a number, an address or a one-letter mark is no such pair.
 GLUED_COMMA_RE = re.compile(r'(?<![\w@/.,-])([^\W\d_]{2,}),(?=([^\W\d_]{2,})(?![\w@/]))', re.UNICODE)
+# The end of a sentence without a space after it; a file name, an address and a call in code are no such pair.
+GLUED_SENTENCE_RE = re.compile(r'(?<![\w@/.,-])([^\W\d_]{3,})(\.{3}|[.!?…])(?=([^\W\d_]{2,})(?![\w@/(\[]|\.\w))')
+YEAR_RANGE_RE = re.compile(r'(?<![\w.,:/–—-])(?<!\d )([12](?: ?\d){3}) ?([—–-]) ?([12](?: ?\d){3})(?! ?\d)(?!\w)', re.ASCII)
+LONGEST_RANGE = 150
 # A mark alone between two words, or a star or a caret at the end of the first one.
 SPECK_RE = re.compile(r'(?<![^\s„“"(«])(?P<before>[^\W\d_]{2,})(?P<comma>,?)(?:\s(?P<mark>[■□▪•^*.])|(?P<glued>[*^]))\s(?=(?P<after>[^\W\d_]{2,})(?![^\W_]))')
 # A speck that touches a dash, or that touches the second of two words.
@@ -1262,14 +1266,35 @@ def lower_inner_i(html, recognized):
     return head + _text_only(body, lambda text: INNER_I_RE.sub(fix, text)), count
 
 
+def join_year_digits(html):
+    # OCR puts spaces between the digits of spaced type, as in "19 0 4—1 973", and two years with a dash show the numbers.
+    head, body = _split_body(html)
+    count = 0
+
+    def fix(m):
+        nonlocal count
+        years = [m.group(n).replace(' ', '') for n in (1, 3)]
+        # Two numbers such as 1 200–1 300 have the usual space of the thousands.
+        thousands = all(m.group(n)[1:2] == ' ' and ' ' not in m.group(n)[2:] for n in (1, 3))
+        if thousands or m.group(1) + m.group(3) == ''.join(years) or not 0 <= int(years[1]) - int(years[0]) <= LONGEST_RANGE:
+            return m.group(0)
+        count += 1
+        return years[0] + m.group(2) + years[1]
+    return head + _text_only(body, lambda text: YEAR_RANGE_RE.sub(fix, text)), count
+
+
 def _space_commas(html, recognized):
-    # The text layer of an OCR program can lose the space after a comma, and the dictionary knows both words.
+    # The text layer of an OCR program can lose the space after a comma or a sentence, and the dictionary knows both words.
     def fix(m):
         return f'{m.group(1)}, ' if recognized(m.group(1)) and recognized(m.group(2)) else m.group(0)
+
+    def fix_sentence(m):
+        word, end, new = m.groups()
+        return f'{word}{end} ' if word.islower() and new.istitle() and recognized(word) and recognized(new) else m.group(0)
     parts, texts = body_parts(html)
     count = 0
     for i in texts:
-        new = GLUED_COMMA_RE.sub(fix, parts[i])
+        new = GLUED_SENTENCE_RE.sub(fix_sentence, GLUED_COMMA_RE.sub(fix, parts[i]))
         count += len(new) - len(parts[i])
         parts[i] = new
     return ''.join(parts), count
@@ -1353,6 +1378,8 @@ def repair_html(index, pdf_path, lang_code, log, line_splits=frozenset(), layer_
             html, counts['marks'] = fix_marks(html, recognized, unsure, fixer.valid) if unsure else (html, 0)
             # Without capital letters, nothing marks a name, so the repairs that can change a name do not run.
             log.info('PDF OCR: the script has no capital letters, so the text layer repairs and word splits do not run')
+        html, years = join_year_digits(html)
+        counts['spaces'] = counts.get('spaces', 0) + years
         if cased:
             # A star can be a closing quote, so the quotes come before the specks.
             html, quotes = repair_quotes(html)
