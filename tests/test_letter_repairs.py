@@ -94,26 +94,31 @@ class SpecksBetweenWords(unittest.TestCase):
         return find(body(text), known)[0][len('<html><body><p>'):-len('</p></body></html>')]
 
     def test_a_mark_between_two_words_goes(self):
+        end = ' eiti' * 10
         for mark in '■•^*.':
-            self.assertEqual(self.fix(f'jau reikia {mark} eiti'), 'jau reikia eiti', mark)
-        for old, new in (('jau* reikia', 'jau reikia'), ('jau^ reikia', 'jau reikia'), ('jau, &#x27; reikia', 'jau, reikia')):
-            self.assertEqual(self.fix(old), new)
+            self.assertEqual(self.fix(f'jau reikia {mark} eiti{end}'), 'jau reikia eiti' + end, mark)
+        for old, new in (('jau* reikia', 'jau reikia'), ('jau^ reikia', 'jau reikia'), ('jau, • reikia', 'jau, reikia')):
+            self.assertEqual(self.fix(old + end), new + end)
 
     def test_marks_with_a_meaning_stay(self):
-        # A list in a row, a formula, a sentence end, a name and an unknown word.
-        for text in ('jau • reikia • eiti', 'a ^ b', 'jau reikia. eiti', 'jau • Reikia', 'jau • xqzt', '• jau reikia'):
+        # A list in a row, a formula, a sentence end, an abbreviation, an apostrophe, a name and an unknown word.
+        end = ' eiti' * 10
+        for text in ('jau • reikia • eiti', 'jau ■ reikia ■ eiti', 'jau * reikia', 'x = jau * reikia' + end, 'a ^ b' + end, 'jau reikia. eiti' + end, 'jau . reikia' + end,
+                     'jau &#x27; reikia' + end, 'jau • Reikia' + end, 'jau • xqzt' + end, '• jau reikia' + end):
             self.assertEqual(self.fix(text), text)
         # A book with notes under a star keeps its stars.
-        self.assertEqual(self.fix('jau* reikia</p><p>* eiti'), 'jau* reikia</p><p>* eiti')
+        for note in ('</p><p>* eiti', '</p><p><i>*</i> eiti', '</p><p>jau (* eiti)', '</p><table><tr><td>* eiti</td></tr></table><p>', '</p><p>jau: * eiti'):
+            self.assertEqual(self.fix(f'jau* reikia{end}{note}'), f'jau* reikia{end}{note}')
 
     def test_a_short_word_inside_a_sentence_has_a_small_letter(self):
-        def fix(text, count=60):
-            return self.fix(text + ' ir' * count, word_repair.lower_inner_i)[:len(text)]
+        def fix(text, more=' ir' * 60):
+            return self.fix(text + more, word_repair.lower_inner_i)[:len(text)]
         self.assertEqual(fix('jau reikia Ir eiti'), 'jau reikia ir eiti')
-        for text in ('jau reikia. Ir eiti', 'JAU REIKIA IR EITI', 'jau Ir Eiti'):
+        # Speech can start after a comma without a quote mark.
+        for text in ('jau reikia. Ir eiti', 'JAU REIKIA IR EITI', 'jau Ir Eiti', 'jis reikia, Ir eiti'):
             self.assertEqual(fix(text), text)
-        # A word that often has its capital is a pronoun of politeness.
-        self.assertEqual(fix('jau reikia Ir eiti', 10), 'jau reikia Ir eiti')
+        # A pronoun of politeness often has its capital, also before a noun with a capital.
+        self.assertEqual(fix('jau reikia Ir eiti', ' ir' * 60 + ' jau Ir Namus' * 5), 'jau reikia Ir eiti')
 
 
 if __name__ == '__main__':

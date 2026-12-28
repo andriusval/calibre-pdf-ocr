@@ -237,9 +237,13 @@ def frequent_splits(ocr, texts, layer, recognized, suggest):
 # Two words with a comma but no space between them; a number, an address or a one-letter mark is no such pair.
 GLUED_COMMA_RE = re.compile(r'(?<![\w@/.,-])([^\W\d_]{2,}),(?=([^\W\d_]{2,})(?![\w@/]))', re.UNICODE)
 # A mark alone between two words, or a star or a caret at the end of the first one.
-SPECK_RE = re.compile(r"(?<![^\s„“\"(«])(?P<before>[^\W\d_]{2,})(?P<comma>,?)(?:\s(?P<mark>[■□▪•·^*'.]|&#x27;)|(?P<glued>[*^]))\s(?=(?P<after>[^\W\d_]{2,})(?![^\W_]))")
-STAR_NOTE_RE = re.compile(r'<(?:p|li|div|aside)\b[^>]*>(?:\s|<[^>]*>)*\*')
-INNER_I_RE = re.compile(r'(?<![^\s„“"(«])(?P<before>[^\W\d_]{2,})(?P<gap>,?\s)(?P<word>I[^\W\d_]{1,2})(?=\s[^\W\d_A-Z])')
+SPECK_RE = re.compile(r'(?<![^\s„“"(«])(?P<before>[^\W\d_]{2,})(?P<comma>,?)(?:\s(?P<mark>[■□▪•^*.])|(?P<glued>[*^]))\s(?=(?P<after>[^\W\d_]{2,})(?![^\W_]))')
+# A list in a row and a formula have few words for each mark, and a sentence has many.
+SPECK_WORDS = 10
+# A shorter word before a lone dot can be an abbreviation.
+SPECK_DOT = 4
+STAR_NOTE_RE = re.compile(r'(?:<(?:p|li|div|aside|td)\b[^>]*>(?:\s|<(?!/?(?:p|li|div|aside|td)\b)[^>]*>)*|[(\[]|[.:;]\s)\*')
+INNER_I_RE = re.compile(r'(?<![^\s„“"(«])(?P<before>[^\W\d_]{2,})\s(?P<word>I[^\W\d_]{1,2})(?![^\W_])')
 INNER_I_SHARE = 0.02
 ORDINAL_START_RE = re.compile(r'\d[-–]$')
 # Every comma of every script, such as the Arabic and the ideographic comma, leaves a sentence open.
@@ -1144,8 +1148,9 @@ def drop_specks(html, recognized):
         def drop(m):
             nonlocal count
             mark = m.group('mark') or m.group('glued')
-            # Two such marks in one text can be a list in a row, but no list has a black square or a caret there.
-            if stars and mark == '*' or mark not in '■□▪^' and text.count(mark) > 1 and mark != '.' or not words(m):
+            if stars and mark == '*' or mark == '.' and len(m.group('before')) < SPECK_DOT or mark in '*^' and '=' in text or not words(m):
+                return m.group(0)
+            if mark != '.' and len(LETTERS_RE.findall(text)) < SPECK_WORDS * text.count(mark):
                 return m.group(0)
             count += 1
             return m.group('before') + m.group('comma') + ' '
@@ -1157,17 +1162,18 @@ def lower_inner_i(html, recognized):
     # OCR reads the small "i" of a short word as a capital, as in "jis Ir ji", and other places show the small letter.
     head, body = _split_body(html)
     counts = collections.Counter(LETTERS_RE.findall(body_text(html)))
-    inner = collections.Counter(m.group('word') for m in INNER_I_RE.finditer(body))
+    inner = collections.Counter(m.group('word') for m in INNER_I_RE.finditer(body) if m.group('before').islower())
     # A pronoun of politeness has its capital often, and an error is rare beside the small letters.
     fixes = {w for w, n in inner.items() if w[1:].islower() and recognized(w.lower()) and n <= INNER_I_SHARE * counts[w.lower()]}
     count = 0
 
     def fix(m):
         nonlocal count
-        if m.group('word') not in fixes or not m.group('before').islower() or not recognized(m.group('before')):
+        after = m.string[m.end():m.end() + 2]
+        if m.group('word') not in fixes or not m.group('before').islower() or not recognized(m.group('before')) or not (after[:1].isspace() and after[1:].islower()):
             return m.group(0)
         count += 1
-        return m.group('before') + m.group('gap') + m.group('word').lower()
+        return m.group(0)[:-len(m.group('word'))] + m.group('word').lower()
     return head + _text_only(body, lambda text: INNER_I_RE.sub(fix, text)), count
 
 
