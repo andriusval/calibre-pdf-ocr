@@ -4165,12 +4165,32 @@ class PlayHeadings(unittest.TestCase):
         # A smaller gap on one side, the left edge of the text and a line at the right are no titles.
         for left, above, below in ((LEFT + 80, 1.5, 2), (LEFT + 80, 2, 1.5), (LEFT, 2, 2), (RIGHT - 400, 2, 2)):
             self.assertEqual(heads(left, above, below), [], (left, above, below))
+        # The lines of an address with empty lines between them stay text.
+        address = [line(LEFT + 80, 300 + (9 + 2 * k) * PITCH, text, width=400) for k, text in enumerate(('JOHN MILLER', 'OLD MILL ROAD', 'THE BANK'))]
+        book = classify([body_page(1), page(2, [*prose(300, 8), *address, *capital(prose(300 + 15 * PITCH, 8), 'Then')]), body_page(3), body_page(4)])
+        self.assertNotIn('section_header', [b.kind for b in book.blocks])
+
+    def test_titles_at_the_paragraph_indent_that_start_pages_are_chapters(self):
+        pages = []
+        for k, title in enumerate(('THE BANK', 'THE MILL', 'A LONG WAY', 'THE SUN')):
+            pages += [page(2 * k + 1, [line(LEFT + 80, 300, title, width=300), *capital(prose(300 + 2 * PITCH, 12), 'Then')]), body_page(2 * k + 2)]
+        self.assertEqual([(level, text) for kind, level, text in blocks(classify(pages)) if kind == 'section_header'], [(1, 'THE BANK'), (1, 'THE MILL'), (1, 'A LONG WAY'), (1, 'THE SUN')])
+
+    def test_signs_at_the_paragraph_indent_do_not_move_the_chapters(self):
+        pages = []
+        for k in range(4):
+            pages.append(page(3 * k + 1, [line(1100, 300, f'{("BANK", "MILL", "WINTER", "RIVER")[k]} TITLE', width=300), *capital(prose(600, 10), 'Then')]))
+            pages.append(page(3 * k + 2, [*prose(300, 8), line(LEFT + 80, 300 + 9 * PITCH, 'TELEGRAM', width=300), *capital(prose(300 + 11 * PITCH, 8), 'Then')]))
+            pages.append(body_page(3 * k + 3))
+        levels = [(text, level) for kind, level, text in blocks(classify(pages)) if kind == 'section_header']
+        self.assertEqual({level for text, level in levels if text.endswith('TITLE')}, {1})
+        self.assertEqual({level for text, level in levels if text == 'TELEGRAM'}, {2})
 
     def test_title_like_the_other_chapters_gets_their_level(self):
-        def level(text='THE BANK', y=300, size=12, others=4, speck='', prose_pages=2, more=0):
+        def level(text='THE BANK', y=300, size=12, others=4, speck='', prose_pages=2, more=0, alike=1):
             pages, found = [], []
-            for k in range(others + more + 1):
-                last = k == others + more
+            for k in range(others + more + alike):
+                last = k >= others + more
                 own = line(LEFT, y if last else 300 if k < others else 900, text if last else 'THE MILL', width=300)
                 pages.append(page(len(pages) + 1, [own, *([line(LEFT, 100, speck, width=20)] if last and speck else []), *prose(1200, 8)]))
                 found.append(book_model.Block('section_header', lines=[[len(pages), 0, 'start', None]], level=2 if last else 1, size=size if last else 12))
@@ -4179,8 +4199,8 @@ class PlayHeadings(unittest.TestCase):
             self.assertEqual(model_html._even_levels(book), found[-1].level == 1)
             return found[-1].level
         self.assertEqual((level(), level(speck='/')), (1, 1))
-        # Another type, place, case or number, few chapters, chapters of another kind, a line above and too many chapters.
-        for change in ({'size': 10}, {'y': 700}, {'text': 'The bank'}, {'text': 'II. THE BANK'}, {'others': 3}, {'more': 5}, {'speck': 'the text goes on'}, {'prose_pages': 0}):
+        # Another type, place, case or number, few chapters, chapters of another kind, a line above, too many chapters and many subheadings.
+        for change in ({'size': 10}, {'y': 700}, {'text': 'The bank'}, {'text': 'II. THE BANK'}, {'others': 3}, {'more': 5}, {'speck': 'the text goes on'}, {'prose_pages': 0}, {'alike': 5}):
             self.assertEqual(level(**change), 2, change)
 
     def test_titles_in_capitals_are_chapters_only_without_other_ones(self):

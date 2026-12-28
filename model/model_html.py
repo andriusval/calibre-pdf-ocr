@@ -3,6 +3,7 @@
 import collections
 import dataclasses
 import html
+import itertools
 import re
 import unicodedata
 from calibre_plugins.pdf_ocr.model.model_geometry import (
@@ -1075,7 +1076,7 @@ def _repeated_heads(book, size):
     return changed
 
 
-def _caps_levels(book, caps):
+def _caps_levels(book, caps, indented=False):
     # Titles in capitals of the body type are chapters when the book has no other ones, or when they start pages.
     lines, own, tops, others, seen, texts = book.lines_by_page(), [], set(), 0, set(), set()
     for b in book.blocks:
@@ -1091,9 +1092,9 @@ def _caps_levels(book, caps):
         if b.kind != 'page_anchor':
             seen.update(n for n, *_ in b.lines)
     # A repeated line, such as the end of an act, is no chapter.
-    chapters = len(own) >= CAPS_TITLES and (others < CAPS_TITLES and 2 * len(texts) > len(own) or 2 * len(tops) >= len(own))
+    chapters = len(own) >= CAPS_TITLES and (not indented and others < CAPS_TITLES and 2 * len(texts) > len(own) or 2 * len(tops) >= len(own))
     for b in own:
-        b.level = 1 if chapters or len(own) < CAPS_TITLES and id(b) in tops else 2
+        b.level = 1 if chapters or not indented and len(own) < CAPS_TITLES and id(b) in tops else 2
 
 
 def _even_levels(book):
@@ -1115,6 +1116,9 @@ def _even_levels(book):
     # Too many chapters would move all chapters one level down later.
     text = sum(any(ln.role == 'text' and ln.text.strip() for ln in page.lines) for page in book.pages)
     if len(raised) + sum(b.kind == 'section_header' and b.level == 1 for b in book.blocks) > HEAD_RATE * text:
+        return 0
+    # Fewer titles are misread than right, so more such titles are subheadings that start a page.
+    if len(raised) > len(named):
         return 0
     for b in raised:
         b.level = 1
@@ -1568,6 +1572,8 @@ def classify(book, log, outline=()):
     titles = _title_pages(book)
     repeated = _repeated_heads(book, size)
     _caps_levels(book, c.caps_titles)
+    # A sign or a telegram can stand at the indent, so these lines are chapters only when most of them start pages.
+    _caps_levels(book, c.indented_titles, indented=True)
     even = _even_levels(book)
     nested = nested_labels(book)
     raised = _raise_titles(book, sections)
@@ -1916,7 +1922,7 @@ class _Classifier:
         # The ids of the first lines of the titles that no other rule finds.
         self.new_titles = set()
         # The ids of the lines in capitals of the body type that stand alone as titles.
-        self.caps_titles = set()
+        self.caps_titles, self.indented_titles = set(), set()
         # The names of the lists on this part of the page and on the part before it.
         self.names, self.names_before, self.part_page = set(), set(), None
         self.last, self.last_verse, self.item_left, self.shown = None, False, None, None
@@ -2173,16 +2179,19 @@ class _Classifier:
                 self.group_level = 1
             return self._join_group(ln)
         # One line in capitals needs the middle or two empty lines, and prose below it, because an imprint and a sign have such lines too.
-        if caps and _roman(ln.text.strip(' .')) is None and (rules.align(ln, left, right) == 'center' or self._indented_title(ln)) and self._alone_title(ln):
+        middle = rules.align(ln, left, right) == 'center'
+        if caps and _roman(ln.text.strip(' .')) is None and (middle or self._indented_title(ln)) and self._alone_title(ln):
             self._flush()
             self.group_level = 2
-            self.caps_titles.add(id(ln.line))
+            (self.caps_titles if middle else self.indented_titles).add(id(ln.line))
             return self._join_group(ln)
         return False
 
     def _indented_title(self, ln):
-        # Some books start their titles where the paragraphs start, with a whole empty line above and below.
-        return self.rules.indented(ln, self.left) and all(gap is not None and gap >= CAPS_APART * self.rules.pitch for gap in (ln.above, ln.below))
+        # Some books start their titles where the paragraphs start, but three or more such lines are an address.
+        runs = [list(run) for capitals, run in itertools.groupby(self.text_lines, lambda x: x.text.isupper() and len(letters_of(x.text)) > 2) if capitals]
+        return (self.rules.indented(ln, self.left) and all(gap is None or gap >= CAPS_APART * self.rules.pitch for gap in (ln.above, ln.below))
+                and not any(ln in run and len(run) > 2 for run in runs))
 
     def _alone_title(self, ln, last=None):
         lines, rules, right = self.text_lines, self.rules, self.right
