@@ -227,6 +227,7 @@ OCR often loses or changes the marks on letters (pradejo for pradėjo, hektary f
 - A letter with a wrong mark changes to a letter with a correct mark of the language, for example é to ė in Lithuanian. The plugin does not remove a mark. Only when the language has no marked form of the letter, the mark goes (ô to o in Lithuanian).
 - A mark on the same side of the letter costs less than a mark on the other side. OCR finds the side (above or below) more reliably than the shape, so é gives ė before ę, and ü gives ū before ų. The Unicode class of the mark gives its side.
 - The change with the lowest cost wins: a wrong mark costs less than a missing mark.
+- A speck of the paper can give a mark between two words of a sentence, as in "jau • reikia" or "jau* reikia". The mark goes when the dictionary knows both words. A row of such marks and the stars of a book with star notes stay.
 - A line break can split a word: "sody- bas" or "sody bas". If the joined word is in the dictionary, or a change of marks makes it known, the two parts become one word. Without a hyphen, the plugin joins the parts only if one of them is not a valid word alone.
 - OCR can give ¬ or ‐ for the hyphen at the end of a line. The plugin reads these as a hyphen. An en dash (–) is punctuation, so it stays.
 - For "X- Y" with a joined word that the dictionary does not know, the plugin decides in this order:

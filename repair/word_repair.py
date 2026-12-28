@@ -236,6 +236,11 @@ def frequent_splits(ocr, texts, layer, recognized, suggest):
 
 # Two words with a comma but no space between them; a number, an address or a one-letter mark is no such pair.
 GLUED_COMMA_RE = re.compile(r'(?<![\w@/.,-])([^\W\d_]{2,}),(?=([^\W\d_]{2,})(?![\w@/]))', re.UNICODE)
+# A mark alone between two words, or a star or a caret at the end of the first one.
+SPECK_RE = re.compile(r"(?<![^\s„“\"(«])(?P<before>[^\W\d_]{2,})(?P<comma>,?)(?:\s(?P<mark>[■□▪•·^*'.]|&#x27;)|(?P<glued>[*^]))\s(?=(?P<after>[^\W\d_]{2,})(?![^\W_]))")
+STAR_NOTE_RE = re.compile(r'<(?:p|li|div|aside)\b[^>]*>(?:\s|<[^>]*>)*\*')
+INNER_I_RE = re.compile(r'(?<![^\s„“"(«])(?P<before>[^\W\d_]{2,})(?P<gap>,?\s)(?P<word>I[^\W\d_]{1,2})(?=\s[^\W\d_A-Z])')
+INNER_I_SHARE = 0.02
 ORDINAL_START_RE = re.compile(r'\d[-–]$')
 # Every comma of every script, such as the Arabic and the ideographic comma, leaves a sentence open.
 COMMAS = ''.join(c for c in map(chr, range(sys.maxunicode + 1))
@@ -1125,6 +1130,47 @@ def _sure_splits(repairs, ocr, recognized):
     return sure
 
 
+def drop_specks(html, recognized):
+    # A speck of the paper gives a mark between two words of a sentence, as in "su • jais" or "jau* eina".
+    head, body = _split_body(html)
+    # A book with notes under a star has real stars at its words.
+    stars = STAR_NOTE_RE.search(body) is not None
+    count = 0
+
+    def words(m):
+        return all(w.islower() and recognized(w) for w in m.group('before', 'after'))
+
+    def fix(text):
+        def drop(m):
+            nonlocal count
+            mark = m.group('mark') or m.group('glued')
+            # Two such marks in one text can be a list in a row, but no list has a black square or a caret there.
+            if stars and mark == '*' or mark not in '■□▪^' and text.count(mark) > 1 and mark != '.' or not words(m):
+                return m.group(0)
+            count += 1
+            return m.group('before') + m.group('comma') + ' '
+        return SPECK_RE.sub(drop, text)
+    return head + _text_only(body, fix), count
+
+
+def lower_inner_i(html, recognized):
+    # OCR reads the small "i" of a short word as a capital, as in "jis Ir ji", and other places show the small letter.
+    head, body = _split_body(html)
+    counts = collections.Counter(LETTERS_RE.findall(body_text(html)))
+    inner = collections.Counter(m.group('word') for m in INNER_I_RE.finditer(body))
+    # A pronoun of politeness has its capital often, and an error is rare beside the small letters.
+    fixes = {w for w, n in inner.items() if w[1:].islower() and recognized(w.lower()) and n <= INNER_I_SHARE * counts[w.lower()]}
+    count = 0
+
+    def fix(m):
+        nonlocal count
+        if m.group('word') not in fixes or not m.group('before').islower() or not recognized(m.group('before')):
+            return m.group(0)
+        count += 1
+        return m.group('before') + m.group('gap') + m.group('word').lower()
+    return head + _text_only(body, lambda text: INNER_I_RE.sub(fix, text)), count
+
+
 def _space_commas(html, recognized):
     # The text layer of an OCR program can lose the space after a comma, and the dictionary knows both words.
     def fix(m):
@@ -1215,6 +1261,10 @@ def repair_html(index, pdf_path, lang_code, log, line_splits=frozenset(), layer_
             html, counts['marks'] = fix_marks(html, recognized, unsure, fixer.valid) if unsure else (html, 0)
             # Without capital letters, nothing marks a name, so the repairs that can change a name do not run.
             log.info('PDF OCR: the script has no capital letters, so the text layer repairs and word splits do not run')
+        if cased:
+            html, counts['specks'] = drop_specks(html, recognized)
+            html, inner_i = lower_inner_i(html, recognized)
+            counts['letters'] += inner_i
         if not any(counts.values()):
             log.info('PDF OCR: no OCR words to repair')
             return
@@ -1226,6 +1276,6 @@ def repair_html(index, pdf_path, lang_code, log, line_splits=frozenset(), layer_
     from calibre_plugins.pdf_ocr import report
     # A log goes into public bug reports, so it gives the counts, not words of the book.
     text = (f"{counts['layer']} OCR words repaired from the text layer, {counts['merged']} merged words split, {counts['hyphens']} hyphens removed, "
-            f"{counts['spaces']} words with a space joined, {counts['letters']} one-letter words repaired, {counts['digits']} digits in capital words repaired, {counts['shapes'] + counts['marks']} unsure OCR words repaired")
+            f"{counts['spaces']} words with a space joined, {counts['letters']} one-letter words repaired, {counts['digits']} digits in capital words repaired, {counts['shapes'] + counts['marks']} unsure OCR words repaired, {counts.get('specks', 0)} specks between words removed")
     report.note('OCR word repairs', text)
     log.info(f'PDF OCR: {text}')

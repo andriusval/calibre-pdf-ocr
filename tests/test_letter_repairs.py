@@ -89,5 +89,32 @@ class ExclamationMarks(unittest.TestCase):
         self.assertEqual(self.fix('jis vėl ėjo kol reikia eitil Ir'), 'jis vėl ėjo kol reikia eitil Ir')
 
 
+class SpecksBetweenWords(unittest.TestCase):
+    def fix(self, text, find=word_repair.drop_specks):
+        return find(body(text), known)[0][len('<html><body><p>'):-len('</p></body></html>')]
+
+    def test_a_mark_between_two_words_goes(self):
+        for mark in '■•^*.':
+            self.assertEqual(self.fix(f'jau reikia {mark} eiti'), 'jau reikia eiti', mark)
+        for old, new in (('jau* reikia', 'jau reikia'), ('jau^ reikia', 'jau reikia'), ('jau, &#x27; reikia', 'jau, reikia')):
+            self.assertEqual(self.fix(old), new)
+
+    def test_marks_with_a_meaning_stay(self):
+        # A list in a row, a formula, a sentence end, a name and an unknown word.
+        for text in ('jau • reikia • eiti', 'a ^ b', 'jau reikia. eiti', 'jau • Reikia', 'jau • xqzt', '• jau reikia'):
+            self.assertEqual(self.fix(text), text)
+        # A book with notes under a star keeps its stars.
+        self.assertEqual(self.fix('jau* reikia</p><p>* eiti'), 'jau* reikia</p><p>* eiti')
+
+    def test_a_short_word_inside_a_sentence_has_a_small_letter(self):
+        def fix(text, count=60):
+            return self.fix(text + ' ir' * count, word_repair.lower_inner_i)[:len(text)]
+        self.assertEqual(fix('jau reikia Ir eiti'), 'jau reikia ir eiti')
+        for text in ('jau reikia. Ir eiti', 'JAU REIKIA IR EITI', 'jau Ir Eiti'):
+            self.assertEqual(fix(text), text)
+        # A word that often has its capital is a pronoun of politeness.
+        self.assertEqual(fix('jau reikia Ir eiti', 10), 'jau reikia Ir eiti')
+
+
 if __name__ == '__main__':
     unittest.main()
