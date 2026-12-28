@@ -113,6 +113,19 @@ class Columns(unittest.TestCase):
         middle = text[text.index('alpha'):text.rindex('omega')]
         self.assertNotIn('omega', middle[:middle.rindex('alpha')])
 
+    def test_indented_quote_on_a_very_wide_page_is_one_paragraph(self):
+        def quoted(extra):
+            quote = [line(LEFT + 80 + 80 * (k == 0), 300 + (9 + k) * PITCH, f'{"The" if k == 0 else "and"} quote goes on in row {k} of the old letter', width=RIGHT - LEFT - 80 - 80 * (k == 0)) for k in range(5)]
+            pages = [body_page(1), page(2, [*prose(300, 8), *quote, *prose(300 + 16 * PITCH, 8)]), body_page(3)]
+            for p in pages:
+                p.width += 2 * extra
+                for ln in p.lines:
+                    ln.box = (ln.box[0] + extra, *ln.box[1:])
+                    for w in ln.words:
+                        w.box = (w.box[0] + extra, *w.box[1:])
+            return [text.count('row') for _, _, text in blocks(classify(pages)) if 'quote' in text]
+        self.assertEqual((quoted(0), quoted(WIDTH // 2)), ([5], [5]))
+
     def test_text_beside_a_picture_is_not_two_columns(self):
         # The lines beside a picture touch the lines below it at the edge of the picture, but not at the same height.
         lines = prose(400, 10, left=1180, right=2280, last_full=True) + prose(400 + 10 * PITCH, 10, first=3, left=200, right=1190)

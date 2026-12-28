@@ -244,6 +244,8 @@ ROW_SHARE = 0.5
 ROW_GAP = 2
 # On a page of prose, at least this part of the body lines reach the right margin, but the lines of free verse end anywhere.
 PROSE_FULL = 0.5
+# One wide scan can make all pages of a PDF too wide, so a page counts as no wider than this part of its height.
+PAGE_SHAPE = 0.85
 # The lines around a line that give the right edge of its block of text.
 FIT_LINES = 3
 # A part beside a part is another column only when it is about as wide, because line numbers and side notes are narrow.
@@ -690,7 +692,7 @@ def _poem_book(pages, scales, rules, contents):
         rest = [ln for ln in _notes(lines, rules.height, rules.pitch, cuts=rules.cuts)[0] if not rules.heading(ln, left, right)]
         if len(rest) >= FREE_VERSE_LINES:
             count += 1
-            verse += _verse(rest, left, rules.height) or _free_verse(rest, rules.height, page.width * scales[page.number])
+            verse += _verse(rest, left, rules.height) or _free_verse(rest, rules.height, _page_span(page, scales[page.number]))
     return verse >= POEM_PAGES and verse >= POEM_SHARE * count
 
 
@@ -1828,6 +1830,10 @@ def _name_lists(lines, span, height):
     return found
 
 
+def _page_span(page, scale, columns=1):
+    return min(page.width / columns, PAGE_SHAPE * page.height) * scale
+
+
 class _Builder:
     # Puts the lines into the blocks of the book model in reading order; it decides the structure but writes no HTML.
     def __init__(self, book):
@@ -1942,7 +1948,7 @@ class _Classifier:
         self.wrapped = _wrapped(lines, pictures, self.scales[page.number])
         body = [ln for ln in lines if ln.words >= BODY_WORDS]
         # Short verse lines can share one right edge too, but they cover only a narrow part of the page or of its column.
-        self.span = page.width * self.scales[page.number] / columns
+        self.span = _page_span(page, self.scales[page.number], columns)
         wide = self.left is not None and self.right - self.left >= PROSE_FULL * self.span
         self.prose = wide and sum(rules.full(ln, self.right) for ln in body) >= PROSE_FULL * len(body)
         # A page with columns comes as several parts, and only its first part starts the page or a chapter.
