@@ -46,6 +46,8 @@ CAPTION_SIZE = 1.1
 RIGHT_TITLES = 8
 # Such a title starts this many line heights inside the text, below this many line steps.
 RIGHT_TITLE_ROOM, RIGHT_TITLE_GAP = 3, 1.4
+# The text follows such a title within this many line steps, but the name of an author has a gap on both sides.
+RIGHT_TITLE_BELOW = 1.8
 # The lines of a quoted stanza start at least this many line heights inside the text, and most of them end so far inside too.
 STANZA_INSIDE = 2
 # With this many lines of the text, a small bold line on such a page can be a subheading.
@@ -1314,9 +1316,10 @@ def _too_many(book, more):
 
 def _right_titles(pages, height, pitch, contents):
     # Gives {line id: ids of all lines of the title} for a book with its titles in capitals at the right edge.
-    found, texts = {}, set()
+    found, texts, end = {}, set(), None
     for page, lines, _ in pages:
         order = sorted(lines, key=lambda ln: ln.top)
+        previous, end = end, order[-1] if order else end
         left, right = body_edges(order, height)
         if left is None or right is None or page.number in contents:
             continue
@@ -1332,9 +1335,13 @@ def _right_titles(pages, height, pitch, contents):
             before, after = order[first - 1] if first else None, order[last + 1]
             # The name of an author stands close below a text and far above the next one, and a title is the other way round.
             above, below = order[first].top - before.top if first else None, after.top - order[last].top
-            clear = (above is None or above >= max(RIGHT_TITLE_GAP * pitch, below)) and 2 * after.width >= PROSE_FULL * (right - left)
+            # A running head can stand at the right too, and the text of the page before goes on below it.
+            if above is None and (after.text[:1].islower() or previous is not None and previous.width >= PROSE_FULL * (right - left) and re.search(r'[^\W\d_][,-]?$', previous.text)):
+                continue
+            clear = ((above is None or above >= max(RIGHT_TITLE_GAP * pitch, 1.1 * below) and below < RIGHT_TITLE_BELOW * pitch)
+                     and 2 * after.width >= PROSE_FULL * (right - left))
             # In a book with such titles, one without a gap above it still comes after a sentence and before a paragraph.
-            if not clear and not ((above is None or SENTENCE_END.search(before.text)) and after.text[:1] and not after.text[:1].islower() and after.left - left < INDENT_MAX * height):
+            if not clear and not ((above is None or SENTENCE_END.search(before.text)) and (above is None or below < RIGHT_TITLE_BELOW * pitch) and after.text[:1] and not after.text[:1].islower() and after.left - left < INDENT_MAX * height):
                 continue
             title = []
             for _, ln in run:

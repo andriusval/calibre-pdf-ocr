@@ -1955,6 +1955,36 @@ class TitlesAtTheRight(unittest.TestCase):
         self.assertEqual(found[3], (1, 'THE LONG SNOW AND THE COLD NIGHT'))
         self.assertEqual(len(found), 10)
 
+    def heads_with_gaps(self, up, down, top=False):
+        pages = []
+        for n in range(1, 11):
+            y = 300 if top else 300 + 7 * PITCH + round(up * PITCH)
+            first = [] if top else prose(300, 8, first=n)
+            pages.append(page(n, [*first, self.right(y, self.NAMES[n - 1]), *prose(y + round(down * PITCH), 12, first=n + 1)]))
+        return [text for kind, _, text in blocks(classify(pages)) if kind == 'section_header']
+
+    def test_a_name_with_the_same_gap_on_both_sides_is_no_chapter(self):
+        self.assertEqual(self.heads_with_gaps(2, 2), [])
+        self.assertEqual(self.heads_with_gaps(2.5, 2), [])
+        self.assertEqual(len(self.heads_with_gaps(2, 1.2)), 10)
+
+    def test_a_running_head_above_a_sentence_that_goes_on_is_no_chapter(self):
+        # The text of the helper starts in lower case, so each page goes on inside a sentence.
+        self.assertEqual(self.heads_with_gaps(0, 1.2, top=True), [])
+
+    def test_the_author_of_an_epigraph_is_no_chapter_beside_real_titles(self):
+        pages = []
+        for n in range(1, 11):
+            y = 300 + 7 * PITCH + 90
+            first = prose(300, 8, first=n)
+            lines = [*first, self.right(y, self.NAMES[n - 1]), *prose(y + PITCH, 6, first=n + 1)]
+            if n % 2:
+                y = lines[-1].box[1] + PITCH
+                lines += [line(LEFT, y, 'The snow is cold.', width=500), self.right(y + PITCH, 'JOHN MILLER'), *prose(y + 3 * PITCH, 6, first=n + 2)]
+                lines[-6].text = 'T' + lines[-6].text[1:]
+            pages.append(page(n, lines))
+        self.assertNotIn('JOHN MILLER', [text for kind, _, text in blocks(classify(pages)) if kind == 'section_header'])
+
     def test_few_such_lines_and_the_names_of_authors_are_no_chapters(self):
         self.assertEqual(self.heads(5, False), [])
         self.assertEqual(self.heads(10, True), [])
