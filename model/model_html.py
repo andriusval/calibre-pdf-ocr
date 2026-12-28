@@ -532,9 +532,15 @@ def _deep_poems(lines, left, right, rules):
             return
         middles = [(ln.left + ln.right) / 2 for ln in run]
         starts, ends = most([ln.left for ln in run]), most([ln.right for ln in run[:-1]])
-        if 5 * sum(ln.text[:1] in '-–—' for ln in run) >= n:
+        # Each line of a dialogue starts with a dash or a quote mark, and short paragraphs end a sentence on most lines.
+        if 5 * sum(ln.text[:1] in '-–—' for ln in run) >= n or 2 * sum(ln.text.lstrip()[:1] in OPEN_QUOTES for ln in run) > n or 2 * sum(SENTENCE_END.search(ln.text) is not None for ln in run) > n:
             return
         upper = sum(ln.text.lstrip(QUOTES + '„ ')[:1].isupper() for ln in run)
+        # Without capitals, prose with a ragged edge looks the same, but there the next word never has room at the line end.
+        edge, open_ = max(ln.right for ln in run), [(a, b) for a, b in zip(run, run[1:]) if not SENTENCE_END.search(a.text)]
+        room = sum(edge - a.right > b.width / max(1, len(b.text)) * (len(b.text.split()[0]) + 1) for a, b in open_ if b.text.strip())
+        if upper < POEM_CAPITALS * n and (not room or 4 * room < len(open_)):
+            return
         # A short run can be an author with a title, or a dialogue, so it needs the end of a sentence and no speakers.
         if n < VERSE_MIN_LINES and (upper < n or not SENTENCE_END.search(run[-1].text) or any(SPEAKER_MARK.match(ln.text) or ln.text.isupper() for ln in run)):
             return
@@ -1923,7 +1929,11 @@ class _Classifier:
         self.over, long_lines = _runovers(rest, rules.height, rules.runovers) if rules.poems else (set(), False)
         self.verse = self.verse or long_lines
         self.verse_width = max(ln.right for ln in rest) - min(ln.left for ln in rest) if self.verse else 0
-        self.poem = set() if self.verse or self.centered else _poem_parts(self.text_lines, self.left, self.right, rules) | _deep_poems(self.text_lines, self.left, self.right, rules)
+        self.poem = set()
+        if not (self.verse or self.centered):
+            # The text beside a picture has a far left edge and ragged ends too.
+            deep = _deep_poems(self.text_lines, self.left, self.right, rules) - set(self.side) - self.wrapped
+            self.poem = _poem_parts(self.text_lines, self.left, self.right, rules) | deep
         self.stanzas = _indent_stanzas([ln for ln in rest if self.verse or id(ln) in self.poem], rules.height)
         # A page with empty lines between all paragraphs uses them as layout, so a one-line scene break needs the only such gap.
         self.line_gaps = sum(SCENE_LINE * rules.pitch <= b.top - a.top <= SCENE_MAX * rules.pitch for a, b in zip(self.text_lines, self.text_lines[1:]))

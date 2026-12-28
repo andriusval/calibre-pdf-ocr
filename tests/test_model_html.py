@@ -2106,7 +2106,10 @@ class PoemsInProse(unittest.TestCase):
     def test_a_poem_far_right_of_the_prose_needs_fewer_lines_and_no_capitals(self):
         for rows in (('The river sings its song,', 'And lets the small birds go.'), ('of the river that goes', 'past the old mill and', 'down to the', 'cold sea')):
             self.assertEqual(self.verses([(LEFT + 400, t) for t in rows])[0], [' '.join(rows)], rows)
-        for rows in (('Anna Hill', 'The river and the mill'), ('A.: Where is the river', 'B.: Behind the hills.'), ('- Where is it?', '- It is there.'), self.SONG[:1]):
+        for rows in (('Anna Hill', 'The river and the mill'), ('A.: Where is the river', 'B.: Behind the hills.'), ('- Where is it?', '- It is there.'), self.SONG[:1],
+                     ('“Where is the river?”', '“Behind the hills.”', '“Are you sure?”', '“Yes, I am.”'), ('He sat down.', 'Nobody came.', 'The night was long.'),
+                     ('„Where is the river...“', '„Behind the hills...“', '„Are you sure, my boy...“', '„Yes, of course...“'),
+                     ('The man who came from the town', 'brought a letter with him and', 'put it on the table where we', 'could see it from the window')):
             self.assertEqual(self.verses([(LEFT + 400, t) for t in rows])[0], [], rows)
 
     def test_a_whole_page_of_verse_with_two_edges(self):
