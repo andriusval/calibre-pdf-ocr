@@ -4156,6 +4156,33 @@ class PlayHeadings(unittest.TestCase):
             heads = [b[2] for b in blocks(classify([body_page(1), middle(text, below, first), body_page(3), body_page(4)])) if b[0] == 'section_header']
             self.assertEqual(heads, [text] if found else [], (text, below))
 
+    def test_line_in_capitals_at_the_paragraph_indent_is_a_title(self):
+        def heads(left, above, below, text='THE BANK'):
+            top = 300 + 7 * PITCH + round(above * PITCH)
+            middle = page(2, [*prose(300, 8), line(left, top, text, width=300), *capital(prose(top + round(below * PITCH), 8), 'Then')])
+            return [b[2] for b in blocks(classify([body_page(1), middle, body_page(3), body_page(4)])) if b[0] == 'section_header']
+        self.assertEqual(heads(LEFT + 80, 2, 2), ['THE BANK'])
+        # A smaller gap on one side, the left edge of the text and a line at the right are no titles.
+        for left, above, below in ((LEFT + 80, 1.5, 2), (LEFT + 80, 2, 1.5), (LEFT, 2, 2), (RIGHT - 400, 2, 2)):
+            self.assertEqual(heads(left, above, below), [], (left, above, below))
+
+    def test_title_like_the_other_chapters_gets_their_level(self):
+        def level(text='THE BANK', y=300, size=12, others=4, speck='', prose_pages=2, more=0):
+            pages, found = [], []
+            for k in range(others + more + 1):
+                last = k == others + more
+                own = line(LEFT, y if last else 300 if k < others else 900, text if last else 'THE MILL', width=300)
+                pages.append(page(len(pages) + 1, [own, *([line(LEFT, 100, speck, width=20)] if last and speck else []), *prose(1200, 8)]))
+                found.append(book_model.Block('section_header', lines=[[len(pages), 0, 'start', None]], level=2 if last else 1, size=size if last else 12))
+                pages += [body_page(len(pages) + 1 + n) for n in range(prose_pages)]
+            book = book_model.Book('en', pages=pages, blocks=found)
+            self.assertEqual(model_html._even_levels(book), found[-1].level == 1)
+            return found[-1].level
+        self.assertEqual((level(), level(speck='/')), (1, 1))
+        # Another type, place, case or number, few chapters, chapters of another kind, a line above and too many chapters.
+        for change in ({'size': 10}, {'y': 700}, {'text': 'The bank'}, {'text': 'II. THE BANK'}, {'others': 3}, {'more': 5}, {'speck': 'the text goes on'}, {'prose_pages': 0}):
+            self.assertEqual(level(**change), 2, change)
+
     def test_titles_in_capitals_are_chapters_only_without_other_ones(self):
         def book(large, titles=('THE BANK', 'THE MILL', 'A LONG WAY', 'THE SUN')):
             pages = [page(2 * k + 1, [*([line(900, 200, 'Mill River Hill Wind'.split()[k], 90, 500)] if large else []), *prose(400, 8), line(1100, 1060, title, width=300),

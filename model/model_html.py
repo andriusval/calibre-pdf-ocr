@@ -25,6 +25,7 @@ CAPS_LINES = 3
 CAPS_PROSE = 5
 # Fewer titles than this do not show the structure of the book.
 CAPS_TITLES = 3
+CAPS_APART = 1.8
 # A list of names has at least this many lines, each at most this part of the column wide.
 NAME_LINES = 3
 NAMES_WIDTH = 0.5
@@ -204,6 +205,12 @@ CHAPTER_STARTS = 0.8
 TYPE_CHANGE = 1.25
 # A book has fewer chapters than half its pages; more headings than that are subheadings, unless they are this much larger than most.
 HEAD_RATE = 0.5
+# Titles at the top of a page with this difference in type size and in place, in heights of the type, are on one level.
+EVEN_TYPE = 0.08
+EVEN_PLACE = 1.5
+EVEN_TITLES = 4
+# A part of a chapter with its number can stand at the top of a page too.
+EVEN_NUMBER = re.compile(r'\W*(?:\d{1,3}|[IVXLCĮ]{1,6})[.)]')
 # A file with less text than this shows an almost empty screen, so the next chapter title stays in it.
 MIN_FILE_LETTERS = 40
 # A line this many line heights tall holds a drop cap of two or more lines.
@@ -1089,6 +1096,31 @@ def _caps_levels(book, caps):
         b.level = 1 if chapters or len(own) < CAPS_TITLES and id(b) in tops else 2
 
 
+def _even_levels(book):
+    # OCR can misread a letter of a title or of its head, but the title has the type and the place of the other chapters.
+    lines, scales, tops = book.lines_by_page(), book.point_scales(), {}
+    for b in book.blocks:
+        if b.kind == 'section_header' and b.lines and b.size:
+            number, i = b.lines[0][0], b.lines[0][1]
+            y = lines[number][i].box[1]
+            if number not in tops and all(ln.box[1] >= y for ln in lines[number] if ln.role == 'text' and letters_of(ln.text)):
+                tops[number] = b, y * scales[number], _capitals(lines[number][i].text)
+    named = [found for found in tops.values() if found[0].level == 1]
+    raised = []
+    for b, y, capitals in tops.values():
+        alike = [n for n, top, same in named if same == capitals and abs(n.size - b.size) <= EVEN_TYPE * b.size and abs(top - y) <= EVEN_PLACE * b.size]
+        # The other titles of the book must mostly look so, because a part has the chapters below it at the same place.
+        if b.level == 2 and not EVEN_NUMBER.match(lines[b.lines[0][0]][b.lines[0][1]].text) and len(alike) >= EVEN_TITLES and 2 * len(alike) > len(named):
+            raised.append(b)
+    # Too many chapters would move all chapters one level down later.
+    text = sum(any(ln.role == 'text' and ln.text.strip() for ln in page.lines) for page in book.pages)
+    if len(raised) + sum(b.kind == 'section_header' and b.level == 1 for b in book.blocks) > HEAD_RATE * text:
+        return 0
+    for b in raised:
+        b.level = 1
+    return len(raised)
+
+
 def _raise_titles(book, sections):
     # Numbers that start again below titles of one type at the top of a page show that these titles are the chapters.
     lines, heads, text = book.lines_by_page(), [], set()
@@ -1536,6 +1568,7 @@ def classify(book, log, outline=()):
     titles = _title_pages(book)
     repeated = _repeated_heads(book, size)
     _caps_levels(book, c.caps_titles)
+    even = _even_levels(book)
     nested = nested_labels(book)
     raised = _raise_titles(book, sections)
     _section_levels(book, sections)
@@ -1555,7 +1588,7 @@ def classify(book, log, outline=()):
     short = _short_files(book.blocks, book.lines_by_page())
     numbered = repaired + number_order(book) + title_numbers(book) + label_order(book, c.labels)
     log.info(f'PDF OCR: own HTML: the printed contents show {listed} more titles and the first words of {len(titles_of.first)} texts')
-    log.info(f'PDF OCR: own HTML: {titles} title page lines and {repeated} repeated lines are text, {demoted} frequent small headings are subheadings, {raised} titles above numbers are chapters, {nested} labels go below other labels, '
+    log.info(f'PDF OCR: own HTML: {even} titles get the level of the chapters like them, {titles} title page lines and {repeated} repeated lines are text, {demoted} frequent small headings are subheadings, {raised} titles above numbers are chapters, {nested} labels go below other labels, '
              f'{numbered} chapter numbers repaired by their order, {cut} titles joined to the rest of a split word, {short} titles share the screen of a short text')
     log.info(f'PDF OCR: own HTML: {c.heads} headings, {c.notes} footnote lines, {c.joins} paragraphs joined across a page break, '
              f'{c.glued} words joined at a line end, {c.verses} verse pages, {c.starts} chapters without a title, {c.scenes} scene breaks, {c.gaps} other empty lines')
@@ -2139,13 +2172,17 @@ class _Classifier:
                 self._flush()
                 self.group_level = 1
             return self._join_group(ln)
-        # One line in capitals is a title only in the middle above prose, because an imprint and a sign have such lines too.
-        if caps and _roman(ln.text.strip(' .')) is None and rules.align(ln, left, right) == 'center' and self._alone_title(ln):
+        # One line in capitals needs the middle or two empty lines, and prose below it, because an imprint and a sign have such lines too.
+        if caps and _roman(ln.text.strip(' .')) is None and (rules.align(ln, left, right) == 'center' or self._indented_title(ln)) and self._alone_title(ln):
             self._flush()
             self.group_level = 2
             self.caps_titles.add(id(ln.line))
             return self._join_group(ln)
         return False
+
+    def _indented_title(self, ln):
+        # Some books start their titles where the paragraphs start, with a whole empty line above and below.
+        return self.rules.indented(ln, self.left) and all(gap is not None and gap >= CAPS_APART * self.rules.pitch for gap in (ln.above, ln.below))
 
     def _alone_title(self, ln, last=None):
         lines, rules, right = self.text_lines, self.rules, self.right
