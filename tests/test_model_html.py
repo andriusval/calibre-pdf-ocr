@@ -1128,6 +1128,16 @@ class SectionNumbers(unittest.TestCase):
         self.assertEqual({level for text, level in levels.items() if text[0].isalpha()}, {1}, levels)
         self.assertEqual({level for text, level in levels.items() if text[0].isdigit()}, {2}, levels)
 
+    def test_small_type_with_a_bold_font_is_no_bold_text(self):
+        def book(small):
+            notes = [line(LEFT, 300 + 50 * k, 'The river ran past the old mill.', height=30, width=900, style=small) for k in range(12)]
+            words = [line(LEFT, 1500, 'THE MILLER', height=30, width=300, style='b'), line(LEFT, 1800, 'The river', width=300, style='b'), line(LEFT, 2100, 'Printed by the river', height=30, width=400, style='b')]
+            made = classify([body_page(1), body_page(2), page(3, notes + words), body_page(4)])
+            return [''.join(sorted({w.style for w in ln.words})) for ln in made.pages[2].lines]
+        self.assertEqual(book('b'), [''] * 12 + ['b', 'b', ''])
+        # In small type that is mostly not bold, the bold words are real.
+        self.assertEqual(book(''), [''] * 12 + ['b', 'b', 'b'])
+
     def test_bold_lines_of_the_imprint_are_no_chapters(self):
         bold = lambda y, text: line(LEFT, y, text, height=19, width=400, style='b')
         small = [line(LEFT, 380 + 500 * k + 40 * j, 'the paper and the print of the book', height=26, width=600) for k in range(3) for j in range(1, 4)]

@@ -170,6 +170,10 @@ PROSE_EDGE = 0.7
 BOOK_STYLE = 0.8
 # This part of the letters can lose the style by an error, also inside the lines.
 STYLE_NOISE = 0.03
+# Below this part of the body size, a size with this part of bold words has a bold font for its normal text.
+SMALL_BOLD_TYPE, SMALL_BOLD = 0.93, 0.9
+# Fewer words in long lines than this can be only the titles and captions of the book.
+SMALL_BOLD_WORDS = 60
 # Lines that cover more than this part of the page width are prose with a ragged right edge.
 FREE_VERSE_WIDTH = 0.8
 # Two or more empty lines between paragraphs mark a new scene, but a larger gap is the layout of a title page.
@@ -641,6 +645,26 @@ def _drop_book_style(book):
             for page in book.pages:
                 for ln in page.lines:
                     ln.words = [dataclasses.replace(wd, style=wd.style.replace(style, '')) if style in (wd.style or '') else wd for wd in ln.words]
+
+
+def _drop_small_bold(book):
+    # The makers of text layers often take a bold font for all text in small type, such as the notes and the imprint.
+    lines = [(round(72 * ln.box[3] / (page.dpi or 72), 1), ln) for page in book.pages for ln in page.lines if ln.role == 'text' and ln.words]
+    body = median([size for size, ln in lines for _ in ln.words], 0)
+    sizes = {}
+    for size, ln in lines:
+        if size < SMALL_BOLD_TYPE * body:
+            sizes.setdefault(size, []).append(ln)
+    small = {size: own for size, own in sizes.items() if sum('b' in (wd.style or '') for ln in own for wd in ln.words) >= SMALL_BOLD * sum(len(ln.words) for ln in own)}
+    # Titles and captions can be bold in small type, but they have few long lines.
+    if sum(len(ln.words) for own in small.values() for ln in own if len(ln.words) >= BODY_WORDS) < SMALL_BOLD_WORDS:
+        return
+    for own in small.values():
+        for ln in own:
+            # A short line in capitals can be the author above a title, and the heading rules need its bold type.
+            if len(ln.words) <= HEAD_MAX_WORDS and ln.text.isupper():
+                continue
+            ln.words = [dataclasses.replace(wd, style=wd.style.replace('b', '')) if 'b' in (wd.style or '') else wd for wd in ln.words]
 
 
 def _run_ends(lines, height):
@@ -1525,6 +1549,7 @@ def classify(book, log, outline=()):
     book.blocks = []
     separators = mark_separators(book)
     _drop_book_style(book)
+    _drop_small_bold(book)
     names = play_names(book)
     numbered = mark_numbered_heads(book)
     furniture = numbered + mark_sheet_marks(book) + mark_furniture(book, names) + mark_numbered_edges(book) + mark_head_leads(book)
