@@ -316,6 +316,13 @@ UNSEEN_COST = 3.0
 # The best way must be this much cheaper than the next one, about three times as probable.
 CLEAR_COST = 1.0
 SPACED_PIECES = 40
+# The letters and digits of a run with single spaces between them.
+SPACED_TEXT_RE = re.compile(r'(?<![\w.’\'-])[^\W_]+(?: [^\W_]+)+(?![\w’\'-])')
+# Wide gaps make thin letters look alike, so these signs are one letter in the comparison with the words of the book.
+SPACED_SHAPES = str.maketrans('1lj|ı058', 'iiiiiosb')
+# A word of the book has this many letters and places, so that it shows how to join the pieces.
+SPACED_LETTERS = 3
+SPACED_COUNT = 3
 # Letter pairs that OCR often mixes by their shape, so a change between them can repair a word.
 SHAPE_PAIRS = ('lt', 'li', 'lf', 'ir', 'tf', 'ce', 'co', 'gq', 'gp', 'gy', 'pq', 'vy', 'un', 'nh', 'hb', 'mn')
 # The repaired word must be a word of the book at other places, so that the repair has an example in the book.
@@ -672,6 +679,84 @@ def join_spaced_titles(html, recognized):
         joined += joins
         return ' '.join(new)
     return head + HEADING_RE.sub(lambda h: re.sub(r'(?<=>)[^<>]+', lambda t: SPACED_RE.sub(fix, t.group(0)), h.group(0)), body), joined
+
+
+def _plain(word):
+    return ''.join(unicodedata.normalize('NFD', c)[0] for c in word)
+
+
+def _shape(letter):
+    # Letters with one shape in spaced type, such as "l", "1", "i" and "j", give the same letter, and marks do not count.
+    return unicodedata.normalize('NFD', letter.lower())[0].translate(SPACED_SHAPES)
+
+
+def join_spaced_words(html, recognized):
+    # A name in spaced type comes in pieces, such as "T e1he imas", and other places of the book show the word.
+    head, body = _split_body(html)
+    found = LETTERS_RE.findall(body_text(html))
+    counts, known, joined = collections.Counter(w.lower() for w in found), collections.defaultdict(list), 0
+    for word, n in counts.items():
+        if n >= SPACED_COUNT and len(word) >= SPACED_LETTERS:
+            known[''.join(map(_shape, word))].append(word)
+    longest = max(map(len, known), default=0)
+
+    def usual(piece):
+        if len(piece) == 1:
+            return piece.isalpha() and counts[piece.lower()] >= max(LONE_WORD_COUNT, LONE_WORD_SHARE * len(found))
+        return piece.isalpha() and (counts[piece.lower()] >= LONE_WORD_COUNT or recognized(piece) or recognized(piece.lower()))
+
+    def spelled(words, raw, own):
+        # An unknown word in small letters can be an OCR error that the book has a few times.
+        words = [w for w in words if raw[0].isupper() or recognized(w)]
+        # A number at the end belongs to the text, as in "Price 1", when no other piece is one letter.
+        if not words or own[-1].isdigit() and all(len(p) > 1 for p in own[:-1]):
+            return None
+        word = max(words, key=lambda w: (sum(x == y for x, y in zip(w, raw.lower())), counts[w]))
+        # Another mark on the last letter is often another case, so then the letters stay as they are.
+        if raw.isalpha() and word[-1] != raw[-1].lower() and _plain(word) == _plain(raw.lower()):
+            return raw
+        return word.upper() if 2 * sum(map(str.isupper, raw)) > len(raw) else word[0].upper() + word[1:] if raw[0].isupper() else word
+
+    def words_from(pieces, odd):
+        # Gives (number of pieces, words) of the longest row of known words that ends at the end of a piece.
+        letters, ends = ''.join(pieces), list(itertools.accumulate(map(len, pieces)))
+        starts = [0, *ends[:-1]]
+        shape, ways, best = ''.join(map(_shape, letters)), {0: []}, None
+        for a in range(len(letters)):
+            # A word can start inside a piece, as in "FonT elheimas".
+            if a not in ways or a not in starts and not (letters[a].isupper() and letters[a - 1].islower()):
+                continue
+            for b in range(a + SPACED_LETTERS, min(len(letters), a + longest) + 1):
+                own = [k for k, (start, end) in enumerate(zip(starts, ends)) if start < b and end > a]
+                raw = letters[a:b]
+                if len(own) == 1 and len(pieces[own[0]]) == b - a:
+                    word = raw if not odd[own[0]] else None
+                # Two pieces that are no words show that the type is spaced, because a single one can be a misread word.
+                elif shape[a:b] in known and 2 * sum(map(str.isalpha, raw)) > b - a and sum(odd[k] for k in own) >= 2 and (b - a >= SPACED_WORD or len(own) >= SPACED_LETTERS or b not in ends):
+                    word = spelled(known[shape[a:b]], raw, [pieces[k] for k in own])
+                else:
+                    word = None
+                if word and (b not in ways or len(ways[a]) + 1 < len(ways[b])):
+                    ways[b] = [*ways[a], word]
+        for n, end in enumerate(ends, 1):
+            if end in ways and ways[end] != pieces[:n]:
+                best = n, ways[end]
+        return best
+
+    def fix(m):
+        nonlocal joined
+        pieces = m.group(0).split(' ')
+        # A piece with a digit among letters counts as two, as in "Te1h eimas".
+        odd = [0 if usual(p) else 2 if not p.isalpha() and not p.isdigit() else 1 for p in pieces]
+        out, k = [], 0
+        while k < len(pieces):
+            # A usual word can be the first piece, as in "me l i enė", and then the next piece is no word.
+            way = words_from(pieces[k:k + SPACED_PIECES], odd[k:k + SPACED_PIECES]) if sum(odd[k:k + 3]) >= 2 and any(odd[k:k + 2]) else None
+            out += way[1] if way else [pieces[k]]
+            joined += bool(way)
+            k += way[0] if way else 1
+        return ' '.join(out)
+    return head + _text_only(body, lambda p: SPACED_TEXT_RE.sub(fix, p)), joined
 
 
 def _roman_piece(piece):
@@ -1081,9 +1166,10 @@ def repair_html(index, pdf_path, lang_code, log, line_splits=frozenset(), layer_
             return
         recognized = fixer.recognized
         html, spaced_titles = join_spaced_titles(html, recognized)
+        html, spaced_words = join_spaced_words(html, recognized)
         # Only a text layer puts spaces inside words, and it runs first because it finds the OCR text by its unchanged words.
         html, counts['spaces'] = join_layer_splits(html, recognized, scans) if layer_route else (html, 0)
-        counts['spaces'] += spaced_titles
+        counts['spaces'] += spaced_titles + spaced_words
         html, counts['hyphens'] = join_capital_splits(html, recognized, line_splits)
         html, spaced_splits = join_spaced_splits(html, recognized)
         counts['hyphens'] += spaced_splits

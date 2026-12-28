@@ -15,6 +15,7 @@ from calibre_plugins.pdf_ocr.model import book_model, model_contents, model_furn
 from calibre_plugins.pdf_ocr.engines import page_run
 from calibre_plugins.pdf_ocr.engines.tesseract import book, page_ocr
 from calibre_plugins.pdf_ocr.page import font_style
+from calibre_plugins.pdf_ocr.repair import word_repair
 from calibre_plugins.pdf_ocr.searchable import layer_lines
 
 WIDTH, HEIGHT, DPI = 2480, 3508, 300
@@ -3943,6 +3944,35 @@ class Notes(unittest.TestCase):
         from calibre_plugins.pdf_ocr.model import model_writer
         out = model_writer.write_html(book)
         self.assertIn('id="note_2_2" role="doc-backlink">2</a> The old mill', out)
+
+
+class SpacedWords(unittest.TestCase):
+    KNOWN = {'the', 'old', 'mill', 'velnias', 'price', 'and'}
+
+    def join(self, line_, others=('Telheimas', 'Ramelienė', 'Fon', 'velnias', 'Batistą', 'Henrikas', 'price')):
+        text = ' '.join(f'{word}. {word}! {word}?' for word in others)
+        html, count = word_repair.join_spaced_words(f'<body><p>{text}</p><p>{line_}</p></body>', self.KNOWN.__contains__)
+        return re.findall(r'<p>(.*?)</p>', html)[1], count
+
+    def test_name_in_pieces_gets_the_letters_of_the_other_places(self):
+        for pieces, joined in (('T e1he imas', 'Telheimas'), ('R a m e 1 i e n ė.', 'Ramelienė.'), ('F onTe1h e i ma s, the old mill', 'Fon Telheimas, the old mill'),
+                               ('The old v e 1 n i a s', 'The old velnias'), ('T E L H E I M A S', 'TELHEIMAS'), ('H e n r į k a s', 'Henrikas')):
+            self.assertEqual(self.join(pieces)[0], joined)
+
+    def test_other_text_stays(self):
+        for text in ('the old mill', 'T. E. Lawrence', 'x y z', 'Price 1', '1 1 1', 'Telheimas a n d the mill', 'Fon Telheimas', 'v ė l i n ė s'):
+            self.assertEqual(self.join(text), (text, 0))
+
+    def test_last_mark_can_be_another_case(self):
+        self.assertEqual(self.join('B a t i s t a')[0], 'Batista')
+
+    def test_word_needs_three_other_places(self):
+        self.assertEqual(self.join('N o r a s', ('Noras',))[0], 'Noras')
+        html = '<body><p>Noras. Noras!</p><p>N o r a s</p></body>'
+        self.assertEqual(word_repair.join_spaced_words(html, self.KNOWN.__contains__), (html, 0))
+
+    def test_word_of_the_book_that_is_no_known_word_stays_in_pieces(self):
+        self.assertEqual(self.join('n a j e', ('naje',))[0], 'n a j e')
 
 
 class PlayHeadings(unittest.TestCase):
