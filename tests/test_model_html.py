@@ -4176,6 +4176,19 @@ class PlayHeadings(unittest.TestCase):
             pages += [page(2 * k + 1, [line(LEFT + 80, 300, title, width=300), *capital(prose(300 + 2 * PITCH, 12), 'Then')]), body_page(2 * k + 2)]
         self.assertEqual([(level, text) for kind, level, text in blocks(classify(pages)) if kind == 'section_header'], [(1, 'THE BANK'), (1, 'THE MILL'), (1, 'A LONG WAY'), (1, 'THE SUN')])
 
+    def test_page_heads_at_the_paragraph_indent_do_not_move_the_chapters(self):
+        def titled(x, y, text, height=LINE, width=300):
+            pages.append(page(len(pages) + 1, [line(x, y, text, height, width), *capital(prose(y + 300 if x > 900 else y + 2 * PITCH, 12), 'Then')]))
+        pages = []
+        titled(950, 300, 'Part one', 90, 500)
+        for name in ('BANK', 'MILL', 'WINTER', 'RIVER'):
+            titled(1100, 300, f'{name} TITLE')
+            for other in ('RED', 'TALL', 'QUIET'):
+                titled(LEFT + 80, 300, f'{other} {name}')
+        levels = {text: level for kind, level, text in blocks(classify(pages)) if kind == 'section_header'}
+        self.assertEqual({level for text, level in levels.items() if text.endswith('TITLE')}, {1})
+        self.assertEqual({level for text, level in levels.items() if text.startswith(('RED', 'TALL', 'QUIET'))}, {2})
+
     def test_signs_at_the_paragraph_indent_do_not_move_the_chapters(self):
         pages = []
         for k in range(4):

@@ -1076,6 +1076,11 @@ def _repeated_heads(book, size):
     return changed
 
 
+def _too_many(book, more):
+    text = sum(any(ln.role == 'text' and ln.text.strip() for ln in page.lines) for page in book.pages)
+    return more + sum(b.kind == 'section_header' and b.level == 1 for b in book.blocks) > HEAD_RATE * text
+
+
 def _caps_levels(book, caps, indented=False):
     # Titles in capitals of the body type are chapters when the book has no other ones, or when they start pages.
     lines, own, tops, others, seen, texts = book.lines_by_page(), [], set(), 0, set(), set()
@@ -1093,6 +1098,8 @@ def _caps_levels(book, caps, indented=False):
             seen.update(n for n, *_ in b.lines)
     # A repeated line, such as the end of an act, is no chapter.
     chapters = len(own) >= CAPS_TITLES and (not indented and others < CAPS_TITLES and 2 * len(texts) > len(own) or 2 * len(tops) >= len(own))
+    # Lines that start most pages, such as the heads of the pages, would move all chapters one level down later.
+    chapters = chapters and not (indented and _too_many(book, len(own)))
     for b in own:
         b.level = 1 if chapters or not indented and len(own) < CAPS_TITLES and id(b) in tops else 2
 
@@ -1114,8 +1121,7 @@ def _even_levels(book):
         if b.level == 2 and not EVEN_NUMBER.match(lines[b.lines[0][0]][b.lines[0][1]].text) and len(alike) >= EVEN_TITLES and 2 * len(alike) > len(named):
             raised.append(b)
     # Too many chapters would move all chapters one level down later.
-    text = sum(any(ln.role == 'text' and ln.text.strip() for ln in page.lines) for page in book.pages)
-    if len(raised) + sum(b.kind == 'section_header' and b.level == 1 for b in book.blocks) > HEAD_RATE * text:
+    if _too_many(book, len(raised)):
         return 0
     # Fewer titles are misread than right, so more such titles are subheadings that start a page.
     if len(raised) > len(named):
