@@ -2442,7 +2442,7 @@ class Dashes(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         path = os.path.join(folder.name, 'a.html')
         word_repair.write(path, f'<html><body><p>{text}</p></body></html>')
-        fixer = mock.Mock(recognized=lambda w: w.lower() in ('nenorėtumėte', 'jie', 'matyti', 'kaip'))
+        fixer = mock.Mock(recognized=lambda w: w.lower() in ('nenorėtumėte', 'jie', 'matyti', 'kaip'), rank={})
         with mock.patch.object(spelling, 'spell_fixer', return_value=fixer), mock.patch.object(word_repair, '_repair_words', side_effect=lambda html, *_: (html, 0, 0, 0)):
             word_repair.repair_html(path, None, 'lt', mock.Mock(), layer_route=True, scans=frozenset({text}))
         with open(path, encoding='utf-8') as f:

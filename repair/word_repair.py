@@ -258,6 +258,11 @@ SLASH_TITLES = 3
 STEM_LETTERS = 3
 SOURCE_YEAR_RE = re.compile(r'(?:(?!</?(?:p|div|li|td|h\d)\b).){0,90}?[.–—-](?:</?(?:i|b|em|strong|span)\b[^<>]*>)*\s+(?:</?(?:i|b|em|strong|span)\b[^<>]*>\s*)*(?:1[89]|20)\d\d\b', re.S)
 SLASH_COUNT = 3
+# The book has a word this many times in small letters for each capital form that lost its mark.
+CAPITAL_MARK_COUNT = 3
+# More capitals with a possible mark give too many forms to test.
+MARKED_CAPITALS = 6
+SHEETS_RE = re.compile(r'(\b(?:[Ss][ąa]l\.\s*sp(?:aud)?|[Aa]psk\.\s*leid)\.\s*)[1IL|]([.,])(?!\d)')
 # A mark alone between two words, or a star or a caret at the end of the first one.
 SPECK_RE = re.compile(r'(?<![^\s„“"(«])(?P<before>[^\W\d_]{2,})(?P<comma>,?)(?:\s(?P<mark>[■□▪•^*.])|(?P<glued>[*^]))\s(?=(?P<after>[^\W\d_]{2,})(?![^\W_]))')
 # A speck that touches a dash, or that touches the second of two words.
@@ -1349,6 +1354,55 @@ def join_year_digits(html):
     return head + _text_only(body, lambda text: YEAR_RANGE_RE.sub(fix, text)), count
 
 
+def fix_marked_capitals(html, recognized, alphabet):
+    # OCR loses the mark of a capital more often, as in "Sis" for "Šis", and the same word in small letters shows it.
+    head, body = _split_body(html)
+    counts = collections.Counter(LETTERS_RE.findall(body_text(html)))
+    marked = collections.defaultdict(list)
+    for c in alphabet:
+        if _plain(c) != c:
+            marked[_plain(c).upper()].append(c.upper())
+    fixes = {}
+    for word in counts:
+        if len(word) < 2 or not (word.isupper() or word.istitle()) or not any(c in marked for c in word) or recognized(word) or recognized(word.lower()):
+            continue
+        if sum(c in marked for c in word) > MARKED_CAPITALS:
+            continue
+        found = {new for new in map(''.join, itertools.product(*[[c, *marked.get(c, ())] for c in word])) if new != word and recognized(new.lower())}
+        # A name such as "Silas" must stay, so the book has the word in small letters many times more than this form.
+        if len(found) == 1 and counts[min(found).lower()] >= CAPITAL_MARK_COUNT * counts[word]:
+            fixes[word] = found.pop()
+    count = 0
+
+    def fix(m):
+        nonlocal count
+        word = m.group(0)
+        if word not in fixes:
+            return word
+        near = sum(_words_near(m.string, m.start(), m.end(), 1), [])
+        # A short form in a foreign text or beside initials is no word of the book language.
+        if not near or not all(len(w) > 1 and (recognized(w) or recognized(w.lower()) or w in fixes) for w in near):
+            return word
+        # A short word in capitals alone in a sentence is mostly the name of a model or a company.
+        if word.isupper() and len(word) <= ABBREVIATION_LENGTH and not any(w.isupper() for w in near):
+            return word
+        count += 1
+        return fixes[word]
+    return head + _text_only(body, lambda text: LETTERS_RE.sub(fix, text)), count
+
+
+def restore_sheets(html):
+    # OCR reads the letter "l" of the printed sheets as a digit or a capital, and no number stands alone after these words.
+    head, body = _split_body(html)
+    count = 0
+
+    def fix(m):
+        nonlocal count
+        count += 1
+        return m.group(1) + 'l' + m.group(2)
+    return head + _text_only(body, lambda text: SHEETS_RE.sub(fix, text)), count
+
+
 def _space_commas(html, recognized):
     # The text layer of an OCR program can lose the space after a comma or a sentence, and the dictionary knows both words.
     def fix(m):
@@ -1452,14 +1506,17 @@ def repair_html(index, pdf_path, lang_code, log, line_splits=frozenset(), layer_
         html, years = join_year_digits(html)
         counts['spaces'] = counts.get('spaces', 0) + years
         html, slashes = restore_slashes(html)
-        counts['shapes'] += slashes
+        html, sheets = restore_sheets(html)
+        counts['shapes'] += slashes + sheets
         if cased:
             # A star can be a closing quote, so the quotes come before the specks.
             html, quotes = repair_quotes(html)
             html, counts['specks'] = drop_specks(html, recognized)
             counts['shapes'] += quotes
             html, inner_i = lower_inner_i(html, recognized)
+            html, capitals = fix_marked_capitals(html, recognized, fixer.rank)
             counts['letters'] += inner_i
+            counts['shapes'] += capitals
         if not any(counts.values()):
             log.info('PDF OCR: no OCR words to repair')
             return

@@ -182,6 +182,26 @@ class LostAndExtraSpaces(unittest.TestCase):
         self.assertEqual(fix('mišką. H Vaikai', ' jau. H Vaikai' * 5), 'mišką. H Vaikai')
         self.assertEqual(fix('mišką. H Vaikai', ' / jau / ir / kol'), 'mišką. H Vaikai')
 
+    def test_a_capital_gets_its_lost_mark(self):
+        words = {'šis', 'aš', 'iš', 'miškas', 'čia', 'šilas', 'jau', 'ėjo', 'namus'}
+
+        def fix(text, more=' šis aš iš miškas čia' * 6):
+            return word_repair.fix_marked_capitals(body(text + more), lambda w: w.lower() in words, 'aąbcčeęėiįsšuųūzž')[0][len('<html><body><p>'):][:len(text)]
+        for old, new in (('jau. Sis ėjo', 'jau. Šis ėjo'), ('Cia jau', 'Čia jau'), ('JAU MISKAS ĖJO', 'JAU MIŠKAS ĖJO'), ('JAU AS ĖJO', 'JAU AŠ ĖJO')):
+            self.assertEqual(fix(old), new)
+        # A name, a word that is rare in small letters, foreign text, a model in capitals, an initial and an inner letter.
+        for text in ('jau Silas ėjo', 'jau Sis Xqzt', 'Xqzt Sis jau', 'jau IS ėjo', 'jau S. ėjo', 'jau Is ėjo', 'jau sis ėjo'):
+            self.assertEqual(fix(text), text)
+        self.assertEqual(fix('jau Sis ėjo', ' jau Sis ėjo šis šis šis šis'), 'jau Sis ėjo')
+
+    def test_the_letter_of_the_printed_sheets(self):
+        def fix(text):
+            return word_repair.restore_sheets(body(text))[0][len('<html><body><p>'):-len('</p></body></html>')]
+        for old, new in (('13,39 sąl. sp. 1. 15,95', '13,39 sąl. sp. l. 15,95'), ('5,1 apsk. leid. L, jau', '5,1 apsk. leid. l, jau'), ('sal. sp. I. 8', 'sal. sp. l. 8')):
+            self.assertEqual(fix(old), new)
+        for text in ('2 leid. 1. Vaikai', 'jau sp. 1. 8', 'sąl. sp. 12. 8', 'sąl. sp. l. 8', 'sąl. sp. 1,5 l.'):
+            self.assertEqual(fix(text), text)
+
     def test_the_digits_of_two_years_join(self):
         def fix(text):
             return word_repair.join_year_digits(body(text))[0][len('<html><body><p>'):-len('</p></body></html>')]
