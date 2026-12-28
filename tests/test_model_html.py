@@ -3960,8 +3960,21 @@ class SpacedWords(unittest.TestCase):
             self.assertEqual(self.join(pieces)[0], joined)
 
     def test_other_text_stays(self):
-        for text in ('the old mill', 'T. E. Lawrence', 'x y z', 'Price 1', '1 1 1', 'Telheimas a n d the mill', 'Fon Telheimas', 'v ė l i n ė s'):
+        self.assertEqual(self.join('T e l h e i m a s’ and')[0], 'Telheimas’ and')
+        for text in ('the old mill', 'v e l n i a s’t', 'T. E. Lawrence', 'x y z', 'Price 1', '1 1 1', 'Telheimas a n d the mill', 'Fon Telheimas', 'v ė l i n ė s'):
             self.assertEqual(self.join(text), (text, 0))
+
+    def test_right_word_stays_when_the_book_has_a_similar_one(self):
+        for pieces, other, joined in (('w ü r d e', 'wurde', 'würde'), ('M ü l l e r', 'Muller', 'Müller'), ('Α Ν Θ Ρ Ω Π Ο Ι', 'άνθρωποι', 'ΑΝΘΡΩΠΟΙ'),
+                                      ('M a c D o n a l d', 'MacDonald', 'MacDonald')):
+            html, _ = word_repair.join_spaced_words(f'<body><p>{other}. {other}. {other}.</p><p>{pieces}</p></body>', {'würde', 'wurde'}.__contains__)
+            self.assertIn(f'<p>{joined}</p>', html)
+
+    def test_numbers_moves_and_shown_letters_stay(self):
+        known = {'chapter', 'chapters', 'das', 'cat', 'bad', 'eats', 'seats'}
+        for text, other in (('C h a p t e r 5', 'chapters'), ('D a 5', 'das'), ('c a t', 'cat'), ('B A D C', 'bad'), ('5 e a t s', 'seats'), ('Mari Anna came', 'Marianna')):
+            html = f'<body><p>{other}. {other}. {other}.</p><p>{text}</p></body>'
+            self.assertNotIn(f'<p>{other}', word_repair.join_spaced_words(html, known.__contains__)[0].split('</p>', 1)[1].lower(), text)
 
     def test_last_mark_can_be_another_case(self):
         self.assertEqual(self.join('B a t i s t a')[0], 'Batista')

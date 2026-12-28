@@ -317,7 +317,7 @@ UNSEEN_COST = 3.0
 CLEAR_COST = 1.0
 SPACED_PIECES = 40
 # The letters and digits of a run with single spaces between them.
-SPACED_TEXT_RE = re.compile(r'(?<![\w.’\'-])[^\W_]+(?: [^\W_]+)+(?![\w’\'-])')
+SPACED_TEXT_RE = re.compile(r'(?<![\w.’\'-])[^\W_]+(?: [^\W_]+)+')
 # Wide gaps make thin letters look alike, so these signs are one letter in the comparison with the words of the book.
 SPACED_SHAPES = str.maketrans('1lj|ı058', 'iiiiiosb')
 # A word of the book has this many letters and places, so that it shows how to join the pieces.
@@ -699,23 +699,46 @@ def join_spaced_words(html, recognized):
         if n >= SPACED_COUNT and len(word) >= SPACED_LETTERS:
             known[''.join(map(_shape, word))].append(word)
     longest = max(map(len, known), default=0)
+    forms = collections.defaultdict(collections.Counter)
+    for word in found:
+        if word[0].isupper() and not word.isupper():
+            forms[word.lower()][word] += 1
 
     def usual(piece):
         if len(piece) == 1:
             return piece.isalpha() and counts[piece.lower()] >= max(LONE_WORD_COUNT, LONE_WORD_SHARE * len(found))
         return piece.isalpha() and (counts[piece.lower()] >= LONE_WORD_COUNT or recognized(piece) or recognized(piece.lower()))
 
-    def spelled(words, raw, own):
+    def word_known(text):
+        return recognized(text) or recognized(text.lower())
+
+    def spelled(raw, own):
+        # Two names side by side have no letter alone, no digit and no capital inside a piece.
+        if all(len(p) > 1 and p.isalpha() and (p.isupper() or p[1:].islower()) for p in own) and any(p[0].isupper() for p in own[1:]):
+            return None
+        digits = sum(map(str.isdigit, raw))
+        # A move in chess or a unit is short, and the letters of an answer or of a spelled word stand alone.
+        if len(raw) < SPACED_WORD and (digits or all(len(p) == 1 for p in own) and not (raw[0].isupper() and raw[1:].islower())) or 2 * digits >= len(raw):
+            return None
+        # A number beside a word belongs to the text, as in "P a r t 5".
+        for number, rest in ((own[0], raw[len(own[0]):]), (own[-1], raw[:-len(own[-1])])):
+            if number.isdigit() and (rest.lower() in counts or word_known(rest)):
+                return None
+        if not digits and word_known(raw):
+            return raw
         # An unknown word in small letters can be an OCR error that the book has a few times.
-        words = [w for w in words if raw[0].isupper() or recognized(w)]
-        # A number at the end belongs to the text, as in "Price 1", when no other piece is one letter.
-        if not words or own[-1].isdigit() and all(len(p) > 1 for p in own[:-1]):
+        words = [w for w in known[''.join(map(_shape, raw))] if raw[0].isupper() or recognized(w)]
+        if not words:
             return None
         word = max(words, key=lambda w: (sum(x == y for x, y in zip(w, raw.lower())), counts[w]))
-        # Another mark on the last letter is often another case, so then the letters stay as they are.
-        if raw.isalpha() and word[-1] != raw[-1].lower() and _plain(word) == _plain(raw.lower()):
+        # OCR loses marks but makes only the tail of "į", and another mark on the last letter is often another case.
+        seen = raw.lower().replace('į', 'i')
+        if _plain(word) == _plain(seen) and (raw.isupper() or word[-1] != raw[-1].lower() != 'į' or any(x != y and x == _plain(x) for x, y in zip(word, seen))):
             return raw
-        return word.upper() if 2 * sum(map(str.isupper, raw)) > len(raw) else word[0].upper() + word[1:] if raw[0].isupper() else word
+        if 2 * sum(map(str.isupper, raw)) > len(raw) - digits:
+            return word.upper()
+        # The usual form of a name keeps its capitals, as in "MacDonald".
+        return forms[word].most_common(1)[0][0] if raw[0].isupper() and forms[word] else word[0].upper() + word[1:] if raw[0].isupper() else word
 
     def words_from(pieces, odd):
         # Gives (number of pieces, words) of the longest row of known words that ends at the end of a piece.
@@ -732,8 +755,8 @@ def join_spaced_words(html, recognized):
                 if len(own) == 1 and len(pieces[own[0]]) == b - a:
                     word = raw if not odd[own[0]] else None
                 # Two pieces that are no words show that the type is spaced, because a single one can be a misread word.
-                elif shape[a:b] in known and 2 * sum(map(str.isalpha, raw)) > b - a and sum(odd[k] for k in own) >= 2 and (b - a >= SPACED_WORD or len(own) >= SPACED_LETTERS or b not in ends):
-                    word = spelled(known[shape[a:b]], raw, [pieces[k] for k in own])
+                elif shape[a:b] in known and sum(odd[k] for k in own) >= 2 and (b - a >= SPACED_WORD or len(own) >= SPACED_LETTERS or b not in ends):
+                    word = spelled(raw, [pieces[k] for k in own])
                 else:
                     word = None
                 if word and (b not in ways or len(ways[a]) + 1 < len(ways[b])):
@@ -745,6 +768,9 @@ def join_spaced_words(html, recognized):
 
     def fix(m):
         nonlocal joined
+        # The last piece can be the start of a word such as "don't".
+        if re.match(r"[’'-]?\w", m.string[m.end():m.end() + 2]):
+            return m.group(0)
         pieces = m.group(0).split(' ')
         # A piece with a digit among letters counts as two, as in "Te1h eimas".
         odd = [0 if usual(p) else 2 if not p.isalpha() and not p.isdigit() else 1 for p in pieces]
@@ -1166,9 +1192,10 @@ def repair_html(index, pdf_path, lang_code, log, line_splits=frozenset(), layer_
             return
         recognized = fixer.recognized
         html, spaced_titles = join_spaced_titles(html, recognized)
-        html, spaced_words = join_spaced_words(html, recognized)
         # Only a text layer puts spaces inside words, and it runs first because it finds the OCR text by its unchanged words.
         html, counts['spaces'] = join_layer_splits(html, recognized, scans) if layer_route else (html, 0)
+        # The signs of one shape are Latin, and a script without capital letters has no names in spaced type.
+        html, spaced_words = join_spaced_words(html, recognized) if cased else (html, 0)
         counts['spaces'] += spaced_titles + spaced_words
         html, counts['hyphens'] = join_capital_splits(html, recognized, line_splits)
         html, spaced_splits = join_spaced_splits(html, recognized)
