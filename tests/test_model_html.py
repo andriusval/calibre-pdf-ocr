@@ -49,6 +49,14 @@ def prose(start, count, first=0, left=LEFT, right=RIGHT, height=LINE, pitch=PITC
     return out
 
 
+def capital(lines, word):
+    # Gives the lines of a paragraph with this first word.
+    if lines:
+        first = lines[0]
+        lines[0] = line(first.box[0], first.box[1], ' '.join([word, *first.text.split()[1:]]), first.box[3], first.box[2])
+    return lines
+
+
 def page(number, lines, height=HEIGHT):
     return book_model.Page(number, WIDTH, height, DPI, '', lines, [])
 
@@ -4078,37 +4086,61 @@ class PlayHeadings(unittest.TestCase):
             self.assertEqual({(text.split()[0], level) for text, level, _ in found}, {('THE', 1), ('SCENE', 2)}, height)
 
     def test_line_in_capitals_above_prose_is_a_title(self):
-        def middle(text, below=8):
-            return page(2, [*prose(300, 8), line(1100, 960, text, width=300), *prose(1160, below)])
-        for text, below, found in (('THE BANK', 8, True), ('The bank', 8, False), ('THE BANK', 0, False)):
-            heads = [b[2] for b in blocks(classify([body_page(1), middle(text, below), body_page(3), body_page(4)])) if b[0] == 'section_header']
+        def middle(text, below, first):
+            return page(2, [*prose(300, 8), line(1100, 960, text, width=300), *capital(prose(1160, below), first)])
+        # A sign inside a sentence, a line of a script without capital letters and an open line are no titles.
+        for text, below, first, found in (('THE BANK', 8, 'Then', True), ('The bank', 8, 'Then', False), ('THE BANK', 0, 'Then', False), ('NO ENTRY', 8, 'then', False),
+                                          ('הלך אל הנהר', 8, 'Then', False), ('TO ANNA,', 8, 'Then', False), ('A B C', 8, 'Then', False)):
+            heads = [b[2] for b in blocks(classify([body_page(1), middle(text, below, first), body_page(3), body_page(4)])) if b[0] == 'section_header']
             self.assertEqual(heads, [text] if found else [], (text, below))
 
     def test_titles_in_capitals_are_chapters_only_without_other_ones(self):
-        def book(large):
-            pages = [page(n, [*([line(900, 200, 'Mill River Hill Wind'.split()[n // 2], 90, 500)] if large else []), *prose(400, 8), line(1100, 1060, 'THE BANK', width=300), *prose(1260, 12)]) for n in range(1, 9, 2)]
+        def book(large, titles=('THE BANK', 'THE MILL', 'A LONG WAY', 'THE SUN')):
+            pages = [page(2 * k + 1, [*([line(900, 200, 'Mill River Hill Wind'.split()[k], 90, 500)] if large else []), *prose(400, 8), line(1100, 1060, title, width=300),
+                                      *capital(prose(1260, 12), 'Then')]) for k, title in enumerate(titles)]
             found = classify([p for own in pages for p in (own, body_page(own.number + 1))])
-            return {level for kind, level, text in blocks(found) if text == 'THE BANK'}
+            return {level for kind, level, text in blocks(found) if text in titles and kind == 'section_header'}
         self.assertEqual((book(False), book(True)), ({1}, {2}))
+        # A repeated line, such as the end of an act, starts no chapter.
+        self.assertEqual(book(False, ['CURTAIN'] * 4), {2})
+
+    def test_contents_with_the_page_numbers_first(self):
+        titles = ['The mill', 'Long way', 'Our river', 'Wind', 'Sun and hills', 'The bank']
+        places = [3, 13, 23, 33, 43, 53]
+
+        def found(numbers, alone=False, names=titles):
+            rows = []
+            for title, number in zip(names, numbers):
+                rows += [str(number), title] if alone else [f'{number} {title}']
+            contents = page(1, [line(600, 300 + 80 * k, text, 34, 30 * len(text)) for k, text in enumerate(rows)])
+            chapters = [page(n + 1, [line(900, 300, title, 70, 600), *prose(600, 20)]) for title, n in zip(titles, places)]
+            return [b[2] for b in blocks(classify([contents, *chapters, body_page(60), body_page(61)])) if b[0] == 'document_index']
+        self.assertEqual(found(places), [f'{n} {t}' for n, t in zip(places, titles)])
+        self.assertEqual(found(places, alone=True), [x for n, t in zip(places, titles) for x in (str(n), t)])
+        # The numbers of a list are not the pages of the titles.
+        self.assertEqual(found(places, names=['Bread', 'Milk', 'Six eggs', 'Butter', 'Some salt', 'Tea']), [])
 
     def test_stage_directions_at_the_page_top_are_no_chapters(self):
         from calibre_plugins.pdf_ocr.repair import structure
         prose_ = '<p>The river ran past the old mill and the boys watched it from the bank while the sun went down.</p>'
         center = '<p%s style="text-align:center">%s</p>'
 
-        def heads(inside, kind='p'):
+        def heads(inside, kind='p', reflow=False):
             html = '<body>' + ''.join(center % (f' id="page_{n}"', f'Anna goes {word}') + prose_ + (center % ('', 'Bert sits down') + prose_) * inside
                                       for n, word in enumerate(('out', 'away', 'home'), 1)) + center % (' id="page_4"', 'THE BANK') + prose_ + '</body>'
             with tempfile.TemporaryDirectory() as folder:
                 path = os.path.join(folder, 'index.html')
                 with open(path, 'w', encoding='utf-8') as f:
                     f.write(html.replace('<p>', '<p class="verse">') if kind == 'verse' else html)
-                structure.repair_html(path, Log(), heads=False)
+                structure.repair_html(path, Log(), heads=reflow)
                 with open(path, encoding='utf-8') as f:
                     return re.findall(r'<h2[^>]*>([^<]*)</h2>', f.read())
         self.assertEqual(heads(4), ['THE BANK'])
         self.assertIn('Anna goes out', heads(0))
+        # Real titles are as many as the centered lines inside the pages.
+        self.assertIn('Anna goes out', heads(3))
         self.assertIn('Anna goes out', heads(4, 'verse'))
+        self.assertIn('Anna goes out', heads(4, reflow=True))
 
     def test_names_of_a_list_stay_on_their_lines(self):
         def book(names, height=LINE):

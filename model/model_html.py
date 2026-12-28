@@ -29,6 +29,7 @@ CAPS_TITLES = 3
 NAME_LINES = 3
 NAMES_WIDTH = 0.5
 NAME_LETTERS = 3
+TITLE_WORD = re.compile(r'[^\W\d_]{3}')
 # The step between two lines of one title in capitals, as a part of the line height.
 TITLE_STEP = 1.7
 # A title with an end mark is in a type this much larger than the body, such as a chapter title "Pabaiga."
@@ -710,6 +711,27 @@ def _end_number(text):
     return (int(m.group()), text[:m.start()]) if m and any(c.isalpha() for c in text[:m.start()]) else None
 
 
+def _number_column(lines, shown, page, last):
+    # Tells whether the page numbers stand before the titles, or on lines of their own above or below them.
+    rows, numbers = [], []
+    for ln in lines:
+        text = ln.text.strip()
+        start = model_contents.START_NUMBER.match(text)
+        if start:
+            numbers.append((int(start.group(1)), [text[start.end():]]))
+        elif PAGE_NUMBER.fullmatch(text):
+            numbers.append((int(re.sub(r'\D', '', text)), rows[-1:]))
+        elif rows and PAGE_NUMBER.fullmatch(rows[-1]):
+            numbers[-1][1].append(text)
+        rows.append(text)
+    values = [n for n, _ in numbers]
+    # The dates of a diary and the numbers of a list go up too, but their texts are not the titles of other pages.
+    if len(values) < CONTENTS_ENDS or 3 * len(values) < len(lines) or values != sorted(values) or values[-1] - values[0] <= MONTH_DAYS or values[-1] > 2 * last:
+        return False
+    steps = collections.Counter(s for n, texts in numbers for s in {p - n for t in texts if len(letters_of(t)) >= 3 for p in shown.get(letters_of(t), ()) if p != page})
+    return max((steps[s - 1] + steps[s] + steps[s + 1] for s in list(steps)), default=0) >= CONTENTS_OFFSET_LINES
+
+
 def _contents_pages(pages, size, head_pages):
     # A printed table of contents names the headings of other pages, after it or before it at the end of the book.
     titles = {key: list(numbers) for key, numbers in head_pages.items()}
@@ -790,6 +812,7 @@ def _contents_pages(pages, size, head_pages):
         # The dates of a diary go up too, but without a mark before the number and only to the last day of a month.
         elif len(ends) >= CONTENTS_ENDS and 4 * len(ends) >= rows and (ends[-1] - ends[0] > MONTH_DAYS or marks >= CONTENTS_ENDS):
             shaped[n] = len(agreed) >= CONTENTS_OFFSET_LINES
+    shaped.update((page.number, True) for page, lines, _ in pages if _number_column(lines, shown, page.number, last))
     found = {n for n, named in named_on.items() if named >= CONTENTS_LINES and 2 * named >= words_on[n] - 1} | {n for n, sure in shaped.items() if sure}
     # A page of this shape beside a sure page of the contents is the rest of it.
     for n in sorted(shaped) + sorted(shaped, reverse=True):
@@ -970,19 +993,21 @@ def _repeated_heads(book, size):
 
 def _caps_levels(book, caps):
     # Titles in capitals of the body type are chapters when the book has no other ones, or when they start pages.
-    lines, own, tops, others, seen = book.lines_by_page(), [], set(), 0, set()
+    lines, own, tops, others, seen, texts = book.lines_by_page(), [], set(), 0, set(), set()
     for b in book.blocks:
         if b.kind == 'section_header' and b.lines:
             number, i = b.lines[0][0], b.lines[0][1]
             if id(lines[number][i]) in caps:
                 own.append(b)
+                texts.add(letters_of(lines[number][i].text))
                 if number not in seen:
                     tops.add(id(b))
             else:
                 others += b.level == 1
         if b.kind != 'page_anchor':
             seen.update(n for n, *_ in b.lines)
-    chapters = len(own) >= CAPS_TITLES and (others < CAPS_TITLES or 2 * len(tops) > len(own))
+    # A repeated line, such as the end of an act, is no chapter.
+    chapters = len(own) >= CAPS_TITLES and (others < CAPS_TITLES and 2 * len(texts) > len(own) or 2 * len(tops) >= len(own))
     for b in own:
         b.level = 1 if chapters or len(own) < CAPS_TITLES and id(b) in tops else 2
 
@@ -1805,10 +1830,12 @@ class _Classifier:
             self._contents(lines)
             return
         self.text_lines, note_lines = _notes(lines, rules.height, rules.pitch, NOTE_ZONE * page.height * self.scales[page.number], rules.cuts)
-        self.names = _name_lists(lines, self.span, rules.height)
+        self.names, self.small = _name_lists(lines, self.span, rules.height), set()
         if note_lines and (id(note_lines[0].line) in rules.speakers or id(note_lines[0]) in self.names):
             # A speech, a stage direction or a list of names in small type at the foot is no note.
             k = next((i for i, ln in enumerate(note_lines) if NOTE_START.match(ln.text)), len(note_lines))
+            # The small lines of an imprint are no titles either.
+            self.small = {id(ln) for ln in note_lines[:k]} if id(note_lines[0]) in self.names else set()
             self.text_lines, note_lines = self.text_lines + note_lines[:k], note_lines[k:]
         self.picture_labels = _picture_labels(page, lines, pictures, rules, self.scales[page.number])
         # The year at the right edge below a text does not show if the text is verse.
@@ -1837,6 +1864,7 @@ class _Classifier:
         self.mark_first = False
         for ln in self.text_lines:
             skip = self._pictures_before(ln)
+            self.after_picture = skip > 0
             if self._heading(ln):
                 continue
             self._flush()
@@ -1904,6 +1932,8 @@ class _Classifier:
         return skip
 
     def _heading(self, ln):
+        if id(ln) in self.small:
+            return False
         rules, group, text_lines, left, right = self.rules, self.group, self.text_lines, self.left, self.right
         size, pitch = rules.size, rules.pitch
         if BOOK_CODE.match(ln.text.strip()):
@@ -1999,6 +2029,8 @@ class _Classifier:
             # The lines of a title in capitals have small gaps between them, so the gap rule sees only the first line.
             self._flush()
             self.group_level = 2
+            if not self.verse:
+                self.caps_titles.add(id(ln.line))
             self.caps_next = {id(x) for x in caps[1:]}
             return self._join_group(ln)
         if not named and not title_line and ln.size < HEAD_SIZE * size and rules.heading(ln, left, right) and _title(ln.text):
@@ -2014,14 +2046,23 @@ class _Classifier:
                 self.group_level = 1
             return self._join_group(ln)
         # One line in capitals is a title only in the middle above prose, because an imprint and a sign have such lines too.
-        if (caps and not self.verse and _roman(ln.text.strip(' .')) is None and rules.align(ln, left, right) == 'center'
-                and sum(rules.full(x, right) for x in text_lines) >= CAPS_PROSE
-                and any(x.top > ln.top and rules.full(x, right) for x in text_lines)):
+        if caps and _roman(ln.text.strip(' .')) is None and rules.align(ln, left, right) == 'center' and self._alone_title(ln):
             self._flush()
             self.group_level = 2
             self.caps_titles.add(id(ln.line))
             return self._join_group(ln)
         return False
+
+    def _alone_title(self, ln):
+        lines, rules, right = self.text_lines, self.rules, self.right
+        k = lines.index(ln)
+        # A script without capital letters has no titles in capitals, and a name below a picture is its caption.
+        if self.verse or not ln.text.isupper() or not TITLE_WORD.search(ln.text) or ln.text.rstrip()[-1:] in ',;:' or self.after_picture or k + 1 == len(lines):
+            return False
+        # A sign or an inscription stands inside a sentence of the prose.
+        if lines[k + 1].text[:1].islower() and not rules.indented(lines[k + 1], self.left) or k and lines[k - 1].text.rstrip()[-1:] in ',;:-–—':
+            return False
+        return sum(rules.full(x, right) for x in lines) >= CAPS_PROSE and any(rules.full(x, right) for x in lines[k + 1:])
 
     def _join_group(self, ln):
         self.group.append(ln)

@@ -22,6 +22,8 @@ SAME_SIZE = 0.05
 CENTER_RE = re.compile(r'<p\b[^>]*text-align:center[^>]*>(.*?)</p>', re.S)
 # This many centered lines inside the pages are the stage directions of a play or the captions of a book.
 DIRECTIONS = 10
+# A stage direction stands at a page top only by chance, so many more of them stand inside the pages.
+DIRECTIONS_SHARE = 4
 VERSE_SHARE = 0.3
 # A chapter has text after its title; a half title, a copyright page or a dedication has only a few words.
 MIN_CHAPTER_WORDS = 12
@@ -89,7 +91,7 @@ def _stage_directions(text, found):
     inside = [m for m in CENTER_RE.finditer(text) if m.start() not in starts and plain(_text(m.group(1)), m.group(1)) and _text(m.group(1))[:1].isupper()]
     # A book of poems has plain centered titles inside its pages too.
     verse = text.count('class="verse"') > VERSE_SHARE * text.count('<p')
-    return {m.start() for m, _, _ in tops} if not verse and len(inside) >= max(DIRECTIONS, len(tops)) else set()
+    return {m.start() for m, _, _ in tops} if not verse and len(inside) >= max(DIRECTIONS, DIRECTIONS_SHARE * len(tops)) else set()
 
 
 def _pages(text):
@@ -223,7 +225,8 @@ def repair_html(index, log, heads=True):
         with open(index, encoding='utf-8') as f:
             text = f.read()
         found = _find(text)
-        directions = _stage_directions(text, found)
+        # Only the writer of the book model marks verse and removes the running heads, so the rule needs its HTML.
+        directions = set() if heads else _stage_directions(text, found)
         found = [f for f in found if f[0].start() not in directions]
         # The book model removed its running heads already, so a repeated title on its route stays text.
         heads_at = _heads(found) if heads else set()
