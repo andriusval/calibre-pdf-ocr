@@ -42,6 +42,8 @@ PICTURE_PAGE = 0.3
 LABEL_SIZE = 0.9
 # A line in the type of the text is a caption there only without other text, and a title has larger type.
 CAPTION_SIZE = 1.1
+# The lines of a quoted stanza start at least this many line heights inside the text, and most of them end so far inside too.
+STANZA_INSIDE = 2
 # With this many lines of the text, a small bold line on such a page can be a subheading.
 PICTURE_PAGE_LINES = 5
 # Small letters with a stem give the top line of the stems, and small letters without a stem or a tail give the x-height.
@@ -187,6 +189,8 @@ STYLE_NOISE = 0.03
 SMALL_BOLD_TYPE, SMALL_BOLD = 0.93, 0.9
 # Fewer words than this in long lines that follow each other can be only the titles and captions of the book.
 SMALL_BOLD_WORDS = 30
+# Small bold type is normal text too when this part of its words stands in runs of at least this many lines.
+BOLD_RUN_SHARE, BOLD_RUN = 0.6, 3
 # Lines that cover more than this part of the page width are prose with a ragged right edge.
 FREE_VERSE_WIDTH = 0.8
 # Two or more empty lines between paragraphs mark a new scene, but a larger gap is the layout of a title page.
@@ -747,6 +751,34 @@ def _drop_book_style(book):
                     ln.words = [dataclasses.replace(wd, style=wd.style.replace(style, '')) if style in (wd.style or '') else wd for wd in ln.words]
 
 
+def _bold_runs(book, body):
+    # Quoted stanzas can be in small bold type while the notes of the same size are plain, and a title seldom takes three lines.
+    words, runs = collections.Counter(), collections.Counter()
+    found = collections.defaultdict(list)
+    for page in book.pages:
+        run = []
+        own = sorted((ln for ln in page.lines if ln.role == 'text' and ln.words), key=lambda ln: ln.box[1])
+        for ln in [*own, None]:
+            style = _small_bold_style(ln, page, body) if ln else None
+            if run and (style != run[-1][0] or ln.box[1] - run[-1][1].box[1] >= 2 * max(ln.box[3], run[-1][1].box[3])):
+                if len(run) >= BOLD_RUN:
+                    runs[run[0][0]] += sum(len(x.words) for _, x in run)
+                run = []
+            if style:
+                run.append((style, ln))
+                words[style] += len(ln.words)
+                found[style].append(ln)
+    return [ln for style, lines in found.items() if runs[style] >= max(SMALL_BOLD_WORDS, BOLD_RUN_SHARE * words[style]) for ln in lines]
+
+
+def _small_bold_style(ln, page, body):
+    # Gives the style of a line that is all in small bold type, because a bold word in a plain line is only a stress.
+    styles = [wd.style or '' for wd in ln.words if re.search(r'[^\W\d_]', wd.text)]
+    if not styles or not all('b' in s for s in styles) or 72 * ln.box[3] / (page.dpi or 72) >= SMALL_BOLD_TYPE * body:
+        return None
+    return 'bi' if 2 * sum('i' in s for s in styles) >= len(styles) else 'b'
+
+
 def _drop_small_bold(book):
     # The makers of text layers often take a bold font for all text in small type, such as the notes and the imprint.
     lines = [(round(72 * ln.box[3] / (page.dpi or 72), 1), ln) for page in book.pages for ln in page.lines if ln.role == 'text' and ln.words]
@@ -764,14 +796,14 @@ def _drop_small_bold(book):
         for a, b in zip(own, own[1:]):
             if id(a) in chosen and id(b) in chosen and b.box[1] - a.box[1] < 2 * max(a.box[3], b.box[3]):
                 stacked |= {id(a), id(b)}
-    if sum(len(ln.words) for own in small.values() for ln in own if id(ln) in stacked) < SMALL_BOLD_WORDS:
-        return
-    for own in small.values():
-        for ln in own:
-            # A short line in capitals can be the author above a title, and the heading rules need its bold type.
-            if len(ln.words) <= HEAD_MAX_WORDS and ln.text.isupper():
-                continue
-            ln.words = [dataclasses.replace(wd, style=wd.style.replace('b', '')) if 'b' in (wd.style or '') else wd for wd in ln.words]
+    dropped = [ln for own in small.values() for ln in own]
+    if sum(len(ln.words) for ln in dropped if id(ln) in stacked) < SMALL_BOLD_WORDS:
+        dropped = []
+    for ln in dropped + _bold_runs(book, body):
+        # A short line in capitals can be the author above a title, and the heading rules need its bold type.
+        if len(ln.words) <= HEAD_MAX_WORDS and ln.text.isupper():
+            continue
+        ln.words = [dataclasses.replace(wd, style=wd.style.replace('b', '')) if 'b' in (wd.style or '') else wd for wd in ln.words]
 
 
 def _run_ends(lines, height):
@@ -1543,6 +1575,16 @@ def _far_inside(body, small, height):
     return not any(NOTE_START.match(ln.text) and (not ln.text[0].isdigit() or _has_mark(body, ln.text)) for ln in small)
 
 
+def _stanza(body, small, height):
+    # A quoted stanza at the page foot has no mark, and its lines start inside the text, but a note starts at the edge.
+    if len(small) < 2 or any(NOTE_START.match(ln.text) or MISREAD_MARK.match(ln.text) for ln in small):
+        return False
+    left, right = (median([getattr(ln, side) for ln in body]) for side in ('left', 'right'))
+    # One long verse line or the title at the right can come near the right edge.
+    short = sum(right - ln.right >= STANZA_INSIDE * height for ln in small)
+    return 2 * short > len(small) and all(ln.left - left >= STANZA_INSIDE * height for ln in small)
+
+
 def _small_page(body, small):
     # A part of the book in smaller type, such as an afterword, has no larger text above its lines, so they are no notes.
     if len(body) < NOTE_SAME_LINES or len(small) < 2 or any(NOTE_START.match(ln.text) or MISREAD_MARK.match(ln.text) for ln in small):
@@ -1585,7 +1627,7 @@ def _notes(lines, height, pitch, foot=None, cuts=frozenset()):
             break
     if notes_from == len(order) - 1 and YEAR.fullmatch(order[-1].text):
         return lines, []
-    if NOTE_BODY_LINES <= notes_from < len(order) - 1 and _far_inside(order[:notes_from], order[notes_from:], height):
+    if NOTE_BODY_LINES <= notes_from < len(order) - 1 and (_far_inside(order[:notes_from], order[notes_from:], height) or _stanza(order[:notes_from], order[notes_from:], height)):
         notes_from = len(order)
     if foot is not None and _small_page(order[:notes_from], order[notes_from:]):
         notes_from = len(order)

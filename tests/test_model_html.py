@@ -1928,6 +1928,40 @@ class SmallTableAtTheFoot(unittest.TestCase):
         self.assertFalse(self.notes(prose(300, 12), 900))
 
 
+class QuotedStanzas(unittest.TestCase):
+    WORDS = ('The river ran past the mill', 'and all the boys went home', 'The snow lay on the hill', 'and nobody was alone')
+
+    def stanza(self, y, count=4, left=LEFT + 4 * LINE, style='bi'):
+        return [line(left, y + 36 * k, self.WORDS[k % 4], height=30, width=500 + 40 * (k % 2), style=style) for k in range(count)]
+
+    def book(self, count, foot):
+        # Each page has a stanza between two paragraphs, and plain notes of the same size at its foot.
+        pages = []
+        for n in range(1, 9):
+            y = 300 + 8 * PITCH + 40
+            after = y + 36 * count + 60
+            notes = [line(LEFT, after + 8 * PITCH + 40 + 36 * k, f'{k + 1} See the book of the old mill and the river.', height=30, width=700) for k in range(foot)]
+            pages.append(page(n, prose(300, 8, first=n) + self.stanza(y, count) + prose(after, 8, first=n + 1) + notes))
+        return blocks(classify(pages))
+
+    def test_a_stanza_in_small_bold_type_beside_plain_notes_has_no_heading(self):
+        self.assertNotIn('section_header', {kind for kind, *_ in self.book(4, 3)})
+
+    def test_single_small_bold_lines_stay_headings(self):
+        self.assertIn('section_header', {kind for kind, *_ in self.book(1, 3)})
+
+    def test_a_stanza_at_the_foot_of_a_page_is_no_note(self):
+        def notes(small):
+            return [text for kind, _, text in blocks(classify([body_page(1), page(2, prose(300, 12) + small), body_page(3)])) if kind == 'footnote']
+        y = 300 + 13 * PITCH
+        self.assertEqual(notes(self.stanza(y, style='')), [])
+        # The rest of a note of the page before starts at the edge of the text.
+        self.assertTrue(notes(self.stanza(y, left=LEFT, style='')))
+        marked = self.stanza(y, style='')
+        marked[0] = line(LEFT + 4 * LINE, y, '1 The river ran past the mill', height=30, width=500)
+        self.assertTrue(notes(marked))
+
+
 class NoteMarkInATitle(unittest.TestCase):
     def html(self, title, body='', after='', mark='1'):
         text = prose(300 + 4 * PITCH, 12)
@@ -4063,6 +4097,20 @@ class SplitRows(unittest.TestCase):
         words = model_furniture.collections.Counter({'river': 5})
         marks = [book_model.Line((450, 1400, 100, 20), t, []) for t in ('1ESS -', "'TflEASU", '_^', 'NATURAL', 'klausykla.lt', 'river 12', '1934 m.', 'McCartney', "O'Brien")]
         self.assertEqual([model_furniture._picture_mark(ln, [pic], 40, words) for ln in marks], [True, True, True] + [False] * 6)
+
+
+class NoteNumbersAfterAQuotation(unittest.TestCase):
+    def linked(self, text):
+        words = line(LEFT, 300, text).words
+        found = model_writer._note_ref([words], '2', set())
+        return found and found[0].text
+
+    def test_a_number_on_the_line_after_a_quoted_sentence_is_the_mark(self):
+        self.assertEqual(self.linked('„the river ran past the mill..." 2 and the boys'), '2')
+
+    def test_a_number_after_a_word_or_a_quoted_title_is_no_mark(self):
+        for text in ('on the day of May 2 the boys', 'they read „The Mill" 2 times'):
+            self.assertIsNone(self.linked(text))
 
 
 class NoteMarks(unittest.TestCase):

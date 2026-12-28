@@ -18,6 +18,8 @@ NOTE_NEXT = re.compile(r'[^\W\d_]|[„"«(]')
 CONTENTS_END = re.compile(r'[\s.…·_-]*\d{1,4}\s*$')
 # A note mark follows a word and its marks, such as "word1" or "„word“2" or a star after a full stop.
 NOTE_MARK = re.compile(r'(.*(?:[^\W\d_]|[)\]])[.,;:!?…"\'`“”„‘’‚«»)\]]*?)(\d{1,3}|[*†‡§])([.,;:!?…"\'`“”„‘’‚«»)\]]*)', re.S)
+# The end of a quotation of a whole sentence, because a title in quotation marks can have a number after it.
+QUOTE_CLOSED = re.compile(r'[.!?…]["“”»]$')
 # A unit or an abbreviation before a number, as in "km15" or "p.15", so that the number is no misread note mark.
 SHORT_WORD = re.compile(r'\W*(?:[^\W\d_]{1,2}|[^\W\d_]{1,4}\.)')
 
@@ -222,8 +224,8 @@ def _note_ref(paragraphs, mark, used, titles=frozenset()):
                 capital = False
             if glued and glued.group(2) == mark and (not capital or not mark.isdigit()):
                 return w, (glued.group(1), mark, glued.group(3))
-            if w.text == mark and k and re.search(r'[^\W\d_]', words[k - 1].text) and (not mark.isdigit() or _raised(w, words)):
-                # A number apart from its word can be a date such as "rugsėjo 8", so it must stand above the line.
+            if w.text == mark and k and re.search(r'[^\W\d_]', words[k - 1].text) and (not mark.isdigit() or _raised(w, words) or QUOTE_CLOSED.search(words[k - 1].text)):
+                # A number apart from its word can be a date such as "rugsėjo 8", so it must stand above the line or after a quotation.
                 return w, ('', mark, '')
     return None
 
