@@ -188,6 +188,8 @@ STANZA_GAP = 1.3
 CONTENTS_LINES = 2
 # A contents found by its page numbers needs this many titles that agree on one page offset.
 CONTENTS_OFFSET_LINES = 3
+# The title at the start of a longer entry has at least this many letters.
+ENTRY_START = 5
 # This many titles of the contents that other rules found too give the level of all its titles.
 LISTED_TITLES = 3
 CHAPTER_STARTS = 0.8
@@ -728,10 +730,25 @@ def _number_column(lines, shown, page, last):
     # The dates of a diary and the numbers of a list go up too, but their texts are not the titles of other pages.
     if len(values) < CONTENTS_ENDS or 3 * len(values) < len(lines) or values != sorted(values) or values[-1] - values[0] <= MONTH_DAYS or values[-1] > 2 * last:
         return False
+    return _titles_agree({(p - n, letters_of(t), p) for n, texts in numbers for t in texts if len(letters_of(t)) >= 3 for p in shown.get(letters_of(t), ()) if p != page})
+
+
+def _titles_agree(named):
     # A repeated note, such as "Ibid.", and the notes of one other page agree by chance, so different titles stand on different pages.
-    named = {(p - n, letters_of(t), p) for n, texts in numbers for t in texts if len(letters_of(t)) >= 3 for p in shown.get(letters_of(t), ()) if p != page}
     near = [[(key, p) for s, key, p in named if abs(s - step) <= 1] for step in {s for s, _, _ in named}]
     return any(min(len({key for key, _ in found}), len({p for _, p in found})) >= CONTENTS_OFFSET_LINES for found in near)
+
+
+def _dotted_entries(lines, shown, page):
+    # Tells whether rows of dots start with the titles of other pages, because an entry can also name an author or a translator.
+    texts = [ln.text.strip() for ln in lines]
+    ends = [(_end_number(t), letters_of(t)) for t in texts]
+    if sum(map(_leader, texts)) < CONTENTS_LEADERS or 3 * sum(bool(end or _leader(t)) for t, (end, _) in zip(texts, ends)) < 2 * len(texts):
+        return False
+    numbers = [end[0] for end, _ in ends if end]
+    if numbers != sorted(numbers):
+        return False
+    return _titles_agree({(p - end[0], key, p) for end, key in ends if end for k in range(ENTRY_START, len(key) + 1) for p in shown.get(key[:k], ()) if p != page})
 
 
 def _contents_pages(pages, size, head_pages):
@@ -800,10 +817,7 @@ def _contents_pages(pages, size, head_pages):
         # More lines than those of a long entry between two page numbers are prose.
         if ends != sorted(ends) or len(set(ends)) < 2 or run > CONTENTS_RUN:
             continue
-        # Dots and page numbers that go up over many pages are a contents, also when the entries have more words than the titles.
-        if leaders >= CONTENTS_LEADERS and leaders + len(ends) >= rows and len(set(ends)) >= CONTENTS_ENDS and MONTH_DAYS < ends[-1] - ends[0] and ends[-1] <= last:
-            shaped[n] = True
-        elif leaders >= CONTENTS_LEADERS and 2 * leaders >= rows:
+        if leaders >= CONTENTS_LEADERS and 2 * leaders >= rows:
             # The rows of a table or a form can name words of other pages, but titles stand on the pages in their order.
             place, order = 0, 0
             for numbers, _ in known:
@@ -817,7 +831,7 @@ def _contents_pages(pages, size, head_pages):
         # The dates of a diary go up too, but without a mark before the number and only to the last day of a month.
         elif len(ends) >= CONTENTS_ENDS and 4 * len(ends) >= rows and (ends[-1] - ends[0] > MONTH_DAYS or marks >= CONTENTS_ENDS):
             shaped[n] = len(agreed) >= CONTENTS_OFFSET_LINES
-    shaped.update((page.number, True) for page, lines, _ in pages if _number_column(lines, shown, page.number, last))
+    shaped.update((page.number, True) for page, lines, _ in pages if _number_column(lines, shown, page.number, last) or _dotted_entries(lines, shown, page.number))
     found = {n for n, named in named_on.items() if named >= CONTENTS_LINES and 2 * named >= words_on[n] - 1} | {n for n, sure in shaped.items() if sure}
     # A page of this shape beside a sure page of the contents is the rest of it.
     for n in sorted(shaped) + sorted(shaped, reverse=True):
@@ -1922,10 +1936,11 @@ class _Classifier:
             # OCR reads the title and its page number at the other edge as two lines of one row.
             row = (before is not None and bool(PAGE_NUMBER.fullmatch(before.text.strip())) != bool(PAGE_NUMBER.fullmatch(ln.text.strip())) and ln.left >= before.right
                    and min(before.bottom, ln.bottom) - max(before.top, ln.top) >= ROW_SHARE * min(before.height, ln.height))
-            if not row:
+            split = before is not None and bool(SPLIT_END.search(before.text)) and ln.text[:1].islower()
+            if not row and not split:
                 self.w.close()
-            # A closed block starts a new paragraph, and an open one takes the number.
-            self.w.text(ln, 'document_index')
+            join = 'space' if not split else 'glue' if self.rules.glue(before, ln) else 'hyphen'
+            self.w.text(ln, 'document_index', join=join)
             before = None if row else ln
         self.w.close()
         for _, p in self.pictures:
