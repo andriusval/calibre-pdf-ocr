@@ -255,7 +255,7 @@ BLOCK_TAG_RE = re.compile(r'<(?:/?(?:p|div|li|td|h\d|blockquote)|br)\b')
 NUMBERED_RE = re.compile(r'(?<![^\W_])([^\W\d_]{1,40})[.,]?\s(?:I|III|IV|VI{0,3}|IX|X)(?![^\W_])')
 # A source without a year repeats after this many titles, but a vitamin or a musical key has one or two words before it.
 SLASH_TITLES = 3
-STEM_LETTERS = 4
+STEM_LETTERS = 3
 SOURCE_YEAR_RE = re.compile(r'(?:(?!</?(?:p|div|li|td|h\d)\b).){0,90}?[.–—-](?:</?(?:i|b|em|strong|span)\b[^<>]*>)*\s+(?:</?(?:i|b|em|strong|span)\b[^<>]*>\s*)*(?:1[89]|20)\d\d\b', re.S)
 SLASH_COUNT = 3
 # A mark alone between two words, or a star or a caret at the end of the first one.
@@ -1295,7 +1295,7 @@ def restore_slashes(html):
 
     known = set(SLASH_WORD_RE.findall(body))
 
-    numbered = {w.lower() for w in NUMBERED_RE.findall(body)}
+    numbered = {w.lower()[:STEM_LETTERS] for w in NUMBERED_RE.findall(body)}
 
     def near(m):
         before, after = BLOCK_TAG_RE.split(body[max(0, m.start() - SLASH_NEAR):m.start('read')])[-1], BLOCK_TAG_RE.split(body[m.end():m.end() + SLASH_NEAR])[0]
@@ -1304,15 +1304,18 @@ def restore_slashes(html):
         return bool(found) and (m.group('read') == 'H' or len(found) > 1 or '//' in found)
 
     def shaped(m):
-        if m.group('read') == 'II' and (len(m.group('letter')) < 3 or m.group('letter') in numbered):
+        if m.group('read') == 'II' and (len(m.group('letter')) < 3 or m.group('letter')[:STEM_LETTERS] in numbered):
             return False
         return m.group('letter')[0].islower() and m.group('letter')[-1].islower() and m.group('word').istitle()
 
     def slashes(m):
         # A comma can show a list of names, and "II" can be a number, so these need the year or a known journal.
         return shaped(m) and bool(m.group('mark') and near(m) or len(m.group('word')) > 2 and (m.group('read') == 'H' and m.group('mark').strip(',;') or m.group('word') in known or SOURCE_YEAR_RE.match(body, m.end())))
-    if sum(bool(slashes(m)) for m in SLASH_H_RE.finditer(body)) < SLASH_COUNT:
+    sure = [m for m in SLASH_H_RE.finditer(body) if slashes(m)]
+    if len(sure) < SLASH_COUNT:
         return html, 0
+    # One volume or one king can have its "II" many times, but the titles before a journal are different.
+    twos = len({m.group('letter')[:STEM_LETTERS] for m in sure if m.group('read') == 'II'}) >= SLASH_TITLES
     befores = collections.defaultdict(set)
     for m in SLASH_H_RE.finditer(body):
         if shaped(m) and len(m.group('word')) > 3:
@@ -1321,7 +1324,7 @@ def restore_slashes(html):
 
     def fix(m):
         nonlocal count
-        if not (slashes(m) or m.group('read') == 'H' and shaped(m) and len(befores[m.group('word')]) >= SLASH_TITLES and ',' not in m.group('mark')):
+        if not (slashes(m) and (twos or m.group('read') != 'II') or m.group('read') == 'H' and shaped(m) and len(befores[m.group('word')]) >= SLASH_TITLES and ',' not in m.group('mark')):
             return m.group(0)
         count += 1
         return m.group('letter') + m.group('mark') + m.group('gap') + '//' + m.group('after')

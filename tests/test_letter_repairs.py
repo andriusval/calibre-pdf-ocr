@@ -163,7 +163,7 @@ class LostAndExtraSpaces(unittest.TestCase):
             self.assertEqual(fix(text), text)
 
     def test_a_lone_h_between_a_title_and_a_journal_is_two_slashes(self):
-        def fix(text, more='</p><p>jau / ir / kol / jau' + ' jau. H Upės' * 3):
+        def fix(text, more='</p><p>jau / ir / kol / jau' + ' jau. H Upės' * 3 + ' dieną II Upės. – 1929, metai II Upės. – 1929, namus II Upės. – 1929'):
             return word_repair.restore_slashes(body(text + more))[0][len('<html><body><p>'):][:len(text)]
         for old, new in (('į mišką. H Vaikai', 'į mišką. // Vaika'), ('<i>mišką</i> H <i>Vaikai</i>', '<i>mišką</i> // <i>Vaikai</i'), ('mišką“ H „Namai“', 'mišką“ // „Namai'), ('mišką H Vaikai. – 1929', 'mišką // Vaikai. – 192')):
             self.assertEqual(fix(old), new)
@@ -175,9 +175,10 @@ class LostAndExtraSpaces(unittest.TestCase):
             self.assertEqual(fix(old), new)
         # A number, a slash in another paragraph and a word that repeats after one word only.
         for text in ('karo II Dalis', 'jau. II Dalis', 'Paulius II Vaikai. – 1929', 'jis II Kitas / jau', 'jis, II Kitas</p><p>jau / jau', 'vitaminas H Biotin, vitamino H Biotin, vitaminui H Biotin', 'jau, H Printed, jis, H Printed, mišką, H Printed',
-                     'tomas I ir tomas II Vilnius. – 1965', 't. II Vilnius. – 1965', 'opera Il Trovatore. – 1853', 'mišką, II Vaikai 5 / 6', '<img alt="a / b / c"/>jau, II Vaikai', 'jau / ir / kol<br/>jau, II Vaikai', 'jis II Printed, jau II Printed, mišką II Printed'):
+                     'tomas I ir tomo II Vilnius. – 1965', 't. II Vilnius. – 1965', 'opera Il Trovatore. – 1853', 'mišką, II Vaikai 5 / 6', '<img alt="a / b / c"/>jau, II Vaikai', 'jau / ir / kol<br/>jau, II Vaikai', 'jis II Printed, jau II Printed, mišką II Printed'):
             self.assertEqual(fix(text), text)
-        # A book without slashes, or with few such places, does not change.
+        # The "II" of one volume stays, and so does a book without slashes or with few such places.
+        self.assertEqual(fix('tomas II Vilnius. – 1965', '</p><p>jau / ir / kol / jau' + ' jau. H Upės' * 3 + ' tomo II Upės. – 1929'), 'tomas II Vilnius. – 1965')
         self.assertEqual(fix('mišką. H Vaikai', ' jau. H Vaikai' * 5), 'mišką. H Vaikai')
         self.assertEqual(fix('mišką. H Vaikai', ' / jau / ir / kol'), 'mišką. H Vaikai')
 
