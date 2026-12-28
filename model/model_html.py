@@ -16,7 +16,7 @@ from calibre_plugins.pdf_ocr.model.model_furniture import _roman, mark_chapter_n
 from calibre_plugins.pdf_ocr.model.model_labels import _capitals, CHAPTER_LABEL, LABEL_FIRST, label_number, label_order, label_word, label_words, nested_labels, number_order, numbered_labels, numbered_titles, ordinal_labels, restarted_labels, title_numbers
 from calibre_plugins.pdf_ocr.model import book_model
 from calibre_plugins.pdf_ocr.model.model_words import join_spaced_names, space_after_marks, speech_starts
-from calibre_plugins.pdf_ocr.model.model_writer import html_document, write_html
+from calibre_plugins.pdf_ocr.model.model_writer import _inner_cuts, html_document, write_html
 from calibre_plugins.pdf_ocr.page.common import SAME_SHAPE
 
 # A heading has a gap of this many line pitches above and below it, unlike the short last line of a paragraph.
@@ -1943,6 +1943,8 @@ def _cut_notes(book, classifier):
     def number(b):
         m = NOTE_START.match(at(b.lines[0]).text.strip()) if b else None
         return int(m.group(1)) if m and m.group(1).isdigit() else None
+    # With numbers that start again on each page, the block before a note 2 can be a note 1 without its mark.
+    again = sum(number(b) == 1 for b in notes) > 1
     for b in book.blocks:
         if b.kind != 'footnote' or not b.lines:
             kept.append(b)
@@ -1951,8 +1953,15 @@ def _cut_notes(book, classifier):
         start = b_line.text.strip()
         goes_on = (id(b) in firsts and last is not None and last.lines[-1][0] == b.lines[0][0] - 1 and NOTE_START.match(at(last.lines[0]).text.strip())
                    and not NOTE_START.match(start) and not SENTENCE_END.search(a.text.strip()))
+        own, after = (number(last), number(firsts[id(b)])) if goes_on else (None, None)
+        if own is not None:
+            # A line can hold two notes, and the last one of them goes on.
+            own += len(_inner_cuts(last, lines, str(own)))
+        # A gap of one number shows a note between them with a misread mark, such as "no" for "110".
+        if goes_on and own is not None and after == own + 2:
+            goes_on = False
         # A name can start the rest of a note, and then the number of the note after it shows that no note is between them.
-        if goes_on and (start[:1].islower() or number(last) is not None and number(firsts[id(b)]) == number(last) + 1):
+        if goes_on and (start[:1].islower() or own is not None and after == own + 1 and not (own == 1 and again)):
             join = 'glue' if classifier.rules.glue(a, b_line) else 'hyphen' if SPLIT_END.search(a.text) else 'space'
             classifier._split(a, b_line, join)
             last.lines += [[*b.lines[0][:2], join, None]] + b.lines[1:]

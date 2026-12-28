@@ -4141,6 +4141,32 @@ class NotesAcrossPages(unittest.TestCase):
         self.assertEqual(len(self.notes(first, ['John Miller and the boys.', '2 See the road.'])), 2)
         self.assertEqual(len(self.notes(first, ['John Miller and the boys.', '5 See the road.'])), 3)
 
+    def test_a_note_that_shares_a_line_with_the_rest_links_on_its_own_page(self):
+        first, second = prose(300, 12, first=2), prose(300, 12, first=3)
+        for body in (first, second):
+            body[4].text += '2'
+            body[4].words[-1].text += '2'
+        foot = [line(LEFT, 300 + 15 * PITCH, t, height=28, width=RIGHT - LEFT) for t in ('1 See the book of the mill, which the boys took and', 'carried to the river. 2 See the road.')]
+        book = classify([body_page(1), page(2, [*first, foot[0]]), page(3, [*second, foot[1]]), body_page(4)])
+        refs, _ = model_writer._note_links(book, book.lines_by_page())
+        self.assertIn(id(second[4].words[-1]), refs)
+        self.assertNotIn(id(first[4].words[-1]), refs)
+
+    def test_a_note_with_a_lost_number_does_not_join(self):
+        # The numbers 109 and 111 show that the block between them is the note 110.
+        self.assertEqual(len(self.notes(['109 See the archive of the town, p. 178'], ['no John Miller, The Mill, p. 5.', '111 See the road.'])), 3)
+
+    def test_a_name_does_not_join_when_each_page_starts_again_with_one(self):
+        def foot(*texts):
+            return [line(LEFT, 300 + 15 * PITCH + 36 * k, t, height=28, width=RIGHT - LEFT) for k, t in enumerate(texts)]
+        pages = [page(1, prose(300, 12) + foot('1 See the town.')), page(2, prose(300, 12, first=2) + foot('1 See the archive of the town, p. 5')),
+                 page(3, prose(300, 12, first=3) + foot('Miller, The Old Mill, p. 7.', '2 See the road.'))]
+        self.assertEqual(len([1 for kind, *_ in blocks(classify(pages)) if kind == 'footnote']), 4)
+
+    def test_the_last_note_of_a_shared_line_goes_on(self):
+        found = self.notes(['1 See the mill. 2 See the archive of the town of'], ['Miller, The Old Mill, p. 7.', '3 See the road.'])
+        self.assertEqual(len(found), 2)
+
     def test_other_notes_stay_apart(self):
         self.assertEqual(len(self.notes(['1 See the book of the mill.'], ['carried to the river.', '2 See the road.'])), 3)
         self.assertEqual(len(self.notes(['1 See the book of the mill and'], ['2 See the road of the river.'])), 2)

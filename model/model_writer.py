@@ -136,9 +136,10 @@ def _note_links(book, lines):
         m = NOTE_START.match(lines[number][i].text.strip())
         if not m:
             continue
-        marks = [m.group(1)] + [mark for _, _, mark in _inner_cuts(b, lines, m.group(1))]
+        # The rest of a note can share its line with the next note, and then the mark of that note is on the later page.
+        marks = [(number, m.group(1))] + [(b.lines[n][0], mark) for n, _, mark in _inner_cuts(b, lines, m.group(1))]
         notes[id(b)] = []
-        for mark in marks:
+        for number, mark in marks:
             # A name such as "WINDOWS95" can be a title, so a mark in the text of the page comes first.
             found = _note_ref(text.get(number, ()), mark, used) or _note_ref(text.get(number, ()), mark, used, titles)
             name = None
@@ -147,7 +148,7 @@ def _note_links(book, lines):
                 used.add(id(found[0]))
                 refs[id(found[0])] = found[1] + (name,)
             notes[id(b)].append((mark, name))
-    _misread_refs(book, text, refs, notes)
+    _misread_refs(book, lines, text, refs, notes)
     return refs, notes
 
 
@@ -160,14 +161,16 @@ def _one_digit_off(a, b):
     return len(a) == len(b) and sum(x != y for x, y in zip(a, b)) == 1
 
 
-def _misread_refs(book, text, refs, notes):
+def _misread_refs(book, lines, text, refs, notes):
     # OCR misreads a digit of a small raised number, as in "18" for "28", and the note at the page foot has the right one.
     lost, every = collections.defaultdict(list), collections.defaultdict(list)
     for b in book.blocks:
-        for k, (mark, name) in enumerate(notes.get(id(b), ())):
-            every[b.lines[0][0]].append(mark)
+        found = notes.get(id(b), ())
+        pages = [b.lines[0][0]] + [b.lines[n][0] for n, _, _ in _inner_cuts(b, lines, found[0][0])] if found else []
+        for k, ((mark, name), page) in enumerate(zip(found, pages)):
+            every[page].append(mark)
             if name is None and mark.isdigit() and len(mark) > 1:
-                lost[b.lines[0][0]].append((b, k, mark, len(every[b.lines[0][0]]) - 1))
+                lost[page].append((b, k, mark, len(every[page]) - 1))
     for number, items in lost.items():
         marks = [(w, m) for words in text.get(number, ()) for w in words if id(w) not in refs and (m := NOTE_MARK.fullmatch(w.text)) and not m[1][-1].isupper() and not SHORT_WORD.fullmatch(m[1])]
         for b, k, mark, at in items:
