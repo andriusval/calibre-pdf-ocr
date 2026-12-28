@@ -63,6 +63,8 @@ HEAD_ALIAS_LETTERS = 5
 HEAD_ALIAS_EXTRA = 3
 # A head of two pages can be a repeated caption, so only a head of more pages takes the rare ways of its letters.
 HEAD_ALIAS_PAGES = 3
+# OCR cuts a short piece off a word, but two longer parts can be two real words.
+CUT_PIECE = 2
 # A line with this part of the usual line height has the size of the text, so a small part beside it proves nothing.
 BODY_SIZE = 0.95
 # Each word of a misread head keeps at least this part of the letters of the true word, as "ččuuskk" for "cusk".
@@ -161,6 +163,9 @@ def _head_words(text):
 
 
 def _misread(words, head):
+    # OCR can cut one word of the head in two, but an added word makes the line longer than the head.
+    if len(words) == len(head) + 1:
+        return any(min(len(words[k]), len(words[k + 1])) <= CUT_PIECE and len(words[k] + words[k + 1]) <= len(head[k]) and _misread(words[:k] + [words[k] + words[k + 1]] + words[k + 2:], head) for k in range(len(head)))
     # A misread keeps each word of the head with a few wrong letters, but a title such as "CHAPTER TWO" has another word.
     return len(words) == len(head) and all(difflib.SequenceMatcher(None, a, b).ratio() >= HEAD_WORD_RATIO for a, b in zip(words, head))
 
@@ -461,8 +466,20 @@ class _Furniture:
             side = sorted(self.found[key(ln)].sides[page.number % 2])
             # With an even count, the higher of the two middle places counts, because half of the pages of one side can start short chapters.
             return place == 'top' and bool(side) and self.place_of(ln, place, page) > side[(len(side) - 1) // 2] + HEAD_LOWER * step
+
+        def placed(ln):
+            away = self.place_of(ln, place, page) - median(self.found[key(ln)].places, 0)
+            if abs(away) <= HEAD_PLACE * step:
+                return True
+            # A cropped page can have its head nearer to the edge, but a similar title or a salutation in the text has another usual place.
+            edge = self.edge.get((place, page.number % 2), 0)
+            if (place != 'top' or away > 0 or key(ln)[0] != letters_of(ln.text) or self.place_of(ln, place, page) > edge
+                    or median(self.found[key(ln)].places, 0) > edge + HEAD_LOWER * step):
+                return False
+            # The first page with these words can have the title at the edge.
+            return any(0 < page.number - n <= REPEAT_SPAN for n in self.found[key(ln)].pages)
         return [ln for ln in row if key(ln) in self.heads and id(ln) not in self.numerals and id(ln) not in self.names and not opens(ln) and ln.box[3] * scale < HEAD_SIZE * self.height
-                and abs(self.place_of(ln, place, page) - median(self.found[key(ln)].places, 0)) <= HEAD_PLACE * step
+                and placed(ln)
                 and self.place_of(ln, place, page) <= self.edge.get((place, page.number % 2), 0) + HEAD_PLACE * step]
 
     def numbered_elsewhere(self, ln, page):

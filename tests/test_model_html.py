@@ -1550,6 +1550,31 @@ class PageNumbers(unittest.TestCase):
         self.assertEqual(self.top_roles(['Article 3', '', 'Article 11', 'Article 16', '', 'Article 26'], 'Article 9'), ['text'] * 4)
         self.assertEqual(self.top_roles(['3 day', '', '', '4 day', '', '', '', '6 day']), ['text'] * 3)
 
+    def headed(self, heads):
+        # Each head is the text and the place of the top line of a page.
+        return [page(n, [line(LEFT, y, text, LINE, 700)] + prose(max(600, y + 200), 20, first=n)) for n, (text, y) in enumerate(heads, 1)]
+
+    def head_roles(self, heads):
+        return [p.lines[0].role for p in classify(self.headed(heads)).pages]
+
+    def test_head_nearer_to_the_edge_on_a_cropped_page_goes(self):
+        usual = [('The Old Mill', 300)] * 6
+        self.assertEqual(self.head_roles(usual + [('The Old Mill', 60)]), ['running_head'] * 7)
+        # The first page with the words can have the title at the edge.
+        self.assertEqual(self.head_roles([('The Old Mill', 60)] + usual)[0], 'text')
+
+    def test_repeated_line_or_similar_title_nearer_to_the_edge_stays(self):
+        other = [(f'{word} river house', 300) for word in ('Red', 'Tall', 'Quiet', 'Open')]
+        for y in (100, 300, 600):
+            self.assertEqual(self.head_roles([('Dear friend of mine', 900), ('Dear friend of mine', 900), *other, ('Dear friend of mine', y)])[-1], 'text')
+        self.assertEqual(self.head_roles([('The White River', 300)] * 6 + [('The White Rider', 60)])[-1], 'text')
+
+    def test_cut_word_of_a_head_goes(self):
+        usual = [('The Old Windmill', 300)] * 4
+        self.assertEqual(self.head_roles([*usual, ('The Old Windmi l', 300)])[-1], 'running_head')
+        for words, head in ((['chapter', 'v'], ['chapter']), (['the', 'old', 'windmill', 'burns'], ['the', 'old', 'windmill']), (['chapter', 'seven', 'ten'], ['chapter', 'seventeen'])):
+            self.assertFalse(model_furniture._misread(words, head))
+
     def test_running_heads_with_numbers_that_repeat_or_follow_the_pages_go(self):
         self.assertEqual(self.top_roles(['Chapter 1', 'Chapter 1', 'Chapter 2', 'Chapter 2', 'Chapter 3']), ['running_head'] * 5)
         self.assertEqual(self.top_roles(['The Old Mill 21', '', 'The Old Mill 23', '', 'The Old Mill 25']), ['running_head'] * 3)
