@@ -245,8 +245,9 @@ LONGEST_RANGE = 150
 SLASH_RE = re.compile(r'(?<=\s)//?(?=\s)')
 # The marks of italic text can stand between the "H" and the words beside it.
 SLASH_H_RE = re.compile(
-    r'(?P<before>[^\W\d_A-Z][^\w\s<>&]{0,3}(?:</?(?:i|b|em|strong|span)\b[^<>]*>)*\s(?:</?(?:i|b|em|strong|span)\b[^<>]*>)*)H'
-    r'(?P<after>(?:</?(?:i|b|em|strong|span)\b[^<>]*>)*\s(?:</?(?:i|b|em|strong|span)\b[^<>]*>)*(?=[„“"«]?(?P<word>[^\W\d_a-z][^\W\d_A-Z]{2,})))')
+    r'(?P<letter>[^\W\d_])(?P<mark>[.,;!?…)“”"»]{0,3}(?:</(?:i|b|em|strong|span)>)*)(?P<gap>\s(?:</?(?:i|b|em|strong|span)\b[^<>]*>)*)H'
+    r'(?P<after>(?:</?(?:i|b|em|strong|span)\b[^<>]*>)*\s(?:</?(?:i|b|em|strong|span)\b[^<>]*>)*(?=[„“"«]?(?P<word>[^\W\d_]{3,})))')
+SOURCE_YEAR_RE = re.compile(r'(?:(?!</?(?:p|div|li|td|h\d)\b).){0,90}\b(?:1[89]|20)\d\d\b', re.S)
 SLASH_COUNT = 3
 # A mark alone between two words, or a star or a caret at the end of the first one.
 SPECK_RE = re.compile(r'(?<![^\s„“"(«])(?P<before>[^\W\d_]{2,})(?P<comma>,?)(?:\s(?P<mark>[■□▪•^*.])|(?P<glued>[*^]))\s(?=(?P<after>[^\W\d_]{2,})(?![^\W_]))')
@@ -1279,11 +1280,24 @@ def lower_inner_i(html, recognized):
 def restore_slashes(html):
     # OCR reads "//" between a title and its journal, or between two stanzas in one line, as one "H".
     head, body = _split_body(html)
-    # Only a book that has slashes of its own shows them, because a lone H can be an initial or a vitamin.
-    if len(SLASH_RE.findall(body)) < SLASH_COUNT or len(SLASH_H_RE.findall(body)) < SLASH_COUNT:
+    # Only a book that has slashes of its own shows them, because a lone H can be an initial, a key or a vitamin.
+    if len(SLASH_RE.findall(body)) < SLASH_COUNT:
         return html, 0
-    body, count = SLASH_H_RE.subn(lambda m: m.group('before') + '//' + m.group('after'), body)
-    return head + body, count
+
+    def slashes(m):
+        # Without a mark before it, the "H" stands in a source only if a year comes after the title of the journal.
+        return m.group('letter').islower() and m.group('word').istitle() and (m.group('mark') or SOURCE_YEAR_RE.match(body, m.end()))
+    if sum(bool(slashes(m)) for m in SLASH_H_RE.finditer(body)) < SLASH_COUNT:
+        return html, 0
+    count = 0
+
+    def fix(m):
+        nonlocal count
+        if not slashes(m):
+            return m.group(0)
+        count += 1
+        return m.group('letter') + m.group('mark') + m.group('gap') + '//' + m.group('after')
+    return head + SLASH_H_RE.sub(fix, body), count
 
 
 def join_year_digits(html):
