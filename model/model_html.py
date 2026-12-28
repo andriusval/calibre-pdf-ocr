@@ -800,7 +800,10 @@ def _contents_pages(pages, size, head_pages):
         # More lines than those of a long entry between two page numbers are prose.
         if ends != sorted(ends) or len(set(ends)) < 2 or run > CONTENTS_RUN:
             continue
-        if leaders >= CONTENTS_LEADERS and 2 * leaders >= rows:
+        # Dots and page numbers that go up over many pages are a contents, also when the entries have more words than the titles.
+        if leaders >= CONTENTS_LEADERS and leaders + len(ends) >= rows and len(set(ends)) >= CONTENTS_ENDS and MONTH_DAYS < ends[-1] - ends[0] and ends[-1] <= last:
+            shaped[n] = True
+        elif leaders >= CONTENTS_LEADERS and 2 * leaders >= rows:
             # The rows of a table or a form can name words of other pages, but titles stand on the pages in their order.
             place, order = 0, 0
             for numbers, _ in known:
@@ -1914,9 +1917,16 @@ class _Classifier:
 
     def _contents(self, lines):
         # The lines of a printed table of contents stay lines, and its titles are not chapters.
+        before = None
         for ln in lines:
-            self.w.close()
+            # OCR reads the title and its page number at the other edge as two lines of one row.
+            row = (before is not None and bool(PAGE_NUMBER.fullmatch(before.text.strip())) != bool(PAGE_NUMBER.fullmatch(ln.text.strip())) and ln.left >= before.right
+                   and min(before.bottom, ln.bottom) - max(before.top, ln.top) >= ROW_SHARE * min(before.height, ln.height))
+            if not row:
+                self.w.close()
+            # A closed block starts a new paragraph, and an open one takes the number.
             self.w.text(ln, 'document_index')
+            before = None if row else ln
         self.w.close()
         for _, p in self.pictures:
             self.w.picture(p, wait=False)

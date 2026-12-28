@@ -3028,17 +3028,17 @@ class Contents(unittest.TestCase):
             pages.append(body_page(4 + 2 * k))
         book = classify(pages)
         index = [text for kind, _, text in blocks(book) if kind == 'document_index']
-        self.assertEqual(len(index), len(lines))
-        self.assertIn('Pirmas skyrius', index)
+        # The number goes on with the title in the same row.
+        self.assertEqual(len(index), len(lines) - len(titles))
+        self.assertIn('Pirmas skyrius 5', index)
         heads = [(level, text) for kind, level, text in blocks(book) if kind == 'section_header']
         self.assertEqual(heads, [(1, t) for t in titles])
-        # Each title of the contents links to its heading, but a part label and a page number have no link.
+        # Each title of the contents links to its heading, but a part label has no link.
         out = model_writer.write_html(book)
         for k, t in enumerate(titles):
-            self.assertIn(f'<p><a href="#page_{3 + 2 * k}">{t}</a></p>', out)
+            self.assertIn(f'<p><a href="#page_{3 + 2 * k}">{t} {5 + 4 * k}</a></p>', out)
             self.assertIn(f'<h2 class="chapter" id="page_{3 + 2 * k}">{t}</h2>', out)
         self.assertNotIn('>1 DALIS</a>', out)
-        self.assertNotIn('>5</a>', out)
 
     def test_contents_page_at_the_end_of_the_book(self):
         # Many Lithuanian books print the contents after the last chapter, so the titles are on earlier pages.
@@ -4117,6 +4117,17 @@ class PlayHeadings(unittest.TestCase):
             return [b[2] for b in blocks(classify([contents, *chapters, body_page(60), body_page(61)])) if b[0] == 'document_index']
         self.assertEqual(found(places), [f'{n} {t}' for n, t in zip(places, titles)])
         self.assertEqual(found(places, alone=True), [x for n, t in zip(places, titles) for x in (str(n), t)])
+        # The number at the right edge of the same row goes on with its title.
+        rows = [x for k, (title, n) in enumerate(zip(titles, places)) for x in (line(300, 300 + 80 * k, title, 34, 30 * len(title)), line(2000, 300 + 80 * k, str(n), 34, 50))]
+        chapters = [page(n + 1, [line(900, 300, title, 70, 600), *prose(600, 20)]) for title, n in zip(titles, places)]
+        joined = [b[2] for b in blocks(classify([page(1, rows), *chapters, body_page(60), body_page(61)])) if b[0] == 'document_index']
+        self.assertEqual(joined, [f'{t} {n}' for n, t in zip(places, titles)])
+        # Entries with dots and rising page numbers are a contents, also when they have more words than the titles.
+        def dotted(numbers):
+            texts = [f'{t} by Anna Miller ' + '.' * 40 + f' {n}' for t, n in zip(titles, numbers)]
+            pages = [page(1, [line(300, 300 + 80 * k, t, 34, 1700) for k, t in enumerate(texts)]), *(body_page(n) for n in range(2, 62))]
+            return sum(b[0] == 'document_index' for b in blocks(classify(pages)))
+        self.assertEqual((dotted(places), dotted([40, 3, 25, 9, 14, 1])), (6, 0))
         # The numbers of a list are not the pages of the titles.
         self.assertEqual(found(places, names=['Bread', 'Milk', 'Six eggs', 'Butter', 'Some salt', 'Tea']), [])
 
