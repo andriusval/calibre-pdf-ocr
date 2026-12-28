@@ -129,6 +129,13 @@ TWO_EDGES = 0.8
 POEM_CAPITALS = 0.8
 # This many lines at one indent, and then at another one, are two stanzas.
 STANZA_LINES = 3
+# A quoted poem starts this part of the text width right of the prose, on a page with this many full lines.
+DEEP_INDENT = 0.1
+DEEP_PROSE = 4
+DEEP_LINES = 2
+DEEP_STARTS = 0.6
+DEEP_ENDS = 0.6
+SPEAKER_MARK = re.compile(r'[^\W\d_]+\.?:')
 # Free verse has no capitals at the line starts, so it needs more lines, and this many that go on with a sentence.
 FREE_VERSE_LINES = 6
 FREE_VERSE_PAIRS = 3
@@ -504,6 +511,51 @@ def _two_edges(lines, height):
     first = largest(lefts)
     taken = set(first)
     return len(first) + len(largest([x for x in lefts if x not in taken]))
+
+
+def _deep_poems(lines, left, right, rules):
+    # A poem in a page of prose stands far right of a new paragraph, with one left edge and different line ends.
+    found = set()
+    if left is None or right is None:
+        return found
+    width, near = right - left, SAME_LEFT * rules.height
+    # Without some full lines of prose, the sides of the text are not known.
+    if width <= 0 or sum(ln.left - left <= near and right - ln.right <= near for ln in lines) < DEEP_PROSE:
+        return found
+
+    def most(values):
+        return max((sum(abs(a - b) <= near for b in values) for a in values), default=0)
+
+    def close(run):
+        n = len(run)
+        if n < DEEP_LINES or any(ln.text.rstrip()[-1:] in '-¬' for ln in run[:-1]):
+            return
+        middles = [(ln.left + ln.right) / 2 for ln in run]
+        starts, ends = most([ln.left for ln in run]), most([ln.right for ln in run[:-1]])
+        if 5 * sum(ln.text[:1] in '-–—' for ln in run) >= n:
+            return
+        upper = sum(ln.text.lstrip(QUOTES + '„ ')[:1].isupper() for ln in run)
+        # A short run can be an author with a title, or a dialogue, so it needs the end of a sentence and no speakers.
+        if n < VERSE_MIN_LINES and (upper < n or not SENTENCE_END.search(run[-1].text) or any(SPEAKER_MARK.match(ln.text) or ln.text.isupper() for ln in run)):
+            return
+        # The lines of a title have one middle, the lines of a quote in prose have one end, and an address has numbers.
+        if (starts < max(DEEP_LINES, DEEP_STARTS * n) or n > 3 and ends > DEEP_ENDS * n or most(middles) == n and starts < n
+                or sum(any(c.isdigit() for c in ln.text) for ln in run) * 5 >= n):
+            return
+        found.update(id(ln) for ln in run)
+    run = []
+    for ln in lines:
+        if run and (run[-1].part is not ln.part or not 0 < ln.top - run[-1].top <= SCENE_GAP * rules.pitch):
+            close(run)
+            run = []
+        if (ln.left - left > DEEP_INDENT * width and right - ln.right > SHORT_END * rules.height and id(ln.line) not in rules.speakers
+                and not BLOCK_ITEM.match(ln.text) and not rules.heading(ln, left, right)):
+            run.append(ln)
+        else:
+            close(run)
+            run = []
+    close(run)
+    return found
 
 
 def _poem_parts(lines, left, right, rules):
@@ -1871,7 +1923,7 @@ class _Classifier:
         self.over, long_lines = _runovers(rest, rules.height, rules.runovers) if rules.poems else (set(), False)
         self.verse = self.verse or long_lines
         self.verse_width = max(ln.right for ln in rest) - min(ln.left for ln in rest) if self.verse else 0
-        self.poem = set() if self.verse or self.centered else _poem_parts(self.text_lines, self.left, self.right, rules)
+        self.poem = set() if self.verse or self.centered else _poem_parts(self.text_lines, self.left, self.right, rules) | _deep_poems(self.text_lines, self.left, self.right, rules)
         self.stanzas = _indent_stanzas([ln for ln in rest if self.verse or id(ln) in self.poem], rules.height)
         # A page with empty lines between all paragraphs uses them as layout, so a one-line scene break needs the only such gap.
         self.line_gaps = sum(SCENE_LINE * rules.pitch <= b.top - a.top <= SCENE_MAX * rules.pitch for a, b in zip(self.text_lines, self.text_lines[1:]))

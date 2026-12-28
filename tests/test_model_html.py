@@ -2103,6 +2103,12 @@ class PoemsInProse(unittest.TestCase):
                      self.SONG[:3]):
             self.assertEqual(self.verses([(LEFT + 150, t) for t in rows])[0], [], rows)
 
+    def test_a_poem_far_right_of_the_prose_needs_fewer_lines_and_no_capitals(self):
+        for rows in (('The river sings its song,', 'And lets the small birds go.'), ('of the river that goes', 'past the old mill and', 'down to the', 'cold sea')):
+            self.assertEqual(self.verses([(LEFT + 400, t) for t in rows])[0], [' '.join(rows)], rows)
+        for rows in (('Anna Hill', 'The river and the mill'), ('A.: Where is the river', 'B.: Behind the hills.'), ('- Where is it?', '- It is there.'), self.SONG[:1]):
+            self.assertEqual(self.verses([(LEFT + 400, t) for t in rows])[0], [], rows)
+
     def test_a_whole_page_of_verse_with_two_edges(self):
         rows = [(LEFT + 600 + 80 * (k // 4 % 2), t) for k, t in enumerate((self.SONG + self.SECOND) * 3)]
         book = classify([body_page(1), page(2, [line(x, 300 + k * PITCH, t) for k, (x, t) in enumerate(rows)]), body_page(3)])
