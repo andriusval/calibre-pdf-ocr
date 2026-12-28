@@ -228,6 +228,12 @@ class PhotoGroups(unittest.TestCase):
             kept, _, _ = picture_cut.cut_pictures(lambda box, lossless: b'data', 300, [(180, 1390, 1344, 540)], [texts[0], mark, texts[1]], [])
             self.assertEqual(len(kept), count)
 
+    def test_a_large_number_above_a_small_caption_stays(self):
+        for y, height in ((130, 60), (140, 45), (135, 40)):
+            texts = [(200, y, 120, height, '1863'), (200, 200, 200, 20, 'the keeper of the mill')]
+            kept, _, _ = picture_cut.cut_pictures(lambda box, lossless: b'data', 300, [(100, 100, 800, 900)], texts, [])
+            self.assertEqual([line[4] for line in kept], ['1863', 'the keeper of the mill'])
+
     def test_a_table_with_shaded_cells_stays_text(self):
         words = [(300 + 400 * k, 300 + 200 * n) for k in range(2) for n in range(8)]
         self.assertEqual(self.found((200, 200, 1200, 1900), words=words, shade=90), [])
