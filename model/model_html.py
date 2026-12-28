@@ -141,6 +141,10 @@ DEEP_ENDS = 0.6
 SET_OFF_GAP = 1.25
 SET_OFF_ROOM = 0.1
 SET_OFF_LINES = 12
+# On a page with verse and prose, the verse lines have at most this part of the width of the prose.
+PROSE_BESIDE = 0.75
+PROSE_LINES = 1
+SAME_WIDTH = 2
 # A title has at least this part of the type size of the author above it, in at least this number of articles.
 AUTHOR_TITLE = 1.5
 AUTHOR_TITLES = 5
@@ -320,6 +324,8 @@ class _Rules:
         self.strays = strays
         # True when the book has an empty line between most paragraphs, so that it has no meaning.
         self.spaced = False
+        # The usual width of the pages of prose, or 0 in a book without them.
+        self.prose_width = 0
         # True when most pages of the book are verse.
         self.poems = False
         # The ids of the note lines in the body type that cut a sentence.
@@ -585,6 +591,35 @@ def _deep_poems(lines, left, right, rules):
             run = []
     close(run)
     return found
+
+
+def _prose_between(lines, rules):
+    # An essay can have a page with more verse than prose, and there only the lines from edge to edge show the prose.
+    if not lines:
+        return set(), None, None
+    left, right, near = min(ln.left for ln in lines), max(ln.right for ln in lines), rules.height
+    # The longest lines of free verse meet the same edge by chance, but not at the width of the prose of the book.
+    if not rules.prose_width or abs(right - left - rules.prose_width) > SAME_WIDTH * near:
+        return set(), None, None
+    runs, run = [], []
+    for ln in lines:
+        full = right - ln.right <= near
+        # The first line of a paragraph has an indent, and its next lines start at the left edge of the page.
+        if run and ln.part is run[-1].part and right - run[-1].right <= near and ln.left - left <= SAME_LEFT * near and 0 < ln.top - run[-1].top <= SET_OFF_GAP * rules.pitch:
+            run.append(ln)
+            continue
+        runs.append(run)
+        run = [ln] if full and ln.left - left <= INDENT_MAX * near else []
+    # Two lines of a play or of a poem can start with capitals, but some line of a paragraph starts in lower case.
+    runs = [run for run in runs + [run] if any(ln.text[:1].islower() for ln in run[1:])]
+    prose = {id(ln) for run in runs for ln in run}
+    verse = [ln for ln in lines if id(ln) not in prose]
+    # Long verse lines come near the right edge too, so the other lines must be clearly shorter and stand apart from the edge.
+    if (sum(right - ln.right <= near for run in runs for ln in run) < PROSE_LINES or len(verse) < DEEP_LINES
+            or median([ln.width for ln in verse]) > PROSE_BESIDE * (right - left)
+            or 2 * sum(ln.left - left >= INDENT_MIN * near for ln in verse) < len(verse)):
+        return set(), None, None
+    return prose, left, right
 
 
 def _set_off_poems(lines, left, right, rules):
@@ -1670,12 +1705,15 @@ def classify(book, log, outline=()):
     head_pages = _head_pages(book)
     contents = _contents_pages(pages, size, head_pages)
     rules.cuts = _cutting_notes(pages, scales, height, pitch)
-    body = []
+    body, widths = [], []
     for page, lines, _ in pages:
         if page.number not in contents:
             left, right = body_edges(lines, height)
+            if left is not None and 2 * sum(rules.full(ln, right) for ln in lines) > len(lines):
+                widths.append(right - left)
             # Only body lines make a list, so a footnote or a heading with a number does not complete a run.
             body += [ln for ln in _notes(lines, height, pitch, cuts=rules.cuts)[0] if not rules.heading(ln, left, right)]
+    rules.prose_width = median(widths, 0)
     rules.poems = _poem_book(pages, scales, rules, contents)
     rules.runovers = rules.poems and _book_runovers(pages, rules.height)
     titles_of = model_contents.Titles().find(pages, contents, HEAD_SPACE * pitch)
@@ -2099,7 +2137,12 @@ class _Classifier:
         self.verse = self.verse or long_lines
         self.verse_width = max(ln.right for ln in rest) - min(ln.left for ln in rest) if self.verse else 0
         self.poem = set()
-        if not (self.verse or self.centered):
+        between, left, right = _prose_between(rest, rules) if self.verse and not rules.poems else (set(), None, None)
+        if between:
+            # The page is prose with poems, so its paragraphs get their joins, and all other lines stay verse.
+            self.verse, self.left, self.right = False, left, right
+            self.poem = {id(ln) for ln in rest if id(ln) not in between}
+        if not (self.verse or self.centered or between):
             # The text beside a picture has a far left edge and ragged ends too.
             deep = _deep_poems(self.text_lines, self.left, self.right, rules) - set(self.side) - self.wrapped
             set_off = _set_off_poems(self.text_lines, self.left, self.right, rules) - set(self.side) - self.wrapped if self.prose else set()
