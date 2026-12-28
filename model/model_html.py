@@ -1817,6 +1817,7 @@ def classify(book, log, outline=()):
     # The word repair joins a word with a capital after its hyphen only where the hyphen was at a line end.
     book.line_splits = c.line_splits
     cut = _cut_titles(book, c)
+    notes = _cut_notes(book, c)
     authors = _author_titles(book)
     titles = _title_pages(book)
     repeated = _quoted_speakers(book) + _repeated_heads(book, size)
@@ -1848,7 +1849,7 @@ def classify(book, log, outline=()):
     log.info(f'PDF OCR: own HTML: the printed contents show {listed} more titles and the first words of {len(titles_of.first)} texts')
     log.info(f'PDF OCR: own HTML: {even} titles get the level of the chapters like them, {titles} title page lines and {repeated} repeated lines are text, {demoted} frequent small headings are subheadings, {raised} titles above numbers are chapters, {nested} labels go below other labels, '
              f'{numbered} chapter numbers repaired by their order, {cut} titles joined to the rest of a split word, {short} titles share the screen of a short text')
-    log.info(f'PDF OCR: own HTML: {c.heads} headings, {c.notes} footnote lines, {c.joins} paragraphs joined across a page break, '
+    log.info(f'PDF OCR: own HTML: {c.heads} headings, {c.notes} footnote lines, {notes} notes joined across a page break, {c.joins} paragraphs joined across a page break, '
              f'{c.glued} words joined at a line end, {c.verses} verse pages, {c.starts} chapters without a title, {c.scenes} scene breaks, {c.gaps} other empty lines')
 
 
@@ -1923,6 +1924,45 @@ def _cut_titles(book, classifier):
             classifier.starts += b.chapter
         blocks.append(b)
     book.blocks = blocks
+    return count
+
+
+def _cut_notes(book, classifier):
+    # A long note goes on at the foot of the next page without a mark, and a reader has to get it as one note.
+    lines, count, last, kept = book.lines_by_page(), 0, None, []
+    firsts, seen = {}, set()
+    notes = [b for b in book.blocks if b.kind == 'footnote' and b.lines]
+    for b, after in zip(notes, [*notes[1:], None]):
+        if b.lines[0][0] not in seen:
+            seen.add(b.lines[0][0])
+            firsts[id(b)] = after
+
+    def at(ref):
+        return lines[ref[0]][ref[1]]
+
+    def number(b):
+        m = NOTE_START.match(at(b.lines[0]).text.strip()) if b else None
+        return int(m.group(1)) if m and m.group(1).isdigit() else None
+    for b in book.blocks:
+        if b.kind != 'footnote' or not b.lines:
+            kept.append(b)
+            continue
+        a, b_line = at(last.lines[-1]) if last else None, at(b.lines[0])
+        start = b_line.text.strip()
+        goes_on = (id(b) in firsts and last is not None and last.lines[-1][0] == b.lines[0][0] - 1 and NOTE_START.match(at(last.lines[0]).text.strip())
+                   and not NOTE_START.match(start) and not SENTENCE_END.search(a.text.strip()))
+        # A name can start the rest of a note, and then the number of the note after it shows that no note is between them.
+        if goes_on and (start[:1].islower() or number(last) is not None and number(firsts[id(b)]) == number(last) + 1):
+            join = 'glue' if classifier.rules.glue(a, b_line) else 'hyphen' if SPLIT_END.search(a.text) else 'space'
+            classifier._split(a, b_line, join)
+            last.lines += [[*b.lines[0][:2], join, None]] + b.lines[1:]
+            count += 1
+            if b.anchor is not None:
+                kept.append(book_model.Block('page_anchor', b.anchor))
+            continue
+        last = b
+        kept.append(b)
+    book.blocks = kept
     return count
 
 

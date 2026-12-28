@@ -4118,6 +4118,34 @@ class SplitRows(unittest.TestCase):
         self.assertEqual([model_furniture._picture_mark(ln, [pic], 40, words) for ln in marks], [True, True, True] + [False] * 6)
 
 
+class NotesAcrossPages(unittest.TestCase):
+    def notes(self, first, second):
+        def with_notes(n, texts):
+            foot = [line(LEFT, 300 + 15 * PITCH + 36 * k, t, height=28, width=RIGHT - LEFT) for k, t in enumerate(texts)]
+            return page(n, prose(300, 12, first=n) + foot)
+        book = classify([body_page(1), with_notes(2, first), with_notes(3, second), body_page(4)])
+        self.html = model_html.write_html(book)
+        return [text for kind, _, text in blocks(book) if kind == 'footnote']
+
+    def test_a_note_goes_on_at_the_foot_of_the_next_page(self):
+        found = self.notes(['1 See the book of the mill, which the boys took and'], ['carried to the river.', '2 See the road.'])
+        self.assertEqual(found, ['1 See the book of the mill, which the boys took and carried to the river.', '2 See the road.'])
+        self.assertIn('took and carried to the river.</p>', self.html)
+
+    def test_a_split_word_of_a_note_gets_whole(self):
+        self.notes(['1 See the book of the mill and the long ri-'], ['ver in the town.', '2 See the road.'])
+        self.assertIn('the long river in the town.', self.html)
+
+    def test_a_name_goes_on_only_before_the_next_number(self):
+        first = ['1 See the book of the mill that belongs to']
+        self.assertEqual(len(self.notes(first, ['John Miller and the boys.', '2 See the road.'])), 2)
+        self.assertEqual(len(self.notes(first, ['John Miller and the boys.', '5 See the road.'])), 3)
+
+    def test_other_notes_stay_apart(self):
+        self.assertEqual(len(self.notes(['1 See the book of the mill.'], ['carried to the river.', '2 See the road.'])), 3)
+        self.assertEqual(len(self.notes(['1 See the book of the mill and'], ['2 See the road of the river.'])), 2)
+
+
 class NoteNumbersAfterAQuotation(unittest.TestCase):
     def linked(self, text):
         words = line(LEFT, 300, text).words
