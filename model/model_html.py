@@ -12,7 +12,7 @@ from calibre_plugins.pdf_ocr.model import model_contents, model_outline
 from calibre_plugins.pdf_ocr.model.model_captions import mark_captions
 from calibre_plugins.pdf_ocr.model.model_separators import mark_separators
 from calibre_plugins.pdf_ocr.model.model_furniture import _roman, mark_chapter_numbers, mark_furniture, mark_head_leads, mark_lone_sheet_marks, mark_misread_numbers, mark_noise, mark_numbered_edges, mark_numbered_heads, mark_order_marks, mark_section_numbers, play_names, mark_sheet_marks, mark_title_numbers
-from calibre_plugins.pdf_ocr.model.model_labels import _capitals, CHAPTER_LABEL, LABEL_FIRST, label_number, label_order, label_word, label_words, nested_labels, number_order, numbered_labels, numbered_titles, ordinal_labels, title_numbers
+from calibre_plugins.pdf_ocr.model.model_labels import _capitals, CHAPTER_LABEL, LABEL_FIRST, label_number, label_order, label_word, label_words, nested_labels, number_order, numbered_labels, numbered_titles, ordinal_labels, restarted_labels, title_numbers
 from calibre_plugins.pdf_ocr.model import book_model
 from calibre_plugins.pdf_ocr.model.model_writer import html_document, write_html
 from calibre_plugins.pdf_ocr.page.common import SAME_SHAPE
@@ -52,6 +52,8 @@ NOTE_BODY_LINES = 5
 NOTE_GAP = 1.3
 # Small lines at least this part as high as the lines above them have the same type.
 NOTE_SAME_TYPE = 0.9
+# One or two lines above them can be the end of a paragraph without tall letters, so they do not show the type.
+NOTE_SAME_LINES = 3
 # The same short line needs this many places and letters, so that it is a repeated line and no title.
 REPEAT_HEADS = 3
 REPEAT_LETTERS = 3
@@ -920,10 +922,10 @@ def _title_pages(book):
     return changed
 
 
-def _repeated_heads(book):
+def _repeated_heads(book, size):
     # A line that comes again and again, such as "Characters" below the title of each play or "Pause", is no chapter.
     lines, heads, texts, near = book.lines_by_page(), collections.defaultdict(list), collections.Counter(), None
-    seen = set()
+    seen, titles = set(), set()
     for b in book.blocks:
         if b.kind == 'page_anchor' or not b.lines:
             continue
@@ -933,21 +935,26 @@ def _repeated_heads(book):
         if b.kind == 'section_header':
             if len(name) >= REPEAT_LETTERS and not label:
                 heads[name].append((b, near == number, number not in seen))
+            if near != number:
+                titles.add(number)
             near = number
-        elif len(b.lines) == 1:
-            texts[name] += b.kind == 'text'
-        elif near == number:
-            # A paragraph between them shows that the next heading does not belong to the title.
-            near = None
+        else:
+            if len(b.lines) == 1:
+                texts[name] += b.kind == 'text'
+            # A heading below a sentence does not belong to the title above it.
+            if len(b.lines) > 1 or SENTENCE_END.search(words):
+                near = None
         seen.update(n for n, *_ in b.lines)
     changed = 0
     for name, found in heads.items():
         below = sum(under for _, under, _ in found)
-        under_titles = below >= REPEAT_HEADS and 10 * below >= 8 * len(found)
+        # A real heading that comes in each chapter, such as "Introduction", has larger type than the text.
+        small = median([b.size or 0 for b, _, _ in found]) < size
+        under_titles = small and below >= REPEAT_HEADS and 10 * below >= 8 * len(found) and 2 * below >= len(titles)
         usual = texts[name] >= max(REPEAT_HEADS, 2 * len(found))
         for b, under, top in found:
             # A title at the top of a page can be the name of a person who speaks in the text.
-            if under_titles and (under or not top) or usual and not top:
+            if under_titles and (under or not top) or usual and not top and (b.size or 0) < HEAD_SIZE * size:
                 b.kind, b.level, b.align, b.page_break, b.in_part = 'text', 0, 'center', False, False
                 changed += 1
     return changed
@@ -960,12 +967,16 @@ def _raise_titles(book, sections):
         if b.kind == 'section_header' and b.lines:
             ln = lines[b.lines[0][0]][b.lines[0][1]]
             number = len(b.lines) == 1 and id(ln) in sections and re.fullmatch(CHAPTER_NUMBER, ln.text) is not None
-            # The scenes of several short plays have labels in place of numbers.
-            label = None if number else label_number(ln.text, book.lang)
-            heads.append((b, _number_value(ln.text) if number else label[1] if label else None, b.lines[0][0] not in text))
+            heads.append((b, _number_value(ln.text) if number else None, b.lines[0][0] not in text))
         # Only the first heading of a page is at its top.
         if b.kind != 'page_anchor':
             text.update(n for n, *_ in b.lines)
+    labels = all(value is None for _, value, _ in heads)
+    if labels:
+        # The scenes of several short plays have labels in place of numbers.
+        found = [label_number(lines[b.lines[0][0]][b.lines[0][1]].text, book.lang) for b, _, _ in heads]
+        again = restarted_labels([label for label in found if label])
+        heads = [(b, label[1] if label and label[0] in again else None, top) for (b, _, top), label in zip(heads, found)]
     rows = []
     for b, value, top in heads:
         if value is None:
@@ -976,7 +987,10 @@ def _raise_titles(book, sections):
     named = [title for title, values in rows if len(values) >= SECTION_ROW and values[0] <= PART_FIRST and values == sorted(values)]
     low = [b for b in named if b.level == 2]
     # A title of another type can be the head of a part, so the titles above the numbers must have one size.
-    if len(low) < 2 or 2 * len(low) <= len(named) or max(b.size for b in low) - min(b.size for b in low) > TITLE_TYPE * low[0].size:
+    if labels and len(named) >= 2 and not low:
+        # The titles are chapters already, and only their scenes go one level down.
+        low = named[:1]
+    elif len(low) < 2 or 2 * len(low) <= len(named) or max(b.size for b in low) - min(b.size for b in low) > TITLE_TYPE * low[0].size:
         return 0
     raised = {id(b) for b, value, top in heads if value is None and top and b.level == 2 and abs(b.size - low[0].size) <= TITLE_TYPE * low[0].size}
     # Too many chapters would move all chapters one level down later.
@@ -994,7 +1008,7 @@ def _raise_titles(book, sections):
             if m and last < _number_value(m[1]) <= last + 2:
                 value = _number_value(m[1])
             if value is None:
-                below = False
+                below, last = labels and any(b is title for title in named), 0
             elif below:
                 last = value
                 found.append(b)
@@ -1179,7 +1193,7 @@ def _far_inside(body, small, height):
 
 def _small_page(body, small):
     # A part of the book in smaller type, such as an afterword, has no larger text above its lines, so they are no notes.
-    if len(small) < 2 or any(NOTE_START.match(ln.text) or MISREAD_MARK.match(ln.text) for ln in small):
+    if len(body) < NOTE_SAME_LINES or len(small) < 2 or any(NOTE_START.match(ln.text) or MISREAD_MARK.match(ln.text) for ln in small):
         return False
     # Notes have a smaller line step than the text above them, also when the boxes of both are equal.
     steps = [median([b.top - a.top for a, b in zip(part, part[1:])], 0) for part in (body, small)]
@@ -1391,7 +1405,7 @@ def classify(book, log, outline=()):
     book.line_splits = c.line_splits
     cut = _cut_titles(book, c)
     titles = _title_pages(book)
-    repeated = _repeated_heads(book)
+    repeated = _repeated_heads(book, size)
     nested = nested_labels(book)
     raised = _raise_titles(book, sections)
     _section_levels(book, sections)

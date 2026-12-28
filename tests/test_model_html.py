@@ -3988,21 +3988,51 @@ class PlayHeadings(unittest.TestCase):
         rows = [row for n, title in enumerate(('The Mill', 'The River', 'The Bank'), 1)
                 for row in ((n, 'section_header', 1, title), (n, 'text', 0, 'A play'), (n, 'section_header', 2, 'CHARACTERS'), (n, 'text', 0, 'Anna / Bert'))]
         book = self.book(rows)
-        self.assertEqual(model_html._repeated_heads(book), 3)
+        self.assertEqual(model_html._repeated_heads(book, 12), 3)
         self.assertEqual([text for _, text in self.heads(book)], ['The Mill', 'The River', 'The Bank'])
         self.assertIn('CHARACTERS', text_of(book))
+
+        # A heading in the type of the text or larger, such as "Introduction", is a part of its chapter.
+        self.assertEqual(model_html._repeated_heads(self.book(rows), 9), 0)
 
     def test_repeated_heading_below_a_paragraph_stays(self):
         rows = [row for n, title in enumerate(('The Mill', 'The River', 'The Bank'), 1)
                 for row in ((n, 'section_header', 1, title), (n, 'text', 0, 'The river ran past / the old mill.'), (n, 'section_header', 2, 'NOTES'))]
-        self.assertEqual(model_html._repeated_heads(self.book(rows)), 0)
+        self.assertEqual(model_html._repeated_heads(self.book(rows), 12), 0)
 
     def test_line_that_is_usually_text_is_no_heading(self):
         rows = [(n, 'text', 0, text) for n in range(1, 5) for text in ('The river ran past / the old mill.', 'Pause')]
         book = self.book([*rows, (5, 'text', 0, 'The wind came / cold.'), (5, 'section_header', 2, 'Pause')])
-        self.assertEqual(model_html._repeated_heads(book), 1)
+        self.assertEqual(model_html._repeated_heads(book, 12), 1)
         # A title at the top of a page can be the name of a person who speaks.
-        self.assertEqual(model_html._repeated_heads(self.book([(5, 'section_header', 1, 'Pause'), *((n + 5, *row) for n, *row in rows)])), 0)
+        self.assertEqual(model_html._repeated_heads(self.book([(5, 'section_header', 1, 'Pause'), *((n + 5, *row) for n, *row in rows)]), 12), 0)
+
+    def test_days_and_kings_do_not_start_again(self):
+        self.assertEqual(model_labels.restarted_labels([('scene', 1), ('scene', 2), ('scene', 1), ('henry', 5), ('march', 3), ('march', 7), ('march', 4)]), {'scene'})
+
+    def levels(self, rows):
+        # Each row has the headings of one page, with prose below each.
+        pages = [body_page(1)]
+        for heads in rows:
+            lines, y = [], 300
+            for text, height in heads:
+                lines.append(line(900, y, text, height, 60 * len(text), 'b'))
+                lines += prose(y + 250, 6)
+                y += 900
+            pages += [page(len(pages) + 1, lines), body_page(len(pages) + 2)]
+        book = classify(pages)
+        lines = book.lines_by_page()
+        return [(lines[b.lines[0][0]][b.lines[0][1]].text, b.level, b.in_part) for b in book.blocks if b.kind == 'section_header'], model_writer.write_html(book)
+
+    def test_chapters_that_start_again_go_below_the_parts(self):
+        found, html = self.levels([head for k in ('I', 'II', 'III') for head in ([(f'PART {k}', 60)], [('CHAPTER 1', 60)], [('CHAPTER 2', 60)], [('CHAPTER 3', 60)])])
+        self.assertEqual({(text.split()[0], level, in_part) for text, level, in_part in found}, {('PART', 1, False), ('CHAPTER', 2, True)})
+        self.assertEqual((html.count('<h2'), html.count('<h3 class="chapter"')), (3, 9))
+
+    def test_titles_above_the_scenes_of_short_plays_are_chapters(self):
+        for height in (44, 60):
+            found, _ = self.levels([head for title in ('THE MILL', 'THE RIVER', 'THE BANK') for head in ([(title, height), ('SCENE 1', 80)], [('SCENE 2', 80)], [('SCENE 3', 80)])])
+            self.assertEqual({(text.split()[0], level) for text, level, _ in found}, {('THE', 1), ('SCENE', 2)}, height)
 
     def test_page_in_one_small_type_has_no_notes(self):
         def lines(step, height, text):
@@ -4011,6 +4041,13 @@ class PlayHeadings(unittest.TestCase):
         self.assertTrue(model_html._small_page(body, lines(20, 10, 'the river')))
         for small in (lines(20, 8, 'the river'), lines(15, 10, 'the river'), lines(20, 10, '1 The river'), lines(20, 10, 'the river')[:1]):
             self.assertFalse(model_html._small_page(body, small))
+        self.assertFalse(model_html._small_page(body[:2], lines(20, 10, 'the river')))
+
+    def test_lines_below_a_gap_in_the_type_of_the_page_are_text(self):
+        for height, step, kind in ((32, 48, 'text'), (32, 40, 'footnote')):
+            lines = prose(300, 10, height=35, pitch=52) + prose(960, 6, height=height, pitch=step)
+            book = classify([body_page(1), body_page(2), body_page(3), page(4, lines), body_page(5), body_page(6), body_page(7)])
+            self.assertEqual({b.kind for b in book.blocks if b.lines and b.lines[-1][0] == 4 and b.lines[-1][1] >= 10}, {kind}, height)
 
 
 if __name__ == '__main__':

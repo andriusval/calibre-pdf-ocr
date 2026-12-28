@@ -165,6 +165,16 @@ def label_number(text, lang):
     return None
 
 
+def restarted_labels(labels):
+    # Gives the words whose numbers start again near 1, unlike the names of kings and the days of a diary.
+    numbers = collections.defaultdict(list)
+    for word, number in labels:
+        numbers[word].append(number)
+    again = {word: [b for a, b in zip(own, own[1:]) if b <= a] for word, own in numbers.items()}
+    return {word for word, starts in again.items() if len(numbers[word]) >= LABEL_PAGES and starts
+            and sum(b <= 2 for b in starts) >= ORDERED_SHARE * len(starts)}
+
+
 def nested_labels(book):
     # Labels that start again below each label of another word, such as the scenes of the acts, go one level below it.
     lines, found, tops, seen = book.lines_by_page(), collections.defaultdict(list), set(), set()
@@ -175,15 +185,17 @@ def nested_labels(book):
                 label = label_number(lines[n][i].text, book.lang)
                 if label:
                     found[label[0]].append(((k, j), label[1], b))
+            # The title of a part can stand above its first chapter.
             if b.lines[0][0] not in seen:
                 tops.add(id(b))
-        if b.kind != 'page_anchor':
+        elif b.kind != 'page_anchor':
             seen.update(n for n, *_ in b.lines)
     changed = 0
+    again = restarted_labels([(word, number) for word, own in found.items() for _, number, _ in own])
     for word, own in found.items():
-        restarts = [(a[0], b[0]) for a, b in zip(own, own[1:]) if b[1] <= a[1]]
-        if len(own) < LABEL_PAGES or not restarts:
+        if word not in again:
             continue
+        restarts = [(a[0], b[0]) for a, b in zip(own, own[1:]) if b[1] <= a[1]]
         above = [other for name, other in found.items() if name != word and PARENT_LABELS <= len(other) < len(own) and other[0][0] < own[0][0]
                  and sum(any(a < o[0] < b for o in other) for a, b in restarts) >= ORDERED_SHARE * len(restarts)]
         if not above:
@@ -194,12 +206,11 @@ def nested_labels(book):
         for b in heads:
             changed += b.level != 2
             b.level, b.in_part = 2, paged
-        # One label with a misread letter or another type must not go below the others of its word.
+        # The labels above them are the chapters, also when their type is small.
         for other in above:
-            level = collections.Counter(b.level for _, _, b in other).most_common(1)[0][0]
             for place, _, b in other:
                 if place[1] == 0:
-                    b.level = level
+                    b.level = 1
     return changed
 
 
