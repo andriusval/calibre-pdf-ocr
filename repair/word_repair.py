@@ -238,6 +238,13 @@ def frequent_splits(ocr, texts, layer, recognized, suggest):
 GLUED_COMMA_RE = re.compile(r'(?<![\w@/.,-])([^\W\d_]{2,}),(?=([^\W\d_]{2,})(?![\w@/]))', re.UNICODE)
 # A mark alone between two words, or a star or a caret at the end of the first one.
 SPECK_RE = re.compile(r'(?<![^\s„“"(«])(?P<before>[^\W\d_]{2,})(?P<comma>,?)(?:\s(?P<mark>[■□▪•^*.])|(?P<glued>[*^]))\s(?=(?P<after>[^\W\d_]{2,})(?![^\W_]))')
+# A speck that touches a dash, or that touches the second of two words.
+GLUED_SPECK_RE = re.compile(r'(?:(?P<dash>[—–])[•■□^]|[•■□^](?P<dash2>[—–]))(?=\s)|(?<![^\s„“"(«])(?P<before>[^\W\d_]{2,})(?P<comma>,?)\s[•■□^](?P<after>[^\W\d_]{2,})(?![^\W_])')
+# The quoted words between a misread mark and the right one, without another quote mark between them.
+OPEN_QUOTE_RE = re.compile(r'(?<![^\s(—–])(?<![.„]\s)(?:,\.|[,.])(?P<quoted>[^\W\d_][^„“”"«»]{0,80}[“”])')
+STAR_QUOTE_RE = re.compile(r'(?P<quoted>„[^„“”"«»*]{1,80}[^\W_])\*{1,2}(?![*\d])')
+QUOTE_COUNT = 5
+BRACE_RE = re.compile(r'(?<![^\s„“"(«])\{(?:(?P<word>[^\W\d_]{2,})(?![^\W_])|(?=\s(?P<next>[^\W\d_]{2,})))')
 # A list in a row and a formula have few words for each mark, and a sentence has many.
 SPECK_WORDS = 10
 # A shorter word before a lone dot can be an abbreviation.
@@ -1134,6 +1141,49 @@ def _sure_splits(repairs, ocr, recognized):
     return sure
 
 
+def fix_braces(html, recognized, letter):
+    # OCR reads a letter with a tail, such as the Lithuanian "į", as an open brace, and a real brace has a closing one.
+    head, body = _split_body(html)
+    if '}' in body or not recognized(letter):
+        return html, 0
+    count = 0
+
+    def fix(m):
+        nonlocal count
+        word, before = m.group('word') or '', m.string[:m.start()]
+        first = not before.strip('„“"(«')
+        if word[:1].lower() == letter:
+            new = word
+        elif word and not (word.islower() and recognized(letter + word)) or first and recognized(word):
+            # At the start of a text, the brace before a whole word can be a bracket, as in a stage direction.
+            return m.group(0)
+        else:
+            capital = first or before.rstrip().endswith(('.', '!', '?')) or (m.group('next') or '').isupper()
+            new = (letter.upper() if capital else letter) + word
+        count += 1
+        return new
+    return head + _text_only(body, lambda text: BRACE_RE.sub(fix, text)), count
+
+
+def repair_quotes(html):
+    # OCR reads the low quote mark as a comma or a dot, and the high one as a star; the other mark shows it.
+    head, body = _split_body(html)
+    if body.count('„') < QUOTE_COUNT:
+        return html, 0
+    stars = STAR_NOTE_RE.search(body) is not None
+    # The book shows its own closing mark, because each language has another one.
+    close = max('“”', key=body.count)
+    count = 0
+
+    def fix(text):
+        nonlocal count
+        text, opened = OPEN_QUOTE_RE.subn(lambda m: '„' + m.group('quoted'), text)
+        text, closed = (text, 0) if stars else STAR_QUOTE_RE.subn(lambda m: m.group('quoted') + close, text)
+        count += opened + closed
+        return text
+    return head + _text_only(body, fix), count
+
+
 def drop_specks(html, recognized):
     # A speck of the paper gives a mark between two words of a sentence, as in "su • jais" or "jau* eina".
     head, body = _split_body(html)
@@ -1155,7 +1205,15 @@ def drop_specks(html, recognized):
             count += 1
             return m.group('before') + m.group('comma') + ' '
         return SPECK_RE.sub(drop, text)
-    return head + _text_only(body, fix), count
+    body = _text_only(body, fix)
+
+    def drop_glued(m):
+        nonlocal count
+        if m.group('after') and not words(m):
+            return m.group(0)
+        count += 1
+        return m.group('dash') or m.group('dash2') or m.group('before') + m.group('comma') + ' ' + m.group('after')
+    return head + _text_only(body, lambda text: GLUED_SPECK_RE.sub(drop_glued, text)), count
 
 
 def lower_inner_i(html, recognized):
@@ -1255,9 +1313,10 @@ def repair_html(index, pdf_path, lang_code, log, line_splits=frozenset(), layer_
         # Only a lost mark counts, because a plain letter, such as the Polish "i" or a variable "c", can be a word.
         marks = {c: o for c, o in VISUAL.items() if has_mark(o)}
         html, counts['letters'] = fix_lone_letters(html, recognized, lambda c: [marks['j']] if c == '|' else [marks[c]] if c in marks else [])
+        html, braces = fix_braces(html, recognized, marks['j']) if 'j' in marks else (html, 0)
         html, inner = fix_hard_j(html, recognized)
         html, exclamations = fix_exclamations(html, recognized)
-        counts['letters'] += inner + exclamations
+        counts['letters'] += inner + exclamations + braces
         html, counts['shapes'] = fix_shapes(html, recognized, unsure, fixer.rank) if unsure else (html, 0)
         counts['layer'] = counts['merged'] = 0
         html, counts['digits'] = fix_capital_digits(html, recognized, fixer.rank)
@@ -1268,7 +1327,10 @@ def repair_html(index, pdf_path, lang_code, log, line_splits=frozenset(), layer_
             # Without capital letters, nothing marks a name, so the repairs that can change a name do not run.
             log.info('PDF OCR: the script has no capital letters, so the text layer repairs and word splits do not run')
         if cased:
+            # A star can be a closing quote, so the quotes come before the specks.
+            html, quotes = repair_quotes(html)
             html, counts['specks'] = drop_specks(html, recognized)
+            counts['shapes'] += quotes
             html, inner_i = lower_inner_i(html, recognized)
             counts['letters'] += inner_i
         if not any(counts.values()):

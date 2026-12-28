@@ -110,6 +110,31 @@ class SpecksBetweenWords(unittest.TestCase):
         for note in ('</p><p>* eiti', '</p><p><i>*</i> eiti', '</p><p>jau (* eiti)', '</p><table><tr><td>* eiti</td></tr></table><p>', '</p><p>jau: * eiti'):
             self.assertEqual(self.fix(f'jau* reikia{end}{note}'), f'jau* reikia{end}{note}')
 
+    def test_a_speck_that_touches_a_word_or_a_dash_goes(self):
+        for old, new in (('jau •reikia eiti', 'jau reikia eiti'), ('—• Ir jis', '— Ir jis'), ('•— Ir jis', '— Ir jis')):
+            self.assertEqual(self.fix(old), new)
+        for text in ('jau •Reikia', '•reikia eiti', 'jau • xqzt'):
+            self.assertEqual(self.fix(text), text)
+
+    def test_the_other_mark_of_the_pair_repairs_a_quote(self):
+        def fix(text, more='„jis“ ' * 5):
+            return self.fix(more + text, lambda html, _: word_repair.repair_quotes(html))[len(more):]
+        for old, new in ((',.Mano namus“ ėjo', '„Mano namus“ ėjo'), ('ėjo ,namus“', 'ėjo „namus“'), ('.Ne“', '„Ne“'), ('„Namus* ėjo', '„Namus“ ėjo'), ('„jis ėjo**.', '„jis ėjo“.')):
+            self.assertEqual(fix(old), new)
+        for text in ('ėjo, namus“', '.Ne', '„Namus“ ėjo* ir', '„Namus ėjo', '... .namus“'):
+            self.assertEqual(fix(text), text)
+        # A star note and a book with other quote marks show no error.
+        self.assertEqual(fix('„Namus* ėjo</p><p>* eiti'), '„Namus* ėjo</p><p>* eiti')
+        self.assertEqual(fix(',Mano namus“', ''), ',Mano namus“')
+
+    def test_an_open_brace_is_the_letter_with_a_tail(self):
+        def fix(text):
+            return self.fix(text, lambda html, recognized: word_repair.fix_braces(html, recognized, 'į'))
+        for old, new in (('jau {vairus', 'jau įvairus'), ('{vairus', 'Įvairus'), ('jau. {vairus', 'jau. Įvairus'), ('ėjo { namus', 'ėjo į namus'), ('ĖJO { NAMUS', 'ĖJO Į NAMUS'), ('{Įvairus', 'Įvairus')):
+            self.assertEqual(fix(old), new)
+        for text in ('jau {xqzt', 'ėjo { namus} jau', 'ėjo {Namus', 'ėjo {namus', '{eiti namus'):
+            self.assertEqual(fix(text), text)
+
     def test_a_short_word_inside_a_sentence_has_a_small_letter(self):
         def fix(text, more=' ir' * 60):
             return self.fix(text + more, word_repair.lower_inner_i)[:len(text)]
