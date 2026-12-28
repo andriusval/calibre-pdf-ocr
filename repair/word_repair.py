@@ -320,6 +320,10 @@ SYLLABLE_ROOM = 10
 SAME_SHAPE_OTHER = 'ØŒ'
 # A word of letters only, so that a part of a split word has no digit or hyphen.
 LAYER_WORD_RE = re.compile(r'(?<![\w-])[^\W\d_]+(?![\w-])', re.UNICODE)
+# Two words with one space between them, also when the second word starts the next pair.
+PAIR_RE = re.compile(r'(?<![^\W\d_])([^\W\d_]+) (?=([^\W\d_]+))')
+# A pair with a space this many times, and this many times as often as in one word, is the spelling of the book.
+PRINTED_PAIRS, PRINTED_SHARE = 10, 5
 # A split word that the book has nowhere else joins only with parts and a length that a name or a foreign phrase seldom has.
 LAYER_PART_LETTERS = 3
 LAYER_STEM_LETTERS = 5
@@ -841,8 +845,15 @@ def _roman_piece(piece):
 def join_layer_splits(html, recognized, scans=frozenset()):
     # A text layer can hold a space inside a word, as in "tu ri", because its letters have their own places on the page.
     head, body = _split_body(html)
-    counts = collections.Counter(w.lower() for w in LETTERS_RE.findall(body_text(html)))
+    plain = body_text(html)
+    counts = collections.Counter(w.lower() for w in LETTERS_RE.findall(plain))
+    pairs = collections.Counter((a.lower(), b.lower()) for a, b in PAIR_RE.findall(plain))
     joined = 0
+
+    def printed(a, b):
+        # A layer error comes at random, so a pair that the book nearly always has in two words is its spelling.
+        n = pairs[a.lower(), b.lower()]
+        return n >= PRINTED_PAIRS and n >= PRINTED_SHARE * counts[(a + b).lower()]
 
     def unknown_part_is_safe(part, other):
         # A part with a capital can be a name, and an unknown part beside a real word needs more letters, as in "ber tai".
@@ -850,7 +861,7 @@ def join_layer_splits(html, recognized, scans=frozenset()):
 
     def joins(a, b):
         word = a + b
-        if recognized(a) and recognized(b) or not (recognized(word) or word[0].isupper() and recognized(word.lower())):
+        if recognized(a) and recognized(b) or printed(a, b) or not (recognized(word) or word[0].isupper() and recognized(word.lower())):
             return False
         # A word that the book has elsewhere in one piece is safe, and an unknown word only with long small-letter parts.
         return bool(counts[word.lower()]) or len(word) >= LAYER_WORD_LETTERS and unknown_part_is_safe(a, b) and unknown_part_is_safe(b, a)

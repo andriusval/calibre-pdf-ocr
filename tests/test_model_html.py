@@ -2807,6 +2807,21 @@ class Dashes(unittest.TestCase):
         self.assertEqual(word_repair.join_layer_splits('<body><p>Jis t u r i, tu.</p>', known.__contains__)[1], 0)
         self.assertEqual((out, joined), ('<body><p>Jis turi. Tai nesąmonės. Dar es Salamas, i mamą, On a, ber tai.</p><p>Jis turi.</p>', 2))
 
+    def test_two_words_that_the_book_prints_apart_stay_apart(self):
+        from calibre_plugins.pdf_ocr.repair import word_repair
+        known = {'maybe', 'be', 'turi', 'tu'}
+
+        def joined(apart, together, text='May be'):
+            pair = text.replace(' ', '')
+            html = '<body>' + f'<p>{text}, he goes.</p>' * apart + f'<p>{pair}, he goes.</p>' * together + '</body>'
+            return word_repair.join_layer_splits(html, known.__contains__)[1]
+        self.assertEqual(joined(12, 1), 0)
+        self.assertEqual(joined(50, 10), 0)
+        # A layer error comes at random, so the book has the whole word often too, or the error only a few times.
+        self.assertEqual(joined(12, 6), 12)
+        self.assertEqual(joined(5, 1), 5)
+        self.assertEqual(joined(12, 6, 'Tu ri'), 12)
+
     def test_copyright_sign_that_ocr_misread_is_repaired(self):
         from calibre_plugins.pdf_ocr.repair import word_repair
         html = ('<body><p>Copyright 6 2018, Rachel Cusk</p><p>O Eglė Kirlytė, viršelio dizainas, 2023 G Leidykla „Alma littera“, 2025</p>'
