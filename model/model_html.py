@@ -15,6 +15,7 @@ from calibre_plugins.pdf_ocr.model.model_separators import mark_separators
 from calibre_plugins.pdf_ocr.model.model_furniture import _roman, mark_chapter_numbers, mark_furniture, mark_head_leads, mark_lone_sheet_marks, mark_misread_numbers, mark_noise, mark_numbered_edges, mark_numbered_heads, mark_order_marks, mark_section_numbers, play_names, mark_sheet_marks, mark_title_numbers
 from calibre_plugins.pdf_ocr.model.model_labels import _capitals, CHAPTER_LABEL, LABEL_FIRST, label_number, label_order, label_word, label_words, nested_labels, number_order, numbered_labels, numbered_titles, ordinal_labels, restarted_labels, title_numbers
 from calibre_plugins.pdf_ocr.model import book_model
+from calibre_plugins.pdf_ocr.model.model_words import join_spaced_names, space_after_marks, speech_starts
 from calibre_plugins.pdf_ocr.model.model_writer import html_document, write_html
 from calibre_plugins.pdf_ocr.page.common import SAME_SHAPE
 
@@ -295,6 +296,8 @@ MIXED_WORD = 5
 DASH_SAMPLES = 20
 # A chapter without a title starts lower on a new page, by this part of the page height below the text start of most pages.
 LOWERED_START = 0.12
+# A smaller step down needs more pages with it, and nearly all of them must start with a new sentence.
+EVEN_LOWERED, EVEN_STARTS, EVEN_OPEN = 0.07, 10, 0.9
 # The chapter starts of a book have one drop, so a start needs two other pages with a near drop, in line pitches.
 START_MATCH = 2
 START_PAGES = 3
@@ -339,6 +342,8 @@ class _Rules:
         self.long_entries = frozenset()
         # The ids of the lines with only the name of a speaker, in a play.
         self.speakers = frozenset()
+        # The ids of the lines that start with the name of a speaker and a mark, in a play.
+        self.speeches = frozenset()
         # The counts of the words after a hyphen at a line end, because such a part of a word is no word of the book.
         self.fragments = {}
 
@@ -1700,6 +1705,8 @@ def classify(book, log, outline=()):
     separators = mark_separators(book)
     _drop_book_style(book)
     _drop_small_bold(book)
+    pieces = join_spaced_names(book)
+    closed = space_after_marks(book)
     names = play_names(book)
     numbered = mark_numbered_heads(book)
     furniture = numbered + mark_sheet_marks(book) + mark_furniture(book, names) + mark_numbered_edges(book) + mark_head_leads(book)
@@ -1722,10 +1729,11 @@ def classify(book, log, outline=()):
     rules.titled = numbered_titles(book)
     rules.spaced = _spaced_book(pages, rules)
     rules.speakers = _speakers(every) | names
+    rules.speeches = speech_starts(book)
     parts = [WORD.match(b.text) for a, b in zip(every, every[1:]) if SPLIT_END.search(a.text)]
     rules.fragments = collections.Counter(m.group(0).lower() for m in parts if m)
     log.info(f'PDF OCR: own HTML: body line height {height:.1f} pt, word height {size:.1f} pt, line pitch {pitch:.1f} pt, '
-             f'{furniture} running heads and page numbers, {noise} noise lines, {separators} separators, {captions} photo captions, {numbers} chapter numbers, {capitals} small letters read as capitals, {marks} note marks repaired')
+             f'{furniture} running heads and page numbers, {noise} noise lines, {separators} separators, {captions} photo captions, {numbers} chapter numbers, {pieces} names joined from pieces, {closed} spaces after marks, {capitals} small letters read as capitals, {marks} note marks repaired')
     head_pages = _head_pages(book)
     contents = _contents_pages(pages, size, head_pages)
     rules.cuts = _cutting_notes(pages, scales, height, pitch)
@@ -1968,16 +1976,19 @@ def _lowered_starts(pages, scales, pitch):
         full = page.height * scales[page.number]
         first = min(ln.top for ln in every)
         if sum(ln.words >= BODY_WORDS for ln in every) >= START_LINES and not any(top < first for top, _ in pictures):
-            found[page.number] = first / full, pitch / full
+            opens = min(every, key=lambda ln: ln.top).text.lstrip(QUOTES + '„–—- ')[:1]
+            found[page.number] = first / full, pitch / full, not opens.islower()
     # The last page of a book with text is its colophon, not a chapter.
     found.pop(max(found, default=None), None)
     tops = [v[0] for v in found.values() if v]
-    usual = median(tops)
-    low = sorted((v[0], n, v[1]) for n, v in found.items() if v and v[0] - usual >= LOWERED_START)
+    # When most texts take two pages, half of the pages are lowered, so the higher pages give the usual place.
+    usual = sorted(tops)[len(tops) // 4] if tops else 0
+    low = sorted((v[0], n, *v[1:]) for n, v in found.items() if v and v[0] - usual >= EVEN_LOWERED)
     starts = set()
-    for top, n, step in low:
-        near = [m for t, m, _ in low if abs(t - top) <= START_MATCH * step]
-        if len(near) >= START_PAGES:
+    for top, n, step, _ in low:
+        near = [opens for t, _, _, opens in low if abs(t - top) <= START_MATCH * step]
+        # The scan can move all left pages down, and then many of them go on inside a sentence.
+        if len(near) >= START_PAGES and (top - usual >= LOWERED_START or len(near) >= EVEN_STARTS and sum(near) >= EVEN_OPEN * len(near)):
             starts.add(n)
     return starts
 
@@ -2518,7 +2529,7 @@ class _Classifier:
 
     def _goes_on(self, a, b, skip=0.0, length=0):
         rules = self.rules
-        if id(a.line) in rules.speakers or id(b.line) in rules.speakers:
+        if id(a.line) in rules.speakers or id(b.line) in rules.speakers or id(b.line) in rules.speeches:
             return False
         # Each name of a list stands on its own line, and only a line in lower case goes on with the name above it.
         if not b.text[:1].islower() and (id(a) in self.names_before or a.part is b.part and {id(a), id(b)} & self.names):

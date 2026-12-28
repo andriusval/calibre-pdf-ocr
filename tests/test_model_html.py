@@ -853,6 +853,20 @@ class ChapterStarts(unittest.TestCase):
         self.assertEqual(chapter_pages(book), [4, 7, 10])
         self.assertIn('<p id="page_4" class="chapter"', model_writer.write_html(book))
 
+    def test_texts_of_two_pages_that_each_start_a_little_lower(self):
+        # Each second page is lowered, so half of the pages of the book have the lower place.
+        def pages(lower):
+            out = []
+            for n in range(1, 31):
+                p = lowered_page(n, lower=n in lower) if n % 2 == 0 else body_page(n)
+                for ln in p.lines if n % 2 == 0 else ():
+                    ln.box = (ln.box[0], ln.box[1] - 1000 + 300 + HEIGHT // 10, *ln.box[2:])
+                out.append(p)
+            return out
+        self.assertEqual(chapter_pages(classify(pages(()))), list(range(2, 30, 2)))
+        # When the scan moved the left pages down, many of them go on inside a sentence.
+        self.assertEqual(chapter_pages(classify(pages(range(4, 30, 8)))), [])
+
     def test_two_lowered_pages_are_no_chapters(self):
         # A front page and an end page can have the same drop by chance.
         book = classify([lowered_page(n) if n in (2, 12) else body_page(n) for n in range(1, 13)])
@@ -2222,6 +2236,17 @@ class QuotedSpeakers(unittest.TestCase):
     def test_other_titles_of_a_page_stay(self):
         for names in (['ANNA', 'JOHN', 'THE MILL'], ['ANNA', 'ANNA'], ['Anna', 'John', 'Anna']):
             self.assertEqual(self.heads_of(*names), names)
+
+
+class Speeches(unittest.TestCase):
+    def test_each_speech_of_a_play_is_a_paragraph(self):
+        # A full line at the left edge before a name does not show the end of the speech.
+        names, lines = ('ANNA', 'JOHN', 'ROSE'), []
+        for k in range(12):
+            lines += [line(LEFT, 300 + 2 * k * PITCH, f'{names[k % 3]}. The river runs past the old mill and the road to', width=RIGHT - LEFT),
+                      line(LEFT, 300 + (2 * k + 1) * PITCH, 'the town is long and full of snow and the night is cold.', width=RIGHT - LEFT)]
+        found = [text for kind, _, text in blocks(classify([page(n, [dataclasses.replace(ln, words=list(ln.words)) for ln in lines]) for n in (1, 2, 3)])) if kind == 'text']
+        self.assertEqual([text.split()[0] for text in found], [f'{names[k % 3]}.' for k in range(12)] * 3)
 
 
 class ArticleAuthors(unittest.TestCase):
