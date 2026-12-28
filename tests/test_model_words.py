@@ -29,12 +29,12 @@ class SpaceAfterMarks(unittest.TestCase):
         return texts(book)[0]
 
     def test_two_words_with_a_mark_between_them_get_a_space(self):
-        for text, want in (('my mother.Then he', 'my mother. Then he'), ('she wants,that I', 'she wants, that I'), ('Yes,he said:come!Now', 'Yes, he said: come! Now'),
+        for text, want in (('my mother.Then he', 'my mother. Then he'), ('she wants,that I', 'she wants, that I'), ('Yes,he said:Come!Now', 'Yes, he said: Come! Now'),
                            ('(to Anna).Go', '(to Anna). Go'), ('the word,a mill', 'the word, a mill'), ('ANNA.A mill', 'ANNA. A mill')):
             self.assertEqual(self.repaired(text), want)
 
     def test_other_marks_inside_a_word_stay(self):
-        for text in ('www.mill.Org', 'J.Miller', 'e.g. the mill', 'a.m. and p.m.', 'mill.txt', 'the U.S.A.', 'NATO.EU', 'anna@mill.Com', '3,5 or 1.5', 'http://mill,river', 'word.123', 'well...yes'):
+        for text in ('www.mill.Org', 'J.Miller', 'e.g. the mill', 'a.m. and p.m.', 'mill.txt', 'the U.S.A.', 'NATO.EU', 'anna@mill.Com', '3,5 or 1.5', 'http://mill,river', 'word.123', 'well...yes', 'a Ph.D. here', 'EU:n', 'Lehrer:innen'):
             self.assertEqual(self.repaired(text), text)
 
     def test_the_parts_share_the_box_of_the_word(self):

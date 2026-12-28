@@ -1982,13 +1982,13 @@ def _lowered_starts(pages, scales, pitch):
     found.pop(max(found, default=None), None)
     tops = [v[0] for v in found.values() if v]
     # When most texts take two pages, half of the pages are lowered, so the higher pages give the usual place.
-    usual = sorted(tops)[len(tops) // 4] if tops else 0
+    usual, middle = (sorted(tops)[len(tops) // 4], median(tops)) if tops else (0, 0)
     low = sorted((v[0], n, *v[1:]) for n, v in found.items() if v and v[0] - usual >= EVEN_LOWERED)
     starts = set()
     for top, n, step, _ in low:
         near = [opens for t, _, _, opens in low if abs(t - top) <= START_MATCH * step]
         # The scan can move all left pages down, and then many of them go on inside a sentence.
-        if len(near) >= START_PAGES and (top - usual >= LOWERED_START or len(near) >= EVEN_STARTS and sum(near) >= EVEN_OPEN * len(near)):
+        if len(near) >= START_PAGES and (top - middle >= LOWERED_START or len(near) >= EVEN_STARTS and sum(near) >= EVEN_OPEN * len(near)):
             starts.add(n)
     return starts
 

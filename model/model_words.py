@@ -23,9 +23,9 @@ def _parts(text):
     out, start = [], 0
     for m in CLOSED_MARK.finditer(text):
         after = text[m.end():].lstrip('„«')
-        # A small letter after a full stop is the rest of an abbreviation or of an address, and two capitals can be one too.
-        end = m.group(1)[0] not in ',;:'
-        if (after[0].isupper() and not after[1:2].isupper()) if end else (after[0].islower() or after[1:2].isalpha()):
+        # A small letter or a letter with its own full stop can be the next part of an abbreviation.
+        end = m.group(1)[0] not in ',;'
+        if (after[0].isupper() and not after[1:2].isupper() and after[1:2] != '.') if end else (after[0].islower() or after[1:2].isalpha()):
             out.append(text[start:m.end()])
             start = m.end()
     return [*out, text[start:]]

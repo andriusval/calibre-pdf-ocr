@@ -867,6 +867,11 @@ class ChapterStarts(unittest.TestCase):
         # When the scan moved the left pages down, many of them go on inside a sentence.
         self.assertEqual(chapter_pages(classify(pages(range(4, 30, 8)))), [])
 
+    def test_more_lowered_than_high_pages_are_no_chapters(self):
+        # The scan can move most pages down, and then half of them go on inside a sentence.
+        book = classify([body_page(n) if n % 5 < 2 else lowered_page(n, lower=n % 2 == 0) for n in range(1, 41)])
+        self.assertEqual(chapter_pages(book), [])
+
     def test_two_lowered_pages_are_no_chapters(self):
         # A front page and an end page can have the same drop by chance.
         book = classify([lowered_page(n) if n in (2, 12) else body_page(n) for n in range(1, 13)])
