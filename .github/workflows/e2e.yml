@@ -2,8 +2,8 @@ name: e2e
 
 # Converts PDF files made from public domain texts with calibre and the plugin, and compares the books with the texts.
 on:
+  # The rules of main wait for this check, so a filter of paths here would block a PR that changes only a document.
   pull_request:
-    paths: ["**/*.py", "*.json", "tests/**", ".github/workflows/e2e.yml"]
   push:
     branches: [main]
     paths: ["**/*.py", "*.json", "tests/**", ".github/workflows/e2e.yml"]

@@ -151,6 +151,7 @@ python3 tools/ste100_check.py --diff origin/main
 - Tell how you tested the change: the operating system, the calibre version, the OCR engine and the type of each PDF. Do not attach the PDF files.
 - Keep the PR small. One PR has one topic.
 - Answer the review comments yourself.
+- The `e2e` check must pass before the merge. GitHub blocks `main` for each commit without it, also for the maintainers.
 
 ## AI agents and AI tools
 
