@@ -125,7 +125,7 @@ class SpecksBetweenWords(unittest.TestCase):
             self.assertEqual(fix(old), new)
         for text in ('ėjo, namus“', '.Ne', '„Namus“ ėjo* ir', '„Namus ėjo', '... .namus“', '„Jis ėjo .NET namus“', '„Jis ėjo ,jau‘ namus“', '„Jis <i>ėjo ,jau</i> namus“', 'jis .NET “jau” ėjo',
                      '„Namus* ėjo“', '„Namus*“ ėjo', '„Namus*, <i>ėjo</i>“', '„Jau namus*.txt“',
-                     '„Jis „ėjo“ ir .NET namus“', '“Jis ėjo .NET namus”', '”Jis ėjo ,jau namus”', '„Namus* ėjo' + ' ir' * 200 + '“', '„Namus* ėjo</p><p>jau“'):
+                     '„Jis „ėjo“ ir .NET namus“', '“Jis ėjo .NET namus”', '”Jis ėjo ,jau namus”', '“Jis ėjo</p><p>“Jau .NET namus”', '“<i>Jis</i> ėjo .NET namus”', '“1984 ir .NET namus”', '„Namus* ėjo' + ' ir' * 200 + '“', '„Namus* ėjo</p><p>jau“'):
             self.assertEqual(fix(text), text)
         # A paragraph with an open quote starts again after a lost end mark.
         self.assertEqual(fix('„Jis ėjo</p><p>„Jau“ ir ,.namus“'), '„Jis ėjo</p><p>„Jau“ ir „namus“')
@@ -159,7 +159,7 @@ class LostAndExtraSpaces(unittest.TestCase):
         for old, new in (('jau reikia.Vaikai ėjo', 'jau reikia. Vaikai ėjo'), ('ėjo namus?Jau', 'ėjo namus? Jau'), ('ėjo namus...Jau', 'ėjo namus... Jau')):
             self.assertEqual(fix(old), new)
         # A file name, a call in code, an address, an abbreviation and an unknown word.
-        for text in ('namus.vaikai', 'namus.Vaikai(ėjo)', 'www.namus.Vaikai', 'namus.Vaikai.jau', 'to.Vaikai', 'namus.Xqzt', 'Namus.Vaikai'):
+        for text in ('namus.vaikai', 'namus.Vaikai(ėjo)', 'www.namus.Vaikai', 'namus.Vaikai.jau', 'to.Vaikai', 'namus.Xqzt', 'Namus.Vaikai', 'ėjo namus.Vaikai ir namus.Vaikai', 'namus.Vaikai = jau', 'http://jau namus.Vaikai', 'namus.Vaikai ir jis.eiti()'):
             self.assertEqual(fix(text), text)
 
     def test_the_digits_of_two_years_join(self):
@@ -168,7 +168,7 @@ class LostAndExtraSpaces(unittest.TestCase):
         for old, new in (('19 0 4—1 973', '1904—1973'), ('(1 940— 1 9 66)', '(1940—1966)'), ('1947-19 51 m.', '1947-1951 m.')):
             self.assertEqual(fix(old), new)
         # Right years, a sum, a range that goes down, a longer number and a phone number.
-        for text in ('1904 — 1973', '1 000—2 000', '1 200–1 300', '1 973—1 904', '5 1 904—1 973', '1 904—1 973 000', '8-1 904—1 973'):
+        for text in ('1904 — 1973', '1 000—2 000', '1 200–1 300', '1 200–1300', '10 00–11 00', '22 15-22 40', '1 973—1 904', '5 1 904—1 973', '1 904—1 973 000', '8-1 904—1 973'):
             self.assertEqual(fix(text), text)
 
 

@@ -238,6 +238,8 @@ def frequent_splits(ocr, texts, layer, recognized, suggest):
 GLUED_COMMA_RE = re.compile(r'(?<![\w@/.,-])([^\W\d_]{2,}),(?=([^\W\d_]{2,})(?![\w@/]))', re.UNICODE)
 # The end of a sentence without a space after it; a file name, an address and a call in code are no such pair.
 GLUED_SENTENCE_RE = re.compile(r'(?<![\w@/.,-])([^\W\d_]{3,})(\.{3}|[.!?…])(?=([^\W\d_]{2,})(?![\w@/(\[]|\.\w))')
+CALL_RE = re.compile(r'[^\W\d_]{2,}\.[^\W\d_]{2,}\(')
+CODE_RE = re.compile(r'://|[^\W\d_]\.[^\W\d_]+\s*[=;{]')
 YEAR_RANGE_RE = re.compile(r'(?<![\w.,:/–—-])(?<!\d )([12](?: ?\d){3}) ?([—–-]) ?([12](?: ?\d){3})(?! ?\d)(?!\w)', re.ASCII)
 LONGEST_RANGE = 150
 # A mark alone between two words, or a star or a caret at the end of the first one.
@@ -251,6 +253,7 @@ QUOTE_PART_RE = re.compile(
     r'<[^>]*>|[„“”]|(?<![^\s(—–>])(?<![.„]\s)(?:,\.|[,.])(?=[^\W\d_][^„“”"«»<]{0,80}(?<!\s)[“”])'
     r'|(?<=[^\W_])\*{1,2}(?![*\w]|\.\w)')
 PARAGRAPH_RE = re.compile(r'<p\b[^<>]*>\Z')
+OPENS_RE = re.compile(r'(?:<[^<>/][^<>]*>)*[^\W_]')
 QUOTE_LENGTH = 80
 QUOTE_COUNT = 5
 BRACE_RE = re.compile(r'(?<![^\s„“"(«])\{(?:(?P<word>[^\W\d_]{2,})(?![^\W_])|(?=\s(?P<next>[^\W\d_]{2,})))')
@@ -1199,7 +1202,8 @@ def repair_quotes(html):
             # A paragraph with a quote mark at its start begins again, so one lost end mark does not stop the repairs.
             depth, start = 1 if PARAGRAPH_RE.search(body, max(0, m.start() - 200), m.start()) else depth + 1, m.end()
         elif part in '“”':
-            opens = not depth and body[m.end():m.end() + 1].isalpha() and (not m.start() or body[m.start() - 1] in ' \n>([—–')
+            first = PARAGRAPH_RE.search(body, max(0, m.start() - 200), m.start())
+            opens = OPENS_RE.match(body, m.end()) and (first or not depth and (not m.start() or body[m.start() - 1] in ' \n>([—–'))
             depth, start = 1 if opens else max(0, depth - 1), None
         elif part[0] != '*' and not depth:
             new, depth, start = '„', 1, m.end()
@@ -1274,9 +1278,10 @@ def join_year_digits(html):
     def fix(m):
         nonlocal count
         years = [m.group(n).replace(' ', '') for n in (1, 3)]
-        # Two numbers such as 1 200–1 300 have the usual space of the thousands.
-        thousands = all(m.group(n)[1:2] == ' ' and ' ' not in m.group(n)[2:] for n in (1, 3))
-        if thousands or m.group(1) + m.group(3) == ''.join(years) or not 0 <= int(years[1]) - int(years[0]) <= LONGEST_RANGE:
+        # Numbers such as 1 200–1 300 have the space of the thousands, and 10 00–11 00 can be times or phone numbers.
+        usual = {tuple(map(len, m.group(n).split())) for n in (1, 3)} <= {(4,), (1, 3)}
+        times = all(tuple(map(len, m.group(n).split())) == (2, 2) for n in (1, 3))
+        if usual or times or not 0 <= int(years[1]) - int(years[0]) <= LONGEST_RANGE:
             return m.group(0)
         count += 1
         return years[0] + m.group(2) + years[1]
@@ -1290,8 +1295,13 @@ def _space_commas(html, recognized):
 
     def fix_sentence(m):
         word, end, new = m.groups()
+        # A name in code or an address stands more than once, before a sign, or in a book with calls.
+        if end == '.' and (calls or pairs[word, new] > 1 or CODE_RE.search(m.string)):
+            return m.group(0)
         return f'{word}{end} ' if word.islower() and new.istitle() and recognized(word) and recognized(new) else m.group(0)
     parts, texts = body_parts(html)
+    pairs = collections.Counter((m.group(1), m.group(3)) for i in texts for m in GLUED_SENTENCE_RE.finditer(parts[i]))
+    calls = any(CALL_RE.search(parts[i]) for i in texts)
     count = 0
     for i in texts:
         new = GLUED_SENTENCE_RE.sub(fix_sentence, GLUED_COMMA_RE.sub(fix, parts[i]))
