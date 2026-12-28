@@ -25,17 +25,34 @@ class Busy(Exception):
 
 class Retries(unittest.TestCase):
     def run_job(self, *answers):
-        job = mock.Mock(side_effect=answers)
-        with mock.patch('time.sleep'):
+        tries = []
+
+        def job(folder):
+            tries.append(os.listdir(folder))
+            os.mkdir(os.path.join(folder, 'part'))
+            if isinstance(answers[len(tries) - 1], Busy):
+                raise answers[len(tries) - 1]
+        with mock.patch('time.sleep'), tempfile.TemporaryDirectory() as root:
             try:
-                return spelling._with_retries(job), job.call_count
+                got = os.listdir(spelling._with_deadline(lambda: spelling._with_retries(job, root), 60))
             except Busy as e:
-                return e.code, job.call_count
+                got = e.code
+        self.assertFalse(any(tries))
+        return got, len(tries)
 
     def test_a_busy_server_gets_a_new_request(self):
-        self.assertEqual(self.run_job(Busy(503), 'done'), ('done', 2))
+        self.assertEqual(self.run_job(Busy(503), 'done'), (['part'], 2))
         self.assertEqual(self.run_job(Busy(503), Busy(502), Busy(503)), (503, 3))
         self.assertEqual(self.run_job(Busy(404), 'done'), (404, 1))
+
+    def test_a_late_try_makes_no_folder(self):
+        job = mock.Mock()
+        with tempfile.TemporaryDirectory() as root:
+            gone = os.path.join(root, 'gone')
+            with self.assertRaises(OSError):
+                spelling._with_retries(job, gone)
+            self.assertEqual(os.listdir(root), [])
+        job.assert_not_called()
 
 
 CURRENT = 'tool-0.3.79-'

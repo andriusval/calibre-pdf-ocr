@@ -379,11 +379,11 @@ def _remove_broken(folder, nick):
 def _with_deadline(job, seconds):
     # A stalled connection can wait for hours, so the conversion goes on without the dictionary after the deadline.
     import threading
-    done, error = threading.Event(), []
+    done, error, result = threading.Event(), [], []
 
     def run():
         try:
-            job()
+            result.append(job())
         except Exception as e:
             error.append(e)
         finally:
@@ -393,19 +393,23 @@ def _with_deadline(job, seconds):
         raise TimeoutError(f'no download after {seconds} seconds')
     if error:
         raise error[0]
+    return result[0]
 
 
-def _with_retries(job):
+def _with_retries(job, folder):
     # A busy server answers with an error 5xx for a short time, and without the dictionary the split words of the book stay split.
+    import tempfile
     import time
-    for wait in RETRY_SECONDS:
+    for wait in (*RETRY_SECONDS, None):
+        # A new folder for each try has no files of a failed try, and nothing can make it after the deadline.
+        own = tempfile.mkdtemp(dir=folder)
         try:
-            return job()
+            job(own)
+            return own
         except Exception as e:
-            if not 500 <= (getattr(e, 'code', None) or 0) < 600:
+            if wait is None or not 500 <= (getattr(e, 'code', None) or 0) < 600:
                 raise
             time.sleep(wait)
-    return job()
 
 
 def _download_dictionary(locale, log):
@@ -450,8 +454,8 @@ def _download_dictionary(locale, log):
         report.message('Downloading the spelling dictionary')
         # calibre writes the locales file before it downloads the word list, so the download goes to a folder that calibre does not read.
         with tempfile.TemporaryDirectory(prefix='.pdf_ocr_download-', dir=folder) as tmp:
-            _with_deadline(lambda: _with_retries(lambda: import_from_online(entry['directory'], nick, dest_dir=tmp)), DOWNLOAD_SECONDS)
-            good = [name for name in os.listdir(tmp) if _valid_dictionary(os.path.join(tmp, name))]
+            own = _with_deadline(lambda: _with_retries(lambda dest: import_from_online(entry['directory'], nick, dest_dir=dest), tmp), DOWNLOAD_SECONDS)
+            good = [name for name in os.listdir(own) if _valid_dictionary(os.path.join(own, name))]
             if not good:
                 with open(mark, 'w', encoding='utf-8') as f:
                     f.write(f"{entry['directory']}\n")
@@ -459,7 +463,7 @@ def _download_dictionary(locale, log):
                 _failed_downloads.add(locale.langcode)
                 return None
             for name in good:
-                os.replace(os.path.join(tmp, name), os.path.join(folder, name))
+                os.replace(os.path.join(own, name), os.path.join(folder, name))
         custom_dictionaries(reread=True)
         report.note('spelling dictionary download', f"{entry['name']} from LibreOffice/dictionaries/{entry['directory']}")
     except Exception as e:

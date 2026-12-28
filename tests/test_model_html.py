@@ -2212,7 +2212,8 @@ class PoemsInProse(unittest.TestCase):
         self.assertEqual(found(*song, tail=('(p. 12)',)), [' '.join(song)])
         self.assertEqual(found(*song, gap=0), [])
         for rows in (('Where is the river?', 'It is there.'), ('- The river sings,', '- And the birds go.'), ('The square of the town', 'Anna and the old man'), ('ANNA. The river sings', 'JOHN. And the birds go.'),
-                     ('The Mill Street 12', 'London, the old town.'), ('The river sings its song,', 'and lets the birds go.')):
+                     ('The Mill Street 12', 'London, the old town.'), ('The river sings its song,', 'and lets the birds go.'), ('The river sings its so-', 'Ngs to the small birds.'),
+                     ('The river sings its song all day long, and the birds hear it from the tall trees of the wood', 'And lets the small birds go.')):
             self.assertEqual(found(*rows), [], rows)
 
     def test_a_whole_page_of_verse_with_two_edges(self):
