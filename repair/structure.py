@@ -19,6 +19,10 @@ BLOCK_RE = re.compile(r'<(p|h[1-6]|div|span)\b[^>]*>.*?</\1>', re.S)
 MAX_HEAD_GAP = 10
 # OCR line heights vary a little, so close font sizes count as one size.
 SAME_SIZE = 0.05
+CENTER_RE = re.compile(r'<p\b[^>]*text-align:center[^>]*>(.*?)</p>', re.S)
+# This many centered lines inside the pages are the stage directions of a play or the captions of a book.
+DIRECTIONS = 10
+VERSE_SHARE = 0.3
 # A chapter has text after its title; a half title, a copyright page or a dedication has only a few words.
 MIN_CHAPTER_WORDS = 12
 # A chapter without a title gets this many of its first words in the contents, as an edited book of this kind does.
@@ -74,6 +78,18 @@ def _find(text):
         if re.search(r'text-align:(center|right)', m.group(2)):
             found.append((m, title, _size(m.group(4))))
     return found
+
+
+def _stage_directions(text, found):
+    # Gives the plain titles that look like the centered lines inside the pages of prose, such as the stage directions of a play.
+    def plain(title, inner):
+        return any(c.islower() for c in title) and not _style(inner)[0] and _size(inner) <= 1
+    tops = [f for f in found if plain(f[1], f[0].group(4))]
+    starts = {m.start() for m, _, _ in found}
+    inside = [m for m in CENTER_RE.finditer(text) if m.start() not in starts and plain(_text(m.group(1)), m.group(1)) and _text(m.group(1))[:1].isupper()]
+    # A book of poems has plain centered titles inside its pages too.
+    verse = text.count('class="verse"') > VERSE_SHARE * text.count('<p')
+    return {m.start() for m, _, _ in tops} if not verse and len(inside) >= max(DIRECTIONS, len(tops)) else set()
 
 
 def _pages(text):
@@ -207,6 +223,8 @@ def repair_html(index, log, heads=True):
         with open(index, encoding='utf-8') as f:
             text = f.read()
         found = _find(text)
+        directions = _stage_directions(text, found)
+        found = [f for f in found if f[0].start() not in directions]
         # The book model removed its running heads already, so a repeated title on its route stays text.
         heads_at = _heads(found) if heads else set()
         skip = _not_chapters(text, [f for f in found if f[0].start() not in heads_at])

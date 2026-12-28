@@ -21,6 +21,10 @@ from calibre_plugins.pdf_ocr.page.common import SAME_SHAPE
 HEAD_SPACE = 1.3
 # A title in capitals has at most this many lines.
 CAPS_LINES = 3
+# A page with this many full lines is a page of prose, so one centered line in capitals is a title there.
+CAPS_PROSE = 5
+# Fewer titles than this do not show the structure of the book.
+CAPS_TITLES = 3
 # The step between two lines of one title in capitals, as a part of the line height.
 TITLE_STEP = 1.7
 # A title with an end mark is in a type this much larger than the body, such as a chapter title "Pabaiga."
@@ -960,6 +964,25 @@ def _repeated_heads(book, size):
     return changed
 
 
+def _caps_levels(book, caps):
+    # Titles in capitals of the body type are chapters when the book has no other ones, or when they start pages.
+    lines, own, tops, others, seen = book.lines_by_page(), [], set(), 0, set()
+    for b in book.blocks:
+        if b.kind == 'section_header' and b.lines:
+            number, i = b.lines[0][0], b.lines[0][1]
+            if id(lines[number][i]) in caps:
+                own.append(b)
+                if number not in seen:
+                    tops.add(id(b))
+            else:
+                others += b.level == 1
+        if b.kind != 'page_anchor':
+            seen.update(n for n, *_ in b.lines)
+    chapters = len(own) >= CAPS_TITLES and (others < CAPS_TITLES or 2 * len(tops) > len(own))
+    for b in own:
+        b.level = 1 if chapters or len(own) < CAPS_TITLES and id(b) in tops else 2
+
+
 def _raise_titles(book, sections):
     # Numbers that start again below titles of one type at the top of a page show that these titles are the chapters.
     lines, heads, text = book.lines_by_page(), [], set()
@@ -1406,6 +1429,7 @@ def classify(book, log, outline=()):
     cut = _cut_titles(book, c)
     titles = _title_pages(book)
     repeated = _repeated_heads(book, size)
+    _caps_levels(book, c.caps_titles)
     nested = nested_labels(book)
     raised = _raise_titles(book, sections)
     _section_levels(book, sections)
@@ -1733,6 +1757,8 @@ class _Classifier:
         self.labels = frozenset()
         # The ids of the first lines of the titles that no other rule finds.
         self.new_titles = set()
+        # The ids of the lines in capitals of the body type that stand alone as titles.
+        self.caps_titles = set()
         self.last, self.last_verse, self.item_left, self.shown = None, False, None, None
         self.verse_width = 0
 
@@ -1960,6 +1986,14 @@ class _Classifier:
             if not (group and (self.group_level == 1 or title_line and ln.capital < HEAD_SIZE * size) and rules.one_title(group[-1], ln) and ln.top - group[-1].bottom < pitch):
                 self._flush()
                 self.group_level = 1
+            return self._join_group(ln)
+        # One line in capitals is a title only in the middle above prose, because an imprint and a sign have such lines too.
+        if (caps and not self.verse and _roman(ln.text.strip(' .')) is None and rules.align(ln, left, right) == 'center'
+                and sum(rules.full(x, right) for x in text_lines) >= CAPS_PROSE
+                and any(x.top > ln.top and rules.full(x, right) for x in text_lines)):
+            self._flush()
+            self.group_level = 2
+            self.caps_titles.add(id(ln.line))
             return self._join_group(ln)
         return False
 

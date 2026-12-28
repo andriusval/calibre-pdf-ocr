@@ -4077,6 +4077,39 @@ class PlayHeadings(unittest.TestCase):
             found, _ = self.levels([head for title in ('THE MILL', 'THE RIVER', 'THE BANK') for head in ([(title, height), ('SCENE 1', 80)], [('SCENE 2', 80)], [('SCENE 3', 80)])])
             self.assertEqual({(text.split()[0], level) for text, level, _ in found}, {('THE', 1), ('SCENE', 2)}, height)
 
+    def test_line_in_capitals_above_prose_is_a_title(self):
+        def middle(text, below=8):
+            return page(2, [*prose(300, 8), line(1100, 960, text, width=300), *prose(1160, below)])
+        for text, below, found in (('THE BANK', 8, True), ('The bank', 8, False), ('THE BANK', 0, False)):
+            heads = [b[2] for b in blocks(classify([body_page(1), middle(text, below), body_page(3), body_page(4)])) if b[0] == 'section_header']
+            self.assertEqual(heads, [text] if found else [], (text, below))
+
+    def test_titles_in_capitals_are_chapters_only_without_other_ones(self):
+        def book(large):
+            pages = [page(n, [*([line(900, 200, 'Mill River Hill Wind'.split()[n // 2], 90, 500)] if large else []), *prose(400, 8), line(1100, 1060, 'THE BANK', width=300), *prose(1260, 12)]) for n in range(1, 9, 2)]
+            found = classify([p for own in pages for p in (own, body_page(own.number + 1))])
+            return {level for kind, level, text in blocks(found) if text == 'THE BANK'}
+        self.assertEqual((book(False), book(True)), ({1}, {2}))
+
+    def test_stage_directions_at_the_page_top_are_no_chapters(self):
+        from calibre_plugins.pdf_ocr.repair import structure
+        prose_ = '<p>The river ran past the old mill and the boys watched it from the bank while the sun went down.</p>'
+        center = '<p%s style="text-align:center">%s</p>'
+
+        def heads(inside, kind='p'):
+            html = '<body>' + ''.join(center % (f' id="page_{n}"', f'Anna goes {word}') + prose_ + (center % ('', 'Bert sits down') + prose_) * inside
+                                      for n, word in enumerate(('out', 'away', 'home'), 1)) + center % (' id="page_4"', 'THE BANK') + prose_ + '</body>'
+            with tempfile.TemporaryDirectory() as folder:
+                path = os.path.join(folder, 'index.html')
+                with open(path, 'w', encoding='utf-8') as f:
+                    f.write(html.replace('<p>', '<p class="verse">') if kind == 'verse' else html)
+                structure.repair_html(path, Log(), heads=False)
+                with open(path, encoding='utf-8') as f:
+                    return re.findall(r'<h2[^>]*>([^<]*)</h2>', f.read())
+        self.assertEqual(heads(4), ['THE BANK'])
+        self.assertIn('Anna goes out', heads(0))
+        self.assertIn('Anna goes out', heads(4, 'verse'))
+
     def test_page_in_one_small_type_has_no_notes(self):
         def lines(step, height, text):
             return [types.SimpleNamespace(top=k * step, height=height, text=text) for k in range(5)]
