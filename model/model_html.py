@@ -728,8 +728,10 @@ def _number_column(lines, shown, page, last):
     # The dates of a diary and the numbers of a list go up too, but their texts are not the titles of other pages.
     if len(values) < CONTENTS_ENDS or 3 * len(values) < len(lines) or values != sorted(values) or values[-1] - values[0] <= MONTH_DAYS or values[-1] > 2 * last:
         return False
-    steps = collections.Counter(s for n, texts in numbers for s in {p - n for t in texts if len(letters_of(t)) >= 3 for p in shown.get(letters_of(t), ()) if p != page})
-    return max((steps[s - 1] + steps[s] + steps[s + 1] for s in list(steps)), default=0) >= CONTENTS_OFFSET_LINES
+    # A repeated note, such as "Ibid.", and the notes of one other page agree by chance, so different titles stand on different pages.
+    named = {(p - n, letters_of(t), p) for n, texts in numbers for t in texts if len(letters_of(t)) >= 3 for p in shown.get(letters_of(t), ()) if p != page}
+    near = [[(key, p) for s, key, p in named if abs(s - step) <= 1] for step in {s for s, _, _ in named}]
+    return any(min(len({key for key, _ in found}), len({p for _, p in found})) >= CONTENTS_OFFSET_LINES for found in near)
 
 
 def _contents_pages(pages, size, head_pages):
@@ -1807,6 +1809,8 @@ class _Classifier:
         self.new_titles = set()
         # The ids of the lines in capitals of the body type that stand alone as titles.
         self.caps_titles = set()
+        # The names of the lists on this part of the page and on the part before it.
+        self.names, self.names_before, self.part_page = set(), set(), None
         self.last, self.last_verse, self.item_left, self.shown = None, False, None, None
         self.verse_width = 0
 
@@ -1830,12 +1834,15 @@ class _Classifier:
             self._contents(lines)
             return
         self.text_lines, note_lines = _notes(lines, rules.height, rules.pitch, NOTE_ZONE * page.height * self.scales[page.number], rules.cuts)
-        self.names, self.small = _name_lists(lines, self.span, rules.height), set()
-        if note_lines and (id(note_lines[0].line) in rules.speakers or id(note_lines[0]) in self.names):
+        self.names_before = self.names if self.part_page in (page.number, page.number - 1) else set()
+        self.names, self.small, self.part_page = _name_lists(lines, self.span, rules.height), set(), page.number
+        # Below a page of prose, a list of names in small type is more likely the notes that lost their marks.
+        cast = bool(note_lines) and id(note_lines[0]) in self.names and sum(rules.full(ln, self.right) for ln in self.text_lines) < CAPS_PROSE
+        if note_lines and (id(note_lines[0].line) in rules.speakers or cast):
             # A speech, a stage direction or a list of names in small type at the foot is no note.
             k = next((i for i, ln in enumerate(note_lines) if NOTE_START.match(ln.text)), len(note_lines))
             # The small lines of an imprint are no titles either.
-            self.small = {id(ln) for ln in note_lines[:k]} if id(note_lines[0]) in self.names else set()
+            self.small = {id(ln) for ln in note_lines[:k]} if cast else set()
             self.text_lines, note_lines = self.text_lines + note_lines[:k], note_lines[k:]
         self.picture_labels = _picture_labels(page, lines, pictures, rules, self.scales[page.number])
         # The year at the right edge below a text does not show if the text is verse.
@@ -2029,7 +2036,7 @@ class _Classifier:
             # The lines of a title in capitals have small gaps between them, so the gap rule sees only the first line.
             self._flush()
             self.group_level = 2
-            if not self.verse:
+            if self._alone_title(ln, caps[-1]):
                 self.caps_titles.add(id(ln.line))
             self.caps_next = {id(x) for x in caps[1:]}
             return self._join_group(ln)
@@ -2053,16 +2060,16 @@ class _Classifier:
             return self._join_group(ln)
         return False
 
-    def _alone_title(self, ln):
+    def _alone_title(self, ln, last=None):
         lines, rules, right = self.text_lines, self.rules, self.right
-        k = lines.index(ln)
+        k, end = lines.index(ln), lines.index(last or ln)
         # A script without capital letters has no titles in capitals, and a name below a picture is its caption.
-        if self.verse or not ln.text.isupper() or not TITLE_WORD.search(ln.text) or ln.text.rstrip()[-1:] in ',;:' or self.after_picture or k + 1 == len(lines):
+        if self.verse or not ln.text.isupper() or not TITLE_WORD.search(ln.text) or lines[end].text.rstrip()[-1:] in ',;:' or self.after_picture or end + 1 == len(lines):
             return False
         # A sign or an inscription stands inside a sentence of the prose.
-        if lines[k + 1].text[:1].islower() and not rules.indented(lines[k + 1], self.left) or k and lines[k - 1].text.rstrip()[-1:] in ',;:-–—':
+        if lines[end + 1].text[:1].islower() and not rules.indented(lines[end + 1], self.left) or k and lines[k - 1].text.rstrip()[-1:] in ',;:-–—':
             return False
-        return sum(rules.full(x, right) for x in lines) >= CAPS_PROSE and any(rules.full(x, right) for x in lines[k + 1:])
+        return sum(rules.full(x, right) for x in lines) >= CAPS_PROSE and any(rules.full(x, right) for x in lines[end + 1:])
 
     def _join_group(self, ln):
         self.group.append(ln)
@@ -2183,7 +2190,7 @@ class _Classifier:
         if id(a.line) in rules.speakers or id(b.line) in rules.speakers:
             return False
         # Each name of a list stands on its own line, and only a line in lower case goes on with the name above it.
-        if a.part is b.part and {id(a), id(b)} & self.names and not b.text[:1].islower():
+        if not b.text[:1].islower() and (id(a) in self.names_before or a.part is b.part and {id(a), id(b)} & self.names):
             return False
         # A drop cap is a tall letter at the left edge, and the lines beside it start further right but go on with its paragraph.
         if (a.height >= CAP_LINES * rules.height and self.left is not None and a.left - self.left < INDENT_MIN * rules.height

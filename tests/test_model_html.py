@@ -4145,12 +4145,31 @@ class PlayHeadings(unittest.TestCase):
     def test_names_of_a_list_stay_on_their_lines(self):
         def book(names, height=LINE):
             rows = [line(900, 1200 + 80 * i, text, height, len(text) * 18) for i, text in enumerate(names)]
-            return [b[:3:2] for b in blocks(classify([body_page(1), page(2, rows), body_page(3)])) if len(b[2]) < 60]
+            return [b[:3:2] for b in blocks(classify([body_page(1), page(2, rows), page(3, capital(prose(300, 20), 'Then'))])) if len(b[2]) < 60]
         names = ['ANNA MILLER', 'Driver', 'JOHN', 'BERT THE SMITH', 'CARL']
         for height in (LINE, 30):
-            # The last name joins the next page, because the text of the test pages starts in lower case.
-            self.assertEqual(book(names, height), [('text', name) for name in names[:-1]], height)
+            self.assertEqual(book(names, height), [('text', name) for name in names], height)
         self.assertNotIn(('text', 'The mill'), book(['The mill', 'The river', 'The bank'], 30))
+
+    def test_names_below_prose_are_notes_that_lost_their_marks(self):
+        notes = [line(LEFT, 2700 + 45 * k, text, 28, 20 * len(text)) for k, text in enumerate(('MILLER, The old mill, p. 4.', 'SMITH, The river, p. 12.', 'BERG, The bank, p. 7.'))]
+        found = blocks(classify([body_page(1), page(2, [*prose(300, 20, last_full=True), *notes]), body_page(3), body_page(4)]))
+        self.assertTrue(all(b[0] == 'footnote' for b in found if 'MILLER' in b[2] or 'BERG' in b[2]))
+
+    def test_repeated_notes_are_no_contents(self):
+        def kinds(texts, others):
+            rows = [line(400, 300 + 70 * k, f'{k * 7 + 1} {text}', 34, 30 * len(text)) for k, text in enumerate(texts)]
+            pages = [page(k + 2, [*prose(300, 8), line(400, 1000, text, 40, 300), *prose(1200, 8)]) for k, text in enumerate(others)]
+            return {b[0] for b in blocks(classify([page(1, rows), *pages, *(body_page(n) for n in range(len(pages) + 2, 40))]))}
+        texts = ['Miller, river', 'Ibid.', 'Ibid.', 'Ibid.', 'Smith, bank', 'Berg, hills', 'Long, wind']
+        self.assertNotIn('document_index', kinds(texts, ['Ibid.'] * 24))
+
+    def test_sign_of_two_lines_inside_a_sentence_starts_no_chapter(self):
+        def levels(first):
+            pages = [page(2 * k + 1, [*prose(300, 8), line(1100, 960, a, width=300), line(1000, 1030, 'BY THE TOWN', width=500), *capital(prose(1230, 12), first)])
+                     for k, a in enumerate(('NO ENTRY', 'KEEP OUT', 'STOP HERE', 'GO BACK'))]
+            return {b[1] for b in blocks(classify([p for own in pages for p in (own, body_page(own.number + 1))])) if b[0] == 'section_header'}
+        self.assertEqual((levels('then'), levels('Then')), ({2}, {1}))
 
     def test_page_in_one_small_type_has_no_notes(self):
         def lines(step, height, text):
