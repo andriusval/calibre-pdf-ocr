@@ -2150,6 +2150,23 @@ class NumbersInTheSideMargin(unittest.TestCase):
         self.assertEqual(text_of(classify(pages)).count('p. '), 12)
 
 
+class ArticleAuthors(unittest.TestCase):
+    def titles(self, count, name='JOHN MILLER', scale=2):
+        pages = [body_page(1)]
+        for n in range(count):
+            title = line(600, 330, 'The River and the Mill', height=int(scale * LINE))
+            pages.append(page(2 + 2 * n, [line(600, 200, name + 'ABCDE'[n], style='b'), title, *prose(330 + 5 * PITCH, 20)]))
+            pages.append(body_page(3 + 2 * n))
+        return [(level, text) for kind, level, text in blocks(classify(pages)) if kind == 'section_header']
+
+    def test_the_author_above_a_title_goes_into_its_heading(self):
+        self.assertEqual(self.titles(5), [(1, f'JOHN MILLER{x} The River and the Mill') for x in 'ABCDE'])
+
+    def test_other_lines_above_a_title_keep_their_own_heading(self):
+        for args in ((4,), (5, 'PLACE 2'), (5, 'JOHN MILLER', 1.3)):
+            self.assertEqual({len(text.split()) for _, text in self.titles(*args)}, {2, 5}, args)
+
+
 class PoemsInProse(unittest.TestCase):
     SONG = ('The river sings its song', 'Of hills and winter snow,', 'A mother hears the bells', 'And lets the small birds go.')
     SECOND = ('Red apples in the grass', 'Lie where the horses sleep,', 'The windmill turns away', 'From wells both cold and deep.')

@@ -141,6 +141,10 @@ DEEP_ENDS = 0.6
 SET_OFF_GAP = 1.25
 SET_OFF_ROOM = 0.1
 SET_OFF_LINES = 12
+# A title has at least this part of the type size of the author above it, in at least this number of articles.
+AUTHOR_TITLE = 1.5
+AUTHOR_TITLES = 5
+AUTHOR_NAME = re.compile(r'[^\W\d_][^\d:;!?]*[^\W\d_.]')
 SPEAKER_MARK = re.compile(r'[^\W\d_]+\.?:')
 # Free verse has no capitals at the line starts, so it needs more lines, and this many that go on with a sentence.
 FREE_VERSE_LINES = 6
@@ -1072,6 +1076,26 @@ def _listed_levels(book, listed, new, poems, open_entries):
     return len(fresh)
 
 
+def _author_titles(book):
+    # In a collection of articles, each title has its author above it in small capitals, and both lines are one entry of the contents.
+    lines, pairs = book.lines_by_page(), []
+    blocks = [b for b in book.blocks if b.kind != 'page_anchor']
+    for a, b in zip(blocks, blocks[1:]):
+        if a.kind != 'section_header' or b.kind != 'section_header' or not a.lines or not b.lines or a.lines[0][0] != b.lines[0][0]:
+            continue
+        name = ' '.join(lines[ln[0]][ln[1]].text for ln in a.lines).strip()
+        if b.size >= AUTHOR_TITLE * a.size and AUTHOR_NAME.fullmatch(name) and name.isupper() and not CHAPTER_LABEL.fullmatch(name):
+            pairs.append((a, b))
+    if len(pairs) < AUTHOR_TITLES:
+        return []
+    gone = set()
+    for a, b in pairs:
+        a.lines, a.size = a.lines + b.lines, b.size
+        gone.add(id(b))
+    book.blocks = [b for b in book.blocks if id(b) not in gone]
+    return [a for a, _ in pairs]
+
+
 def _title_pages(book):
     # Before the first page of body text, a page with several display lines is a title page, so its lines are no chapters.
     lines = book.lines_by_page()
@@ -1662,6 +1686,7 @@ def classify(book, log, outline=()):
     # The word repair joins a word with a capital after its hyphen only where the hyphen was at a line end.
     book.line_splits = c.line_splits
     cut = _cut_titles(book, c)
+    authors = _author_titles(book)
     titles = _title_pages(book)
     repeated = _repeated_heads(book, size)
     _caps_levels(book, c.caps_titles)
@@ -1673,6 +1698,9 @@ def classify(book, log, outline=()):
     _section_levels(book, sections)
     demoted = _levels(book.blocks, len({p[0].number for p in pages if p[1]}))
     listed = _listed_levels(book, rules.listed, c.new_titles, rules.poems, rules.open_entries)
+    # The size and the contents see the author on one page and the title on another, so all articles get one level here.
+    for b in authors:
+        b.level = 1
     # A poem without a title has only its first words in the contents, so the reader finds it there, but it gets no heading.
     headed = {b.lines[0][0] for b in book.blocks if b.kind == 'section_header' and b.lines}
     book.toc_extra = [(page, text, not book_has_chapters(book)) for page, text in titles_of.first if page not in headed] if rules.poems else []
