@@ -1204,8 +1204,10 @@ def _quoted_speakers(book):
     for heads in pages.values():
         # The name of the other speaker stands between the two, so a title that OCR read twice stays.
         names = [name for _, name in heads]
-        size = median([b.size for i, (b, name) in enumerate(heads) if name in names[i + 2:]], 0)
-        for b, _ in heads:
+        again = [i for i, name in enumerate(names) if name in names[i + 2:] or name in names[:max(i - 1, 0)]]
+        size = median([heads[i][0].size for i in again], 0)
+        # A title above the scene or below it has words that do not come back.
+        for b, _ in heads[again[0]:again[-1] + 1] if again else ():
             if size and abs(b.size - size) <= AUTHOR_SAME * size:
                 b.kind, b.level, b.align, b.page_break, b.in_part = 'text', 0, 'center', False, False
                 found += 1

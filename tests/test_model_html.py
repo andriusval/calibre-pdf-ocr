@@ -2216,6 +2216,8 @@ class QuotedSpeakers(unittest.TestCase):
 
     def test_names_that_come_back_on_a_page_are_no_titles(self):
         self.assertEqual(self.heads_of('ANNA', 'JOHN', 'ANNA'), [])
+        self.assertEqual(self.heads_of('THE LAST NIGHT', 'ANNA', 'JOHN', 'ANNA'), ['THE LAST NIGHT'])
+        self.assertEqual(self.heads_of('ANNA', 'JOHN', 'ANNA', 'THE LAST NIGHT'), ['THE LAST NIGHT'])
 
     def test_other_titles_of_a_page_stay(self):
         for names in (['ANNA', 'JOHN', 'THE MILL'], ['ANNA', 'ANNA'], ['Anna', 'John', 'Anna']):
