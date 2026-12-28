@@ -143,7 +143,6 @@ SET_OFF_ROOM = 0.1
 SET_OFF_LINES = 12
 # On a page with verse and prose, the verse lines have at most this part of the width of the prose.
 PROSE_BESIDE = 0.75
-PROSE_LINES = 1
 SAME_WIDTH = 2
 # A title has at least this part of the type size of the author above it, in at least this number of articles.
 AUTHOR_TITLE = 1.5
@@ -614,8 +613,11 @@ def _prose_between(lines, rules):
     runs = [run for run in runs + [run] if any(ln.text[:1].islower() for ln in run[1:])]
     prose = {id(ln) for run in runs for ln in run}
     verse = [ln for ln in lines if id(ln) not in prose]
+    # The lines of an index and of a bibliography have years and page numbers.
+    if 5 * sum(any(c.isdigit() for c in ln.text) for ln in verse) >= len(verse) > SET_OFF_LINES:
+        return set(), None, None
     # Long verse lines come near the right edge too, so the other lines must be clearly shorter and stand apart from the edge.
-    if (sum(right - ln.right <= near for run in runs for ln in run) < PROSE_LINES or len(verse) < DEEP_LINES
+    if (not runs or len(verse) < DEEP_LINES
             or median([ln.width for ln in verse]) > PROSE_BESIDE * (right - left)
             or 2 * sum(ln.left - left >= INDENT_MIN * near for ln in verse) < len(verse)):
         return set(), None, None

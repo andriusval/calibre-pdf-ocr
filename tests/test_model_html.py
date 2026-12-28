@@ -2153,15 +2153,15 @@ class NumbersInTheSideMargin(unittest.TestCase):
 class ProseBetweenPoems(unittest.TestCase):
     ROWS = ('The river sings its song,', 'And lets the small birds go.', 'The mill stands in the snow,', 'And nights are cold and long.')
 
-    def kinds(self, after=()):
+    def kinds(self, after=(), rows=ROWS, width=None, right=RIGHT):
         # One page has four stanzas and one paragraph of two and a half lines between them.
         lines, y = [], 300
         for k in range(4):
-            lines += [line(LEFT + 70, y + n * PITCH, t) for n, t in enumerate(self.ROWS)]
+            lines += [line(LEFT + 70, y + n * PITCH, t, width=width) for n, t in enumerate(rows)]
             y += 5 * PITCH
             if k == 1:
-                lines += after or [line(LEFT + 70, y, 'The poet wrote these lines in the old town where the winter', width=RIGHT - LEFT - 70),
-                                   line(LEFT, y + PITCH, 'was long and the road to the mill was closed for all of the', width=RIGHT - LEFT), line(LEFT, y + 2 * PITCH, 'people of the river, and he goes on:', width=900)]
+                lines += after or [line(LEFT + 70, y, 'The poet wrote these lines in the old town where the winter', width=right - LEFT - 70),
+                                   line(LEFT, y + PITCH, 'was long and the road to the mill was closed for all of the', width=right - LEFT), line(LEFT, y + 2 * PITCH, 'people of the river, and he goes on:', width=900)]
                 y += 4 * PITCH
         return [(kind, text) for kind, _, text in blocks(classify([body_page(1), body_page(2), page(3, lines), body_page(4)]))]
 
@@ -2169,6 +2169,11 @@ class ProseBetweenPoems(unittest.TestCase):
         found = self.kinds()
         self.assertEqual([kind for kind, text in found if 'poet wrote' in text and 'goes on:' in text], ['text'])
         self.assertEqual(sum(kind == 'verse' and self.ROWS[0] in text for kind, text in found), 4)
+
+    def test_a_narrow_page_long_verse_lines_and_an_index_stay_verse(self):
+        index = [*self.ROWS[:3], 'The mill of the river, 12']
+        for case in ({'right': RIGHT - 300}, {'width': 1500}, {'rows': index}):
+            self.assertEqual({kind for kind, text in self.kinds(**case) if 'poet wrote' in text or 'goes on:' in text}, {'verse'}, case)
 
     def test_two_long_verse_lines_stay_verse(self):
         rows = [line(LEFT + 70, 300 + 10 * PITCH, 'The poet wrote these lines in the old town of the winter', width=RIGHT - LEFT - 70), line(LEFT, 300 + 11 * PITCH, 'And he goes on:', width=900)]
