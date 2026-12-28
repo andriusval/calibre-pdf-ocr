@@ -111,9 +111,11 @@ class SpecksBetweenWords(unittest.TestCase):
             self.assertEqual(self.fix(f'jau* reikia{end}{note}'), f'jau* reikia{end}{note}')
 
     def test_a_speck_that_touches_a_word_or_a_dash_goes(self):
-        for old, new in (('jau •reikia eiti', 'jau reikia eiti'), ('—• Ir jis', '— Ir jis'), ('•— Ir jis', '— Ir jis')):
+        end = ' eiti' * 10
+        for old, new in (('jau •reikia' + end, 'jau reikia' + end), ('—• Ir jis', '— Ir jis'), ('•— Ir jis', '— Ir jis')):
             self.assertEqual(self.fix(old), new)
-        for text in ('jau •Reikia', '•reikia eiti', 'jau • xqzt'):
+        # A name, a bullet, a list in a row, check boxes and Morse code.
+        for text in ('jau •Reikia' + end, '•reikia' + end, 'jau •reikia •eiti •ir', 'jau □reikia □eiti', '—• •— •—', '•— —•'):
             self.assertEqual(self.fix(text), text)
 
     def test_the_other_mark_of_the_pair_repairs_a_quote(self):
@@ -121,7 +123,8 @@ class SpecksBetweenWords(unittest.TestCase):
             return self.fix(more + text, lambda html, _: word_repair.repair_quotes(html))[len(more):]
         for old, new in ((',.Mano namus“ ėjo', '„Mano namus“ ėjo'), ('ėjo ,namus“', 'ėjo „namus“'), ('.Ne“', '„Ne“'), ('„Namus* ėjo', '„Namus“ ėjo'), ('„jis ėjo**.', '„jis ėjo“.')):
             self.assertEqual(fix(old), new)
-        for text in ('ėjo, namus“', '.Ne', '„Namus“ ėjo* ir', '„Namus ėjo', '... .namus“'):
+        for text in ('ėjo, namus“', '.Ne', '„Namus“ ėjo* ir', '„Namus ėjo', '... .namus“', '„Jis ėjo .NET namus“', '„Jis ėjo ,jau‘ namus“', '„Jis <i>ėjo ,jau</i> namus“', 'jis .NET “jau” ėjo',
+                     '„Namus* ėjo“', '„Namus*“ ėjo', '„Namus*, <i>ėjo</i>“', '„Jau namus*.txt“'):
             self.assertEqual(fix(text), text)
         # A star note and a book with other quote marks show no error.
         self.assertEqual(fix('„Namus* ėjo</p><p>* eiti'), '„Namus* ėjo</p><p>* eiti')
@@ -132,7 +135,7 @@ class SpecksBetweenWords(unittest.TestCase):
             return self.fix(text, lambda html, recognized: word_repair.fix_braces(html, recognized, 'į'))
         for old, new in (('jau {vairus', 'jau įvairus'), ('{vairus', 'Įvairus'), ('jau. {vairus', 'jau. Įvairus'), ('ėjo { namus', 'ėjo į namus'), ('ĖJO { NAMUS', 'ĖJO Į NAMUS'), ('{Įvairus', 'Įvairus')):
             self.assertEqual(fix(old), new)
-        for text in ('jau {xqzt', 'ėjo { namus} jau', 'ėjo {Namus', 'ėjo {namus', '{eiti namus'):
+        for text in ('jau {xqzt', 'ėjo { namus} jau', 'ėjo {Namus', 'ėjo {namus', '{eiti namus', '{ namus'):
             self.assertEqual(fix(text), text)
 
     def test_a_short_word_inside_a_sentence_has_a_small_letter(self):

@@ -239,10 +239,14 @@ GLUED_COMMA_RE = re.compile(r'(?<![\w@/.,-])([^\W\d_]{2,}),(?=([^\W\d_]{2,})(?![
 # A mark alone between two words, or a star or a caret at the end of the first one.
 SPECK_RE = re.compile(r'(?<![^\s„“"(«])(?P<before>[^\W\d_]{2,})(?P<comma>,?)(?:\s(?P<mark>[■□▪•^*.])|(?P<glued>[*^]))\s(?=(?P<after>[^\W\d_]{2,})(?![^\W_]))')
 # A speck that touches a dash, or that touches the second of two words.
-GLUED_SPECK_RE = re.compile(r'(?:(?P<dash>[—–])[•■□^]|[•■□^](?P<dash2>[—–]))(?=\s)|(?<![^\s„“"(«])(?P<before>[^\W\d_]{2,})(?P<comma>,?)\s[•■□^](?P<after>[^\W\d_]{2,})(?![^\W_])')
-# The quoted words between a misread mark and the right one, without another quote mark between them.
-OPEN_QUOTE_RE = re.compile(r'(?<![^\s(—–])(?<![.„]\s)(?:,\.|[,.])(?P<quoted>[^\W\d_][^„“”"«»]{0,80}[“”])')
-STAR_QUOTE_RE = re.compile(r'(?P<quoted>„[^„“”"«»*]{1,80}[^\W_])\*{1,2}(?![*\d])')
+GLUED_SPECK_RE = re.compile(
+    r'(?:(?P<dash>[—–])(?P<mark>[•■□^])|(?P<mark2>[•■□^])(?P<dash2>[—–]))(?=\s+[^\W\d_])'
+    r'|(?<![^\s„“"(«])(?P<before>[^\W\d_]{2,})(?P<comma>,?)\s(?P<mark3>[•■□^])(?P<after>[^\W\d_]{2,})(?![^\W_])')
+# A tag, a quote mark, a comma or a dot before quoted words, or a star without an end mark after it.
+QUOTE_PART_RE = re.compile(
+    r'<[^>]*>|[„“”]|(?<![^\s(—–>])(?<![.„]\s)(?:,\.|[,.])(?=[^\W\d_][^„“”"«»<]{0,80}(?<!\s)[“”])'
+    r'|(?<=[^\W_])\*{1,2}(?![*\w]|\.\w|[^„“”]{0,300}[“”])')
+QUOTE_LENGTH = 80
 QUOTE_COUNT = 5
 BRACE_RE = re.compile(r'(?<![^\s„“"(«])\{(?:(?P<word>[^\W\d_]{2,})(?![^\W_])|(?=\s(?P<next>[^\W\d_]{2,})))')
 # A list in a row and a formula have few words for each mark, and a sentence has many.
@@ -1154,8 +1158,8 @@ def fix_braces(html, recognized, letter):
         first = not before.strip('„“"(«')
         if word[:1].lower() == letter:
             new = word
-        elif word and not (word.islower() and recognized(letter + word)) or first and recognized(word):
-            # At the start of a text, the brace before a whole word can be a bracket, as in a stage direction.
+        elif word and not (word.islower() and recognized(letter + word)) or first and (not word or recognized(word)):
+            # At the start of a text, a brace alone or before a whole word can be a bracket, as in a stage direction.
             return m.group(0)
         else:
             capital = first or before.rstrip().endswith(('.', '!', '?')) or (m.group('next') or '').isupper()
@@ -1171,17 +1175,24 @@ def repair_quotes(html):
     if body.count('„') < QUOTE_COUNT:
         return html, 0
     stars = STAR_NOTE_RE.search(body) is not None
-    # The book shows its own closing mark, because each language has another one.
-    close = max('“”', key=body.count)
-    count = 0
+    # The book shows its own end mark, because each language has another one.
+    end_mark = max('“”', key=body.count)
+    count, is_open, start = 0, False, None
 
-    def fix(text):
-        nonlocal count
-        text, opened = OPEN_QUOTE_RE.subn(lambda m: '„' + m.group('quoted'), text)
-        text, closed = (text, 0) if stars else STAR_QUOTE_RE.subn(lambda m: m.group('quoted') + close, text)
-        count += opened + closed
-        return text
-    return head + _text_only(body, fix), count
+    def fix(m):
+        nonlocal count, is_open, start
+        part, new = m.group(0), m.group(0)
+        if part[0] == '<':
+            start = None
+        elif part in '„“”':
+            is_open, start = part == '„', m.end()
+        elif part[0] != '*' and not is_open:
+            new, is_open, start = '„', True, m.end()
+        elif part[0] == '*' and is_open and not stars and start is not None and m.start() - start <= QUOTE_LENGTH:
+            new, is_open = end_mark, False
+        count += new != part
+        return new
+    return head + QUOTE_PART_RE.sub(fix, body), count
 
 
 def drop_specks(html, recognized):
@@ -1195,25 +1206,30 @@ def drop_specks(html, recognized):
         return all(w.islower() and recognized(w) for w in m.group('before', 'after'))
 
     def fix(text):
+        size = len(LETTERS_RE.findall(text)) if SPECK_RE.search(text) or GLUED_SPECK_RE.search(text) else 0
+        marks = collections.Counter(text)
+
         def drop(m):
             nonlocal count
             mark = m.group('mark') or m.group('glued')
             if stars and mark == '*' or mark == '.' and len(m.group('before')) < SPECK_DOT or mark in '*^' and '=' in text or not words(m):
                 return m.group(0)
-            if mark != '.' and len(LETTERS_RE.findall(text)) < SPECK_WORDS * text.count(mark):
+            if mark != '.' and size < SPECK_WORDS * marks[mark]:
                 return m.group(0)
             count += 1
             return m.group('before') + m.group('comma') + ' '
-        return SPECK_RE.sub(drop, text)
-    body = _text_only(body, fix)
 
-    def drop_glued(m):
-        nonlocal count
-        if m.group('after') and not words(m):
-            return m.group(0)
-        count += 1
-        return m.group('dash') or m.group('dash2') or m.group('before') + m.group('comma') + ' ' + m.group('after')
-    return head + _text_only(body, lambda text: GLUED_SPECK_RE.sub(drop_glued, text)), count
+        def drop_glued(m):
+            nonlocal count
+            mark = m.group('mark') or m.group('mark2') or m.group('mark3')
+            dash = m.group('dash') or m.group('dash2')
+            # A row of such marks is a list or a line of check boxes.
+            if marks[mark] > 1 if dash else size < SPECK_WORDS * marks[mark] or not words(m):
+                return m.group(0)
+            count += 1
+            return dash or m.group('before') + m.group('comma') + ' ' + m.group('after')
+        return SPECK_RE.sub(drop, GLUED_SPECK_RE.sub(drop_glued, text))
+    return head + _text_only(body, fix), count
 
 
 def lower_inner_i(html, recognized):
