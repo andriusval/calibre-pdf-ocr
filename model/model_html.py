@@ -25,6 +25,10 @@ CAPS_LINES = 3
 CAPS_PROSE = 5
 # Fewer titles than this do not show the structure of the book.
 CAPS_TITLES = 3
+# A list of names has at least this many lines, each at most this part of the column wide.
+NAME_LINES = 3
+NAMES_WIDTH = 0.5
+NAME_LETTERS = 3
 # The step between two lines of one title in capitals, as a part of the line height.
 TITLE_STEP = 1.7
 # A title with an end mark is in a type this much larger than the body, such as a chapter title "Pabaiga."
@@ -1658,6 +1662,25 @@ def _head_pages(book):
     return head_pages
 
 
+def _name_lists(lines, span, height):
+    # Gives the lines of a list of names in capitals, such as the persons of a play: short lines with one left edge.
+    def name(ln):
+        return ln.text[:1].isupper() and ln.width <= NAMES_WIDTH * span
+
+    def capitals(ln):
+        word = WORD.match(ln.text)
+        return bool(word) and len(word.group(0)) >= NAME_LETTERS and word.group(0).isupper()
+    found, run = set(), []
+    for ln in [*lines, None]:
+        if ln is not None and name(ln) and (not run or run[-1].part is ln.part and ln.top > run[-1].top and abs(ln.left - run[0].left) <= SAME_LEFT * height):
+            run.append(ln)
+            continue
+        if len(run) >= NAME_LINES and 2 * sum(map(capitals, run)) > len(run):
+            found |= {id(x) for x in run}
+        run = [ln] if ln is not None and name(ln) else []
+    return found
+
+
 class _Builder:
     # Puts the lines into the blocks of the book model in reading order; it decides the structure but writes no HTML.
     def __init__(self, book):
@@ -1782,8 +1805,9 @@ class _Classifier:
             self._contents(lines)
             return
         self.text_lines, note_lines = _notes(lines, rules.height, rules.pitch, NOTE_ZONE * page.height * self.scales[page.number], rules.cuts)
-        if note_lines and id(note_lines[0].line) in rules.speakers:
-            # A speech or a stage direction in small type at the foot is no note.
+        self.names = _name_lists(lines, self.span, rules.height)
+        if note_lines and (id(note_lines[0].line) in rules.speakers or id(note_lines[0]) in self.names):
+            # A speech, a stage direction or a list of names in small type at the foot is no note.
             k = next((i for i, ln in enumerate(note_lines) if NOTE_START.match(ln.text)), len(note_lines))
             self.text_lines, note_lines = self.text_lines + note_lines[:k], note_lines[k:]
         self.picture_labels = _picture_labels(page, lines, pictures, rules, self.scales[page.number])
@@ -1800,6 +1824,8 @@ class _Classifier:
         self.stanzas = _indent_stanzas([ln for ln in rest if self.verse or id(ln) in self.poem], rules.height)
         # A page with empty lines between all paragraphs uses them as layout, so a one-line scene break needs the only such gap.
         self.line_gaps = sum(SCENE_LINE * rules.pitch <= b.top - a.top <= SCENE_MAX * rules.pitch for a, b in zip(self.text_lines, self.text_lines[1:]))
+        if self.verse:
+            self.names = set()
         self.verses += self.verse
         self.group = []
         self.caps_next = set()
@@ -2114,6 +2140,9 @@ class _Classifier:
     def _goes_on(self, a, b, skip=0.0, length=0):
         rules = self.rules
         if id(a.line) in rules.speakers or id(b.line) in rules.speakers:
+            return False
+        # Each name of a list stands on its own line, and only a line in lower case goes on with the name above it.
+        if a.part is b.part and {id(a), id(b)} & self.names and not b.text[:1].islower():
             return False
         # A drop cap is a tall letter at the left edge, and the lines beside it start further right but go on with its paragraph.
         if (a.height >= CAP_LINES * rules.height and self.left is not None and a.left - self.left < INDENT_MIN * rules.height

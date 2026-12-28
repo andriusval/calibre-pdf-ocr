@@ -4110,6 +4110,16 @@ class PlayHeadings(unittest.TestCase):
         self.assertIn('Anna goes out', heads(0))
         self.assertIn('Anna goes out', heads(4, 'verse'))
 
+    def test_names_of_a_list_stay_on_their_lines(self):
+        def book(names, height=LINE):
+            rows = [line(900, 1200 + 80 * i, text, height, len(text) * 18) for i, text in enumerate(names)]
+            return [b[:3:2] for b in blocks(classify([body_page(1), page(2, rows), body_page(3)])) if len(b[2]) < 60]
+        names = ['ANNA MILLER', 'Driver', 'JOHN', 'BERT THE SMITH', 'CARL']
+        for height in (LINE, 30):
+            # The last name joins the next page, because the text of the test pages starts in lower case.
+            self.assertEqual(book(names, height), [('text', name) for name in names[:-1]], height)
+        self.assertNotIn(('text', 'The mill'), book(['The mill', 'The river', 'The bank'], 30))
+
     def test_page_in_one_small_type_has_no_notes(self):
         def lines(step, height, text):
             return [types.SimpleNamespace(top=k * step, height=height, text=text) for k in range(5)]
