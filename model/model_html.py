@@ -42,6 +42,10 @@ PICTURE_PAGE = 0.3
 LABEL_SIZE = 0.9
 # A line in the type of the text is a caption there only without other text, and a title has larger type.
 CAPTION_SIZE = 1.1
+# A book with this many different titles in capitals at the right edge has its chapters there.
+RIGHT_TITLES = 8
+# Such a title starts this many line heights inside the text, below this many line steps.
+RIGHT_TITLE_ROOM, RIGHT_TITLE_GAP = 3, 1.4
 # The lines of a quoted stanza start at least this many line heights inside the text, and most of them end so far inside too.
 STANZA_INSIDE = 2
 # With this many lines of the text, a small bold line on such a page can be a subheading.
@@ -326,6 +330,8 @@ class _Rules:
         self.sections = sections
         # {id: ids of the next lines} for the first lines of the numbered titles in capitals.
         self.titled = {}
+        # {line id: ids of all lines of the title}, for the titles in capitals at the right edge.
+        self.right_titles = {}
         # The ids of the numbers that stand as chapter numbers but have no order, such as ornaments that OCR read as numbers.
         self.strays = strays
         # True when the book has an empty line between most paragraphs, so that it has no meaning.
@@ -1306,6 +1312,42 @@ def _too_many(book, more):
     return more + sum(b.kind == 'section_header' and b.level == 1 for b in book.blocks) > HEAD_RATE * text
 
 
+def _right_titles(pages, height, pitch, contents):
+    # Gives {line id: ids of all lines of the title} for a book with its titles in capitals at the right edge.
+    found, texts = {}, set()
+    for page, lines, _ in pages:
+        order = sorted(lines, key=lambda ln: ln.top)
+        left, right = body_edges(order, height)
+        if left is None or right is None or page.number in contents:
+            continue
+
+        def at_right(ln):
+            return (ln.text.isupper() and TITLE_WORD.search(ln.text) and ln.words <= HEAD_MAX_WORDS and abs(right - ln.right) <= height
+                    and ln.left - left >= RIGHT_TITLE_ROOM * height)
+        for is_title, run in itertools.groupby(enumerate(order), lambda item: bool(at_right(item[1]))):
+            run = list(run)
+            first, last = run[0][0], run[-1][0]
+            if not is_title or last + 1 == len(order) or order[last + 1].text.isupper():
+                continue
+            before, after = order[first - 1] if first else None, order[last + 1]
+            # The name of an author stands close below a text and far above the next one, and a title is the other way round.
+            above, below = order[first].top - before.top if first else None, after.top - order[last].top
+            clear = (above is None or above >= max(RIGHT_TITLE_GAP * pitch, below)) and 2 * after.width >= PROSE_FULL * (right - left)
+            # In a book with such titles, one without a gap above it still comes after a sentence and before a paragraph.
+            if not clear and not ((above is None or SENTENCE_END.search(before.text)) and after.text[:1] and not after.text[:1].islower() and after.left - left < INDENT_MAX * height):
+                continue
+            title = []
+            for _, ln in run:
+                # A part and its first chapter have an empty space between them, so each of them is a title.
+                if title and (ln.top - title[-1].top >= RIGHT_TITLE_GAP * pitch or len(title) == CAPS_LINES):
+                    title = []
+                title.append(ln)
+                found.setdefault(id(title[0].line), []).append(id(ln.line))
+                if clear:
+                    texts.add(letters_of(ln.text))
+    return found if len(texts) >= RIGHT_TITLES else {}
+
+
 def _caps_levels(book, caps, indented=False):
     # Titles in capitals of the body type are chapters when the book has no other ones, or when they start pages.
     lines, own, tops, others, seen, texts = book.lines_by_page(), [], set(), 0, set(), set()
@@ -1790,6 +1832,7 @@ def classify(book, log, outline=()):
              f'{furniture} running heads and page numbers, {noise} noise lines, {separators} separators, {captions} photo captions, {numbers} chapter numbers, {pieces} names joined from pieces, {closed} spaces after marks, {capitals} small letters read as capitals, {marks} note marks repaired')
     head_pages = _head_pages(book)
     contents = _contents_pages(pages, size, head_pages)
+    rules.right_titles = _right_titles(pages, height, pitch, contents)
     rules.cuts = _cutting_notes(pages, scales, height, pitch)
     body, widths = [], []
     for page, lines, _ in pages:
@@ -2387,6 +2430,13 @@ class _Classifier:
         # A large number close above its title goes into one heading with it, so only the other numbers stand alone.
         titled = (below is not None and below.top - ln.bottom < pitch and below.size >= HEAD_SIZE * size and below.words <= HEAD_MAX_WORDS
                   and rules.one_title(ln, below) and not rules.full(below, right))
+        if id(ln.line) in rules.right_titles:
+            self._flush()
+            self.group_level = 2
+            self.caps_titles.add(id(ln.line))
+            more = set(rules.right_titles[id(ln.line)][1:])
+            self.caps_next = {id(x) for x in text_lines if id(x.line) in more}
+            return self._join_group(ln)
         if id(ln.line) in rules.titled and ln.size < HEAD_SIZE * size and id(ln.line) not in rules.listed:
             # Many short texts have such a title in the type of the text, but a title in large type can start a chapter.
             self._flush()

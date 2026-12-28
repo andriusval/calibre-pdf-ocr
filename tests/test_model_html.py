@@ -1928,6 +1928,39 @@ class SmallTableAtTheFoot(unittest.TestCase):
         self.assertFalse(self.notes(prose(300, 12), 900))
 
 
+class TitlesAtTheRight(unittest.TestCase):
+    NAMES = ('THE MILL', 'THE RIVER', 'THE ROAD', 'THE SNOW', 'THE TOWN', 'THE HILL', 'THE BRIDGE', 'THE GARDEN', 'THE HARBOUR', 'THE ISLAND')
+
+    def right(self, y, text, width=400):
+        return line(RIGHT - width, y, text, height=30, width=width)
+
+    def heads(self, count, foot, special=None):
+        # The title stands below a sentence end and close above the next text, or the name stands close below its text.
+        pages = []
+        for n in range(1, count + 1):
+            up, down = (90, PITCH) if not foot else (PITCH, 110)
+            y = 300 + 7 * PITCH + up
+            texts = special.get(n, [self.NAMES[n - 1]]) if special else [self.NAMES[n - 1]]
+            names = [self.right(y + 45 * k, t) for k, t in enumerate(texts)]
+            first = prose(300, 8, first=n)
+            first[-1] = line(LEFT, first[-1].box[1], 'and they went home.', width=500)
+            pages.append(page(n, [*first, *names, *prose(names[-1].box[1] + down, 10, first=n + 1)]))
+        return [(level, text) for kind, level, text in blocks(classify(pages)) if kind == 'section_header']
+
+    def test_titles_in_capitals_at_the_right_edge_are_chapters(self):
+        self.assertEqual(self.heads(10, False), [(1, name) for name in self.NAMES])
+
+    def test_a_title_of_two_lines_is_one_heading(self):
+        found = self.heads(10, False, {4: ['THE LONG SNOW', 'AND THE COLD NIGHT']})
+        self.assertEqual(found[3], (1, 'THE LONG SNOW AND THE COLD NIGHT'))
+        self.assertEqual(len(found), 10)
+
+    def test_few_such_lines_and_the_names_of_authors_are_no_chapters(self):
+        self.assertEqual(self.heads(5, False), [])
+        self.assertEqual(self.heads(10, True), [])
+        self.assertEqual(self.heads(10, False, {n: ['THE END'] for n in range(1, 11)}), [])
+
+
 class QuotedStanzas(unittest.TestCase):
     WORDS = ('The river ran past the mill', 'and all the boys went home', 'The snow lay on the hill', 'and nobody was alone')
 
