@@ -3584,6 +3584,13 @@ class Paragraphs(unittest.TestCase):
         book = classify([body_page(1), poem, end, body_page(4)])
         self.assertIn('and the wind came cold over the water', ' '.join(text for kind, _, text in blocks(book) if kind == 'verse'))
 
+    def test_wide_poem_on_a_square_page_keeps_its_lines(self):
+        verse = [('The river ran past', 1400), ('the old mill', 900), ('And the boys watched it', 1800), ('from the bank', 1000),
+                 ('While the sun went down', 1760), ('Behind', 500), ('the hills.', 760)]
+        poem = page(2, [line(LEFT, 300 + k * PITCH, t, width=w) for k, (t, w) in enumerate(verse)], WIDTH)
+        book = classify([page(1, prose(300, 20), WIDTH), poem, page(3, prose(300, 20), WIDTH)])
+        self.assertEqual([text for kind, _, text in blocks(book) if kind == 'verse'], [' '.join(t for t, _ in verse)])
+
     def test_a_poem_title_on_the_next_page_starts_a_block(self):
         verse = ['The River ran past the Mill', 'And the Boys watched it', 'While the Sun went down', 'Behind the Hills of Home', 'And the Wind came cold.']
 
@@ -4301,6 +4308,12 @@ class PlayHeadings(unittest.TestCase):
         for height in (LINE, 30):
             self.assertEqual(book(names, height), [('text', name) for name in names], height)
         self.assertNotIn(('text', 'The mill'), book(['The mill', 'The river', 'The bank'], 30))
+
+    def test_wide_names_of_a_list_on_a_square_page_stay_on_their_lines(self):
+        names = ['ANNA MILLER, the wife of the miller', 'JOHN, his son and the driver', 'BERT, the smith from the old mill', 'CARL, the boy from the bank']
+        rows = prose(300, 12, right=LEFT + 1100) + [line(LEFT, 300 + (12 + i) * PITCH, text, width=1100) for i, text in enumerate(names)]
+        found = [text for _, _, text in blocks(classify([page(1, prose(300, 20), WIDTH), page(2, rows, WIDTH), page(3, capital(prose(300, 20), 'Then'), WIDTH)]))]
+        self.assertEqual([t for t in found if t in names], names)
 
     def test_names_below_prose_are_notes_that_lost_their_marks(self):
         notes = [line(LEFT, 2700 + 45 * k, text, 28, 20 * len(text)) for k, text in enumerate(('MILLER, The old mill, p. 4.', 'SMITH, The river, p. 12.', 'BERG, The bank, p. 7.'))]
