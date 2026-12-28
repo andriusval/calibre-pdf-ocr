@@ -293,7 +293,7 @@ class _Furniture:
     # Running heads repeat at the top or the foot of near pages, and a page number stands alone there.
     def __init__(self, book, names=frozenset()):
         self.book, self.scales, self.names = book, book.point_scales(), names
-        self.found, self.edges, self.firsts, self.own, self.offsets = {}, [], {}, {}, {}
+        self.found, self.edges, self.firsts, self.own, self.offsets, self.removed = {}, [], {}, {}, {}, {}
         # The pairs of head rows that stand one below the other, so a next row of a head is known by its place.
         self.below = {}
         # The pairs of head parts that stand in one row, because a layer can give both parts as one line on some pages.
@@ -374,6 +374,10 @@ class _Furniture:
                 for head in ln:
                     if head.role == 'running_head' and letters_of(head.text):
                         self.note(head, place, page)
+            # A page number a little higher than its head hides that head here, but the place of the head still counts.
+            for head in shown[1:2]:
+                if head.role == 'running_head' and shown[0].role == 'page_number' and (head.box[1] - shown[0].box[1]) * scale < step:
+                    self.removed.setdefault((letters_of(head.text), 'top'), []).append(self.place_of(head, 'top', page))
             lines = sorted((ln for ln in shown if ln.role == 'text'), key=lambda ln: ln.box[1])
             if len(lines) < 2:
                 continue
@@ -468,13 +472,14 @@ class _Furniture:
             return place == 'top' and bool(side) and self.place_of(ln, place, page) > side[(len(side) - 1) // 2] + HEAD_LOWER * step
 
         def placed(ln):
-            away = self.place_of(ln, place, page) - median(self.found[key(ln)].places, 0)
+            usual = median(self.found[key(ln)].places + self.removed.get(key(ln), []), 0)
+            away = self.place_of(ln, place, page) - usual
             if abs(away) <= HEAD_PLACE * step:
                 return True
             # A cropped page can have its head nearer to the edge, but a similar title or a salutation in the text has another usual place.
             edge = self.edge.get((place, page.number % 2), 0)
             if (place != 'top' or away > 0 or key(ln)[0] != letters_of(ln.text) or self.place_of(ln, place, page) > edge
-                    or median(self.found[key(ln)].places, 0) > edge + HEAD_LOWER * step):
+                    or usual > edge + HEAD_LOWER * step):
                 return False
             # The first page with these words can have the title at the edge.
             return any(0 < page.number - n <= REPEAT_SPAN for n in self.found[key(ln)].pages)

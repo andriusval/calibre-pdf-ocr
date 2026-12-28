@@ -1614,6 +1614,20 @@ class PageNumbers(unittest.TestCase):
         self.assertEqual(self.top_roles([f'The Old Mill {18 + 2 * n}' for n in range(1, 9)], 'The Old Mill'), ['running_head'] * 8)
         self.assertEqual(self.top_roles(['Genesis 3', 'Genesis 5', 'Genesis 6', 'Genesis 9']), ['running_head'] * 4)
 
+    def test_a_head_beside_a_misread_number_goes_when_its_first_page_has_the_name_lower(self):
+        def head(number, digits, roles, name_top=203):
+            lines = [line(LEFT, 195, digits, width=60), line(1000, name_top, 'John Miller', height=30, width=300)]
+            for ln, role in zip(lines, roles):
+                ln.role = role
+            return page(number, lines + prose(330, 24, first=3))
+        first = page(6, [line(LEFT, 1100, 'JOHN MILLER', height=30), line(LEFT, 1200, 'The River', height=80), *prose(1500, 12)])
+        known = ('page_number', 'running_head')
+        pages = [body_page(n) for n in range(1, 6)] + [first, body_page(7), head(8, '3»', ('text', 'text')), body_page(9), head(10, '40', known), body_page(11), head(12, '42', known), body_page(13)]
+        book = book_model.Book('en', pages=pages)
+        model_furniture.mark_furniture(book)
+        self.assertEqual(book.pages[7].lines[1].role, 'running_head')
+        self.assertEqual(book.pages[5].lines[0].role, 'text')
+
     def test_running_heads_with_spaces_in_the_page_numbers_go(self):
         self.assertEqual(self.top_roles(['The Old Mill 1 2 1', '', 'The Old Mill 123', '', 'The Old Mill 1 25', '', 'The Old Mill 12 7'], 'The Old Mill'), ['running_head'] * 4)
 
