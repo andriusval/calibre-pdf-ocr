@@ -851,7 +851,10 @@ def join_layer_splits(html, recognized, scans=frozenset()):
     joined = 0
 
     def printed(a, b):
-        # A layer error comes at random, so a pair that the book nearly always has in two words is its spelling.
+        # A font can make the same error each time, as in "V ilnius", and then no part is a word or a name.
+        if min(len(a), len(b)) == 1 or not (recognized(a) or recognized(b) or b[0].isupper()):
+            return False
+        # Other layer errors come at random, so a pair that the book nearly always has in two words is its spelling.
         n = pairs[a.lower(), b.lower()]
         return n >= PRINTED_PAIRS and n >= PRINTED_SHARE * counts[(a + b).lower()]
 

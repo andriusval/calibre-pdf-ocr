@@ -2822,6 +2822,18 @@ class Dashes(unittest.TestCase):
         self.assertEqual(joined(5, 1), 5)
         self.assertEqual(joined(12, 6, 'Tu ri'), 12)
 
+    def test_a_layer_error_at_one_place_in_a_word_joins_each_time(self):
+        from calibre_plugins.pdf_ocr.repair import word_repair
+        known = {'todėl', 'vilnius', 'turbūt', 'būt', 'donžuanas', 'don'}
+
+        def joined(text):
+            pair = text.replace(' ', '')
+            html = '<body>' + f'<p>Ir {text} eina.</p>' * 40 + f'<p>Ir {pair} eina.</p>' * 3 + '</body>'
+            return word_repair.join_layer_splits(html, known.__contains__)[1]
+        # One letter alone or two parts that are no words show an error of the font.
+        self.assertEqual([joined(t) for t in ('t odėl', 'vil nius')], [40, 40])
+        self.assertEqual([joined(t) for t in ('tur būt', 'don Žuanas')], [0, 0])
+
     def test_copyright_sign_that_ocr_misread_is_repaired(self):
         from calibre_plugins.pdf_ocr.repair import word_repair
         html = ('<body><p>Copyright 6 2018, Rachel Cusk</p><p>O Eglė Kirlytė, viršelio dizainas, 2023 G Leidykla „Alma littera“, 2025</p>'
