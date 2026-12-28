@@ -138,11 +138,17 @@ SHEET_TITLE = 0.7
 TITLE_PAGES = 8
 # The sheet marks stand at one height from the page foot, and a turned scan moves them by this many body line heights.
 SHEET_PLACE = 2
+# Below a short page the mark can stand this many body line heights away from its usual place.
+SHEET_HIGHER = 6
 # The step from one line of a note to its next line, as a part of the larger line height.
 NOTE_STEP = 1.8
 # A page number in plain digits, because a superscript digit such as "²" is a digit for Python too.
 ORDER_MARK = re.compile(r'\W*(\d{1,2})\W{1,5}(\d{3,6})\W*', re.ASCII)
 ORDER_FOOT = 0.8
+# A mark in type of at most this part of the text height is no line of the text, also without a gap above it.
+ORDER_SMALL = 0.75
+# The page number can stand in the row of the mark.
+STAR_SHEET = re.compile(r'\W{0,2}(\d{1,2}) ?\*(?: +\d{1,3})?', re.ASCII)
 SHEET_LEAD = re.compile(r'\W*(\d{1,2})\W+[^\W\d_]', re.ASCII)
 SHEET_MARK = re.compile(r'\W*\d{1,2}\W+[^\W\d_](?:.*[^\W\d_])?')
 PAGE_DIGITS = re.compile(r'\d{1,4}', re.ASCII)
@@ -776,8 +782,9 @@ def mark_order_marks(book):
         if mark:
             tops = sorted(ln.box[1] for ln in text)
             steps = [b - a for a, b in zip(tops, tops[1:]) if b - a > last.box[3] / 2]
-            # The last line of a paragraph and a table cell have the step of the text or other cells beside them.
-            if last.box[1] - tops[-2] >= NUMBER_GAP * median(steps, last.box[3]) and int(mark.group(2)):
+            # The last line of a paragraph and a table cell have the step and the type of the text.
+            small = last.box[3] <= ORDER_SMALL * median([ln.box[3] for ln in text if len(ln.text.split()) >= BODY_WORDS], 0)
+            if (small or last.box[1] - tops[-2] >= NUMBER_GAP * median(steps, last.box[3])) and int(mark.group(2)):
                 found[mark.group(2)].append((int(mark.group(1)), page.number, last))
     marked = 0
     for marks in found.values():
@@ -786,7 +793,30 @@ def mark_order_marks(book):
             for _, _, ln in marks:
                 ln.role = 'running_head'
             marked += len(marks)
-    return marked
+    return marked + _mark_star_sheets(book)
+
+
+def _mark_star_sheets(book):
+    # The third page of a sheet has only its number with a star, such as "4*", and the other rules see only some of them.
+    found = []
+    for page in book.pages:
+        shown = [ln for ln in page.lines if ln.text.strip()]
+        last = max(shown, key=lambda ln: ln.box[1], default=None)
+        mark = STAR_SHEET.fullmatch(last.text.strip()) if last and len(shown) > 1 and last.box[1] >= ORDER_FOOT * page.height else None
+        if mark:
+            found.append((int(mark.group(1)), page.number, last))
+    # OCR can misread a number, so the longest row of numbers that go up with the sheets counts.
+    rows = []
+    for item in found:
+        before = [row for row in rows if 0 < SHEET_STEP * (item[0] - row[-1][0]) <= item[1] - row[-1][1]]
+        rows.append([*max(before, key=len, default=[]), item])
+    best = max(rows, key=len, default=[])
+    if len(best) < SHEET_MARKS or 2 * len(best) <= len(found):
+        return 0
+    lines = [ln for _, _, ln in best if ln.role == 'text']
+    for ln in lines:
+        ln.role = 'running_head'
+    return len(lines)
 
 
 def _lowest(page, scale, foot, room):
@@ -848,11 +878,15 @@ def _mark_sheets(book, group, height, scales, titled):
         if page.number in done:
             continue
         at, scale = printed(page), scales[page.number]
-        ln = _lowest(page, scale, foot, SHEET_PLACE * height)
+        first = (at - start) % size == 0 and at > start
+        near = _lowest(page, scale, foot, SHEET_PLACE * height)
+        # The mark stands higher below a short page, and then its exact number and its words show it.
+        ln = near or (_lowest(page, scale, foot, SHEET_HIGHER * height) if first else None)
         if ln is None or ln.box[3] * scale >= height or not letters_of(ln.text):
             continue
-        first = (at - start) % size == 0 and at > start
         lead = SHEET_LEAD.match(ln.text)
+        if near is None and not (lead and int(lead[1]) == (at - start) // size and _alike(letters_of(ln.text), letters, HEAD_ALIAS_RATIO)):
+            continue
         if _ends_note(page, ln, height / scale, (at - start) // size if first else None):
             continue
         same.set_seq1(letters_of(ln.text))

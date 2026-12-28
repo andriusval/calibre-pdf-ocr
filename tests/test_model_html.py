@@ -2609,6 +2609,35 @@ class SheetMarks(unittest.TestCase):
                       {19: ('River and mill 2',), 34: ('River and mill 3',), 51: ('River and mill 4',)}):
             self.assertEqual(self.kept(marks), list(marks))
 
+    def feet(self, marks, up=0, height=24, foot=FOOT):
+        # The mark is the last line of its page, and the first one can stand higher.
+        made = [page(n, body_page(n).lines, height=self.FOOT + 150) for n in range(1, 84)]
+        for n, text in marks.items():
+            made[n - 1].lines.append(line(LEFT, foot - (up if n == min(marks) else 0), text, height=height, width=200))
+        made[0].lines.insert(0, line(900, 120, 'The River and the Mill', height=60, width=600))
+        book = classify(made)
+        return [n for n, text in marks.items() if text in text_of(book)]
+
+    def test_a_mark_that_stands_higher_goes_with_its_exact_number_only(self):
+        marks = {n: f'{k}. The river and the mill' for k, n in enumerate(range(17, 82, 16), 2)}
+        self.assertEqual(self.feet(marks, up=90), [])
+        for text in ('9. The river and the mill', '2. An old letter from home'):
+            self.assertEqual(self.feet({**marks, 17: text}, up=90), [17], text)
+
+    def test_a_number_with_a_star_goes_when_the_numbers_go_up_with_the_sheets(self):
+        marks = {n: f'{k}* {n + 4}' for k, n in enumerate(range(19, 84, 16), 2)}
+        self.assertEqual(self.feet(marks), [])
+        # OCR can misread one number, and the others are still the marks.
+        self.assertEqual(self.feet({**marks, 51: '9* 55'}), [51])
+        for few in ({19: '2* 23', 35: '3* 39'}, {19: '2* 23', 20: '3* 24', 21: '4* 25'}):
+            self.assertEqual(self.feet(few), list(few))
+
+    def test_a_small_order_mark_goes_without_a_gap_above_it(self):
+        marks = {n: f'{k}.-746' for k, n in enumerate(range(17, 82, 16), 2)}
+        below = 300 + 24 * PITCH
+        self.assertEqual(self.feet(marks, height=22, foot=below), [])
+        self.assertEqual(self.feet(marks, height=LINE, foot=below), list(marks))
+
     def test_three_marks_with_the_title_go_in_the_row_of_the_page_number_only(self):
         marks = {19: ('2 The river and the mill',), 34: ('3 The river and the mill',), 51: ('4 The river and the mill',)}
         self.assertEqual(self.kept(marks), [])
