@@ -1628,6 +1628,18 @@ class PageNumbers(unittest.TestCase):
         self.assertEqual(book.pages[7].lines[1].role, 'running_head')
         self.assertEqual(book.pages[5].lines[0].role, 'text')
 
+    def test_an_author_a_little_below_the_place_of_the_head_stays(self):
+        pages = [body_page(n) for n in range(1, 16)]
+        for n in (10, 12, 14):
+            number, head = line(LEFT, 195, str(n), width=60), line(1000, 203, 'John Miller', height=30, width=300)
+            number.role, head.role = 'page_number', 'running_head'
+            pages[n - 1] = page(n, [number, head, *prose(330, 24, first=3)])
+        for n, top in ((6, 1100), (8, 330)):
+            pages[n - 1] = page(n, [line(LEFT, top, 'JOHN MILLER', height=30), line(LEFT, top + 100, 'The River', height=80), *prose(top + 400, 12)])
+        book = book_model.Book('en', pages=pages)
+        model_furniture.mark_furniture(book)
+        self.assertEqual([book.pages[n - 1].lines[0].role for n in (6, 8)], ['text', 'text'])
+
     def test_running_heads_with_spaces_in_the_page_numbers_go(self):
         self.assertEqual(self.top_roles(['The Old Mill 1 2 1', '', 'The Old Mill 123', '', 'The Old Mill 1 25', '', 'The Old Mill 12 7'], 'The Old Mill'), ['running_head'] * 4)
 

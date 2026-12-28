@@ -377,7 +377,7 @@ class _Furniture:
             # A page number a little higher than its head hides that head here, but the place of the head still counts.
             for head in shown[1:2]:
                 if head.role == 'running_head' and shown[0].role == 'page_number' and (head.box[1] - shown[0].box[1]) * scale < step:
-                    self.removed.setdefault((letters_of(head.text), 'top'), []).append(self.place_of(head, 'top', page))
+                    self.removed.setdefault((letters_of(head.text), 'top'), []).append((page.number % 2, self.place_of(head, 'top', page)))
             lines = sorted((ln for ln in shown if ln.role == 'text'), key=lambda ln: ln.box[1])
             if len(lines) < 2:
                 continue
@@ -467,12 +467,12 @@ class _Furniture:
 
         def opens(ln):
             # A head lower than its own place on the other pages is the label or the title of the chapter itself.
-            side = sorted(self.found[key(ln)].sides[page.number % 2])
+            side = sorted(self.found[key(ln)].sides[page.number % 2] + [at for odd, at in self.removed.get(key(ln), ()) if odd == page.number % 2])
             # With an even count, the higher of the two middle places counts, because half of the pages of one side can start short chapters.
             return place == 'top' and bool(side) and self.place_of(ln, place, page) > side[(len(side) - 1) // 2] + HEAD_LOWER * step
 
         def placed(ln):
-            usual = median(self.found[key(ln)].places + self.removed.get(key(ln), []), 0)
+            usual = median(self.found[key(ln)].places + [at for _, at in self.removed.get(key(ln), ())], 0)
             away = self.place_of(ln, place, page) - usual
             if abs(away) <= HEAD_PLACE * step:
                 return True
