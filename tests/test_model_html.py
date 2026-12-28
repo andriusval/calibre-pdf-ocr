@@ -3945,5 +3945,73 @@ class Notes(unittest.TestCase):
         self.assertIn('id="note_2_2" role="doc-backlink">2</a> The old mill', out)
 
 
+class PlayHeadings(unittest.TestCase):
+    def book(self, rows):
+        # Each row is (page, kind, level, text), and each text is one line of its page.
+        texts = {}
+        blocks_ = []
+        for number, kind, level, text in rows:
+            own = texts.setdefault(number, [])
+            blocks_.append(book_model.Block(kind, None, [[number, len(own) + k, 'space', None] for k in range(len(text.split(' / ')))], level=level, size=10))
+            own += text.split(' / ')
+        book = book_model.Book('en', pages=[page(n, [line(LEFT, 300 + 80 * k, t) for k, t in enumerate(own)]) for n, own in texts.items()])
+        book.blocks = blocks_
+        return book
+
+    def heads(self, book):
+        return [(level, text) for kind, level, text in blocks(book) if kind == 'section_header']
+
+    def test_label_with_a_number(self):
+        for text, lang, found in (('Pirmoji scena', 'lt', ('scena', 1)), ('ACT IV', 'en', ('act', 4)), ('3 dalis', 'lt', ('dalis', 3)), ('The old mill', 'en', None),
+                                  ('SCENE', 'en', None), ('My life', 'en', None), ('Year 12 of the war', 'en', None)):
+            self.assertEqual(model_labels.label_number(text, lang), found, text)
+
+    def test_scenes_that_start_again_go_below_the_acts(self):
+        rows, n = [], 1
+        for act in (1, 2, 3):
+            for scene in (1, 2, 3):
+                if scene == 1:
+                    rows.append((n, 'section_header', 1, f'ACT {act}'))
+                rows += [(n, 'section_header', 1, f'SCENE {scene}'), (n, 'text', 0, 'The river ran past / the old mill.')]
+                n += 1
+        book = self.book(rows)
+        model_labels.nested_labels(book)
+        self.assertEqual({(level, text.split()[0]) for level, text in self.heads(book)}, {(1, 'ACT'), (2, 'SCENE')})
+
+    def test_labels_without_other_labels_above_them_keep_their_level(self):
+        for numbers in ((1, 2, 3, 4), (1, 2, 1, 2)):
+            book = self.book([(n, 'section_header', 1, f'CHAPTER {k}') for n, k in enumerate(numbers, 1)])
+            self.assertEqual(model_labels.nested_labels(book), 0)
+            self.assertEqual({level for level, _ in self.heads(book)}, {1})
+
+    def test_repeated_line_below_the_titles_is_no_heading(self):
+        rows = [row for n, title in enumerate(('The Mill', 'The River', 'The Bank'), 1)
+                for row in ((n, 'section_header', 1, title), (n, 'text', 0, 'A play'), (n, 'section_header', 2, 'CHARACTERS'), (n, 'text', 0, 'Anna / Bert'))]
+        book = self.book(rows)
+        self.assertEqual(model_html._repeated_heads(book), 3)
+        self.assertEqual([text for _, text in self.heads(book)], ['The Mill', 'The River', 'The Bank'])
+        self.assertIn('CHARACTERS', text_of(book))
+
+    def test_repeated_heading_below_a_paragraph_stays(self):
+        rows = [row for n, title in enumerate(('The Mill', 'The River', 'The Bank'), 1)
+                for row in ((n, 'section_header', 1, title), (n, 'text', 0, 'The river ran past / the old mill.'), (n, 'section_header', 2, 'NOTES'))]
+        self.assertEqual(model_html._repeated_heads(self.book(rows)), 0)
+
+    def test_line_that_is_usually_text_is_no_heading(self):
+        rows = [(n, 'text', 0, text) for n in range(1, 5) for text in ('The river ran past / the old mill.', 'Pause')]
+        book = self.book([*rows, (5, 'text', 0, 'The wind came / cold.'), (5, 'section_header', 2, 'Pause')])
+        self.assertEqual(model_html._repeated_heads(book), 1)
+        # A title at the top of a page can be the name of a person who speaks.
+        self.assertEqual(model_html._repeated_heads(self.book([(5, 'section_header', 1, 'Pause'), *((n + 5, *row) for n, *row in rows)])), 0)
+
+    def test_page_in_one_small_type_has_no_notes(self):
+        def lines(step, height, text):
+            return [types.SimpleNamespace(top=k * step, height=height, text=text) for k in range(5)]
+        body = lines(20, 10, 'the old mill')
+        self.assertTrue(model_html._small_page(body, lines(20, 10, 'the river')))
+        for small in (lines(20, 8, 'the river'), lines(15, 10, 'the river'), lines(20, 10, '1 The river'), lines(20, 10, 'the river')[:1]):
+            self.assertFalse(model_html._small_page(body, small))
+
+
 if __name__ == '__main__':
     unittest.main()

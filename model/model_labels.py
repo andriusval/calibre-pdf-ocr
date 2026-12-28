@@ -44,6 +44,8 @@ ORDINAL_KEPT = 0.6
 # At least this part of the labels must stand in their order, so that they are chapters.
 ORDERED_SHARE = 0.8
 SENTENCE_MARKS = tuple('.,;:!?…')
+# A label word needs this many labels to have other labels below it.
+PARENT_LABELS = 2
 # More labels than this on one page are a list of the chapters.
 LABELS_ON_PAGE = 2
 # A label inside a page has a gap of this many line steps above it.
@@ -140,6 +142,65 @@ def _ordinal_reads(book, rows):
                         reads[label.lower()].append((page, ln, rest, range(places[0] + first, places[-1] + first + 1), *found))
                         break
     return reads
+
+
+def label_number(text, lang):
+    # Gives (label word, number) of a heading that is only a label, such as "Second scene", "ACT IV" or "3 dalis", or None.
+    words = [core for core in map(word_core, text.split()) if core]
+    # A speck beside a label reads as one small letter.
+    while len(words) > 2 and len(words[-1]) == 1 and words[-1].islower():
+        words.pop()
+    if len(words) < 2:
+        return None
+    for label, rest in ((words[-1], words[:-1]), (words[0], words[1:])):
+        if len(label) < 3 or not label.isalpha():
+            continue
+        number = (int(rest[0]) if rest[0].isdecimal() else _roman(rest[0]) if rest[0].isupper() else 0) if len(rest) == 1 else 0
+        rows = ORDINALS.get(re.split(r'[+_-]', (lang or '').lower())[0])
+        if not number and rows and len(rest) <= 2:
+            likeness, value, _ = _ordinal(' '.join(rest), rows)
+            number = value if likeness >= ORDINAL_RATIO else 0
+        if number:
+            return label.lower(), number
+    return None
+
+
+def nested_labels(book):
+    # Labels that start again below each label of another word, such as the scenes of the acts, go one level below it.
+    lines, found, tops, seen = book.lines_by_page(), collections.defaultdict(list), set(), set()
+    for k, b in enumerate(book.blocks):
+        if b.kind == 'section_header' and b.lines:
+            # An act and its first scene can be the lines of one heading, and then the first line gives its level.
+            for j, (n, i, *_) in enumerate(b.lines):
+                label = label_number(lines[n][i].text, book.lang)
+                if label:
+                    found[label[0]].append(((k, j), label[1], b))
+            if b.lines[0][0] not in seen:
+                tops.add(id(b))
+        if b.kind != 'page_anchor':
+            seen.update(n for n, *_ in b.lines)
+    changed = 0
+    for word, own in found.items():
+        restarts = [(a[0], b[0]) for a, b in zip(own, own[1:]) if b[1] <= a[1]]
+        if len(own) < LABEL_PAGES or not restarts:
+            continue
+        above = [other for name, other in found.items() if name != word and PARENT_LABELS <= len(other) < len(own) and other[0][0] < own[0][0]
+                 and sum(any(a < o[0] < b for o in other) for a, b in restarts) >= ORDERED_SHARE * len(restarts)]
+        if not above:
+            continue
+        heads = [b for place, _, b in own if place[1] == 0]
+        # The chapters of the parts of a novel keep their page breaks, but the scenes of a play start inside the pages.
+        paged = 2 * sum(id(b) in tops for b in heads) > len(heads)
+        for b in heads:
+            changed += b.level != 2
+            b.level, b.in_part = 2, paged
+        # One label with a misread letter or another type must not go below the others of its word.
+        for other in above:
+            level = collections.Counter(b.level for _, _, b in other).most_common(1)[0][0]
+            for place, _, b in other:
+                if place[1] == 0:
+                    b.level = level
+    return changed
 
 
 def _in_capitals(word):
