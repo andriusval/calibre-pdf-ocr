@@ -3624,9 +3624,9 @@ class Insets(unittest.TestCase):
     def test_other_lines_are_no_insets(self):
         rows = ['The old mill stands', 'on the river bank', 'and no one lives there.']
         # The type of the text, one line, and lines without text beside them.
-        for book in (self.book(rows, height=LINE), self.book(rows[:1]), self.book(rows, beside=False), self.book(['23', '24', '26', '31']), self.book(['mill', 'river.']),
+        for other in (self.book(rows, height=LINE), self.book(rows[:1]), self.book(rows, beside=False), self.book(['23', '24', '26', '31']), self.book(['mill', 'river.']),
                      self.book(['* ' + rows[0]] + rows[1:]), self.book([t.upper() for t in rows])):
-            self.assertEqual(self.insets(book), [])
+            self.assertEqual(self.insets(other), [])
 
     def column(self, x, y, *texts, step=0.9, width=500):
         return [line(x, round(y + step * PITCH * k), t, height=self.SMALL, width=width) for k, t in enumerate(texts)]
