@@ -2638,6 +2638,21 @@ class SheetMarks(unittest.TestCase):
         self.assertEqual(self.feet(marks, height=22, foot=below), [])
         self.assertEqual(self.feet(marks, height=LINE, foot=below), list(marks))
 
+    def test_text_that_looks_like_a_mark_stays(self):
+        # The pages of these numbers do not fit one sheet size.
+        values = {10: '3* 45', 37: '5* 12', 61: '8* 30'}
+        self.assertEqual(self.feet(values), list(values))
+        titled = {n: f'{k}. The river and the mill' for k, n in enumerate(range(17, 82, 16), 2)}
+        self.assertEqual(self.feet({**titled, 17: '2. The river and the mill, p. 12.'}, up=90), [17])
+
+    def test_the_last_line_of_a_small_note_is_no_order_mark(self):
+        marks = {13: '3, 1941.', 37: '5, 1941.', 61: '8, 1941.'}
+        made = [page(n, body_page(n).lines, height=self.FOOT + 150) for n in range(1, 70)]
+        for n, text in marks.items():
+            made[n - 1].lines += [line(LEFT, self.FOOT - 30, 'The Letters of the Old Town of London, Nr.', height=24, width=900), line(LEFT, self.FOOT, text, height=24, width=120)]
+        shown = text_of(classify(made))
+        self.assertEqual([n for n, text in marks.items() if text not in shown], [])
+
     def test_three_marks_with_the_title_go_in_the_row_of_the_page_number_only(self):
         marks = {19: ('2 The river and the mill',), 34: ('3 The river and the mill',), 51: ('4 The river and the mill',)}
         self.assertEqual(self.kept(marks), [])

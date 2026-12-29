@@ -783,7 +783,9 @@ def mark_order_marks(book):
             tops = sorted(ln.box[1] for ln in text)
             steps = [b - a for a, b in zip(tops, tops[1:]) if b - a > last.box[3] / 2]
             # The last line of a paragraph and a table cell have the step and the type of the text.
-            small = last.box[3] <= ORDER_SMALL * median([ln.box[3] for ln in text if len(ln.text.split()) >= BODY_WORDS], 0)
+            height = median([ln.box[3] for ln in text if len(ln.text.split()) >= BODY_WORDS], 0)
+            # The last line of a note or of a small table has lines of the same small type close above it.
+            small = last.box[3] <= ORDER_SMALL * height and not _ends_note(page, last, HEAD_SMALL * height, None)
             if (small or last.box[1] - tops[-2] >= NUMBER_GAP * median(steps, last.box[3])) and int(mark.group(2)):
                 found[mark.group(2)].append((int(mark.group(1)), page.number, last))
     marked = 0
@@ -803,7 +805,9 @@ def _mark_star_sheets(book):
         shown = [ln for ln in page.lines if ln.text.strip()]
         last = max(shown, key=lambda ln: ln.box[1], default=None)
         mark = STAR_SHEET.fullmatch(last.text.strip()) if last and len(shown) > 1 and last.box[1] >= ORDER_FOOT * page.height else None
-        if mark:
+        # A cell of a table has words beside it, but a mark has only the page number.
+        beside = mark and any(o is not last and len(letters_of(o.text)) > 1 and min(o.box[1] + o.box[3], last.box[1] + last.box[3]) > max(o.box[1], last.box[1]) for o in shown)
+        if mark and not beside:
             found.append((int(mark.group(1)), page.number, last))
     # OCR can misread a number, so the longest row of numbers that go up with the sheets counts.
     rows = []
@@ -812,6 +816,10 @@ def _mark_star_sheets(book):
         rows.append([*max(before, key=len, default=[]), item])
     best = max(rows, key=len, default=[])
     if len(best) < SHEET_MARKS or 2 * len(best) <= len(found):
+        return 0
+    # All sheets have the same number of pages, and values or exercises with a star come at any distance.
+    starts = collections.Counter((size, number - (book.offset_at(number) or 0) - size * n) for n, number, _ in best for size in SHEET_PAGES)
+    if starts.most_common(1)[0][1] < SHEET_MARKS:
         return 0
     lines = [ln for _, _, ln in best if ln.role == 'text']
     for ln in lines:
@@ -885,7 +893,8 @@ def _mark_sheets(book, group, height, scales, titled):
         if ln is None or ln.box[3] * scale >= height or not letters_of(ln.text):
             continue
         lead = SHEET_LEAD.match(ln.text)
-        if near is None and not (lead and int(lead[1]) == (at - start) // size and _alike(letters_of(ln.text), letters, HEAD_ALIAS_RATIO)):
+        if near is None and not (lead and int(lead[1]) == (at - start) // size and _alike(letters_of(ln.text), letters, HEAD_ALIAS_RATIO)
+                                 and not re.search(r'[,.]\s*(?:\w{1,3}\.\s*)?\d+\W*$', ln.text)):
             continue
         if _ends_note(page, ln, height / scale, (at - start) // size if first else None):
             continue
