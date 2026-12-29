@@ -1383,6 +1383,30 @@ class SectionNumbers(unittest.TestCase):
         for width in (700, 1500):
             self.assertEqual(self.heads(self.right_pages(numbers, width=width)), [f'{n} THE MILL OF THE OLD RIVER' for n in numbers], width)
 
+    def test_text_in_capitals_right_below_a_number_stays_text(self):
+        # A telegram, a salutation, a speech and the first line of a chapter have no empty line below them.
+        for rows in (['THE RIVER RAN PAST THE OLD MILL AND THE'], ['DEAR SIR!'], ['MOTHER ILL COME AT ONCE STOP', 'BRING THE BOYS STOP PETER'], ['ANNA (ASIDE).'], ['ANNA. NO!'], ['ANNA, JOHN,', 'ANNA.']):
+            pages = []
+            for k in range(1, 7):
+                low = [line(1205, 300 + 10 * PITCH, str(k), width=70)] + [line(LEFT, 300 + (12 + j) * PITCH, text, width=700) for j, text in enumerate(rows)]
+                pages += [page(3 * k, prose(300, 8) + low + prose(300 + (12 + len(rows)) * PITCH, 8, first=5)), body_page(3 * k + 1), body_page(3 * k + 2)]
+            self.assertEqual(self.heads(pages), [str(k) for k in range(1, 7)], rows)
+
+    def test_a_title_in_the_middle_right_above_the_text_joins_its_number(self):
+        pages = []
+        for k in range(1, 7):
+            low = [line(1205, 300 + 10 * PITCH, str(k), width=70), line(940, 300 + 12 * PITCH, 'THE OLD MILL', width=600)]
+            pages += [page(3 * k, prose(300, 8) + low + prose(300 + 13 * PITCH, 8, first=5)), body_page(3 * k + 1), body_page(3 * k + 2)]
+        self.assertEqual(self.heads(pages), [f'{k} THE OLD MILL' for k in range(1, 7)])
+
+    def test_a_title_of_three_lines_at_the_right_edge_stays_whole(self):
+        names, numbers = 'MILL RIVER BANK HOUSE STORM GARDEN'.split(), ['I', 'II', 'III', 'IV', 'V', 'VI']
+        titles = [[f'THE {names[k]} AND', f'THE OLD {names[(k + 1) % 6]}', f'OF THE {names[(k + 2) % 6]}'] for k in range(6)]
+        pages = self.right_pages(numbers, title=None)
+        for p, rows in zip(pages[::3], titles):
+            p.lines = p.lines[:9] + [line(RIGHT - 700, 300 + (13 + j) * PITCH, text, height=33, width=700) for j, text in enumerate(rows)] + prose(300 + 16 * PITCH, 8, first=5)
+        self.assertEqual(self.heads(pages), [f'{n} {" ".join(rows)}' for n, rows in zip(numbers, titles)])
+
     def test_numbers_at_the_right_edge_need_a_row(self):
         for numbers in (['12', '40', '8', '31', '7', '22'], ['1', '2', '3', '4']):
             self.assertEqual(self.heads(self.right_pages(numbers, title=None)), [], numbers)

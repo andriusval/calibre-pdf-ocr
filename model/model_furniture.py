@@ -1118,7 +1118,7 @@ def mark_section_numbers(book):
     steps = [b.box[1] - a.box[1] for page in book.pages for a, b in zip(page.lines, page.lines[1:])
              if len(a.text.split()) >= BODY_WORDS and len(b.text.split()) >= BODY_WORDS and b.box[1] > a.box[1]]
     found, reads, tops, places, close = [], [], [], [], []
-    # The numbers at the left edge and at the right edge, first with a wide gap above them and then with a smaller one.
+    # Each edge keeps the numbers with a wide gap above them first and those with a smaller gap after them.
     sides = [(([], []), ([], [])) for _ in range(2)]
     step = median(steps, 0)
     for page in book.pages:

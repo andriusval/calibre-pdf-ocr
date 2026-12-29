@@ -23,6 +23,8 @@ from calibre_plugins.pdf_ocr.page.common import SAME_SHAPE
 HEAD_SPACE = 1.3
 # A title in capitals has at most this many lines.
 CAPS_LINES = 3
+# Capitals in a type at most this part of the body type are a title, not the first words of the text.
+SMALL_TITLE = 0.9
 # A page with at most this many lines, all in bold capitals, has one title.
 TITLE_PAGE_LINES = 4
 # A page with this many full lines is a page of prose, so one centered line in capitals is a title there.
@@ -2467,13 +2469,16 @@ class _Classifier:
             # In a play, a name alone below the number of a scene starts the first speech, but a list of names is the title.
             speech = below is not None and (id(below.line) in rules.speakers or id(below.line) in rules.speeches) and re.fullmatch(r'[^.,:]+[.:]?\W*', below.text) is not None
             caps = rules.caps_title(below, None) if whole else None
+            more = set(rules.right_titles.get(id(below.line), ())) if below is not None else set()
+            title = [x for x in text_lines if id(x.line) in more] or list(caps or [below] if below is not None else [])
+            # A title in large type has more space between its lines than the text has.
+            while (title and not more and len(title) < CAPS_LINES and (after := title[-1].next) is not None and id(after.line) not in rules.titled and _capitals(title[-1].text)
+                   and _capitals(after.text) and rules.one_title(after, title[-1]) and 0 < after.top - title[-1].top < TITLE_STEP * title[-1].height):
+                title.append(after)
+            # A telegram, a salutation or a speech starts with capitals too, but the text goes on right below them in the same type.
+            apart = bool(title) and (title[-1].below is None or title[-1].below >= HEAD_SPACE * pitch or max(x.size for x in title) <= SMALL_TITLE * size or all(rules.align(x, left, right) == 'center' for x in title))
             if below is not None and below.top - ln.bottom < LABEL_GAP * pitch and (
-                    caps or id(below.line) in rules.listed or (whole or goes_on) and not speech and _capitals(below.text) or below.size >= HEAD_SIZE * size and rules.heading(below, left, right)):
-                title = list(caps or [below])
-                # A title in large type has more space between its lines than the text has.
-                while (len(title) < CAPS_LINES and (after := title[-1].next) is not None and id(after.line) not in rules.titled and _capitals(title[-1].text)
-                       and _capitals(after.text) and rules.one_title(after, title[-1]) and 0 < after.top - title[-1].top < TITLE_STEP * title[-1].height):
-                    title.append(after)
+                    caps or more or id(below.line) in rules.listed or (whole or goes_on) and apart and not speech and _capitals(below.text) or below.size >= HEAD_SIZE * size and rules.heading(below, left, right)):
                 self.caps_next = {id(x) for x in title}
             else:
                 self._flush()
