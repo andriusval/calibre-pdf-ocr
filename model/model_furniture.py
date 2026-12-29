@@ -1414,6 +1414,18 @@ SIDE_NUMBER = re.compile(r'(?!.*[§№])[^\w\s]*\s*[IĮl]?\W*(\d{1,5})\W*[IĮl]?
 SIDE_PAGES = 3
 # The first line of the text has at most this many usual line steps to the next line, but a running head has more.
 SIDE_STEP = 1.35
+# This many numbers that stand alone at one side show the place of the page numbers in the margin.
+MARGIN_PAGES = 8
+# A page with fewer full lines does not show the edges of its text.
+MARGIN_LINES = 5
+MARGIN_NUMBER = re.compile(r'\W*(\d{1,4})\W*', re.ASCII)
+# A misread number has as many letters as a number, and OCR reads the bar as signs without letters.
+MARGIN_LETTERS = 4
+MARGIN_BAR = re.compile(r'[\W_]+')
+# The bar and the number stand at most this many line heights above and below the usual height of the numbers.
+MARGIN_ABOVE, MARGIN_BELOW = 2, 3
+# The gap between the text and the margin is at least this part of the line height.
+MARGIN_GAP = 0.75
 # This part of the other lines leaves the margin free.
 SIDE_FREE = 0.9
 
@@ -1504,13 +1516,83 @@ def cut_side_numbers(book):
         out[number] = number - offset
         for ln, words in cut:
             if len(words) == len(ln.words):
-                ln.role, ln.text = 'page_number', str(number - offset)
+                ln.text = str(number - offset)
+            _cut_words(ln, words, 'page_number')
+    return _cut_margin_rest(book, out)
+
+
+def _cut_margin_rest(book, out):
+    # The numbers that stand alone in the margin show its place, and there a misread number and the bar below it are no text.
+    scales, edges, found = book.point_scales(), {}, []
+    for page in book.pages:
+        full = [ln.box for ln in page.lines if len(ln.words) >= BODY_WORDS]
+        if len(full) < MARGIN_LINES:
+            continue
+        scale = scales[page.number]
+        left, right, height = median([b[0] for b in full]) * scale, median([b[0] + b[2] for b in full]) * scale, median([b[3] for b in full]) * scale
+        edges[page.number] = left, right, height
+        for ln in page.lines:
+            m = MARGIN_NUMBER.fullmatch(ln.text)
+            x, y, w, _ = (v * scale for v in ln.box)
+            # A number above or below the text is in no margin, because the text has lines on both sides of its height.
+            if m and ln.role in ('text', 'page_number') and (x + w <= left - height / 2 or x >= right + height / 2) and min(b[1] for b in full) * scale < y - height / 2 < max(b[1] for b in full) * scale - 2 * height:
+                found.append((page.number, page.number - int(m[1]), x >= right, x, x + w, y))
+    # Only numbers that go up with the pages near them are page numbers.
+    found = [item for item in found if sum(o[1] == item[1] and o[0] != item[0] and abs(o[0] - item[0]) <= REPEAT_SPAN for o in found) >= SIDE_PAGES]
+    places = {side: [median([item[k] for item in found if item[2] == side]) for k in (3, 4, 5)] for side in (False, True) if sum(item[2] == side for item in found) >= MARGIN_PAGES}
+    for page in book.pages if places else ():
+        if page.number not in edges:
+            continue
+        offset = min(found, key=lambda item: abs(item[0] - page.number))[1]
+        # The outer margin changes its side with each page, and at the other side only an indented page has words outside.
+        outer = min((item for item in found if (item[0] - page.number) % 2 == 0), key=lambda item: abs(item[0] - page.number), default=(0, 0, None))[2]
+        cuts = [(ln, side, words, number) for ln in page.lines if ln.role in ('text', 'page_number') and all(w.box for w in ln.words) for side, place in places.items() if side == outer
+                for words, number in [_margin_words(ln, side, place, edges[page.number], scales[page.number], str(page.number - offset))] if words]
+        # A cropped page has its number at another height, and the bar stands close below it.
+        exact = [ln.box[1] * scales[page.number] for ln, _, _, number in cuts if number]
+        for ln, side, words, number in cuts:
+            height, y = edges[page.number][2], ln.box[1] * scales[page.number]
+            if not any(-MARGIN_ABOVE * height <= y - at <= MARGIN_BELOW * height for at in exact or [places[side][2]]):
                 continue
-            # The word list of the line is a new one, because the saved model keeps the old one.
-            ln.words = [w for w in ln.words if not any(w is f for f in words)]
-            left, right = min(w.box[0] for w in ln.words), max(w.box[0] + w.box[2] for w in ln.words)
-            ln.box, ln.text = (left, ln.box[1], right - left, ln.box[3]), ' '.join(w.text for w in ln.words)
+            _cut_words(ln, words, 'page_number' if number else 'running_head')
+            out.setdefault(page.number, page.number - offset)
     return out
+
+
+def _margin_words(ln, side, place, edges, scale, want):
+    # Gives the words at one end of the line that stand in the margin, and if they are the number of the page.
+    left, right, height = edges
+    words = []
+    for k, w in enumerate(ln.words[::-1] if side else ln.words):
+        x, end = w.box[0] * scale, (w.box[0] + w.box[2]) * scale
+        outside = (x + end) / 2 > right if side else (x + end) / 2 < left
+        # A piece of the bar can stand closer to the text, and after a hyphen it is no dash.
+        piece = side and MARGIN_BAR.fullmatch(w.text) and k + 1 < len(ln.words) and ln.words[-k - 2].text.endswith('-')
+        there = piece or x <= place[1] + height / 2 and end >= place[0] - height / 2
+        if not outside or not there or not (len(w.text) <= MARGIN_LETTERS or MARGIN_BAR.fullmatch(w.text)):
+            break
+        words.append(w)
+    rest = [w.box for w in ln.words if not any(w is o for o in words)]
+    if words and rest:
+        near = words[-1].box
+        gap = near[0] - max(b[0] + b[2] for b in rest) if side else min(b[0] for b in rest) - near[0] - near[2]
+        text, outer = ''.join(w.text for w in words), ln.words[-1].box if side else ln.words[0].box
+        # A word of the text stands closer to the next word, and its outer edge is at another place than the edge of the numbers.
+        exact = abs((outer[0] + outer[2] if side else outer[0]) * scale - place[side]) <= height / 2 and not (len(text) == 1 and MARGIN_BAR.fullmatch(text))
+        bar = MARGIN_BAR.fullmatch(text) and (len(text) > 1 or side and ln.words[-2].text.endswith('-'))
+        if gap * scale < MARGIN_GAP * height and not exact and not bar and text != want:
+            return [], False
+    return words, ''.join(w.text for w in words) == want
+
+
+def _cut_words(ln, words, role):
+    if len(words) == len(ln.words):
+        ln.role = role
+        return
+    # The word list of the line is a new one, because the saved model keeps the old one.
+    ln.words = [w for w in ln.words if not any(w is f for f in words)]
+    left, right = min(w.box[0] for w in ln.words), max(w.box[0] + w.box[2] for w in ln.words)
+    ln.box, ln.text = (left, ln.box[1], right - left, ln.box[3]), ' '.join(w.text for w in ln.words)
 
 
 def _numbered_heads(pages, known=None):

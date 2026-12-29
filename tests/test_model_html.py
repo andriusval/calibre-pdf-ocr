@@ -2130,6 +2130,60 @@ class HeadOfTwoParts(unittest.TestCase):
         self.assertEqual(self.left((round(0.78 * LINE), round(0.86 * LINE)), joined=(5, 9)), [])
 
 
+class MarginNumbers(unittest.TestCase):
+    def book(self, changed, numbered=True, pages=30, offset=2):
+        # The number stands in the outer margin in the row of the third line, and a bar stands in the row of the fourth line.
+        made = []
+        for n in range(1, pages + 1):
+            left, right = (500, 2180) if n % 2 == 0 else (300, 1980)
+            p = page(n, [ln for k in range(3) for ln in prose(300 + 8 * k * PITCH, 8, first=n + k, left=left, right=right)])
+            number, bar, join = changed.get(n, (str(n - offset), '', False))
+            for row, text in ((2, number), (3, bar)):
+                ln = p.lines[row]
+                if not text or not numbered and n not in changed:
+                    continue
+                w = book_model.Word(text, (300 if n % 2 == 0 else 2100, ln.box[1], 80, LINE), '', 90.0)
+                if join:
+                    ln.words = [w] + ln.words if n % 2 == 0 else ln.words + [w]
+                    x = min(o.box[0] for o in ln.words)
+                    ln.box, ln.text = (x, ln.box[1], max(o.box[0] + o.box[2] for o in ln.words) - x, LINE), ' '.join(o.text for o in ln.words)
+                else:
+                    p.lines.append(book_model.Line(w.box, text, [w]))
+            made.append(p)
+        return classify(made)
+
+    def test_a_misread_number_and_its_bar_in_a_text_line_go(self):
+        changed = {12: ('gg', '------', True), 13: ('!4', '-----', True), 15: ('13', '——', True), 16: ('^q', '-------', False)}
+        book = self.book(changed)
+        words = text_of(book).split()
+        for text in ('gg', '!4', '13', '^q', '------', '-----', '——', '-------'):
+            self.assertNotIn(text, words)
+        self.assertEqual(book.page_offset, 2)
+        clean = text_of(self.book({n: (str(n - 2), '', False) for n in changed}))
+        self.assertEqual(' '.join(words), clean)
+
+    def test_a_short_word_outside_the_text_without_numbers_in_the_margin_stays(self):
+        self.assertIn('gg', text_of(self.book({12: ('gg', '------', True)}, numbered=False)).split())
+
+    def test_the_first_word_of_an_indented_page_stays(self):
+        # The numbers stand below the text here, so they are in no margin.
+        made = [page(n, prose(300, 24, first=n) + [line(LEFT if n % 2 == 0 else 2100, 300 + 26 * PITCH, str(n - 2), width=80)]) for n in range(1, 31)]
+        made[11] = page(12, prose(300, 14, first=5, left=500) + prose(300 + 14 * PITCH, 10, first=7) + [line(LEFT, 300 + 26 * PITCH, '10', width=80)])
+        ln = made[11].lines[14]
+        ln.words[0].text = 'kas'
+        ln.text = ' '.join(w.text for w in ln.words)
+        self.assertIn('kas', text_of(classify(made)).split())
+
+    def test_a_word_of_the_text_or_at_another_height_stays(self):
+        book = self.book({})
+        self.assertEqual(text_of(book).split().count('old'), text_of(self.book({}, numbered=False)).split().count('old'))
+        made = self.book({}).pages
+        ln = made[11].lines[14]
+        ln.words = [book_model.Word('gg', (300, ln.box[1], 80, LINE), '', 90.0)] + ln.words
+        ln.box, ln.text = (300, *ln.box[1:]), 'gg ' + ln.text
+        self.assertIn('gg', text_of(classify(made)).split())
+
+
 class NotesInNearlyTheBodyType(unittest.TestCase):
     def html(self, words, notes, height=round(LINE * 0.92), step=round(PITCH * 0.89)):
         # The marks stand in one short line of the text, and each note has its lines close below each other.
