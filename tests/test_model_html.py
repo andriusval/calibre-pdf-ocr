@@ -2154,6 +2154,35 @@ class NotesInNearlyTheBodyType(unittest.TestCase):
         self.assertEqual(re.findall(r'<sup>(\d+)</sup>', html), ['24', '25'])
         self.assertNotIn('Anna14', html)
 
+    def marks(self, words, *numbers):
+        html, _ = self.html(words, [(f'{n} Anna was a teacher in the town.',) for n in numbers])
+        return re.findall(r'(\w+)\W*<a class="ocr-noteref"[^>]*><sup>([^<]*)</sup>', html.replace('&quot;', '"').replace('&#x27;', "'"))
+
+    def test_a_mark_apart_from_its_word_links_in_the_order_of_the_notes(self):
+        self.assertEqual(self.marks('She saw Anna 13! He was away.', 13), [('Anna', '13')])
+        self.assertEqual(self.marks('He saw "the old mill" 2, and John3 was there.', 2, 3), [('mill', '2'), ('John', '3')])
+        self.assertEqual(self.marks('She saw Anna *, who was away.', '*'), [('Anna', '*')])
+
+    def test_a_number_that_is_no_mark_apart_gets_no_link(self):
+        for words in ('He saw John3 and then Anna 2 was there.', 'She had a row (of Anna 2 and John).', 'She had Anna 2 and John 2 there.', 'See the book, Nr. 2 of it.', 'It has Anna 2 5 and more.',
+                      'It was on September 2 and September 5 there.', 'She had 5 horses, and Anna 2 horses.', '2 Anna saw the mill.'):
+            self.assertNotIn('2', [mark for _, mark in self.marks(words, 2, 3)], words)
+        self.assertEqual(self.marks('He saw Anna 2, and John was there.', 8, 2), [])
+
+    def test_a_sign_at_the_end_of_a_word_is_the_misread_mark(self):
+        for words, number in (("She saw the teacher'5. He was away.", 15), ('She saw the teacher"*4, who was away.', 14), ("She saw the teacher' and John.", '*'), ('She saw the teacher^ and John.', 16), ('She saw the teacher* and John.', 1)):
+            self.assertEqual(self.marks(words, number), [('teacher', str(number))], words)
+
+    def test_a_sign_that_is_no_misread_mark_stays(self):
+        for words, number in (("She saw the teacher'5. He was away.", 16), ('She saw the teacher* and John.', 16), ("She saw 'the old teacher' and John.", '*'), ('She saw (the old teacher\\ and John.', 1), ("The teacher' and the farmers' house.", '*'), ('The x>teacher* was away.', 1)):
+            self.assertEqual(self.marks(words, number), [], words)
+
+    def test_a_book_with_apostrophes_at_the_end_of_words_keeps_them(self):
+        lines = prose(300, 12) + [line(LEFT, 300 + 12 * PITCH, "She saw the farmers' house.", width=900), line(LEFT, 300 + 15 * PITCH, '* Anna was a teacher in the town.', height=round(LINE * 0.92), width=900)]
+        other = body_page(3)
+        other.lines.append(line(LEFT, 300 + 24 * PITCH, "It was the boys' boat.", width=900))
+        self.assertIn('farmers&#x27; house', model_writer.write_html(classify([body_page(1), page(2, lines), other])))
+
     def test_a_list_in_small_type_at_the_foot_is_no_note(self):
         rows = (('1. Take the red apples', 'and wash them well.'), ('2. Put them in the pot', 'and wait for an hour.'), ('3. Eat the apples.',))
         lines, y = prose(300, 13), 300 + 15 * PITCH
