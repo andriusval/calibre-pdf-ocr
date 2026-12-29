@@ -28,7 +28,11 @@ SIZE_CHANGE = 1.25
 SAME_TEXT = 0.6
 # The dictionary of the new language has more of its words than this, and almost no word of a third language.
 KNOWN_NEW = 0.4
+# The same letters with other spaces are one text, and with fewer letters the new read lost a word.
+SAME_CUT = 0.8
 WORD = re.compile(r'[^\W\d_]+')
+# A number of three digits or more is no misread letter of another script.
+LONG_NUMBER = re.compile(r'(?<!\w)\d{3,}(?!\w)')
 # These signs can stand inside a word of any language.
 JOINS = "-'’" + chr(0x2010)
 QUOTES = set('.,;:!?"„“”‘–—')
@@ -122,16 +126,26 @@ def _other_cut(old, new, known_new):
         return old
     text, before = (' '.join(w.text for w in words) for words in (new, old))
     share = _share([text], known_new) if known_new else 1
+    letters = [language.fold(''.join(WORD.findall(t))) for t in (before, text)]
+    if letters[0] and difflib.SequenceMatcher(None, *letters, autojunk=False).ratio() < SAME_CUT:
+        return old
     # A read without longer words gives no sign that it is right.
-    return [w for w in new if any(map(str.isalnum, w.text))] if (share or 0) >= KNOWN_LINE and not _signs(text) - _signs(before) - set(' ') else old
+    return [w for w in new if any(map(str.isalnum, w.text)) or set(w.text) <= _signs(before)] if (share or 0) >= KNOWN_LINE and not _signs(text) - _signs(before) - set(' ') else old
+
+
+def _shifted(old, new):
+    # Tells if a word of the pairs has the letters of its neighbour, as in "inder Nacht" for "in derNacht".
+    sizes = [[sum(map(str.isalnum, text)) for text in pair] for pair in zip(old, new)]
+    return len(sizes) > 1 and any(max(pair) > max(min(pair) + 1, SIZE_CHANGE * min(pair)) for pair in sizes)
 
 
 def better_line(line, new, script, known, known_new=None):
     # Gives the words of the new read for a line of the text layer, or None when the layer line must stay.
     old, text = [w.text for w in line.words], ' '.join(w.text for w in new.words)
-    confs = [w.conf for w in new.words if w.conf >= 0]
+    # Each model reads digits well, so they do not show that the letters are right.
+    confs = [w.conf for w in new.words if w.conf >= 0 and WORD.search(w.text)]
     # The new read shows no raised note mark, so a line with one keeps its words.
-    if not old or not confs or median(confs) < MIN_CONF or any(w.script.strip() for w in line.words):
+    if not all(old) or not old or not all(w.text for w in new.words) or not confs or median(confs) < MIN_CONF or any(w.script.strip() for w in line.words):
         return None
     # A short Polish text beside a German one has too few words for its own language, and the German model spoils it.
     share = _share([text], known_new, LINE_WORDS if script == 'Latin' else 1) if known_new else None
@@ -143,6 +157,9 @@ def better_line(line, new, script, known, known_new=None):
     if script != 'Latin':
         # The Russian model gives Russian letters for the Latin words of a list of books, so a line without a known word stays.
         own = _share([line.text], known)
+        # A line that the layer has in its own script is no wrong Latin text.
+        if language.script_of(line.text) == script or set(LONG_NUMBER.findall(line.text)) - set(LONG_NUMBER.findall(text)):
+            return None
         if language.script_of(text) != script or known_new and share is None or own is not None and own >= KNOWN_LINE:
             return None
     elif difflib.SequenceMatcher(None, language.fold(line.text), language.fold(text), autojunk=False).ratio() < SAME_TEXT:
@@ -153,7 +170,7 @@ def better_line(line, new, script, known, known_new=None):
         return words
     out = []
     for kind, a, b, c, d in difflib.SequenceMatcher(None, old, [w.text for w in words], autojunk=False).get_opcodes():
-        if kind == 'replace' and b - a == d - c:
+        if kind == 'replace' and b - a == d - c and not _shifted(old[a:b], [w.text for w in words[c:d]]):
             for before, word in zip(old[a:b], words[c:d]):
                 word.text = _merged(before, word.text, known, known_new)
             out += words[c:d]
@@ -219,7 +236,8 @@ def unread(pages, found, known):
         for ln in page.lines:
             if id(ln) in found or (_share([ln.text], known, LINE_WORDS) or 0) > KNOWN_LINE:
                 close()
-            else:
+            # A layer that has another script already read it with the right model.
+            elif language.script_of(ln.text) in (None, 'Latin'):
                 run.append((page.number, ln))
     close()
     return out
@@ -229,7 +247,12 @@ def _scripts(lines, engine, plugin_path, pdf_path, log):
     # Gives the lines by page of each other script, with the language of that script.
     out, plain = {}, {}
     for number, some in lines.items():
-        script = engine.script(plugin_path, pdf_path, number, log)
+        try:
+            script = engine.script(plugin_path, pdf_path, number, log)
+        except Exception as e:
+            # The script model can fail to download, and the Latin languages must not wait for it.
+            log.warn(f'PDF OCR: the script of page {number} is not known, so its lines stay as they are: {e}')
+            break
         # An engine that finds no scripts gives None for each page.
         if script is None:
             break
@@ -265,8 +288,9 @@ def read(model, plugin, pdf_path, options, log, lang, engine):
     other = unread(pages, found, known)
     if not found and not other:
         return 0
-    if len(found) > MAX_SHARE * len(lines):
-        log.warn(f'PDF OCR: {len(found)} of {len(lines)} lines are not in the language of the book ({lang}), so they stay as they are')
+    count = len(found) + sum(map(len, other.values()))
+    if count > MAX_SHARE * len(lines):
+        log.warn(f'PDF OCR: {count} of {len(lines)} lines are not in the language of the book ({lang}), so they stay as they are')
         report.check(f'Most of the text is not in the language of the book ({lang}). Set the correct book language.')
         return 0
     ocr = engine()

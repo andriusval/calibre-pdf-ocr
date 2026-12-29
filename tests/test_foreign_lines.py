@@ -5,7 +5,7 @@ from unittest import mock
 import load_plugin  # noqa: F401
 from calibre_plugins.pdf_ocr.model import book_model
 from calibre_plugins.pdf_ocr.repair import spelling, word_repair
-from calibre_plugins.pdf_ocr.searchable import foreign_lines
+from calibre_plugins.pdf_ocr.searchable import foreign_lines, mark_vote
 
 OWN = ['Kai jis atėjo į namus, buvo jau vėlu ir labai tamsu', 'bet ji dar nemiegojo ir laukė prie lango su žvake',
        'tai buvo sena moteris, kuri savo gyvenime matė daug', 'ir apie viską galėjo kalbėti taip, kad kiti klausė',
@@ -132,7 +132,7 @@ class ReadTest(unittest.TestCase):
         self.assertEqual(engine.asked, [])
 
     def test_a_russian_text_in_latin_letters_gets_its_script(self):
-        model = book_model.Book('lt', pages=[page(OWN, 1), page(WRONG)])
+        model = book_model.Book('lt', pages=[page(OWN * 2, 1), page(WRONG)])
         self.assertEqual(read(model, Reader({'ru': page(RUSSIAN, conf=92.0)}, 'Cyrillic')), 8)
         self.assertEqual(texts(model, 1), RUSSIAN)
 
@@ -148,6 +148,30 @@ class ReadTest(unittest.TestCase):
         engine = Reader({'ru': page(RUSSIAN, conf=92.0)}, 'Latin')
         self.assertEqual(read(model, engine), 0)
         self.assertEqual(engine.asked, [])
+
+    def test_a_text_layer_with_the_right_script_needs_no_read(self):
+        model = book_model.Book('lt', pages=[page(OWN * 2, 1), page(RUSSIAN)])
+        engine = Reader({'ru': page(RUSSIAN, conf=92.0)}, 'Cyrillic')
+        self.assertEqual(read(model, engine), 0)
+        self.assertEqual(engine.asked, [])
+
+    def test_a_failed_script_search_keeps_the_other_languages(self):
+        model = book_model.Book('lt', pages=[page(OWN * 4, 1), page(OWN + LAYER), page(OWN, 3), page(WRONG, 4)])
+        engine = Reader({'de': page(OWN + READ, conf=92.0)})
+        with mock.patch.object(engine, 'script', side_effect=OSError('no network')):
+            self.assertEqual(read(model, engine), 8)
+
+    def test_a_book_in_another_script_needs_the_right_language(self):
+        model = book_model.Book('lt', pages=[page(WRONG, n) for n in range(1, 6)])
+        engine = Reader({'ru': page(RUSSIAN, 1, conf=92.0)}, 'Cyrillic')
+        self.assertEqual(read(model, engine), 0)
+        self.assertEqual(engine.asked, [])
+
+    def test_the_mark_search_does_not_change_the_new_words(self):
+        model = book_model.Book('lt', pages=[page(OWN * 2, 1), page(LAYER)])
+        read(model, Reader({'de': page(READ, conf=92.0)}))
+        mark_vote.apply(model.pages, {'des': 'dės'})
+        self.assertEqual(texts(model, 1), READ)
 
 
 class BetterLineTest(unittest.TestCase):
@@ -207,6 +231,34 @@ class BetterLineTest(unittest.TestCase):
 
     def test_another_line_at_the_same_place_changes_nothing(self):
         self.assertIsNone(self.better('das Haus und die Tūr', 'wer kommt heute mit uns'))
+
+    def test_a_word_that_the_new_read_lost_stays(self):
+        self.assertEqual(self.better('das alte Haus und die Tūr war', 'das Haus und die Tür war'), 'das alte Haus und die Tür war')
+        has = 'die tür war sehr gute und sie kam'
+        self.assertEqual(self.better('die Tūr war sehr gūte und sie kam', 'die Tür war gute und sie kam', has), 'die Tür war sehr gūte und sie kam')
+
+    def test_words_with_another_cut_give_no_mixed_text(self):
+        with mock.patch.dict(globals(), OWN_WORDS=OWN_WORDS | {'man'}):
+            self.assertIn('kann', self.better('und man kanndas nicht zu ihm ging', 'und mankann das nicht zu ihm ging', 'und das nicht zu ihm ging'))
+
+    def test_a_dash_at_a_new_space_stays(self):
+        self.assertEqual(self.better('das alte –und neue Land', 'das alte – und neue Land', 'das alte und neue land'), 'das alte – und neue Land')
+
+    def test_the_numbers_do_not_make_a_wrong_script_sure(self):
+        new = line(0, 'НИисвсоск, АШгеа 42, 85, 92, 116', 96.0)
+        for word in new.words[:2]:
+            word.conf = 20.0
+        self.assertIsNone(foreign_lines.better_line(line(0, 'Hitchcock, Alfred 42, 85, 92, 116'), new, 'Cyrillic', known))
+
+    def test_a_year_and_a_right_script_stay(self):
+        has = 'году родился и умер'
+        self.assertIsNone(self.better('B 1918 roAy poAHACR H yMep', 'В 1913 году родился и умер', has, 'Cyrillic'))
+        self.assertIsNone(self.better('В году родился и умер', 'В году родился и умср', has, 'Cyrillic'))
+
+    def test_an_empty_word_gives_no_error(self):
+        old = line(0, 'das Haus und die Tūr')
+        old.words[-1].text = ''
+        self.assertIsNone(foreign_lines.better_line(old, line(0, 'das Haus und die Tür', 92.0), 'Latin', known))
 
 
 class LayerRepairTest(unittest.TestCase):

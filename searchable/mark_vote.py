@@ -116,7 +116,8 @@ def apply(pages, best):
             for wd in ln.words:
                 m = CORE_RE.match(wd.text)
                 core = m.group(2)
-                if core.lower() in best:
+                # A word with a confidence is a second read in its own language, and the book language gives it wrong marks.
+                if core.lower() in best and wd.conf < 0:
                     plain = unicodedata.normalize('NFD', core)
                     letters = ''.join(c for c in plain if not unicodedata.combining(c))
                     wd.text = m.group(1) + _cased(letters, best[core.lower()]) + m.group(3)
