@@ -3627,7 +3627,7 @@ class PhotoCaptions(unittest.TestCase):
         caption = self.small(1650, 'The keepers of the light-', 'house in the summer.')
         photo = page(2, sorted(prose(300, 8) + text + caption + prose(900 + 18 * PITCH, 8, first=3), key=lambda ln: ln.box[1]))
         photo.pictures = [book_model.Picture((LEFT, 900, 900, 700), 'photo.jpg')]
-        book = classify([body_page(1), photo, body_page(3), body_page(4)])
+        classify([body_page(1), photo, body_page(3), body_page(4)])
         self.assertEqual(photo.pictures[0].caption, 'The keepers of the lighthouse in the summer.')
         self.assertEqual(sum(ln.role == 'text' for ln in photo.lines), 8 + 18 + 8)
 
