@@ -1661,6 +1661,17 @@ def _small_page(body, small):
             and steps[1] >= NOTE_STEP * steps[0])
 
 
+def _small_text(order, start):
+    # An introduction can be in small type from its first line, so only smaller type with a note mark after a gap shows its notes.
+    step = median([b.top - a.top for a, b in zip(order, order[1:])], 0)
+    if (len(order) - start < NOTE_BODY_LINES or order[start].top - order[start - 1].top >= NOTE_GAP * step or NOTE_START.match(order[start].text)
+            or max(ln.height for ln in order[:start]) * NOTE_SAME_TYPE > median([ln.height for ln in order[start:]])):
+        return start
+    return next((k for k in range(start + 1, len(order)) if order[k].top - order[k - 1].top >= NOTE_GAP * step
+                 and median([ln.height for ln in order[k:]]) < NOTE_LINE_SCALE * median([ln.height for ln in order[:k]])
+                 and (NOTE_START.match(order[k].text) or MISREAD_MARK.match(order[k].text))), len(order))
+
+
 def _notes(lines, height, pitch, foot=None, cuts=frozenset()):
     # The footnotes are the small lines at the foot of the page, below a gap; returns the text lines and the note lines.
     order = sorted(lines, key=lambda ln: ln.top)
@@ -1697,6 +1708,8 @@ def _notes(lines, height, pitch, foot=None, cuts=frozenset()):
         notes_from = len(order)
     if foot is not None and _small_page(order[:notes_from], order[notes_from:]):
         notes_from = len(order)
+    if notes_from < min(NOTE_SAME_LINES, len(order)):
+        notes_from = _small_text(order, notes_from)
     if notes_from < len(order) and order[notes_from].top - order[notes_from - 1].bottom > 0.5 * pitch:
         notes = set(map(id, order[notes_from:]))
         return [ln for ln in lines if id(ln) not in notes], order[notes_from:]

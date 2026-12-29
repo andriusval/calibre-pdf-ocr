@@ -4712,6 +4712,21 @@ class FootOfPage(unittest.TestCase):
 
 
 class Notes(unittest.TestCase):
+    def test_a_page_in_small_type_is_text_and_keeps_its_order(self):
+        small = [dataclasses.replace(ln, box=(*ln.box[:3], round(0.78 * LINE))) for ln in prose(300, 20)]
+        note = line(LEFT, 300 + 23 * PITCH, '1 The old book of the mill.', height=round(0.7 * LINE), width=700)
+        for extra, notes in (([], []), ([note], ['1 The old book of the mill.'])):
+            lines = [dataclasses.replace(ln, words=list(ln.words)) for ln in small] + extra
+            found = blocks(classify([body_page(n) for n in range(1, 5)] + [page(5, lines), body_page(6)]))
+            self.assertEqual([text for kind, _, text in found if kind == 'footnote'], notes)
+
+    def test_a_numbered_or_quoted_paragraph_after_a_gap_in_small_type_is_text(self):
+        for start in ('2. The mill and the river', '“The mill and the river'):
+            lines = [dataclasses.replace(ln, box=(*ln.box[:3], round(0.78 * LINE)), words=list(ln.words)) for ln in prose(300, 8) + prose(300 + 10 * PITCH, 12)]
+            lines[8] = line(LEFT, 300 + 10 * PITCH, start, height=round(0.78 * LINE), width=RIGHT - LEFT)
+            found = blocks(classify([body_page(n) for n in range(1, 5)] + [page(5, lines), body_page(6)]))
+            self.assertNotIn('footnote', [kind for kind, _, _ in found], start)
+
     def test_note_mark_before_a_quote_mark(self):
         # A raised quote mark can come after the note mark, and the word keeps its note.
         for quote in (chr(0x2019), "'", chr(0xab)):
