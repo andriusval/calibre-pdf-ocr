@@ -2177,6 +2177,18 @@ class NotesInNearlyTheBodyType(unittest.TestCase):
         for words, number in (("She saw the teacher'5. He was away.", 16), ('She saw the teacher* and John.', 16), ("She saw 'the old teacher' and John.", '*'), ('She saw (the old teacher\\ and John.', 1), ("The teacher' and the farmers' house.", '*'), ('The x>teacher* was away.', 1)):
             self.assertEqual(self.marks(words, number), [], words)
 
+    def test_an_apostrophe_of_the_word_stays(self):
+        for words in ("It was the commedia dell' arte of the town.", "He read it jusqu' au bout.", "It was the farmers' house."):
+            self.assertEqual(self.marks(words, 1), [], words)
+
+    def test_a_date_an_address_or_a_count_gets_no_link(self):
+        for words in ('It was the day of May 2, and John was there.', 'He lived at Baker Street 2, near the mill.', 'It is in chapter 2. Then he left.'):
+            lines = prose(300, 12) + [line(LEFT, 300 + 12 * PITCH, words, width=900), line(LEFT, 300 + 15 * PITCH, '2 Anna was a teacher in the town.', height=round(LINE * 0.92), width=900)]
+            for w in lines[12].words:
+                # The digits are lower than the capitals and stand on the line.
+                w.box = (w.box[0], w.box[1] + 10, w.box[2], 30) if w.text[0] == '2' else w.box
+            self.assertNotIn('doc-noteref', model_writer.write_html(classify([body_page(1), page(2, lines), body_page(3)])), words)
+
     def test_a_book_with_apostrophes_at_the_end_of_words_keeps_them(self):
         lines = prose(300, 12) + [line(LEFT, 300 + 12 * PITCH, "She saw the farmers' house.", width=900), line(LEFT, 300 + 15 * PITCH, '* Anna was a teacher in the town.', height=round(LINE * 0.92), width=900)]
         other = body_page(3)

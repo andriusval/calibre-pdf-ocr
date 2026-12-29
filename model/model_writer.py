@@ -25,6 +25,10 @@ MARK_BEFORE = re.compile(r'(?:[^\W\d_]{2}|["“”»])[.,;:!?…"\'“”’»)\
 # A raised star or digit that OCR reads as another sign at the end of a word, and a word that ends with an apostrophe.
 SIGN_MARK = re.compile(r'((?:\W*|.*-)[^\W\d_]{4,}[.,;:!?…"“”»)]*)([*\'’‘^°\\]\d?)([.,;:!?…"“”»)—-]*)', re.S)
 PRIME_END = re.compile(r'[^\W\d_]{2}[\'’‘]\W*$')
+# An apostrophe after such letters is an elision or a soft sign more often than a mark, as in "dell' arte", "jusqu' au" or "vlast'".
+PRIME_WORD = re.compile(r'(?:[bcdfghjklmnpqtvwxzčšžćńśźł]|qu)$', re.I)
+# A quotation in single marks or a bracket can start this many lines before its end.
+OPEN_LINES = 3
 # The end of a quotation of a whole sentence, because a title in quotation marks can have a number after it.
 QUOTE_CLOSED = re.compile(r'[.!?…]["“”»]$')
 # A unit or an abbreviation before a number, as in "km15" or "p.15", so that the number is no misread note mark.
@@ -182,9 +186,14 @@ def _order_refs(book, lines, text, refs, notes):
                     beside[_plain(b.text), 'after'] += 1
     # A book that uses the apostrophe at the end of words has it on the pages without a lost mark too.
     signs = '*^°\\' + ("'’‘" if not primes[False] or primes[False] < primes[True] else '')
+    plural = str(book.lang or '').startswith('en')
     for page, items in lost.items():
-        _page_refs(page, items, text.get(page, ()), refs, notes, lambda words, k: _apart_mark(words, k, beside), str.__eq__)
-        _page_refs(page, items, text.get(page, ()), refs, notes, lambda words, k: _sign_mark(words, k, signs), _same_end)
+        parts = text.get(page, ())
+        # The first words of a note often repeat the word that has its mark.
+        named = {_plain(w.text)[:3] for b, *_ in items for w in lines[b.lines[0][0]][b.lines[0][1]].words[1:5]}
+        near = {id(words): [w.text for part in parts[max(0, n - OPEN_LINES):n] for w in part] for n, words in enumerate(parts)}
+        _page_refs(page, items, parts, refs, notes, lambda words, k: _apart_mark(words, k, beside, named), str.__eq__)
+        _page_refs(page, items, parts, refs, notes, lambda words, k: _sign_mark(words, k, signs, near[id(words)], plural), _same_end)
 
 
 def _page_refs(page, items, parts, refs, notes, read, same):
@@ -204,9 +213,10 @@ def _page_refs(page, items, parts, refs, notes, read, same):
         like = [(at, w, m) for at, w, m in free if same(m[1], mark) and after < at < before]
         # Two lost notes with one like mark between them leave it open which note has it.
         others = [o for o in range(len(items)) if o != n and not items[o][3] and same(like[0][2][1], items[o][2])] if len(like) == 1 else [n]
-        if others:
+        # A doubtful sign or number gets no link, but it still shows that the other one is not the only one.
+        if others or not like[0][2][3]:
             continue
-        at, w, (head, _, tail) = like[0]
+        at, w, (head, _, tail, _) = like[0]
         name = f'note_{page}_{len(refs) + 1}'
         refs[id(w)] = (head, mark, tail, name)
         notes[id(b)][k] = (mark, name)
@@ -225,22 +235,24 @@ def _same_end(read, mark):
     return mark != '0' and len(mark) <= 2 and (read[1:] == mark[1:] or read == '^')
 
 
-def _sign_mark(words, k, signs):
-    # Gives (text before, sign and last digit, text after) of a word with a sign that no word has at its end.
+def _sign_mark(words, k, signs, near=(), plural=False):
+    # Gives (text before, sign and last digit, text after, if it is sure) of a word with a sign at its end.
     m = SIGN_MARK.fullmatch(words[k].text)
     if not m or m[2][0] not in signs:
         return None
+    texts = [*near, *(w.text for w in words[:k + 1])]
     # The sign can be a misread bracket that closes an open one.
-    if m[2][0] == '\\' and any('(' in w.text and ')' not in w.text for w in words[:k + 1]):
+    if m[2][0] == '\\' and ' '.join(texts).rfind('(') > ' '.join(texts).rfind(')'):
         return None
     # An opened single quotation mark can have its end here.
-    if m[2] in ("'", '’', '‘') and any(re.match(r"[‘‚'’]", w.text) or '‚' in w.text for w in words[:k + 1]):
+    if m[2] in ("'", '’', '‘') and any(re.match(r"[‘‚'’]", t) or '‚' in t for t in texts):
         return None
-    return m[1], m[2], m[3]
+    sure = m[2] not in ("'", '’', '‘') or not (PRIME_WORD.search(m[1]) or plural and m[1][-1:] in 'sS')
+    return m[1], m[2], m[3], sure
 
 
-def _apart_mark(words, k, beside):
-    # Gives ('', mark, text after) of a mark that stands apart after a word, but not of a count, a date or a range.
+def _apart_mark(words, k, beside, named=frozenset()):
+    # Gives ('', mark, text after, if it is sure) of a mark apart from its word, but not of a count, a date or a range.
     m = MARK_APART.fullmatch(words[k].text) if k else None
     last, following = words[k - 1].text, words[k + 1].text if k + 1 < len(words) else ''
     if not m or not MARK_BEFORE.search(last) or SHORT_WORD.fullmatch(last) or re.match(r'\W*\d|[%°*†‡§]', following) or SHORT_WORD.fullmatch(following) and following.endswith('.'):
@@ -255,9 +267,12 @@ def _apart_mark(words, k, beside):
             return None
         # A number that stands on the line is a date or a count, but some layers give all words of a line one box.
         shapes = {w.box[1::2] for w in words if w.box}
-        if following and not m[2] and last[-1:].isalpha() and len(shapes) > 1 and not _raised(words[k], words):
-            return None
-    return '', m[1], m[2]
+        if last[-1:].isalpha() and len(shapes) > 1 and not _raised(words[k], words):
+            return '', m[1], m[2], False
+        # Without the places, a small number after a word in small letters is a count, unless the note names the word.
+        if len(shapes) <= 1 and len(m[1]) == 1 and last.islower() and last[-1:].isalpha() and _plain(last)[:3] not in named:
+            return '', m[1], m[2], False
+    return '', m[1], m[2], True
 
 
 def _in_turn(number, marks, k):
