@@ -2184,6 +2184,72 @@ class MarginNumbers(unittest.TestCase):
         self.assertIn('gg', text_of(classify(made)).split())
 
 
+class MarginText(unittest.TestCase):
+    def pages(self, foot=False, mark=''):
+        # The page number stands in the outer margin beside the third line, or an item number does and the page number is at the foot.
+        made = []
+        for n in range(1, 31):
+            left, right = (500, 2180) if n % 2 == 0 else (300, 1980)
+            p = page(n, [ln for k in range(3) for ln in prose(300 + 8 * k * PITCH, 8, first=n + k, left=left, right=right)])
+            p.lines.append(line(300 if n % 2 == 0 else 2100, p.lines[2].box[1], str(n + 7 if foot else n - 2) + mark, width=80))
+            if foot:
+                p.lines.append(line(1200, 300 + 26 * PITCH, str(n - 2), width=80))
+            made.append(p)
+        return made
+
+    def join(self, ln, text):
+        ln.words = [book_model.Word(text, (300, ln.box[1], 80, LINE), '', 90.0)] + ln.words
+        ln.box, ln.text = (300, ln.box[1], ln.box[0] + ln.box[2] - 300, LINE), text + ' ' + ln.text
+
+    def test_a_note_and_an_item_near_the_right_number_stay(self):
+        for text in ('Žr.', '205', '7)', 'Oi'):
+            for alone in (True, False):
+                made = self.pages()
+                if alone:
+                    made[11].lines.append(line(300, made[11].lines[4].box[1], text, width=80))
+                else:
+                    self.join(made[11].lines[4], text)
+                book = classify(made)
+                self.assertIn(text, text_of(book).split())
+                self.assertEqual(book.page_offset, 2)
+
+    def test_the_short_words_of_an_indented_page_stay(self):
+        made = self.pages()
+        made[11] = page(12, prose(300, 24, first=5, left=450))
+        for row, text in ((1, 'Nori'), (3, 'kas')):
+            made[11].lines[row] = prose(300 + row * PITCH, 1, first=5, left=300)[0]
+            made[11].lines[row].words[0].text = text
+            made[11].lines[row].text = ' '.join(w.text for w in made[11].lines[row].words)
+        made[11].lines[4] = line(300, 300 + 4 * PITCH, 'Ne!', width=80)
+        words = text_of(classify(made)).split()
+        for text in ('Nori', 'kas', 'Ne!'):
+            self.assertIn(text, words)
+
+    def test_the_dash_of_a_speech_stays(self):
+        made = self.pages()
+        for row in (1, 3):
+            made[11].lines[row].words[0].text = 'Nori'
+            self.join(made[11].lines[row], '—')
+        self.assertEqual(text_of(classify(made)).split().count('—'), 2)
+
+    def test_item_numbers_in_the_margin_of_pages_with_a_number_at_the_foot_stay(self):
+        for mark in ('', '.'):
+            book = classify(self.pages(foot=True, mark=mark))
+            self.assertEqual(book.page_offset, 2)
+            self.assertIn('19' + mark, text_of(book).split())
+
+    def test_the_right_number_far_from_the_usual_place_stays(self):
+        made = self.pages()
+        self.join(made[11].lines[15], '10')
+        self.assertEqual(text_of(classify(made)).split().count('10'), 1)
+
+    def test_a_number_of_two_words_at_the_right_goes(self):
+        made = self.pages()
+        ln = made[12].lines.pop()
+        made[12].lines.append(book_model.Line(ln.box, '1 1', [book_model.Word('1', (2100, ln.box[1], 30, LINE), '', 90.0), book_model.Word('1', (2145, ln.box[1], 30, LINE), '', 90.0)]))
+        self.assertNotIn('1', text_of(classify(made)).split())
+
+
 class NotesInNearlyTheBodyType(unittest.TestCase):
     def html(self, words, notes, height=round(LINE * 0.92), step=round(PITCH * 0.89)):
         # The marks stand in one short line of the text, and each note has its lines close below each other.

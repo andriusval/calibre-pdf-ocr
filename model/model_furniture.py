@@ -1426,6 +1426,9 @@ MARGIN_BAR = re.compile(r'[\W_]+')
 MARGIN_ABOVE, MARGIN_BELOW = 2, 3
 # The gap between the text and the margin is at least this part of the line height.
 MARGIN_GAP = 0.75
+# A plain number, a list mark or a plain word can be text, so it needs the bar as a second sign.
+MARGIN_PLAIN = re.compile(r'[(\[„“"«]*(?:\d+|[^\W\d_]+)[.,;:!?)\]“”"»]*')
+MARGIN_DASH = re.compile(r'[-–—]')
 # This part of the other lines leaves the margin free.
 SIDE_FREE = 0.9
 
@@ -1537,26 +1540,51 @@ def _cut_margin_rest(book, out):
             # A number above or below the text is in no margin, because the text has lines on both sides of its height.
             if m and ln.role in ('text', 'page_number') and (x + w <= left - height / 2 or x >= right + height / 2) and min(b[1] for b in full) * scale < y - height / 2 < max(b[1] for b in full) * scale - 2 * height:
                 found.append((page.number, page.number - int(m[1]), x >= right, x, x + w, y))
+    # A page with its number at the top or at the foot has an item or a verse number in the margin.
+    feet, heads = _end_offsets(book, True), _end_offsets(book, False)
+    found = [item for item in found if heads.get(item[0], feet.get(item[0], item[1])) == item[1]]
+    count = collections.Counter(item[:2] for item in found)
     # Only numbers that go up with the pages near them are page numbers.
-    found = [item for item in found if sum(o[1] == item[1] and o[0] != item[0] and abs(o[0] - item[0]) <= REPEAT_SPAN for o in found) >= SIDE_PAGES]
+    found = [item for item in found if sum(count[item[0] + d, item[1]] for d in range(-REPEAT_SPAN, REPEAT_SPAN + 1) if d) >= SIDE_PAGES]
+    first = {}
+    for item in found:
+        first.setdefault(item[0], item)
     places = {side: [median([item[k] for item in found if item[2] == side]) for k in (3, 4, 5)] for side in (False, True) if sum(item[2] == side for item in found) >= MARGIN_PAGES}
     for page in book.pages if places else ():
         if page.number not in edges:
             continue
-        offset = min(found, key=lambda item: abs(item[0] - page.number))[1]
+        offset = _nearest(first, page.number, 1)[1]
         # The outer margin changes its side with each page, and at the other side only an indented page has words outside.
-        outer = min((item for item in found if (item[0] - page.number) % 2 == 0), key=lambda item: abs(item[0] - page.number), default=(0, 0, None))[2]
+        outer = _nearest(first, page.number, 2)[2]
         cuts = [(ln, side, words, number) for ln in page.lines if ln.role in ('text', 'page_number') and all(w.box for w in ln.words) for side, place in places.items() if side == outer
                 for words, number in [_margin_words(ln, side, place, edges[page.number], scales[page.number], str(page.number - offset))] if words]
         # A cropped page has its number at another height, and the bar stands close below it.
-        exact = [ln.box[1] * scales[page.number] for ln, _, _, number in cuts if number]
-        for ln, side, words, number in cuts:
-            height, y = edges[page.number][2], ln.box[1] * scales[page.number]
-            if not any(-MARGIN_ABOVE * height <= y - at <= MARGIN_BELOW * height for at in exact or [places[side][2]]):
+        height, usual = edges[page.number][2], places[outer][2] if outer in places else 0
+        def beside(ln, at):
+            return -MARGIN_ABOVE * height <= ln.box[1] * scales[page.number] - at <= MARGIN_BELOW * height
+        # The same number can stand in the text far from the usual place.
+        exact = [cut for cut in cuts if cut[3]]
+        exact = [cut for cut in exact if beside(cut[0], usual)] or exact
+        cuts = [cut for cut in cuts if any(beside(cut[0], at) for at in [ln.box[1] * scales[page.number] for ln, _, _, _ in exact] or [usual])]
+        texts = [''.join(w.text for w in (words[::-1] if side else words)) for _, side, words, _ in cuts]
+        bars = any(len(text) > 1 and MARGIN_BAR.fullmatch(text) for text in texts)
+        # A page has one number, so with the right number or with a second candidate the other words are text.
+        rest = [] if exact or page.number in out else [k for k, text in enumerate(texts) if not MARGIN_BAR.fullmatch(text) and (bars or not MARGIN_PLAIN.fullmatch(text))]
+        rest = min(rest, key=lambda k: abs(cuts[k][0].box[1] * scales[page.number] - usual), default=None)
+        for k, (ln, side, words, number) in enumerate(cuts):
+            # A dash before a capital letter starts a speech.
+            speech = MARGIN_DASH.fullmatch(texts[k]) and not side and len(ln.words) > 1 and ln.words[1].text.lstrip('„“"«(')[:1].isupper()
+            if speech or not number and k != rest and not MARGIN_BAR.fullmatch(texts[k]):
                 continue
             _cut_words(ln, words, 'page_number' if number else 'running_head')
             out.setdefault(page.number, page.number - offset)
     return out
+
+
+def _nearest(items, number, step):
+    # Gives the item of the nearest page, with step 2 only from pages on the same side of the sheet.
+    last = max(abs(n - number) for n in items)
+    return next((items[n] for d in range(0, last + 1, step) for n in (number - d, number + d) if n in items), (0, 0, None))
 
 
 def _margin_words(ln, side, place, edges, scale, want):
@@ -1576,13 +1604,16 @@ def _margin_words(ln, side, place, edges, scale, want):
     if words and rest:
         near = words[-1].box
         gap = near[0] - max(b[0] + b[2] for b in rest) if side else min(b[0] for b in rest) - near[0] - near[2]
-        text, outer = ''.join(w.text for w in words), ln.words[-1].box if side else ln.words[0].box
+        text, outer = ''.join(w.text for w in (words[::-1] if side else words)), ln.words[-1].box if side else ln.words[0].box
         # A word of the text stands closer to the next word, and its outer edge is at another place than the edge of the numbers.
         exact = abs((outer[0] + outer[2] if side else outer[0]) * scale - place[side]) <= height / 2 and not (len(text) == 1 and MARGIN_BAR.fullmatch(text))
         bar = MARGIN_BAR.fullmatch(text) and (len(text) > 1 or side and ln.words[-2].text.endswith('-'))
         if gap * scale < MARGIN_GAP * height and not exact and not bar and text != want:
             return [], False
-    return words, ''.join(w.text for w in words) == want
+    # The words of the right margin come from the outer end, so a number in two pieces needs the reading order.
+    text = ''.join(w.text for w in (words[::-1] if side else words))
+    # The mark of a list after the number, as in "12)", shows an item and not the number of the page.
+    return words, text == want or re.fullmatch(r'[\W_]+%s[^\w.)]*|%s[^\w.)]+' % (want, want), text) is not None
 
 
 def _cut_words(ln, words, role):
