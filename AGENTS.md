@@ -58,6 +58,7 @@ calibre loads the plugin from a zip. `build.py` puts the files into the zip with
 | `searchable/scan_pages.py` | The pages without text in a PDF with a text layer: OCR of these pages only, and their place in the book model. |
 | `searchable/layer_lines.py` | The lines of the text layer that fill the lines that OCR did not read. |
 | `searchable/lost_lines.py` | The lines that an OCR text layer lost: the search for ink between the lines, and OCR of only these pages. |
+| `searchable/foreign_lines.py` | The lines of another language or script in an OCR text layer, such as a German summary: the search for them by their frequent words, and OCR of only their pages in that language. |
 | `searchable/first_letters.py` | The large first letters that an OCR text layer lost: the search for their ink beside the line, and Tesseract on only these letters. |
 | `searchable/layer_pictures.py` | The pictures of a searchable PDF: the picture search in the page images for the book model. |
 | `repair/structure.py` | The chapter headings and the running heads of an OCR book, because calibre finds them only for English words. It also finds the printed contents pages. |
@@ -76,6 +77,7 @@ calibre loads the plugin from a zip. `build.py` puts the files into the zip with
 | `tests/test_layer_model.py` | The unit tests of the text layer reader, on small pdftohtml XML texts that the tests make. |
 | `tests/test_scan_pages.py` | The unit tests of the pages without text in a PDF with a text layer. |
 | `tests/test_lost_lines.py` | The unit tests of the lines that an OCR text layer lost. |
+| `tests/test_foreign_lines.py` | The unit tests of the lines of another language in an OCR text layer. |
 | `tests/test_first_letters.py` | The unit tests of the large first letters that an OCR text layer lost. |
 | `tests/test_paddle.py` | The unit tests of the Paddle engine that need no model: the line search, the letters, the word places and the choice of the engine. |
 | `tests/test_language.py` | The unit tests of the language search, with an engine that gives fixed texts. |

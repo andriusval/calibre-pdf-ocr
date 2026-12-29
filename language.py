@@ -106,7 +106,16 @@ def guess(text, table=None):
     words = [fold(w) if folded else w.lower() for w in re.findall(r'[^\W\d_]+', text)]
     if len(words) < MIN_WORDS:
         return None, 0.0
-    scores = sorted(((sum(1 for w in words if w in _SETS[code]) / len(words), code) for code in table), reverse=True)
+    return leader({code: sum(w in _SETS[code] for w in words) for code in table}, len(words))
+
+
+def word_set(code):
+    return _SETS[code]
+
+
+def leader(counts, total):
+    # Returns (language code, share) of the language with the most frequent words when its lead is clear, or (None, share).
+    scores = sorted(((count / total, code) for code, count in counts.items()), reverse=True)
     best, code = scores[0]
     second = next(s for s, c in scores[1:] if not any({code, c} <= group for group in CLOSE))
     if best >= MIN_SHARE and best >= MIN_LEAD * second:

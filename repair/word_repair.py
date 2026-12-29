@@ -1460,7 +1460,7 @@ def _space_commas(html, recognized):
     return ''.join(parts), count
 
 
-def _repair_words(html, pdf_path, fixer, unsure, layer_route=False):
+def _repair_words(html, pdf_path, fixer, unsure, layer_route=False, foreign=frozenset()):
     # Repairs words from the text layer, then their lost marks, and splits merged words; returns the HTML and the number of each.
     recognized = fixer.recognized
     # The scanned pages of a born-digital PDF have no layer text of their own, so there is no path and no comparison.
@@ -1468,7 +1468,9 @@ def _repair_words(html, pdf_path, fixer, unsure, layer_route=False):
     layer = WORD_RE.findall(layer_text)
 
     def from_layer(ocr, _):
-        return layer_repairs(ocr, layer, recognized) if len(layer) >= MIN_LAYER_WORDS else {}
+        found = layer_repairs(ocr, layer, recognized) if len(layer) >= MIN_LAYER_WORDS else {}
+        # The layer has "dės" for the German "des", and a Lithuanian dictionary knows only the wrong word.
+        return {n: new for n, new in found.items() if ocr[n] not in foreign}
 
     def merged(ocr, texts):
         # On the text layer route, the book has the words of the layer, so a merged word there is no sign of a real word.
@@ -1498,7 +1500,7 @@ def _change_words(html, find):
     return ''.join(parts), len(changes)
 
 
-def repair_html(index, pdf_path, lang_code, log, line_splits=frozenset(), layer_route=False, unsure=frozenset(), scans=frozenset()):
+def repair_html(index, pdf_path, lang_code, log, line_splits=frozenset(), layer_route=False, unsure=frozenset(), scans=frozenset(), foreign=frozenset()):
     counts = {}
     try:
         with open(index, encoding='utf-8') as f:
@@ -1533,7 +1535,7 @@ def repair_html(index, pdf_path, lang_code, log, line_splits=frozenset(), layer_
         counts['layer'] = counts['merged'] = 0
         html, counts['digits'] = fix_capital_digits(html, recognized, fixer.rank)
         if cased:
-            html, counts['layer'], counts['marks'], counts['merged'] = _repair_words(html, pdf_path, fixer, unsure, layer_route)
+            html, counts['layer'], counts['marks'], counts['merged'] = _repair_words(html, pdf_path, fixer, unsure, layer_route, foreign)
         else:
             html, counts['marks'] = fix_marks(html, recognized, unsure, fixer.valid) if unsure else (html, 0)
             # Without capital letters, nothing marks a name, so the repairs that can change a name do not run.

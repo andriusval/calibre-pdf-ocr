@@ -74,8 +74,13 @@ def _layer_model(plugin, stream, options, log, lang):
         model = layer_model.layer_book(stream.name, lang, log, pictures, ocr_layer is False)
         # Only OCR text can lose marks and lines, so the words of a born-digital PDF stay as they are.
         if ocr_layer is not False and not getattr(options, 'pdf_ocr_preview', False):
-            from calibre_plugins.pdf_ocr.searchable import first_letters, lost_lines, mark_vote
+            from calibre_plugins.pdf_ocr.searchable import first_letters, foreign_lines, lost_lines, mark_vote
             letters = {}
+            try:
+                with report.part(0.4):
+                    foreign_lines.read(model, plugin, stream.name, options, log, lang, lambda: vote_engine(options, plugin.plugin_path, lang, log))
+            except Exception as e:
+                log.warn(f'PDF OCR: the second read of the lines in other languages failed, so the layer lines stay as they are: {e}')
             try:
                 with report.part(0.5):
                     mark_vote.vote(model, vote_engine(options, plugin.plugin_path, lang, log), plugin.plugin_path, stream.name, lang, log)
@@ -133,7 +138,7 @@ def _finish_model(plugin, stream, options, log, lang, result, model, source, eng
 
     def repair(path, pdf_path=None, scans=frozenset()):
         # This repair splits merged words and repairs words from the text layer with the dictionary, so it downloads it.
-        word_repair.repair_html(path, pdf_path, lang, log, line_splits=model.line_splits, layer_route=engine is None and pdf_path is not None,
+        word_repair.repair_html(path, pdf_path, lang, log, line_splits=model.line_splits, foreign=model.foreign, layer_route=engine is None and pdf_path is not None,
                                 unsure=model.unsure_words(UNSURE_CONF), scans=scans)
         # The width of a dash needs measured words, and the word boxes of a text layer are estimates.
         word_repair.repair_dashes(path, lang, log, model if model.measured() else None)

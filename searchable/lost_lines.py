@@ -64,7 +64,7 @@ def _level(line, other):
     return height > LAYER_OVERLAP * min(line.box[3], other.box[3])
 
 
-def _covers(line, other):
+def covers(line, other):
     return _level(line, other) and _meets(line.box, other.box)
 
 
@@ -72,7 +72,7 @@ def _meets(a, b):
     return min(a[0] + a[2], b[0] + b[2]) > max(a[0], b[0])
 
 
-def _scaled(page, ocr):
+def scaled(page, ocr):
     # The box of an OCR line is the ink and a layer box is the font height, but the size rules need one measure.
     sx, sy = page.width / ocr.width, page.height / ocr.height
 
@@ -113,9 +113,9 @@ def add_lines(page, ocr, places):
     # Puts the OCR lines at these places into the page when the layer has no such line there, and gives their count.
     if page.state or ocr.state or not (page.lines and ocr.width and ocr.height):
         return 0
-    lines = _scaled(page, ocr)
+    lines = scaled(page, ocr)
     # A layer line that has its own OCR line is no second copy of the lost line, so a verse line that repeats comes back.
-    free = [ln for ln in page.lines if not any(_covers(ln, o) and _same(ln.text, o.text) for o in lines)]
+    free = [ln for ln in page.lines if not any(covers(ln, o) and _same(ln.text, o.text) for o in lines)]
     captions = [p.caption for p in page.pictures if p.caption]
     added = []
     for line in lines:
@@ -132,7 +132,7 @@ def add_lines(page, ocr, places):
             continue
         if any(p.box[0] <= cx <= p.box[0] + p.box[2] and p.box[1] <= cy <= p.box[1] + p.box[3] for p in page.pictures):
             continue
-        if any(_covers(line, ln) for ln in page.lines):
+        if any(covers(line, ln) for ln in page.lines):
             continue
         # The boxes of a layer can stand far from their ink, so the height of the same text does not count.
         if any(_same(line.text, ln.text) for ln in free):
