@@ -308,6 +308,7 @@ calibre-pdf-ocr-<version>.zip
 │   ├── model_separators.py     # Rows of stars between scenes and above poems
 │   ├── model_contents.py       # Entries of the printed table of contents and their titles in the book
 │   ├── model_geometry.py       # Line measures, margins and columns of a page
+│   ├── model_insets.py         # Short texts in small type beside the text
 │   ├── model_furniture.py      # Running heads, page numbers, page offset and OCR noise
 │   ├── model_labels.py         # Order of the chapter numbers and the chapter labels
 │   └── model_writer.py         # HTML of the blocks

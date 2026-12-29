@@ -11,6 +11,7 @@ from calibre_plugins.pdf_ocr.model.model_geometry import (
     same_type)
 from calibre_plugins.pdf_ocr.model import model_contents, model_outline
 from calibre_plugins.pdf_ocr.model.model_captions import mark_captions
+from calibre_plugins.pdf_ocr.model.model_insets import mark_insets
 from calibre_plugins.pdf_ocr.model.model_separators import mark_separators
 from calibre_plugins.pdf_ocr.model.model_furniture import _roman, mark_chapter_numbers, mark_furniture, mark_head_leads, mark_lone_sheet_marks, mark_misread_numbers, mark_noise, mark_numbered_edges, mark_numbered_heads, mark_order_marks, mark_section_numbers, play_names, mark_sheet_marks, mark_title_numbers
 from calibre_plugins.pdf_ocr.model.model_labels import _capitals, CHAPTER_LABEL, LABEL_FIRST, label_number, label_order, label_word, label_words, nested_labels, number_order, numbered_labels, numbered_titles, ordinal_labels, restarted_labels, title_numbers
@@ -1842,6 +1843,7 @@ def classify(book, log, outline=()):
     sections |= ordinals | labels
     capitals = _inner_capitals(book)
     captions = mark_captions(book)
+    insets = mark_insets(book)
     pages, scales = _book_parts(book)
     every = [ln for _, lines, _ in pages for ln in lines]
     height, size, pitch = line_stats(every)
@@ -1854,7 +1856,7 @@ def classify(book, log, outline=()):
     parts = [WORD.match(b.text) for a, b in zip(every, every[1:]) if SPLIT_END.search(a.text)]
     rules.fragments = collections.Counter(m.group(0).lower() for m in parts if m)
     log.info(f'PDF OCR: own HTML: body line height {height:.1f} pt, word height {size:.1f} pt, line pitch {pitch:.1f} pt, '
-             f'{furniture} running heads and page numbers, {noise} noise lines, {separators} separators, {captions} photo captions, {numbers} chapter numbers, {pieces} names joined from pieces, {closed} spaces after marks, {capitals} small letters read as capitals, {marks} note marks repaired')
+             f'{furniture} running heads and page numbers, {noise} noise lines, {separators} separators, {captions} photo captions, {insets} insets, {numbers} chapter numbers, {pieces} names joined from pieces, {closed} spaces after marks, {capitals} small letters read as capitals, {marks} note marks repaired')
     head_pages = _head_pages(book)
     contents = _contents_pages(pages, size, head_pages)
     rules.right_titles = _right_titles(pages, height, pitch, contents)
@@ -2197,7 +2199,7 @@ def _name_lists(lines, span, height):
 class _Builder:
     # Puts the lines into the blocks of the book model in reading order; it decides the structure but writes no HTML.
     def __init__(self, book):
-        self.blocks = book.blocks
+        self.book, self.blocks = book, book.blocks
         self.index = {id(ln): [page.number, i] for page in book.pages for i, ln in enumerate(page.lines)}
         self.pictures = {id(p): [page.number, i] for page in book.pages for i, p in enumerate(page.pictures)}
         self.para = None
@@ -2272,6 +2274,9 @@ class _Builder:
     def footnote(self, lines, joins, wait):
         self._add(book_model.Block('footnote', lines=[self.index[id(ln.line)] + [j, None] for ln, j in zip(lines, joins)]), wait)
 
+    def inset(self, lines, joins):
+        self._add(book_model.Block('inset', lines=[self.index[id(ln)] + [j, None] for ln, j in zip(lines, joins)]), wait=True)
+
     def _add(self, block, wait):
         if wait and self.para is not None:
             self.waiting.append(block)
@@ -2297,6 +2302,7 @@ class _Classifier:
         self.caps_titles, self.indented_titles = set(), set()
         # The names of the lists on this part of the page and on the part before it.
         self.names, self.names_before, self.part_page = set(), set(), None
+        self.insets = []
         self.last, self.last_verse, self.item_left, self.shown = None, False, None, None
         self.verse_width = 0
 
@@ -2318,8 +2324,10 @@ class _Classifier:
         if page is not self.shown:
             w.page(page.number)
             self.shown = page
+            self.insets = sorted(w.book.insets.get(page.number, ()), key=lambda group: group[0].box[1])
         if contents:
             self._contents(lines)
+            self._insets_before()
             return
         self.text_lines, note_lines = _notes(lines, rules.height, rules.pitch, NOTE_ZONE * page.height * self.scales[page.number], rules.cuts)
         self.names_before = self.names if self.part_page in (page.number, page.number - 1) else set()
@@ -2368,6 +2376,9 @@ class _Classifier:
         # True after an ornament at the top of the page, so that the text below it can start a chapter.
         self.mark_first = False
         for ln in self.text_lines:
+            # An inset beside a title or the first line below it waits, so that the title stays with its text.
+            if not self.group and w.para is not None:
+                self._insets_before(ln)
             skip = self._pictures_before(ln)
             self.after_picture = skip > 0
             if self._heading(ln):
@@ -2381,6 +2392,7 @@ class _Classifier:
                 w.close()
                 self.last = None
             self._body(ln, skip)
+            self._insets_before(ln)
             # A chapter can start with a short poem before its text.
             if start and w.kind() in ('text', 'verse'):
                 w.para.chapter = True
@@ -2389,6 +2401,7 @@ class _Classifier:
         while self.pic < len(pictures):
             w.picture(pictures[self.pic][1], wait=self.last is not None)
             self.pic += 1
+        self._insets_before()
         self._footnotes(note_lines)
         # The edges of the page decide whether its last line goes on, so they stay with that line.
         if self.last is not None and lines and self.last.part is lines[0].part:
@@ -2407,7 +2420,7 @@ class _Classifier:
         # A title before the lowered text starts its chapter already, so a second break would leave a file with only the title.
         if self.w.para is not None:
             return False
-        last = next((b for b in reversed(self.w.blocks) if b.kind not in ('page_anchor', 'picture', 'table', 'footnote')), None)
+        last = next((b for b in reversed(self.w.blocks) if b.kind not in ('page_anchor', 'picture', 'table', 'footnote', 'inset')), None)
         return last is not None and last.kind == 'section_header'
 
     def _contents(self, lines):
@@ -2427,6 +2440,14 @@ class _Classifier:
         for _, p in self.pictures:
             self.w.picture(p, wait=False)
         self.last = None
+
+    def _insets_before(self, ln=None):
+        # The insets above the line, or all the others at the end of the page, wait for the end of the paragraph.
+        while self.insets and (ln is None or self.insets[0][0].box[1] <= ln.line.box[1]):
+            group, joins = self.insets.pop(0), ['start']
+            for a, b in zip(group, group[1:]):
+                joins.append('glue' if self.rules.glue(a, b) else 'hyphen' if SPLIT_END.search(a.text) else 'space')
+            self.w.inset(group, joins)
 
     def _pictures_before(self, ln):
         # The height of the pictures above the line is not a paragraph gap, so the paragraph rules get it apart.
@@ -2702,7 +2723,7 @@ class _Classifier:
 
     def _after_heading(self):
         # The line right below a title, such as the years of a person, closes no scene, so its gap is the layout of the title.
-        blocks = [b for b in self.w.blocks if b.kind not in ('page_anchor', 'picture', 'table', 'footnote')]
+        blocks = [b for b in self.w.blocks if b.kind not in ('page_anchor', 'picture', 'table', 'footnote', 'inset')]
         return len(blocks) >= 2 and blocks[-2].kind == 'section_header'
 
     def _split(self, a, b, join):

@@ -121,6 +121,8 @@ class Book:
     line_splits: set = dataclasses.field(default_factory=set)
     # The words of the lines in another language, so that the word repair does not give them the marks of the book language.
     foreign: set = dataclasses.field(default_factory=set)
+    # The insets of each page as {page number: [lines of one inset]}, which go to blocks of their own.
+    insets: dict = dataclasses.field(default_factory=dict)
 
     def offset_at(self, number):
         # The offset of a PDF page; the pages between two parts belong to the part before them.
@@ -244,7 +246,7 @@ def from_dict(data):
 def to_dict(book):
     # The values that model_html finds again in each conversion stay out of the saved model.
     data = dataclasses.asdict(book)
-    del data['toc_extra'], data['line_splits'], data['foreign']
+    del data['toc_extra'], data['line_splits'], data['foreign'], data['insets']
     for block in data['blocks']:
         del block['size']
     return data

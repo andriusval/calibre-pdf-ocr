@@ -3591,6 +3591,86 @@ class PictureLabels(unittest.TestCase):
         self.assertEqual(self.heads(lines), ['The old harbour'])
 
 
+class Insets(unittest.TestCase):
+    SMALL = round(0.93 * LINE)
+
+    def book(self, inset, height=SMALL, width=500, beside=True):
+        # The text is a narrow column, and the inset stands at the right of it.
+        text = [dataclasses.replace(ln, box=(LEFT, ln.box[1], 1200, ln.box[3])) for ln in prose(300, 24, last_full=True)]
+        if not beside:
+            text = [ln for ln in text if ln.box[1] < 300 + 8 * PITCH or ln.box[1] > 300 + 15 * PITCH]
+        small = [line(1600, 300 + 8.4 * PITCH + 0.9 * PITCH * k, t, height=height, width=width) for k, t in enumerate(inset)]
+        return classify([body_page(1), page(2, sorted(text + small, key=lambda ln: ln.box[1])), body_page(3), body_page(4)])
+
+    def insets(self, book):
+        return [text for kind, _, text in blocks(book) if kind == 'inset']
+
+    def test_an_inset_goes_after_the_paragraph(self):
+        book = self.book(['The old mill stands', 'on the river bank', 'and no one lives there.'])
+        self.assertEqual(self.insets(book), ['The old mill stands on the river bank and no one lives there.'])
+        found = [(kind, text) for kind, _, text in blocks(book)]
+        k = next(k for k, (kind, _) in enumerate(found) if kind == 'inset')
+        self.assertTrue(found[k - 1][1].rstrip().endswith('.'), found[k - 1])
+        self.assertIn('class="ocr-inset"', model_writer.write_html(book))
+        self.assertIn('The old mill stands', model_writer.plain(book, 'Title'))
+
+    def test_a_line_with_a_large_first_letter_belongs_to_the_inset(self):
+        text = [dataclasses.replace(ln, box=(LEFT, ln.box[1], 1200, ln.box[3])) for ln in prose(300, 24)]
+        small = [line(1600, 300 + 8 * PITCH, 'The old mill', height=round(1.8 * LINE), width=500), line(1600, 300 + 9.5 * PITCH, 'stands on the river', height=self.SMALL, width=500),
+                 line(1600, 300 + 10.4 * PITCH, 'bank.', height=self.SMALL, width=150)]
+        book = classify([body_page(1), page(2, sorted(text + small, key=lambda ln: ln.box[1])), body_page(3), body_page(4)])
+        self.assertEqual(self.insets(book), ['The old mill stands on the river bank.'])
+
+    def test_other_lines_are_no_insets(self):
+        rows = ['The old mill stands', 'on the river bank', 'and no one lives there.']
+        # The type of the text, one line, and lines without text beside them.
+        for book in (self.book(rows, height=LINE), self.book(rows[:1]), self.book(rows, beside=False), self.book(['23', '24', '26', '31']), self.book(['mill', 'river.']),
+                     self.book(['* ' + rows[0]] + rows[1:]), self.book([t.upper() for t in rows])):
+            self.assertEqual(self.insets(book), [])
+
+    def column(self, x, y, *texts, step=0.9, width=500):
+        return [line(x, round(y + step * PITCH * k), t, height=self.SMALL, width=width) for k, t in enumerate(texts)]
+
+    def second(self, lines):
+        return classify([body_page(1), page(2, sorted(lines, key=lambda ln: ln.box[1])), body_page(3), body_page(4)])
+
+    def test_an_inset_beside_the_first_line_stays_below_the_title(self):
+        text = prose(520, 20, right=1500)
+        title = line(LEFT, 300, 'THE OLD HARBOUR', height=70, width=900, style='b')
+        found = [kind for kind, _, _ in blocks(self.second([title] + text + self.column(1600, 515, 'The old mill stands', 'on the river bank', 'and no one lives there.')))]
+        self.assertLess(found.index('section_header'), found.index('inset'))
+
+    def test_names_and_cells_beside_their_lines_stay(self):
+        names = self.column(LEFT, 300, *['Anna Miller', 'Peter Miller'] * 10, step=1, width=260)
+        speeches = [line(LEFT + 320, 300 + k * PITCH, 'We went to the river and the mill was there.', width=1500) for k in range(20)]
+        self.assertEqual(self.insets(self.second(names + speeches)), [])
+
+    def test_a_quote_in_one_of_two_columns_stays_in_its_place(self):
+        for x in (LEFT, LEFT + 980):
+            columns = [ln for left in (LEFT, LEFT + 980) for ln in prose(300, 30, left=left, right=left + 900) if left != x or not 9 <= (ln.box[1] - 300) / PITCH <= 14]
+            quote = self.column(x + 100, 300 + 11 * PITCH, 'The wind came over the hill', 'and the boys went home', 'to sleep in the mill.', width=700)
+            self.assertEqual(self.insets(self.second(columns + quote)), [], x)
+
+    def test_a_large_first_line_goes_to_one_inset(self):
+        lines = prose(300, 24, right=1500) + [line(1560, 300 + 8 * PITCH, 'The Old', height=72, width=600)]
+        lines += self.column(1560, 300 + 9.6 * PITCH, 'The old mill stands', 'on the river bank', 'and no one', width=280)
+        lines += self.column(1870, 300 + 9.6 * PITCH, 'She came home', 'to the big river', 'and saw the boat.', width=290)
+        self.assertEqual(' '.join(self.insets(self.second(lines))).count('The Old'), 1)
+
+    def test_a_note_mark_in_an_inset_has_a_link(self):
+        inset = self.column(1600, 700, 'The old mill stands', 'on the river bank1', 'and no one lives there.')
+        note = line(LEFT, 300 + 22 * PITCH, '1 The book of the mill.', height=28, width=900)
+        out = model_writer.write_html(self.second(prose(300, 20, right=1500) + inset + [note]))
+        self.assertIn('class="ocr-inset"', out)
+        self.assertIn('href="#note_', out)
+
+    def test_a_second_text_in_a_wide_column_stays(self):
+        text = [dataclasses.replace(ln, box=(LEFT, ln.box[1], 900, ln.box[3])) for ln in prose(300, 24)]
+        other = [dataclasses.replace(ln, box=(LEFT + 950, ln.box[1], 930, self.SMALL)) for ln in prose(300, 24)]
+        book = classify([body_page(1), page(2, sorted(text + other, key=lambda ln: ln.box[1])), body_page(3), body_page(4)])
+        self.assertEqual(self.insets(book), [])
+
+
 class PhotoCaptions(unittest.TestCase):
     SMALL = round(0.9 * LINE)
 

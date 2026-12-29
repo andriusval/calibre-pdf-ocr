@@ -40,6 +40,8 @@ VERSE_STYLE = 'text-align:left'
 CHAPTER_STYLE = 'page-break-before:always'
 # calibre keeps a margin of 1em above each paragraph, so an empty line needs a larger one to show.
 GAP_STYLE = 'margin-top:2em'
+# An inset stands apart from the text around it, in smaller type as in the print.
+INSET_STYLE = 'font-size:0.9em;margin:1em 1.5em;text-align:left;text-indent:0'
 # The text of scanned pages between these marks gets the OCR repairs, and the repair step removes the marks.
 SCAN_START, SCAN_END = '<!--ocr-scan-->', '<!--/ocr-scan-->'
 
@@ -132,7 +134,7 @@ def _note_links(book, lines):
     refs, notes, used = {}, {}, set()
     text, titles = {}, set()
     for b in book.blocks:
-        if b.kind in ('text', 'list_item', 'verse', 'section_header'):
+        if b.kind in ('text', 'list_item', 'verse', 'section_header', 'inset'):
             for number, i, _, _ in b.lines:
                 text.setdefault(number, []).append(lines[number][i].words)
                 if b.kind == 'section_header':
@@ -546,6 +548,8 @@ def write_html(book):
             out.append(f'<p{page_id}><a href="#{links[id(b)]}">{_paragraph(b, lines, refs)}</a></p>')
         elif b.kind == 'footnote':
             out.append(f'<p{page_id} class="ocr-footnote" style="font-size:0.8em">{_footnote(b, lines, notes.get(id(b)))}</p>')
+        elif b.kind == 'inset':
+            out.append(f'<p{page_id} class="ocr-inset" style="{INSET_STYLE}">{_paragraph(b, lines, refs)}</p>')
         else:
             # calibre breaks the page before each block of the class "chapter", and the contents give its first words.
             attrs = (f' class="chapter" style="{CHAPTER_STYLE}"' if b.chapter else f' class="verse" style="{VERSE_STYLE}"' if b.kind == 'verse'
@@ -563,7 +567,7 @@ def plain(book, title):
     # One paragraph per text line, for a book whose own HTML failed, so that the OCR text stays in the book.
     body = []
     for page in book.pages:
-        texts = [html.escape(ln.text) for ln in page.lines if ln.role in ('text', 'caption') and ln.text.strip()]
+        texts = [html.escape(ln.text) for ln in page.lines if ln.role in ('text', 'caption', 'inset') and ln.text.strip()]
         body.append(f'<span id="page_{page.number}"></span>' + ''.join(f'\n<p>{t}</p>' for t in texts))
     return html_document(title, '\n'.join(body))
 
