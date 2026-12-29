@@ -2437,7 +2437,8 @@ class _Classifier:
         # A large number close above its title goes into one heading with it, so only the other numbers stand alone.
         titled = (below is not None and below.top - ln.bottom < pitch and below.size >= HEAD_SIZE * size and below.words <= HEAD_MAX_WORDS
                   and rules.one_title(ln, below) and not rules.full(below, right))
-        if id(ln.line) in rules.right_titles:
+        # A chapter number and the title below it can both stand at the right edge, and they are one heading.
+        if id(ln.line) in rules.right_titles and id(ln.line) not in rules.sections and id(ln) not in self.caps_next:
             self._flush()
             self.group_level = 2
             self.caps_titles.add(id(ln.line))
@@ -2457,9 +2458,14 @@ class _Classifier:
             self.group_level, self.label_group = 1, True
             self._join_group(ln)
             # A long title in capitals can fill the line, and the number above it shows that it is a title.
-            caps = rules.caps_title(below, None) if below is not None and not re.search(r'[,;:]$', below.text.strip()) else None
+            whole = below is not None and not re.search(r'[,;:]$', below.text.strip())
+            # A list of names can go on in the next line, but the line after a salutation is text.
+            goes_on = below is not None and below.text.rstrip().endswith(',') and below.next is not None and _capitals(below.next.text) and rules.one_title(below.next, below)
+            # In a play, a name alone below the number of a scene starts the first speech, but a list of names is the title.
+            speech = below is not None and (id(below.line) in rules.speakers or id(below.line) in rules.speeches) and re.fullmatch(r'[^.,:]+[.:]?\W*', below.text) is not None
+            caps = rules.caps_title(below, None) if whole else None
             if below is not None and below.top - ln.bottom < LABEL_GAP * pitch and (
-                    caps or id(below.line) in rules.listed or below.size >= HEAD_SIZE * size and rules.heading(below, left, right)):
+                    caps or id(below.line) in rules.listed or (whole or goes_on) and not speech and _capitals(below.text) or below.size >= HEAD_SIZE * size and rules.heading(below, left, right)):
                 title = list(caps or [below])
                 # A title in large type has more space between its lines than the text has.
                 while (len(title) < CAPS_LINES and (after := title[-1].next) is not None and id(after.line) not in rules.titled and _capitals(title[-1].text)

@@ -1321,6 +1321,40 @@ class SectionNumbers(unittest.TestCase):
         self.heads(pages)
         self.assertEqual([w.text for w in pages[6].lines[8].words], ['—', '11', '—'])
 
+    def test_a_list_of_names_below_a_number_goes_on_after_a_comma(self):
+        pages = self.top_pages([1, 2, 3], 'ANNA, JOHN, PETER, MARIA,')
+        for p in pages[::2]:
+            p.lines.insert(2, line(LEFT + 100, 300 + 3 * PITCH, 'ROSE, THE OLD MILLER', width=700))
+        self.assertEqual(self.heads(pages), [f'{n} ANNA, JOHN, PETER, MARIA, ROSE, THE OLD MILLER' for n in (1, 2, 3)])
+
+    def test_a_speaker_below_the_number_of_a_scene_stays_text(self):
+        names, pages = ('ANNA.', 'JOHN.', 'PETER.', 'MARIA.'), self.top_pages(['I', 'II', 'III', 'IV'], 'x')
+        for k, p in enumerate(pages):
+            speeches = [line(LEFT, 300 + (9 + 3 * j) * PITCH, names[(k + j) % 4], width=200) for j in range(4)]
+            p.lines = sorted([ln for ln in p.lines if ln.text != 'x' and ln.box[1] not in {s.box[1] for s in speeches}] + speeches, key=lambda ln: ln.box[1])
+            if k % 2 == 0:
+                p.lines.insert(1, line(LEFT, 300 + 2 * PITCH, names[k // 2], width=200))
+        self.assertEqual(self.heads(pages), ['I', 'II', 'III', 'IV'])
+
+    def right_pages(self, numbers, title='THE MILL OF THE OLD RIVER', width=700):
+        # The number and the title below it in capitals of a smaller type both end at the right edge of the text.
+        pages = []
+        for k, number in enumerate(numbers):
+            top = prose(300, 8)
+            right = max(ln.box[0] + ln.box[2] for ln in top)
+            low = [line(right - 60, 300 + 10 * PITCH, number, width=60)] + ([line(right - width, 300 + 13 * PITCH, title, height=33, width=width)] if title else [])
+            pages += [page(3 * k + 1, top + low + prose(300 + 15 * PITCH, 8, first=5)), body_page(3 * k + 2), body_page(3 * k + 3)]
+        return pages
+
+    def test_numbers_at_the_right_edge_join_their_titles(self):
+        numbers = ['I', 'II', 'III', 'IV', 'V', 'VI']
+        for width in (700, 1500):
+            self.assertEqual(self.heads(self.right_pages(numbers, width=width)), [f'{n} THE MILL OF THE OLD RIVER' for n in numbers], width)
+
+    def test_numbers_at_the_right_edge_need_a_row(self):
+        for numbers in (['12', '40', '8', '31', '7', '22'], ['1', '2', '3', '4']):
+            self.assertEqual(self.heads(self.right_pages(numbers, title=None)), [], numbers)
+
     def test_large_number_close_above_its_title_joins_it(self):
         pages = []
         for k in range(1, 5):
