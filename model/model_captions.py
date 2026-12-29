@@ -18,6 +18,8 @@ TEXT_GAP = 1.5
 SIDE_GAP = 3
 # A longer text below a picture is an article in small type.
 CAPTION_LINES = 8
+# The narrow lines beside a picture make a caption of more lines, and only text of the book is longer.
+SIDE_LINES = 14
 VERSE_LINES = 3
 # More small type this many line pitches after a caption shows an article or a letter.
 ARTICLE_GAP = 3
@@ -42,6 +44,18 @@ def _groups(lines, pitch):
     return out
 
 
+def _columns(lines, pitch):
+    # Gives the runs of lines that stand one below the other, because the text beside a picture goes on beside its caption.
+    out = []
+    for ln in sorted(lines, key=lambda ln: (ln.top, ln.left)):
+        near = [g for g in out if ln.top - g[-1].top < TEXT_GAP * pitch and min(ln.right, g[-1].right) > max(ln.left, g[-1].left)]
+        if near:
+            near[-1].append(ln)
+        else:
+            out.append([ln])
+    return out
+
+
 def _joined(lines):
     text = ''
     for ln in lines:
@@ -56,11 +70,12 @@ def _place(group, box, pitch, others):
     x0, x1 = min(ln.left for ln in group), max(ln.right for ln in group)
     y0, y1 = group[0].top, max(ln.bottom for ln in group)
     height = group[0].height
-    if min(x1, right) - max(x0, left) > (x1 - x0) / 2:
+    # A caption can stand below two pictures side by side, so it can be wider than each of them.
+    if min(x1, right) - max(x0, left) > min(x1 - x0, right - left) / 2:
         below = y0 + y1 > top + bottom
         gap = y0 - bottom if below else top - y1
         # The other text can stand between the group and the picture, or behind the picture.
-        between = any(bottom <= ln.top < y0 if below else y1 <= ln.top < top for ln in others)
+        between = any((bottom <= ln.top < y0 if below else y1 <= ln.top < top) and min(ln.right, x1) > max(ln.left, x0) for ln in others)
         behind = any(ln.top < top if below else ln.top > bottom for ln in others)
         near = -height / 2 <= gap <= (PICTURE_GAP if behind else EDGE_GAP) * pitch and not between
         return (gap, 'below' if below else 'above') if near else None
@@ -139,7 +154,7 @@ def mark_captions(book):
         # On a page without text in the body type, small type is the text of the page.
         if not pictures or not any(ln.words >= BODY_WORDS and ln.size > CAPTION_TYPE * size for ln in lines):
             continue
-        groups = _groups(lines, pitch)
+        groups = _columns(lines, pitch)
 
         def place(group):
             others = [ln for ln in lines if ln not in group]
@@ -149,22 +164,27 @@ def mark_captions(book):
             return median([ln.size for ln in group]) <= CAPTION_TYPE * size
 
         for k, group in enumerate(groups):
-            text = _joined(group)
-            if (len(group) > CAPTION_LINES or not small(group) or text.isupper() or CHAPTER_LABEL.fullmatch(text) or not re.search(r'[^\W\d_]{3}', text)
-                    or all('b' in w.style for ln in group for w in ln.line.words) or NOTE_START.match(text) and not NUMBERED.match(text)):
+            text, spot = _joined(group), place(group)
+            beside = spot is not None and spot[1] == 'beside'
+            if (len(group) > (SIDE_LINES if beside else CAPTION_LINES) or not small(group) or text.isupper() or CHAPTER_LABEL.fullmatch(text) or not re.search(r'[^\W\d_]{3}', text)
+                    or all('b' in w.style for ln in group for w in ln.line.words) or NOTE_START.match(text) and not NUMBERED.match(text) and not beside):
                 continue
             # Text in lower case goes on from other text, and two parts of one row are columns or a table.
-            if text[:1].islower() or any(b.top - a.top < a.height / 2 for a, b in zip(group, group[1:])):
+            if text[:1].islower() or any(small([o]) and abs(o.top - ln.top) < ln.height / 2 for ln in group for o in lines if o is not ln):
                 continue
             # A title in small type repeats in the contents or in the heads, and verse has a capital in each line.
-            if len(places.get(letters_of(text), ())) > 1 or len(group) >= VERSE_LINES and all(ln.text[:1].isupper() for ln in group):
+            verse = len(group) >= VERSE_LINES and all(ln.text[:1].isupper() for ln in group) and not any(ln.right - ln.left >= PLATE_FULL * width for ln in group)
+            if len(places.get(letters_of(text), ())) > 1 or verse and not beside:
                 continue
-            spot = place(group)
             if not spot:
                 continue
             _, side, n = spot
             near = groups[k + 1:k + 2] if side != 'above' else groups[max(0, k - 1):k]
             if any(small(g) and not place(g) and max(g[0].top - group[-1].top, group[0].top - g[-1].top) < ARTICLE_GAP * pitch for g in near):
+                continue
+            # A letter or an article beside a photo has more paragraphs in the same column.
+            column = [g for g in groups if beside and small(g) and min(g[0].right, group[0].right) > max(g[0].left, group[0].left)]
+            if len(column) > 1 and sum(map(len, column)) > CAPTION_LINES:
                 continue
             picture = pictures[n][0]
             if picture.caption and side != 'below':

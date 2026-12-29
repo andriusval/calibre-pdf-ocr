@@ -3586,6 +3586,38 @@ class PhotoCaptions(unittest.TestCase):
         beside = [line(LEFT, 1000 + 50 * k, text, height=self.SMALL, width=300) for k, text in enumerate(('The keepers', 'of the old', 'lighthouse'))]
         self.assertEqual(self.photo_book(beside, (640, 950, 1500, 1200))[0], 'The keepers of the old lighthouse')
 
+    def test_a_caption_beside_a_photo_can_be_long_and_start_with_a_number_or_names(self):
+        def beside(texts):
+            return self.photo_book([line(LEFT, 1000 + 50 * k, text, height=self.SMALL, width=300) for k, text in enumerate(texts)], (640, 950, 1500, 1200))[0]
+        long = ['The keepers'] + ['of the old mill'] * 10
+        for texts in (long, ['1. The keepers', 'of the mill'], ['Anna Baker', 'John Miller', 'Peter Cooper']):
+            self.assertEqual(beside(texts), ' '.join(texts))
+        self.assertEqual(beside(['The keepers'] + ['of the old mill'] * 20), '')
+        # A letter beside a photo has a second paragraph.
+        letter = [line(LEFT, 1000 + 50 * k + 60 * (k > 10), text, height=self.SMALL, width=300) for k, text in enumerate(long + ['The river', 'is cold.'])]
+        self.assertEqual(self.photo_book(letter, (640, 950, 1500, 1200))[0], '')
+
+    def test_a_caption_below_a_photo_with_the_text_beside_them(self):
+        # The text goes on in a narrow column beside the photo and beside its caption.
+        text = [line(1300, 900 + PITCH * k, 'the river runs past the old mill', width=RIGHT - 1300) for k in range(18)]
+        caption = self.small(1650, 'The keepers of the light-', 'house in the summer.')
+        photo = page(2, sorted(prose(300, 8) + text + caption + prose(900 + 18 * PITCH, 8, first=3), key=lambda ln: ln.box[1]))
+        photo.pictures = [book_model.Picture((LEFT, 900, 900, 700), 'photo.jpg')]
+        book = classify([body_page(1), photo, body_page(3), body_page(4)])
+        self.assertEqual(photo.pictures[0].caption, 'The keepers of the lighthouse in the summer.')
+        self.assertEqual(sum(ln.role == 'text' for ln in photo.lines), 8 + 18 + 8)
+
+    def test_a_table_in_small_type_below_a_photo_stays_in_the_text(self):
+        rows = [ln for k in range(3) for ln in (self.small(2000 + 50 * k, 'The old mill')[0], self.small(2000 + 50 * k, 'The river', x=LEFT + 900)[0])]
+        self.assertEqual(self.photo_book(rows, (LEFT, 900, 1800, 1050))[0], '')
+
+    def test_a_wide_caption_below_two_photos(self):
+        photo = page(2, prose(300, 6) + self.small(2000, 'The keepers of the lighthouse in the summer') + prose(2300, 8))
+        photo.lines[6].box = (LEFT, 2000, 1800, self.SMALL)
+        photo.pictures = [book_model.Picture((LEFT + 900 * k, 900, 800, 1050), f'photo{k}.jpg') for k in (0, 1)]
+        classify([body_page(1), photo, body_page(3), body_page(4)])
+        self.assertEqual(sorted(p.caption for p in photo.pictures), ['', 'The keepers of the lighthouse in the summer'])
+
     def test_a_far_caption_belongs_only_to_a_photo_at_the_end_of_the_page(self):
         caption = self.small(900, 'The keepers of the lighthouse')
         self.assertEqual(self.photo_book(caption, (LEFT, 1200, 1800, 2200), after=0)[0], 'The keepers of the lighthouse')
