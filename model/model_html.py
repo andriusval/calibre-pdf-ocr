@@ -23,6 +23,8 @@ from calibre_plugins.pdf_ocr.page.common import SAME_SHAPE
 HEAD_SPACE = 1.3
 # A title in capitals has at most this many lines.
 CAPS_LINES = 3
+# A page with at most this many lines, all in bold capitals, has one title.
+TITLE_PAGE_LINES = 4
 # A page with this many full lines is a page of prose, so one centered line in capitals is a title there.
 CAPS_PROSE = 5
 # Fewer titles than this do not show the structure of the book.
@@ -385,7 +387,8 @@ class _Rules:
             # A title in bold type of the body size is a heading too, when it is alone between gaps and ends without a mark.
             words = [w for w in ln.line.words if re.search(r'[^\W\d_]', w.text)]
             bold = words and all('b' in (w.style or '') for w in words) and not re.search(r'[.,;:]$', ln.text)
-            if not bold:
+            # A short speech can stand in bold type, and its dash and its mark at the end show it.
+            if not bold or ln.text.lstrip()[:1] in DASHES and SENTENCE_END.search(ln.text):
                 return False
         if self.full(ln, right) and left is not None and ln.left - left < INDENT_MIN * self.height:
             return False
@@ -2484,6 +2487,9 @@ class _Classifier:
             and not BLOCK_ITEM.match(ln.text) and not re.search(r'[.:;]$', ln.text)
             and (ln.words > 1 or SECTION_NUMBER.match(group[0].text)) and not SENTENCE_END.search(group[-1].text)
             and group[-1].part is ln.part and ln.top - group[-1].top <= PLAIN_STEP * pitch)
+        # The words of a title can stand one below the other on a page of their own.
+        title_line = title_line or bool(group) and len(text_lines) <= TITLE_PAGE_LINES and ln.top - group[-1].bottom < pitch and all(
+            _bold(x) and x.text.isupper() for x in text_lines)
         # The name of a part in capitals above its first chapter number is a title in any type size.
         if (ln is text_lines[0] and not group and below is not None and id(below.line) in rules.sections and rules.caps_title(ln, right)
                 and rules.align(ln, left, right) == 'center' and ln.text.strip()[0] not in DASHES):

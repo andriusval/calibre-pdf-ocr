@@ -1321,6 +1321,38 @@ class SectionNumbers(unittest.TestCase):
         self.heads(pages)
         self.assertEqual([w.text for w in pages[6].lines[8].words], ['—', '11', '—'])
 
+    def low_pages(self, numbers, low):
+        # The numbers in low have a small gap below them.
+        pages = section_pages(numbers)
+        for k, p in enumerate(pages[::3]):
+            if k in low:
+                x, _, w, h = p.lines[8].box
+                p.lines[8].box = (x, 300 + 12.6 * PITCH, w, h)
+        return pages
+
+    def test_a_number_with_a_small_gap_below_it_fills_its_place(self):
+        self.assertEqual(self.heads(self.low_pages([1, 2, 3, 4, 5, 6], {0, 3})), ['1', '2', '3', '4', '5', '6'])
+        # A number that does not fit the order stays text.
+        self.assertEqual(self.heads(self.low_pages([1, 2, 3, 9, 5, 6], {3})), ['1', '2', '3', '5', '6'])
+
+    def test_two_numbers_for_one_free_place_stay_text(self):
+        self.assertEqual(self.heads(self.low_pages([1, 2, 3, 4, 4, 5, 6], {3, 4})), ['1', '2', '3', '5', '6'])
+
+    def test_other_letters_for_a_roman_number_take_its_free_place(self):
+        self.assertEqual(self.heads(section_pages(['Į', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'vm', 'IX'])), ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX'])
+        self.assertEqual(self.heads(section_pages(['I', 'II', 'III', 'į', 'IV', 'V'])), ['I', 'II', 'III', 'IV', 'V'])
+
+    def test_a_short_speech_in_bold_type_is_no_title(self):
+        for text, heads in (('— Who is there?', []), ('— The Old Mill', ['— The Old Mill'])):
+            self.assertEqual(self.heads([body_page(1), page(2, [line(LEFT + 60, 300, text, width=300, style='b')] + prose(300 + 3 * PITCH, 20)), body_page(3)]), heads, text)
+
+    def test_the_words_of_a_title_page_in_bold_capitals_are_one_title(self):
+        def heads(extra):
+            words = [line(1240 - 40 * len(t), 900 + 1.6 * PITCH * k, t, width=80 * len(t), style='b') for k, t in enumerate(('THE WAY', 'TO', 'THE MILL'))]
+            return self.heads([body_page(1), page(2, words + extra), body_page(3), body_page(4)])
+        self.assertEqual(heads([]), ['THE WAY TO THE MILL'])
+        self.assertNotIn('THE WAY TO THE MILL', heads(prose(1700, 8)))
+
     def test_a_list_of_names_below_a_number_goes_on_after_a_comma(self):
         pages = self.top_pages([1, 2, 3], 'ANNA, JOHN, PETER, MARIA,')
         for p in pages[::2]:

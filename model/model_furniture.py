@@ -1077,9 +1077,9 @@ def _roman_sections(alone):
     for page, ln in alone:
         token, number = re.sub(r'\W', '', ln.text), _chapter_number(ln.text)
         # A book with roman parts can have arabic chapters, so a number with a neighbour in the book is no misread.
-        if ROMAN_LOOKS.fullmatch(token) and not (number and arabic & {number - 1, number + 1}):
+        if (ROMAN_LOOKS.fullmatch(token) or ROMAN_MISREAD.fullmatch(token)) and not (number and arabic & {number - 1, number + 1}):
             # A single "l" is a misread "I", and mixed letters such as "Vv" are a misread number.
-            reads.append((_roman(token) if token != 'l' and (token.isupper() or token.islower()) else None, page, ln))
+            reads.append((_roman(token) if token != 'l' and ROMAN_LOOKS.fullmatch(token) and (token.isupper() or token.islower()) else None, page, ln))
     known = [k for k, read in enumerate(reads) if read[0]]
     ids, end = set(), -1
 
@@ -1117,7 +1117,7 @@ def mark_section_numbers(book):
     # Gives the ids of the chapter numbers alone between wide gaps, and the ids of the ornaments that OCR read as numbers.
     steps = [b.box[1] - a.box[1] for page in book.pages for a, b in zip(page.lines, page.lines[1:])
              if len(a.text.split()) >= BODY_WORDS and len(b.text.split()) >= BODY_WORDS and b.box[1] > a.box[1]]
-    found, reads, tops, places = [], [], [], []
+    found, reads, tops, places, close = [], [], [], [], []
     # The numbers at the left edge and at the right edge, first with a wide gap above them and then with a smaller one.
     sides = [(([], []), ([], [])) for _ in range(2)]
     step = median(steps, 0)
@@ -1150,6 +1150,8 @@ def mark_section_numbers(book):
                 continue
             if n and below >= SECTION_GAP * step and above >= SECTION_GAP * step:
                 found.append((n, page.number, ln))
+            elif n and ln.role == 'text' and below >= ROMAN_BELOW * step and above >= ROMAN_ABOVE * step:
+                close.append((n, page.number, ln))
             if ln.role == 'text' and below >= ROMAN_BELOW * step and above >= ROMAN_ABOVE * step:
                 places.append((page.number, ln))
     # An order of roman numbers can take an arabic read such as "11", so it comes first.
@@ -1174,12 +1176,19 @@ def mark_section_numbers(book):
                 for item in [x for ln in lines if ln.text.islower() for x in [ln, *ln.words]]:
                     item.text = item.text.upper()
     found = [f for f in found if id(f[2]) not in roman]
-    ids, chance = set(), set()
+    ids, chance, end = set(), set(), (0, 0)
     for chain in number_rows(found):
         row = {id(found[k][2]) for k in chain}
+        start, places = end, [(found[k][0], (found[k][1], found[k][2].box[1])) for k in chain]
+        end = places[-1][1]
+        # A number with a small gap below it is sure when it is the only one that the order lacks at its place.
+        first = [ln for n, number, ln in close if n == 1 and places[0][0] == 2 and start < (number, ln.box[1]) < places[0][1]]
+        for lost in [first] + [[ln for n, number, ln in close if n == a + 1 == b - 1 and low < (number, ln.box[1]) < high]
+                               for (a, low), (b, high) in zip(places, places[1:])]:
+            row |= {id(ln) for ln in lost if len(lost) == 1}
         ids |= row
         # The chapters of a book or a part start at 1, so another row can be a chance among the numbers of an ornament.
-        if found[chain[0]][0] > 1:
+        if found[chain[0]][0] > 1 and len(first) != 1:
             chance |= row
         for a, b in zip(chain, chain[1:]):
             # One misread number between two neighbours, such as "1" for "11", takes the number that the order lacks.
@@ -1312,6 +1321,8 @@ ROMAN_VALUES = (('M', 1000), ('CM', 900), ('D', 500), ('CD', 400), ('C', 100), (
                 ('X', 10), ('IX', 9), ('V', 5), ('IV', 4), ('I', 1))
 # The letters and the shapes that OCR gives for a roman number alone in its line.
 ROMAN_LOOKS = re.compile(r'[IVXLCivxlc1]{1,7}')
+# OCR reads "I" as "Į" and "VIII" as "vm", and only a free place in the order shows such a number.
+ROMAN_MISREAD = re.compile(r'(?=.*[Įįm])[IVXivx1lĮįm]{1,5}')
 # The marks that a speck beside a number gives, but not "*", which can be a footnote mark.
 SPECKS = ' .,:;|_~`\'"„“”‘’‚•·'
 # A running head without a readable page number has the same gap to the text as the heads with a page number.
