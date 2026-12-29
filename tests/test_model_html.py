@@ -1342,6 +1342,13 @@ class SectionNumbers(unittest.TestCase):
         self.assertEqual(self.heads(section_pages(['Į', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'vm', 'IX'])), ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX'])
         self.assertEqual(self.heads(section_pages(['I', 'II', 'III', 'į', 'IV', 'V'])), ['I', 'II', 'III', 'IV', 'V'])
 
+    def test_small_capitals_at_the_start_of_a_chapter_are_no_title(self):
+        pages = section_pages([1, 2, 3, 4, 5, 6])
+        for p in pages[::3]:
+            first = p.lines[8].box[1] + 2 * PITCH
+            p.lines[9:] = [line(LEFT, first, 'THE RIVER RAN PAST THE OLD MILL AND THE', height=33, width=RIGHT - LEFT)] + prose(first + PITCH, 8, first=5)
+        self.assertEqual(self.heads(pages), ['1', '2', '3', '4', '5', '6'])
+
     def test_a_short_speech_in_bold_type_is_no_title(self):
         for text, heads in (('— Who is there?', []), ('— The Old Mill', ['— The Old Mill'])):
             self.assertEqual(self.heads([body_page(1), page(2, [line(LEFT + 60, 300, text, width=300, style='b')] + prose(300 + 3 * PITCH, 20)), body_page(3)]), heads, text)
@@ -3610,6 +3617,25 @@ class PhotoCaptions(unittest.TestCase):
         beside = [line(LEFT, 1000 + 50 * k, text, height=self.SMALL, width=300) for k, text in enumerate(('The keepers', 'of the old', 'lighthouse'))]
         self.assertEqual(self.photo_book(beside, (640, 950, 1500, 1200))[0], 'The keepers of the old lighthouse')
 
+    def test_a_poem_a_list_and_a_table_beside_a_photo_stay_in_the_text(self):
+        def beside(*texts):
+            return self.small(1000, *texts, x=LEFT + 940)
+        photo = (LEFT, 900, 900, 1100)
+        self.assertEqual(self.photo_book(beside('The river runs below', 'And all the boys are gone', 'The mill is old and slow', 'The wind came with the dawn'), photo)[0], '')
+        self.assertEqual(self.photo_book(beside('1. Wash the wheel of the mill', '2. Close the gate of the river', '3. Call the boys'), photo)[0], '')
+        rows = [ln for k in range(4) for ln in (line(LEFT + 940, 1000 + 50 * k, 'Mill house', height=self.SMALL, width=300),
+                                                line(LEFT + 1340, 1000 + 50 * k, str(120 + k), width=90))]
+        self.assertEqual(self.photo_book(rows, photo)[0], '')
+
+    def test_a_quote_and_a_verse_in_the_full_width_below_a_photo_stay_in_the_text(self):
+        quote = self.small(2060, 'The boys who came to the river in the summer of that year were', 'all from the old town and they said that the mill was theirs.')
+        for ln in quote:
+            ln.box = (LEFT, ln.box[1], 1880, self.SMALL)
+        self.assertEqual(self.photo_book(quote, (LEFT + 1200, 900, 680, 1080))[0], '')
+        verse = self.small(2020, 'The river runs below the town and all the boys are gone', 'And all the boys are gone', 'The mill is old and slow', 'The wind came with the dawn')
+        verse[0].box = (LEFT, 2020, 1750, self.SMALL)
+        self.assertEqual(self.photo_book(verse, (LEFT, 900, 1800, 1080), after_top=2400)[0], '')
+
     def test_a_caption_beside_a_photo_can_be_long_and_start_with_a_number_or_names(self):
         def beside(texts):
             return self.photo_book([line(LEFT, 1000 + 50 * k, text, height=self.SMALL, width=300) for k, text in enumerate(texts)], (640, 950, 1500, 1200))[0]
@@ -3641,6 +3667,12 @@ class PhotoCaptions(unittest.TestCase):
         photo.pictures = [book_model.Picture((LEFT + 900 * k, 900, 800, 1050), f'photo{k}.jpg') for k in (0, 1)]
         classify([body_page(1), photo, body_page(3), body_page(4)])
         self.assertEqual(sorted(p.caption for p in photo.pictures), ['', 'The keepers of the lighthouse in the summer'])
+
+    def test_a_caption_between_two_photos_belongs_to_the_upper_one(self):
+        photo = page(2, prose(300, 6) + self.small(1370, 'The keepers of the lighthouse') + self.small(2020, 'The river in the winter') + prose(2300, 8))
+        photo.pictures = [book_model.Picture((LEFT, y, 1200, h), f'photo{y}.jpg') for y, h in ((750, 550), (1440, 540))]
+        classify([body_page(1), photo, body_page(3), body_page(4)])
+        self.assertEqual([p.caption for p in photo.pictures], ['The keepers of the lighthouse', 'The river in the winter'])
 
     def test_a_far_caption_belongs_only_to_a_photo_at_the_end_of_the_page(self):
         caption = self.small(900, 'The keepers of the lighthouse')

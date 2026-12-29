@@ -56,6 +56,12 @@ def _columns(lines, pitch):
     return out
 
 
+def _names(lines):
+    # Tells if most words start with a capital, as in a list of the persons on a photo, because a verse has other words too.
+    words = [w for ln in lines for w in re.findall(r'[^\W\d_]{2,}', ln.text)]
+    return 2 * sum(w[0].isupper() for w in words) > len(words)
+
+
 def _joined(lines):
     text = ''
     for ln in lines:
@@ -64,14 +70,14 @@ def _joined(lines):
     return text
 
 
-def _place(group, box, pitch, others):
+def _place(group, box, pitch, others, wide=True):
     # Tells how far a group is from a picture as (distance, side), or None when it does not stand at the picture.
     left, top, right, bottom = box
     x0, x1 = min(ln.left for ln in group), max(ln.right for ln in group)
     y0, y1 = group[0].top, max(ln.bottom for ln in group)
     height = group[0].height
     # A caption can stand below two pictures side by side, so it can be wider than each of them.
-    if min(x1, right) - max(x0, left) > min(x1 - x0, right - left) / 2:
+    if min(x1, right) - max(x0, left) > (min(x1 - x0, right - left) if wide else x1 - x0) / 2:
         below = y0 + y1 > top + bottom
         gap = y0 - bottom if below else top - y1
         # The other text can stand between the group and the picture, or behind the picture.
@@ -158,7 +164,12 @@ def mark_captions(book):
 
         def place(group):
             others = [ln for ln in lines if ln not in group]
-            return min(((*spot, n) for n, (_, box) in enumerate(pictures) for spot in [_place(group, box, pitch, others)] if spot), default=None)
+            x0, x1 = min(ln.left for ln in group), max(ln.right for ln in group)
+            # A block in the full width of the text below one narrow photo is a quote or a note, not its caption.
+            wide = x1 - x0 < PLATE_FULL * width or sum(min(x1, box[2]) > max(x0, box[0]) for _, box in pictures) > 1
+            # Between two photos a caption belongs to the upper one, because most books print captions below.
+            return min(((*spot, n) for n, (_, box) in enumerate(pictures) for spot in [_place(group, box, pitch, others, wide)] if spot),
+                       key=lambda spot: (spot[1] == 'above', spot[0]), default=None)
 
         def small(group):
             return median([ln.size for ln in group]) <= CAPTION_TYPE * size
@@ -169,12 +180,18 @@ def mark_captions(book):
             if (len(group) > (SIDE_LINES if beside else CAPTION_LINES) or not small(group) or text.isupper() or CHAPTER_LABEL.fullmatch(text) or not re.search(r'[^\W\d_]{3}', text)
                     or all('b' in w.style for ln in group for w in ln.line.words) or NOTE_START.match(text) and not NUMBERED.match(text) and not beside):
                 continue
+            # A list has more numbers than one, and a footnote has no text below it.
+            if NOTE_START.match(text) and not NUMBERED.match(text) and (sum(bool(NOTE_START.match(ln.text)) for ln in group) > 1 or not any(ln.top > group[-1].top for ln in lines)):
+                continue
+            # The numbers of a table can be in the body type, but a column of text beside a caption has few short lines.
+            if 2 * sum(any(o.words < BODY_WORDS and abs(o.top - ln.top) < ln.height / 2 for o in lines if o not in group) for ln in group) > max(len(group), 2):
+                continue
             # Text in lower case goes on from other text, and two parts of one row are columns or a table.
             if text[:1].islower() or any(small([o]) and abs(o.top - ln.top) < ln.height / 2 for ln in group for o in lines if o is not ln):
                 continue
             # A title in small type repeats in the contents or in the heads, and verse has a capital in each line.
-            verse = len(group) >= VERSE_LINES and all(ln.text[:1].isupper() for ln in group) and not any(ln.right - ln.left >= PLATE_FULL * width for ln in group)
-            if len(places.get(letters_of(text), ())) > 1 or verse and not beside:
+            verse = len(group) >= VERSE_LINES and all(ln.text[:1].isupper() for ln in group) and not all(ln.right - ln.left >= PLATE_FULL * width for ln in group[:-1])
+            if len(places.get(letters_of(text), ())) > 1 or verse and not (beside and _names(group)):
                 continue
             if not spot:
                 continue

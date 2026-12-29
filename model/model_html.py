@@ -2475,8 +2475,11 @@ class _Classifier:
             while (title and not more and len(title) < CAPS_LINES and (after := title[-1].next) is not None and id(after.line) not in rules.titled and _capitals(title[-1].text)
                    and _capitals(after.text) and rules.one_title(after, title[-1]) and 0 < after.top - title[-1].top < TITLE_STEP * title[-1].height):
                 title.append(after)
+            # The first words of a chapter can be in small capitals, and then the next line goes on at the left edge in small letters.
+            after = title[-1].next if title else None
+            runs_on = after is not None and left is not None and after.left - left < INDENT_MIN * rules.height and after.text[:1].islower()
             # A telegram, a salutation or a speech starts with capitals too, but the text goes on right below them in the same type.
-            apart = bool(title) and (title[-1].below is None or title[-1].below >= HEAD_SPACE * pitch or max(x.size for x in title) <= SMALL_TITLE * size or all(rules.align(x, left, right) == 'center' for x in title))
+            apart = bool(title) and (title[-1].below is None or title[-1].below >= HEAD_SPACE * pitch or max(x.size for x in title) <= SMALL_TITLE * size and not runs_on or all(rules.align(x, left, right) == 'center' for x in title))
             if below is not None and below.top - ln.bottom < LABEL_GAP * pitch and (
                     caps or more or id(below.line) in rules.listed or (whole or goes_on) and apart and not speech and _capitals(below.text) or below.size >= HEAD_SIZE * size and rules.heading(below, left, right)):
                 self.caps_next = {id(x) for x in title}
