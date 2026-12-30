@@ -28,6 +28,9 @@ PAGE_STATES = {
 # The shortest time between two progress texts of one step.
 SHOW_SECONDS = 1
 
+# A shorter part of the work does not explain a slow conversion, so the log leaves it out.
+SLOW_SECONDS = 5
+
 _current = None
 
 
@@ -38,6 +41,8 @@ class Report:
         self.items = {}
         self.checks = {}
         self.page_base = 0
+        # The seconds of each part of the work, and the name and the start of the part that runs now.
+        self.times, self.timed, self.since = {}, 'Reading the PDF', self.start
         # calibre gives a function that shows the done part and a text in the job list.
         self.send, self.text = None, ''
         self.done = self.begin = self.end = self.sent = 0
@@ -57,6 +62,11 @@ class Report:
     def note(self, key, value):
         self.items[key] = value
 
+    def clock(self, name):
+        now = time.monotonic()
+        self.times[self.timed] = self.times.get(self.timed, 0) + now - self.since
+        self.timed, self.since = name, now
+
 
 def note(key, value):
     # Components call this without a report too, for example in calibre-debug tests.
@@ -67,23 +77,28 @@ def note(key, value):
 def step(text, end):
     # Starts a step that ends at this part of the plugin's work; the done part never goes back, also after a fallback to another route.
     if _current is not None:
+        _current.clock(text)
         end = _current.low + (_current.high - _current.low) * end
         _current.text, _current.begin, _current.end = text, _current.done, max(_current.done, end)
         _current.show(text)
 
 
 @contextmanager
-def part(end):
+def part(end, name=''):
     # Puts the steps of an inner run between the done part and end, so that the progress of a second OCR run still moves.
     if _current is None:
         yield
         return
-    current, outer = _current, (_current.low, _current.high)
+    current, outer, timed = _current, (_current.low, _current.high), _current.timed
+    if name:
+        current.clock(name)
     current.low, current.high = current.done, max(current.done, outer[0] + (outer[1] - outer[0]) * end)
     try:
         yield
     finally:
         current.low, current.high = outer
+        # The work after this part has no step of its own, so its time goes to the step around the part.
+        current.clock(timed)
 
 
 def advance(done, total):
@@ -237,6 +252,10 @@ def _finish(log, error):
     if error is not None:
         lines.append(f'  error: {type(error).__name__}: {private(error)}')
     lines.append(f'  plugin time: {seconds:.1f} s')
+    report.clock('')
+    slow = sorted(((s, name) for name, s in report.times.items() if s >= SLOW_SECONDS), reverse=True)
+    if slow:
+        lines.append('  slowest parts: ' + ', '.join(f'{name} {s:.0f} s' for s, name in slow))
     log.info('PDF OCR: summary\n' + '\n'.join(lines))
     # This list comes last in the log of the plugin, before the output steps of calibre.
     if error is None:

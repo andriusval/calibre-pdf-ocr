@@ -77,34 +77,34 @@ def _layer_model(plugin, stream, options, log, lang):
             from calibre_plugins.pdf_ocr.searchable import first_letters, foreign_lines, lost_lines, mark_vote
             letters = {}
             try:
-                with report.part(0.4):
+                with report.part(0.4, 'Checking the lines in other languages'):
                     foreign_lines.read(model, plugin, stream.name, options, log, lang, lambda: vote_engine(options, plugin.plugin_path, lang, log))
             except Exception as e:
                 log.warn(f'PDF OCR: the second read of the lines in other languages failed, so the layer lines stay as they are: {e}')
             try:
-                with report.part(0.5):
+                with report.part(0.5, 'Checking the marks of the letters'):
                     mark_vote.vote(model, vote_engine(options, plugin.plugin_path, lang, log), plugin.plugin_path, stream.name, lang, log)
             except Exception as e:
                 # The layer words are still a book, so a failed check keeps them.
                 log.warn(f'PDF OCR: the mark check of the text layer failed, so the layer words stay: {e}')
             try:
-                with report.part(0.6):
+                with report.part(0.6, 'Looking for lost lines'):
                     lost_lines.read(model, plugin, stream.name, options, log, lang, lambda: vote_engine(options, plugin.plugin_path, lang, log), pictures is not None, letters)
             except Exception as e:
                 log.warn(f'PDF OCR: the search for lost lines failed, so the layer lines stay as they are: {e}')
             try:
-                with report.part(0.65):
+                with report.part(0.65, 'Looking for large first letters'):
                     first_letters.read(model, letters, plugin, stream.name, lang, log)
             except Exception as e:
                 # A book without a large letter is still a book, so a failed read keeps the lines.
                 log.warn(f'PDF OCR: the read of the large first letters failed, so the lines stay as they are: {e}')
             if lang:
                 from calibre_plugins.pdf_ocr.engines.tesseract import read_layer_names
-                with report.part(0.75):
+                with report.part(0.75, 'Checking the words of other languages'):
                     read_layer_names(model, plugin, stream.name, lang, log)
         from calibre_plugins.pdf_ocr.searchable import scan_pages
         try:
-            with report.part(0.95):
+            with report.part(0.95, 'Reading the pages without text'):
                 scan_pages.read(model, plugin, stream.name, options, log, lang, pictures, lambda: page_engine(options, log, plugin.plugin_path, lang))
         except Exception as e:
             # The pages with a text layer are still a book, but the user must know that some pages have no text.

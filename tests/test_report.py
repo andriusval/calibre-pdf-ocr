@@ -32,6 +32,29 @@ class Progress(unittest.TestCase):
         report.advance(1, 2)
         self.assertEqual([done for done, _ in self.shown], [0, 0.6, 0.6, 0.6])
 
+    def test_the_summary_names_the_slow_parts(self):
+        report.step('Read', 0.5)
+        self.now += 20
+        with report.part(0.6, 'Look for lost lines'):
+            self.now += 90
+        report.step('Repair', 1)
+        self.now += 2
+        log = mock.Mock()
+        report.finish(log)
+        text = log.info.call_args_list[0].args[0]
+        self.assertIn('slowest parts: Look for lost lines 90 s, Read 20 s', text)
+        self.assertNotIn('Repair', text)
+
+    def test_the_time_after_a_part_belongs_to_the_step_around_it(self):
+        report.step('Read', 0.5)
+        with report.part(0.6, 'Look for lost lines'):
+            report.step('Read the pages', 0.7)
+            self.now += 10
+        self.now += 30
+        log = mock.Mock()
+        report.finish(log)
+        self.assertIn('slowest parts: Read 30 s, Read the pages 10 s', log.info.call_args_list[0].args[0])
+
     def test_a_message_does_not_end_the_step(self):
         report.step('Read', 0.5)
         report.message('Downloading a file')

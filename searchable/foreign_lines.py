@@ -4,8 +4,9 @@ import dataclasses
 import difflib
 import re
 import unicodedata
+from concurrent.futures import ThreadPoolExecutor
 from calibre_plugins.pdf_ocr import language
-from calibre_plugins.pdf_ocr.page.common import CORE_RE, median
+from calibre_plugins.pdf_ocr.page.common import CORE_RE, median, workers
 from calibre_plugins.pdf_ocr.searchable import lost_lines
 
 # In our test the dictionary had under 15 % of the words of another language, and over half of the words of a rare dialect.
@@ -245,17 +246,22 @@ def unread(pages, found, known):
 
 def _scripts(lines, engine, plugin_path, pdf_path, log):
     # Gives the lines by page of each other script, with the language of that script.
-    out, plain = {}, {}
-    for number, some in lines.items():
+    out, plain, numbers = {}, {}, list(lines)
+
+    def look(number):
         try:
-            script = engine.script(plugin_path, pdf_path, number, log)
+            return engine.script(plugin_path, pdf_path, number, log)
         except Exception as e:
-            # The script model can fail to download, and the Latin languages must not wait for it.
             log.warn(f'PDF OCR: the script of page {number} is not known, so its lines stay as they are: {e}')
-            break
-        # An engine that finds no scripts gives None for each page.
+            return None
+    # The first page alone downloads the script model; after its error, or with an engine that finds no scripts, the other pages have none too.
+    scripts = [look(n) for n in numbers[:1]]
+    if None not in scripts:
+        with ThreadPoolExecutor(workers()) as ex:
+            scripts += ex.map(look, numbers[1:])
+    for (number, some), script in zip(lines.items(), scripts):
         if script is None:
-            break
+            continue
         code = 'ru' if script == 'Cyrillic' else language.SCRIPT_LANG.get(script)
         if code:
             out.setdefault((script, code), {})[number] = some

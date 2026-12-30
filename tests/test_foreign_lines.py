@@ -155,6 +155,14 @@ class ReadTest(unittest.TestCase):
         self.assertEqual(read(model, engine), 0)
         self.assertEqual(engine.asked, [])
 
+    def test_a_failed_page_does_not_stop_the_script_search(self):
+        def script(plugin_path, pdf_path, number, log):
+            if number == 3:
+                raise OSError('bad page')
+            return 'Cyrillic'
+        found = foreign_lines._scripts({n: [n] for n in (2, 3, 4)}, mock.Mock(script=script), '', '', mock.Mock())
+        self.assertEqual(found, {('Cyrillic', 'ru'): {2: [2], 4: [4]}})
+
     def test_a_failed_script_search_keeps_the_other_languages(self):
         model = book_model.Book('lt', pages=[page(OWN * 4, 1), page(OWN + LAYER), page(OWN, 3), page(WRONG, 4)])
         engine = Reader({'de': page(OWN + READ, conf=92.0)})
